@@ -65,6 +65,8 @@ export interface TerminalPrefs {
   stickyCommand: boolean;
   /** Command names (the program, without its directory) never pinned. */
   stickyCommandExclude: readonly string[];
+  /** Mark the rows of the command under the pointer with a line at the left edge (`command-range.ts`). */
+  commandRange: boolean;
 }
 
 export const minFontSize = 8;
@@ -128,6 +130,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   commandDecorations: true,
   stickyCommand: true,
   stickyCommandExclude: defaultStickyCommandExclude,
+  commandRange: true,
 };
 
 /** The `terminal` section of the settings file. */
@@ -190,5 +193,6 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     commandDecorations: bool(raw.commandDecorations, d.commandDecorations),
     stickyCommand: bool(raw.stickyCommand, d.stickyCommand),
     stickyCommandExclude: normalizeCommandNames(raw.stickyCommandExclude),
+    commandRange: bool(raw.commandRange, d.commandRange),
   };
 }

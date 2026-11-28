@@ -1591,6 +1591,10 @@
         "label": "Command marks",
         "description": "Mark each command at the start of its prompt line and on the scrollbar: success, failure or still running. Point at a mark to see when it started, how long it took and its exit code. Requires Shell integration."
       },
+      "commandRange": {
+        "label": "Command range",
+        "description": "Point at a command's output to see a line at the left edge from its prompt to its last line. Not drawn for very long outputs. Requires Shell integration."
+      },
       "stickyCommand": {
         "label": "Pin command while scrolling",
         "description": "While you scroll through a long output, its command line stays at the top of the Terminal. Click it to go back to the command. Requires Shell integration."

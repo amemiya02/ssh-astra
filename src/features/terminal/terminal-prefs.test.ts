@@ -40,6 +40,7 @@ describe("terminal preferences", () => {
     expect(prefs.confirmMultilinePaste).toBe(true);
     expect(prefs.commandDecorations).toBe(true);
     expect(prefs.stickyCommand).toBe(true);
+    expect(prefs.commandRange).toBe(true);
     expect(prefs.stickyCommandExclude).toEqual(expect.arrayContaining(["clear", "less", "man", "vim"]));
   });
 
@@ -84,6 +85,7 @@ describe("terminal preferences", () => {
       confirmMultilinePaste: false,
       commandDecorations: false,
       stickyCommand: false,
+      commandRange: false,
       stickyCommandExclude: ["tail", "journalctl"],
     };
     (await openSettings(backend)).set(terminalSetting, changed);
