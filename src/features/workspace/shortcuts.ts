@@ -50,6 +50,12 @@ export const paneSwapShortcuts = [
   { name: "swapPaneDown", code: "ArrowDown", direction: "down" },
 ] as const;
 
+/** Command mark navigation a focused Terminal handles, by shortcut name. */
+const commandMarkShortcuts = [
+  "previousCommand", "nextCommand", "selectToPreviousCommand", "selectToNextCommand",
+  "selectCommandOutput", "copyCommandOutput",
+] as const;
+
 /** Stable names are also the keys written to the shortcuts settings section. */
 const numberedTabShortcuts = [
   "tab1", "tab2", "tab3", "tab4", "tab5", "tab6", "tab7", "tab8", "lastTab",
@@ -61,7 +67,7 @@ export const shortcutNames = [
   "nextTab", "previousTab", "nextPane", "previousPane", "moveTabRight", "moveTabLeft",
   ...numberedTabShortcuts,
   "broadcastTab", "broadcastWindow", "commandPalette", "settings", "terminalZoomIn", "terminalZoomOut",
-  "find", "commandHistory", "completionList", "fileBack", "fileForward", "fileCopy", "fileCut", "filePaste",
+  "find", "commandHistory", "completionList", ...commandMarkShortcuts, "fileBack", "fileForward", "fileCopy", "fileCut", "filePaste",
 ] as const;
 
 export type ShortcutName = (typeof shortcutNames)[number];
@@ -175,7 +181,7 @@ const bindings: Record<Platform, Binding[]> = {
 };
 
 /** Shortcuts a focused Terminal handles itself (xterm's key handler), not the window. */
-export type TerminalCommand = "find" | "commandHistory" | "completionList";
+export type TerminalCommand = "find" | "commandHistory" | "completionList" | (typeof commandMarkShortcuts)[number];
 
 interface TerminalBinding {
   name: ShortcutName;
@@ -186,17 +192,34 @@ interface TerminalBinding {
 
 const completionList: TerminalBinding = { name: "completionList", code: "Space", mods: ["ctrl"], command: "completionList" };
 
+/** Up/Down with `mod` jump between commands, adding Shift selects; `copy` copies the last output. */
+function commandMarkBindings(mod: Modifier, copy: Modifier[]): TerminalBinding[] {
+  const binding = (command: (typeof commandMarkShortcuts)[number], code: string, mods: Modifier[]): TerminalBinding =>
+    ({ name: command, code, mods, command });
+  return [
+    binding("previousCommand", "ArrowUp", [mod]),
+    binding("nextCommand", "ArrowDown", [mod]),
+    binding("selectToPreviousCommand", "ArrowUp", [mod, "shift"]),
+    binding("selectToNextCommand", "ArrowDown", [mod, "shift"]),
+    binding("selectCommandOutput", "KeyA", [mod, "shift"]),
+    binding("copyCommandOutput", "KeyC", copy),
+  ];
+}
+
 const terminalBindings: Record<Platform, TerminalBinding[]> = {
   mac: [
     { name: "find", code: "KeyF", mods: ["meta"], command: "find" },
     { name: "commandHistory", code: "KeyH", mods: ["meta", "shift"], command: "commandHistory" },
     completionList,
+    ...commandMarkBindings("meta", ["meta", "shift"]),
   ],
   // Ctrl+F is forward-char in readline, so the shell keeps it.
   other: [
     { name: "find", code: "KeyF", mods: ["ctrl", "shift"], command: "find" },
     { name: "commandHistory", code: "KeyH", mods: ["ctrl", "shift"], command: "commandHistory" },
     completionList,
+    // Ctrl+Shift+C is the usual Terminal copy elsewhere.
+    ...commandMarkBindings("ctrl", ["ctrl", "alt", "shift"]),
   ],
 };
 
