@@ -75,6 +75,12 @@ export interface TerminalPrefs {
   commandFixes: boolean;
   /** Whether a Terminal's pane closes when it ends (`closesWhenEnded` in `features/workspace/tabs.ts`). */
   exitBehavior: TerminalExitBehavior;
+  /** Find in a Terminal (`TerminalSearchBar`) tells upper from lower case. */
+  searchCaseSensitive: boolean;
+  /** Find matches only whole words. */
+  searchWholeWord: boolean;
+  /** Find reads the query as a regular expression (`terminal-search.ts`). */
+  searchRegex: boolean;
 }
 
 export const minFontSize = 8;
@@ -163,6 +169,9 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   commandRange: true,
   commandFixes: true,
   exitBehavior: "keep",
+  searchCaseSensitive: false,
+  searchWholeWord: false,
+  searchRegex: false,
 };
 
 /** The `terminal` section of the settings file. */
@@ -230,5 +239,8 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     commandRange: bool(raw.commandRange, d.commandRange),
     commandFixes: bool(raw.commandFixes, d.commandFixes),
     exitBehavior: terminalExitBehaviors.find((behavior) => behavior === raw.exitBehavior) ?? d.exitBehavior,
+    searchCaseSensitive: bool(raw.searchCaseSensitive, d.searchCaseSensitive),
+    searchWholeWord: bool(raw.searchWholeWord, d.searchWholeWord),
+    searchRegex: bool(raw.searchRegex, d.searchRegex),
   };
 }

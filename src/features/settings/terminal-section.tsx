@@ -27,7 +27,7 @@ import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
 import { TerminalSchemeSettings } from "./terminal-scheme-settings";
 import { TitleTemplateSetting } from "./title-template-setting";
 
-type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency";
+type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex";
 
 export function TerminalSection() {
   const { t } = useTranslation();
@@ -195,6 +195,9 @@ export function TerminalSection() {
           onChange={(linkOpen) => updatePrefs({ linkOpen })}
         />
       </SettingRow>
+      {toggle("searchCaseSensitive")}
+      {toggle("searchWholeWord")}
+      {toggle("searchRegex")}
       {toggle("confirmMultilinePaste")}
       {toggle("pasteImages")}
       {toggle("shellIntegration")}

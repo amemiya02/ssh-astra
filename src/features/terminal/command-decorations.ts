@@ -32,6 +32,14 @@ const defaultHighlightMs = 1200;
 const rulerWidth = 14;
 
 /**
+ * Turns on the scrollbar's overview ruler, which draws under the scrollbar. Command marks
+ * tick its left lane, find matches (`SearchAddon`) its centre; neither turns it off.
+ */
+export function ensureOverviewRuler(xterm: Terminal) {
+  if (!xterm.options.overviewRuler?.width) xterm.options.overviewRuler = { width: rulerWidth };
+}
+
+/**
  * Draws each Command mark as a bar left of its prompt line and a tick in the
  * scrollbar's overview ruler, coloured by its state. `onHover` reports the
  * command under the pointer, and `undefined` once it leaves; `onClick` reports
@@ -73,8 +81,8 @@ export function attachCommandDecorations(
   const show = (view: CommandMark, state: CommandMarkState) => {
     const marker = marks.marker(view);
     if (!marker || marker.isDisposed) return;
-    // The ruler draws under the scrollbar; it comes on with the first mark.
-    if (!xterm.options.overviewRuler?.width) xterm.options.overviewRuler = { width: rulerWidth };
+    // The ruler comes on with the first mark.
+    ensureOverviewRuler(xterm);
     const decoration = xterm.registerDecoration({
       marker,
       layer: "top",

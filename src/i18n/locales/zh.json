@@ -1142,7 +1142,11 @@
       "noResults": "无结果",
       "previous": "上一个匹配",
       "next": "下一个匹配",
-      "close": "关闭查找"
+      "close": "关闭查找",
+      "caseSensitive": "区分大小写",
+      "wholeWord": "全字匹配",
+      "regex": "使用正则表达式",
+      "invalidRegex": "正则表达式无效"
     },
     "paste": {
       "title": "粘贴 {{count}} 行？",
@@ -1703,6 +1707,18 @@
       "shellIntegration": {
         "label": "Shell 集成",
         "description": "此后新开的远程 bash、zsh 终端在你 cd 时通知文件面板，让它跟着切换目录。关闭后所有文件面板立即停止跟随，也不会向新的 shell 输入任何内容；「同步到终端目录」仍然可用。"
+      },
+      "searchCaseSensitive": {
+        "label": "查找：区分大小写",
+        "description": "在终端中查找时区分大小写。也可以在查找栏里切换。"
+      },
+      "searchWholeWord": {
+        "label": "查找：全字匹配",
+        "description": "在终端中查找时只匹配完整的词。也可以在查找栏里切换。"
+      },
+      "searchRegex": {
+        "label": "查找：正则表达式",
+        "description": "在终端中查找时把查找内容当作正则表达式。也可以在查找栏里切换。"
       }
     },
     "files": {

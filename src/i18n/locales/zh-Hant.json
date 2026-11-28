@@ -1142,7 +1142,11 @@
       "noResults": "無結果",
       "previous": "上一個符合",
       "next": "下一個符合",
-      "close": "關閉尋找"
+      "close": "關閉尋找",
+      "caseSensitive": "區分大小寫",
+      "wholeWord": "全字相符",
+      "regex": "使用規則運算式",
+      "invalidRegex": "規則運算式無效"
     },
     "paste": {
       "title": "貼上 {{count}} 行？",
@@ -1703,6 +1707,18 @@
       "shellIntegration": {
         "label": "Shell 整合",
         "description": "在新開啟的遠端 bash 或 zsh 終端機中執行 cd 時，檔案面板會跟著切換目錄。停用時，所有檔案面板會立即停止跟隨，也不會向新的 shell 輸入內容。「同步至終端機目錄」仍可使用。"
+      },
+      "searchCaseSensitive": {
+        "label": "尋找：區分大小寫",
+        "description": "在終端機中尋找時區分大小寫。也可以在尋找列中切換。"
+      },
+      "searchWholeWord": {
+        "label": "尋找：全字相符",
+        "description": "在終端機中尋找時只比對完整的單字。也可以在尋找列中切換。"
+      },
+      "searchRegex": {
+        "label": "尋找：規則運算式",
+        "description": "在終端機中尋找時把尋找內容當作規則運算式。也可以在尋找列中切換。"
       }
     },
     "files": {
