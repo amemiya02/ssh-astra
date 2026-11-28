@@ -1027,6 +1027,14 @@
       "openLink": "打开链接",
       "copyAddress": "复制链接地址"
     },
+    "address": {
+      "ping": "Ping {{address}}",
+      "copy": "复制地址"
+    },
+    "timestamp": {
+      "label": "Unix 时间",
+      "value": "{{local}}（UTC {{utc}}）"
+    },
     "commandFix": {
       "label": "修正建议",
       "use": "采用",

@@ -175,7 +175,7 @@ it("offers the path under the pointer to the Terminal menu, whose Open link show
 
   link!.hover!(new MouseEvent("mousemove"), link!.text);
   expect(hovered).toEqual([{ address: "/srv/app/server.js", open: expect.any(Function) }]);
-  hovered[0]!.open();
+  (hovered[0] as { open(): void }).open();
   expect(showPanel).toHaveBeenCalledTimes(1);
   expect(host.api.openRemoteEdit).not.toHaveBeenCalled();
 

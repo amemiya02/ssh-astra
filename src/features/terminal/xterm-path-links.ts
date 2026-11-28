@@ -32,7 +32,7 @@ export interface PathLinkOptions {
 const maxRows = 20;
 
 /** One logical line: its text and, for each UTF-16 unit, the cell it is drawn in. */
-function logicalLine(xterm: Terminal, row: number): { text: string; cells: IBufferCellPosition[]; first: number } | undefined {
+export function logicalLine(xterm: Terminal, row: number): { text: string; cells: IBufferCellPosition[]; first: number } | undefined {
   const buffer = xterm.buffer.active;
   let first = row;
   while (first > 0 && buffer.getLine(first)?.isWrapped && row - first < maxRows) first--;
