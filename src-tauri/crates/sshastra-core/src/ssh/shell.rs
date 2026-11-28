@@ -36,15 +36,16 @@ pub struct RemoteShell {
     pub(super) reconnect_failure_reported: Arc<AtomicBool>,
 }
 
-pub(super) async fn start<F>(
+/// Shell events waiting for the Terminal to take them. While the Terminal
+/// holds back (its screen is behind), the reader stops reading the channel.
+pub(super) const SHELL_EVENT_QUEUE: usize = 4;
+
+pub(super) async fn start(
     connection: Arc<Connection>,
     channel: Channel<Msg>,
     size: TerminalSize,
-    mut sink: F,
-) -> Result<RemoteShell, ConnectError>
-where
-    F: FnMut(ShellEvent) + Send + 'static,
-{
+    events: mpsc::Sender<ShellEvent>,
+) -> Result<RemoteShell, ConnectError> {
     channel
         .request_pty(false, TERM, size.cols.into(), size.rows.into(), 0, 0, &[])
         .await?;
@@ -67,7 +68,14 @@ where
             let Some(msg) = msg else { break true };
             match msg {
                 ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
-                    sink(ShellEvent::Output(data.to_vec()))
+                    if events
+                        .send(ShellEvent::Output(data.to_vec()))
+                        .await
+                        .is_err()
+                    {
+                        // Nobody takes this shell's events any more.
+                        break false;
+                    }
                 }
                 ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
                 ChannelMsg::Close => break false,
@@ -75,11 +83,12 @@ where
             }
         };
         // An exit status that made it through is the shell's own ending.
-        sink(if lost && code.is_none() {
+        let last = if lost && code.is_none() {
             ShellEvent::Lost
         } else {
             ShellEvent::Exit { code }
-        });
+        };
+        let _ = events.send(last).await;
         drop(ended_tx);
     });
 

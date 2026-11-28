@@ -236,3 +236,63 @@ fn spawning_a_missing_program_is_an_error() {
     );
     assert!(result.is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn stops_reading_the_shell_until_the_screen_catches_up() {
+    use sshastra_core::terminal::OutputFlow;
+
+    let flow = OutputFlow::new();
+    let (tx, rx) = mpsc::channel();
+    let mut pty = LocalPty::spawn_with_flow(sh("seq 1 400000; exit 0"), SIZE, flow.clone(), {
+        let flow = flow.clone();
+        move |event| {
+            if let TerminalEvent::Output(bytes) = &event {
+                flow.delivered(bytes.len());
+            }
+            let _ = tx.send(event);
+        }
+    })
+    .expect("spawn local pty");
+
+    let mut seen = Vec::new();
+    while let Ok(event) = rx.recv_timeout(Duration::from_millis(500)) {
+        match event {
+            TerminalEvent::Output(bytes) => seen.extend(bytes),
+            TerminalEvent::Exit { code } => panic!("exited ({code:?}) without acknowledgements"),
+            _ => {}
+        }
+    }
+    // A PTY read can be up to 64 KiB past the mark.
+    assert!(seen.len() > OutputFlow::HIGH_WATER, "{}", seen.len());
+    assert!(
+        seen.len() <= OutputFlow::HIGH_WATER + 64 * 1024,
+        "{}",
+        seen.len()
+    );
+
+    let mut acknowledged = 0;
+    let code = loop {
+        flow.acknowledge(seen.len() - acknowledged);
+        acknowledged = seen.len();
+        match rx
+            .recv_timeout(TIMEOUT)
+            .expect("output after acknowledging")
+        {
+            TerminalEvent::Output(bytes) => {
+                answer_queries(&mut pty, &bytes);
+                seen.extend(bytes);
+            }
+            TerminalEvent::Exit { code } => break code,
+            _ => {}
+        }
+    };
+    assert_eq!(code, Some(0));
+    let text = String::from_utf8(seen).unwrap();
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
+    let expected: Vec<String> = (1..=400000).map(|n| n.to_string()).collect();
+    assert!(lines == expected, "output was lost or reordered");
+}
