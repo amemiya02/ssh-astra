@@ -103,8 +103,10 @@ interface Props {
   /** The backend Terminal ended; `code` is the shell's exit code, `null` when it was not available. */
   onExit?(code: number | null): void;
   label: string;
-  /** Whether its tab is shown; becoming active refits and focuses the Terminal. */
+  /** Whether it is the focused pane of the shown tab; becoming active refits and focuses the Terminal. */
   active?: boolean;
+  /** Whether it is on screen, focused or not; only then does it use graphics acceleration. */
+  visible?: boolean;
   /** The Host's own colour scheme, overriding the global one. */
   colorScheme?: string | null;
   historyHostId?: HostId;
@@ -125,6 +127,7 @@ export function TerminalSurface({
   onExit,
   label,
   active = true,
+  visible = active,
   colorScheme,
   historyHostId,
   onTitleChange,
@@ -694,7 +697,7 @@ export function TerminalSurface({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div ref={surfaceRef} className="relative min-h-0 flex-1">
-        <XtermView label={label} active={active} colorScheme={colorScheme} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach}
+        <XtermView label={label} active={active} visible={visible} colorScheme={colorScheme} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach}
           historyHostId={historyHostId} canPasteHistory={() => shellIntegration.canPasteAtPrompt(paneId)}
           atEmptyPrompt={atEmptyPrompt} runAtPrompt={(commandLine) => rerunRef.current?.(commandLine) ?? false}
           onTerminalKey={(event, shortcut) => {

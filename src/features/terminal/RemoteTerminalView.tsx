@@ -298,6 +298,7 @@ export function RemoteTerminalView({
             }}
             label={displayHost.name}
             active={active && opened}
+            visible={visible && opened}
             colorScheme={host.terminalScheme}
             historyHostId={temporary ? undefined : host.id}
             onTitleChange={(title) => {

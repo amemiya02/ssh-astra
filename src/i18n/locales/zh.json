@@ -1073,6 +1073,9 @@
       "noOutput": "没有输出",
       "actions": "命令操作"
     },
+    "renderer": {
+      "fallback": "图形加速多次出错，终端已改用普通渲染，直到重启 SSH Astra。"
+    },
     "imagePaste": {
       "failed": "无法保存或粘贴剪贴板图片。"
     },

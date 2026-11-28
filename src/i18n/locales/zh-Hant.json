@@ -1073,6 +1073,9 @@
       "noOutput": "沒有輸出",
       "actions": "命令操作"
     },
+    "renderer": {
+      "fallback": "圖形加速多次出錯，終端機已改用一般繪製，直到重新啟動 SSH Astra。"
+    },
     "imagePaste": {
       "failed": "無法儲存或貼上剪貼簿圖片。"
     },

@@ -1073,6 +1073,9 @@
       "noOutput": "No output",
       "actions": "Command actions"
     },
+    "renderer": {
+      "fallback": "Graphics acceleration kept failing, so Terminals use standard rendering until SSH Astra restarts."
+    },
     "imagePaste": {
       "failed": "Could not save or paste the clipboard image."
     },
