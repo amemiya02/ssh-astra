@@ -1,4 +1,4 @@
-import { ArrowDownUp, BookmarkPlus, Cable, Eye, EyeOff, Pause, Radio, ScrollText, Settings, Waypoints } from "lucide-react";
+import { ArrowDownUp, BookmarkPlus, Cable, Eye, EyeOff, Keyboard, Pause, Radio, ScrollText, Settings, Waypoints } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
@@ -50,6 +50,8 @@ export interface StatusInfo {
   } | null;
   /** The focused Terminal is in browse mode. */
   browse?: { stop(): void } | null;
+  /** A two-stroke shortcut's leader, as labelled, while the window waits for its second key. */
+  shortcutSequence?: string | null;
 }
 
 const emptyStatus: StatusInfo = {
@@ -80,14 +82,14 @@ export function StatusBar({
   const settingsShortcut = shortcutLabel("settings", useResolvedShortcuts());
   const [privacyMode] = useSetting(privacyModeSetting);
   const [{ showLatency }] = useSetting(terminalSetting);
-  const { connected, reconnecting, forwards, transfers, activeRemote, activeTerminal, terminalSize, saveTemporaryHost, broadcast, browse, updateNotice } = info;
+  const { connected, reconnecting, forwards, transfers, activeRemote, activeTerminal, terminalSize, saveTemporaryHost, broadcast, browse, shortcutSequence, updateNotice } = info;
   const transferStatus = transfers.bytesPerSecond > 0
     ? t("status.transfersSpeed", { count: transfers.count, speed: formatSize(Math.round(transfers.bytesPerSecond)) })
     : transfers.count > 0 ? t("status.transfers", { count: transfers.count }) : undefined;
   const activeRemoteLabel = activeRemote && (privacyMode ? workspaceHostName(activeRemote, t, true) : quickConnectLabel(activeRemote));
   return (
     <footer className="text-muted-foreground bg-background flex h-6 shrink-0 items-stretch border-t text-xs">
-      <StatusAlerts broadcast={broadcast} browse={browse} />
+      <StatusAlerts broadcast={broadcast} browse={browse} shortcutSequence={shortcutSequence} />
       <div role="status" className="flex min-w-0 flex-1 items-stretch overflow-hidden">
         {connected.length === 0 && reconnecting.length === 0 && <Segment>{t("status.noConnections")}</Segment>}
         {connected.map((host) => {
@@ -178,10 +180,11 @@ export function StatusBar({
 }
 
 /**
- * The segments that say input goes somewhere unusual or nowhere: Broadcast (running or paused),
- * browse mode and Agent access. Focus mode keeps them in view when the status bar is hidden.
+ * The segments that say input goes somewhere unusual or nowhere: a two-stroke shortcut waiting for
+ * its second key, Broadcast (running or paused), browse mode and Agent access. Focus mode keeps
+ * them in view when the status bar is hidden.
  */
-export function StatusAlerts({ broadcast, browse }: Pick<StatusInfo, "broadcast" | "browse">) {
+export function StatusAlerts({ broadcast, browse, shortcutSequence }: Pick<StatusInfo, "broadcast" | "browse" | "shortcutSequence">) {
   const { t } = useTranslation();
   const [{ enabled: agentEnabled }] = useSetting(agentAccessSetting);
   const broadcastStatus = broadcast?.scope === "group"
@@ -193,6 +196,17 @@ export function StatusAlerts({ broadcast, browse }: Pick<StatusInfo, "broadcast"
     : broadcast?.tabTitle ?? t(broadcast?.scope === "tab" ? "broadcast.thisTab" : "broadcast.thisWindow");
   return (
     <>
+      {shortcutSequence && (
+        <div
+          role="status"
+          aria-label={t("status.shortcutWaitingLabel", { keys: shortcutSequence })}
+          title={t("status.shortcutWaitingLabel", { keys: shortcutSequence })}
+          className="text-foreground flex min-w-0 items-center gap-1.5 border-r px-2.5"
+        >
+          <Keyboard className="text-primary size-3 shrink-0" aria-hidden />
+          <span className="truncate">{t("status.shortcutWaiting", { keys: shortcutSequence })}</span>
+        </div>
+      )}
       {broadcast?.paused && (
         <Segment
           as="button"

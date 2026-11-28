@@ -1170,7 +1170,9 @@
     "transfers": "传输：{{count}}",
     "transfersSpeed": "传输：{{count}} · {{speed}}/s",
     "browse": "只读浏览",
-    "browseStop": "退出只读浏览模式"
+    "browseStop": "退出只读浏览模式",
+    "shortcutWaiting": "{{keys}} …",
+    "shortcutWaitingLabel": "正在等待 {{keys}} 之后的下一个键，按 Esc 取消。"
   },
   "theme": {
     "menuLabel": "外观：{{current}}",
@@ -1698,12 +1700,13 @@
     },
     "shortcuts": {
       "keyboard": "键盘绑定",
-      "description": "选择一个快捷键即可录入新的组合键。自定义快捷键会替换该操作的所有默认组合键。",
+      "description": "选择一个快捷键即可录入新的组合键；窗口操作可以紧接着再按一个键，组成两段式快捷键。自定义快捷键会替换该操作的所有默认组合键。",
       "edit": "修改「{{action}}」的快捷键",
       "reset": "恢复默认",
       "resetAll": "恢复所有默认快捷键",
       "resetAction": "恢复「{{action}}」的默认快捷键",
       "recording": "请按下快捷键，按 Esc 取消。",
+      "secondStroke": "{{keys}} … 再按一个键，或按 Esc 只用这一组。",
       "unassigned": "未分配",
       "shellCtrlLetter": "Ctrl 加单个字母的组合由 终端中的 Shell 保留。请再加一个修饰键。",
       "missingModifier": "请使用功能键，或加上 Ctrl、Alt 或系统修饰键。",

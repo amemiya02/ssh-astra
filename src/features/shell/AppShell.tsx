@@ -426,14 +426,14 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
 
 /**
  * In Focus mode, at the end of the tab row: what must stay in view with the status bar hidden
- * (Broadcast, browse mode, Agent access, the update notice), then the way back.
+ * (a two-stroke shortcut's wait, Broadcast, browse mode, Agent access, the update notice), then the way back.
  */
 function FocusModeBar({ status, shortcut }: { status?: StatusInfo; shortcut: string }) {
   const { t } = useTranslation();
   return (
     <div className="col-start-3 row-start-1 ml-1 flex min-w-0 items-center gap-1">
       <div className="text-muted-foreground bg-background flex h-6 min-w-0 items-stretch overflow-hidden rounded-md border text-xs empty:hidden [&>*:last-child]:border-r-0">
-        <StatusAlerts broadcast={status?.broadcast} browse={status?.browse} />
+        <StatusAlerts broadcast={status?.broadcast} browse={status?.browse} shortcutSequence={status?.shortcutSequence} />
         {status?.updateNotice}
       </div>
       <IconButton label={t("shell.focusMode.leave")} shortcut={shortcut} onClick={() => setFocusMode(false)}>

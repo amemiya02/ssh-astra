@@ -644,13 +644,14 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
     }
   }
   const [paneNumbersShown, setPaneNumbersShown] = useState(false);
+  const [shortcutSequence, setShortcutSequence] = useState<string | null>(null);
   const shortcutCapture = useWorkspaceShortcuts(platform, runWorkspaceCommand, tabActivity.prepareSound, {
     canShow: () => {
       const tab = activeTab(state);
       return !pendingClose && !moveInProgress.current && tab?.layout.type === "split" && !tab.paneMaximized;
     },
     onChange: setPaneNumbersShown,
-  });
+  }, setShortcutSequence);
 
   const hosts = useHosts((s) => s.tree.hosts);
   const forwardStates = useForwards((s) => s.states);
@@ -854,6 +855,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
             terminalSize: focusedTerminalSize,
             saveTemporaryHost: focusedTemporaryHost && (() => hostsController.openTemporaryHostEditor(focusedTemporaryHost)),
             browse: focusedPane && focusedBrowsing ? { stop: () => browseModes.stop(focusedPane.id) } : null,
+            shortcutSequence,
             broadcast: broadcastMode && {
               scope: broadcastMode.scope,
               tabTitle: broadcastMode.scope === "tab" && broadcastMode.tabId !== activeId
