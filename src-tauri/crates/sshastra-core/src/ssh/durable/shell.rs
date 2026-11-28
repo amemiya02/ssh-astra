@@ -119,8 +119,12 @@ impl DurableShell {
         size: TerminalSize,
         events: mpsc::Sender<ShellEvent>,
     ) -> Result<(Self, Welcome), AttachError> {
-        let attached = match open_channel(&connection, installed, id).await? {
-            Ok(channel) => hello(channel, from, size).await,
+        let size = Size {
+            cols: size.cols,
+            rows: size.rows,
+        };
+        let attached = match open_channel(&connection, &installed.socket(id), id).await? {
+            Ok(channel) => hello(channel, Mode::Attach, from, size).await,
             Err(reason) => Err(reason),
         };
         let (channel, decoder, welcome) = match attached {
@@ -177,17 +181,14 @@ impl DurableShell {
 /// can also mean nothing listens on the socket any more: the helper's
 /// `status` tells the two apart. `Err` means the Durable Terminal ended;
 /// `Ok(Err)` that this try failed.
-async fn open_channel(
+pub(super) async fn open_channel(
     connection: &Connection,
-    installed: &Installed,
+    socket: &str,
     id: &DurableId,
 ) -> std::result::Result<std::result::Result<Channel<Msg>, DurableUnavailable>, AttachError> {
     if !connection.durable.exec_fallback() {
-        let opened = tokio::time::timeout(
-            COMMAND_TIMEOUT,
-            connection.open_direct_streamlocal(&installed.socket(id)),
-        )
-        .await;
+        let opened =
+            tokio::time::timeout(COMMAND_TIMEOUT, connection.open_direct_streamlocal(socket)).await;
         match opened {
             Ok(Ok(channel)) => return Ok(Ok(channel)),
             Ok(Err(russh::Error::ChannelOpenFailure(reason))) => match status(connection, id).await
@@ -225,21 +226,20 @@ async fn open_channel(
         .map_err(failed("attaching to the helper")))
 }
 
-/// Sends `HELLO` and waits for the helper's `WELCOME`.
-async fn hello(
+/// Sends `HELLO` and waits for the helper's `WELCOME`. A size of 0 × 0
+/// leaves the PTY's size as it is.
+pub(super) async fn hello(
     mut channel: Channel<Msg>,
+    mode: Mode,
     from: u64,
-    size: TerminalSize,
+    size: Size,
 ) -> std::result::Result<(Channel<Msg>, Decoder, Welcome), DurableUnavailable> {
     let mut hello = Vec::new();
     ClientFrame::Hello(Hello {
         version: VERSION,
-        mode: Mode::Attach,
+        mode,
         from,
-        size: Size {
-            cols: size.cols,
-            rows: size.rows,
-        },
+        size,
     })
     .encode(&mut hello);
     let attach_failed = |reason: String| DurableUnavailable::Failed {

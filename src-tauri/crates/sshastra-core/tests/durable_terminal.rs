@@ -720,3 +720,172 @@ async fn output_the_helper_dropped_while_the_app_was_away_is_reported_missing() 
     second.terminal.close().unwrap();
     second.until("exit", |shell| shell.exit.is_some()).await;
 }
+
+/// A Connection of the app's own to the `ssh` server, for listing and
+/// managing Durable Terminals there.
+async fn app_connection(sshd: &Sshd) -> (tempfile::TempDir, Arc<sshastra_core::ssh::Connection>) {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = ConnectionManager::new(KnownHosts::new(dir.path().join("known_hosts")));
+    let connection = manager
+        .connect(&host(sshd), Arc::new(TrustingPrompter))
+        .await
+        .unwrap();
+    (dir, connection)
+}
+
+/// Waits until no process of `tester` has `text` in its command line.
+async fn until_no_process(sshd: &Sshd, text: &str) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let left = processes(sshd, text);
+        if left.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "still running: {left}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn running_durable_terminals_are_listed_attached_to_again_and_ended() {
+    let Some(sshd) = server(Service::Ssh) else {
+        return;
+    };
+    let _home = HOME.lock().await;
+    // One left running when its tab closed, one still open in a tab.
+    let mut kept = ready(&sshd).await;
+    let kept_pid = shell_pid(&mut kept).await;
+    kept.type_line("echo left-running-$((3*4))");
+    kept.until_output("left-running-12").await;
+    let kept_id = kept.id.clone();
+    drop(kept);
+    let mut open = ready(&sshd).await;
+    let open_pid = shell_pid(&mut open).await;
+    let open_id = open.id.clone();
+
+    let (_dir, connection) = app_connection(&sshd).await;
+    let listed = durable::list(&connection).await.unwrap();
+    let find = |id: &DurableId| listed.iter().find(|running| &running.id == id).cloned();
+    let detached = find(&kept_id).expect("the detached one is listed");
+    assert_eq!(detached.pid.to_string(), kept_pid);
+    assert!(!detached.attached);
+    let attached = find(&open_id).expect("the one open in a tab is listed");
+    assert_eq!(attached.pid.to_string(), open_pid);
+    assert!(attached.attached);
+    assert!(
+        attached.started_at > 1_600_000_000_000,
+        "{}",
+        attached.started_at
+    );
+    // Listing takes nothing over.
+    open.type_line("echo still-mine");
+    open.until_output("still-mine\r\n").await;
+
+    // Attaching from the list replays what it holds, without the hidden
+    // Shell integration startup.
+    let mut again = Durable::open_with(
+        &sshd,
+        None,
+        OutputFlow::unlimited(),
+        kept_id.clone(),
+        Some(0),
+    )
+    .await;
+    again.assert_durable();
+    again
+        .until("the replay", |shell| shell.replaying == [true, false])
+        .await;
+    assert!(again.text().contains("left-running-12"), "{}", again.text());
+    assert!(
+        !again.screen.screen().contents().contains("__sshastra"),
+        "{}",
+        again.screen.screen().contents()
+    );
+    assert!(available(&again));
+    assert_eq!(shell_pid(&mut again).await, kept_pid);
+    drop(again);
+
+    // Ending one from the list ends its shell; its tab learns it ended.
+    durable::end(&connection, &open_id).await.unwrap();
+    open.until("exit", |shell| shell.exit.is_some()).await;
+    until_no_process(&sshd, &format!("start {open_id}")).await;
+    let listed = durable::list(&connection).await.unwrap();
+    assert!(!listed.iter().any(|running| running.id == open_id));
+    assert!(listed.iter().any(|running| running.id == kept_id));
+    // Ending one that already ended is no error.
+    durable::end(&connection, &open_id).await.unwrap();
+
+    durable::end(&connection, &kept_id).await.unwrap();
+    until_no_process(&sshd, &format!("start {kept_id}")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clearing_app_files_ends_every_durable_terminal_and_leaves_nothing_on_the_host() {
+    let Some(sshd) = server(Service::Ssh) else {
+        return;
+    };
+    let _home = HOME.lock().await;
+    let detached = ready(&sshd).await;
+    let detached_id = detached.id.clone();
+    drop(detached);
+    let mut open = ready(&sshd).await;
+
+    let (_dir, connection) = app_connection(&sshd).await;
+    let files = durable::host_files(&connection).await.unwrap();
+    assert_eq!(files.dir, "/home/tester/.sshastra");
+    let helper = helper_path(&sshd);
+    let name = helper.strip_prefix("/home/tester/.sshastra/").unwrap();
+    let size: u64 = sshd
+        .run_as_tester(&format!("wc -c < {helper}"))
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        files
+            .files
+            .iter()
+            .any(|file| file.path == name && file.size == size),
+        "{:?}",
+        files.files
+    );
+    for id in [&detached_id, &open.id] {
+        assert!(
+            files.terminals.iter().any(|running| &running.id == id),
+            "{id} is not listed"
+        );
+    }
+
+    durable::clear(&connection).await.unwrap();
+    open.until("exit", |shell| shell.exit.is_some()).await;
+    assert_eq!(
+        sshd.run_as_tester("test -e /home/tester/.sshastra && echo left || echo gone"),
+        "gone\n"
+    );
+    until_no_process(&sshd, "sshastra-terminal").await;
+    let files = durable::host_files(&connection).await.unwrap();
+    assert!(files.files.is_empty() && files.terminals.is_empty());
+
+    // The same Connection uploads the helper again for the next one.
+    let mut options = RemoteTerminalOptions::for_host(&host(&sshd), false);
+    options.durable = Some(DurableId::random());
+    let reuse = Arc::clone(&connection);
+    let mut terminal = RemoteTerminal::open_with(
+        move || {
+            let connection = Arc::clone(&reuse);
+            async move { Ok(connection) }
+        },
+        options,
+        SIZE,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(terminal.durable(), Some(DurableStatus::Durable(_))),
+        "{:?}",
+        terminal.durable()
+    );
+    assert_eq!(durable::list(&connection).await.unwrap().len(), 1);
+    terminal.close().unwrap();
+    until_no_process(&sshd, "sshastra-terminal").await;
+}

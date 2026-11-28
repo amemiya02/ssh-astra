@@ -528,14 +528,10 @@ pub(crate) fn destroyed(app: &AppHandle, label: &str) {
         tauri::async_runtime::spawn(async move {
             app.state::<RemoteEditor>().close_owner(&resources.edits);
             let terminals = app.state::<TerminalRegistry>();
-            // Quitting leaves Durable Terminals running for the next start.
-            let quitting = app.state::<Windows>().quitting.load(Ordering::Acquire);
+            // Quitting or closing a Window leaves Durable Terminals running
+            // (ADR 0004); every other Terminal ends.
             for id in resources.terminals.into_keys() {
-                let _ = if quitting {
-                    terminals.detach(id)
-                } else {
-                    terminals.close(id)
-                };
+                let _ = terminals.detach(id);
             }
             let files = app.state::<FsRegistry>();
             for id in resources.files.into_keys() {
