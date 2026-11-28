@@ -1,8 +1,7 @@
 import { BookmarkPlus, Copy, Palette, Pencil, SquareArrowOutUpRight, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
-import { Button } from "@/components/ui/button";
 import {
   ContextMenuCheckboxItem,
   ContextMenuContent,
@@ -14,36 +13,41 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from "@/components/ui/context-menu";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { TerminalOutputMenuItems } from "@/features/terminal/TerminalOutputMenuItems";
 import { isTemporaryHost, type TemporaryHost } from "@/lib/ipc/hosts";
 import { ansiHues } from "@/theme/monogram-ink";
 import { canMoveToWindow, liveMoveTerminals } from "./tab-window-move";
-import { activePane, canDuplicateTab, hasTerminal, tabId, tabPanes, type Tab, type TabMenuAction } from "./tabs";
+import { activePane, canDuplicateTab, hasTerminal, tabPanes, type Tab, type TabMenuAction } from "./tabs";
 
-export function TabMenu({ tab, title, vertical, onAction, onSaveTemporaryHost, onMoveToWindow }: {
+export function TabMenu({ tab, vertical, onAction, onRename, onSaveTemporaryHost, onMoveToWindow }: {
   tab: Tab;
-  title: string;
   vertical: boolean;
   onAction(action: TabMenuAction): void;
+  /** Edit the title in place on the tab (`TabStrip`). */
+  onRename(): void;
   onSaveTemporaryHost?(host: TemporaryHost): void;
   onMoveToWindow?(tab: Tab): void;
 }) {
   const { t } = useTranslation();
   const moveAvailable = useStore(liveMoveTerminals, (live) => canMoveToWindow(tab, live));
-  const [draft, setDraft] = useState<string | null>(null);
-  const openingHostEditor = useRef(false);
+  // Focus goes to the Host editor, not back to the tab.
+  const keepFocus = useRef(false);
+  // The title field takes focus once the menu has let it go.
+  const renameOnClose = useRef(false);
   const [temporaryHost] = [activePane(tab), ...tabPanes(tab)].flatMap((pane) =>
     "host" in pane && isTemporaryHost(pane.host) ? [pane.host] : [],
   );
   return (
     <>
       <ContextMenuContent className="min-w-44" onCloseAutoFocus={(event) => {
-        if (draft !== null || openingHostEditor.current) event.preventDefault();
-        openingHostEditor.current = false;
+        if (keepFocus.current || renameOnClose.current) event.preventDefault();
+        if (renameOnClose.current) onRename();
+        keepFocus.current = false;
+        renameOnClose.current = false;
       }}>
-        <ContextMenuItem onSelect={() => setDraft(title)}>
+        <ContextMenuItem onSelect={() => {
+          renameOnClose.current = true;
+        }}>
           <Pencil />
           {t("tabs.rename")}
         </ContextMenuItem>
@@ -102,7 +106,7 @@ export function TabMenu({ tab, title, vertical, onAction, onSaveTemporaryHost, o
         )}
         {temporaryHost && onSaveTemporaryHost && (
           <ContextMenuItem onSelect={() => {
-            openingHostEditor.current = true;
+            keepFocus.current = true;
             onSaveTemporaryHost(temporaryHost);
           }}>
             <BookmarkPlus />
@@ -122,29 +126,6 @@ export function TabMenu({ tab, title, vertical, onAction, onSaveTemporaryHost, o
           {t(vertical ? "tabs.closeBelow" : "tabs.closeRight")}
         </ContextMenuItem>
       </ContextMenuContent>
-      <Dialog open={draft !== null} onOpenChange={(open) => !open && setDraft(null)}>
-        <DialogContent showCloseButton={false} className="sm:max-w-100" onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          document.getElementById(tabId(tab.id))?.focus();
-        }}>
-          <DialogHeader>
-            <DialogTitle>{t("tabs.rename")}</DialogTitle>
-            <DialogDescription>{t("tabs.renameHint")}</DialogDescription>
-          </DialogHeader>
-          <form className="flex flex-col gap-4" onSubmit={(event) => {
-            event.preventDefault();
-            if (draft === null) return;
-            onAction({ type: "renameTab", id: tab.id, title: draft });
-            setDraft(null);
-          }}>
-            <Input value={draft ?? ""} aria-label={t("tabs.title")} onChange={(event) => setDraft(event.target.value)} />
-            <DialogFooter>
-              <DialogClose asChild><Button type="button" variant="outline">{t("tabs.cancel")}</Button></DialogClose>
-              <Button type="submit">{t("tabs.save")}</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

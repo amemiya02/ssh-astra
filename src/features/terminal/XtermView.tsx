@@ -59,6 +59,7 @@ import { attachKeyRules } from "./xterm-key-rules";
 import { attachScreenSelect } from "./xterm-screen-select";
 import { attachBrowseMode, type BrowseMode } from "./xterm-browse-mode";
 import { browseModes, refuseBrowseInput } from "./browse-mode";
+import { terminalSizes } from "./terminal-sizes";
 import { attachWordHighlights } from "./xterm-word-highlights";
 import { attachTerminalRenderer } from "./terminal-renderer";
 import { usePaletteActions } from "@/features/palette/palette-actions";
@@ -348,8 +349,9 @@ export function XtermView({
     xterm.open(container);
     xtermRef.current = xterm;
     let sizeTimer: ReturnType<typeof setTimeout> | undefined;
-    const showSize = (size: TerminalSize) => {
-      if (!prefsRef.current.sizeOverlay) return;
+    const showSize = (size: TerminalSize, resized: boolean) => {
+      if (paneId !== undefined) terminalSizes.set(paneId, size);
+      if (!resized || !prefsRef.current.sizeOverlay) return;
       setShownSize(size);
       clearTimeout(sizeTimer);
       sizeTimer = setTimeout(() => setShownSize(null), SIZE_OVERLAY_MS);
@@ -594,6 +596,7 @@ export function XtermView({
       browse.dispose();
       onBrowse.dispose();
       if (paneId !== undefined) browseModes.set(paneId, null);
+      if (paneId !== undefined) terminalSizes.delete(paneId);
       browseRef.current = null;
       setBrowsing(false);
       onScrollView.dispose();

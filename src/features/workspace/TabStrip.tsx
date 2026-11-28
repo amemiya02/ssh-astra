@@ -7,7 +7,7 @@ import {
   type DragMoveEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { IconButton } from "@/components/IconButton";
@@ -69,6 +69,10 @@ interface TabStripProps {
   onSplit(orientation: SplitOrientation): void;
   onSaveTemporaryHost?(host: TemporaryHost): void;
   onMoveToWindow?(tab: Tab): void;
+  /** The tab whose title is being edited in place (F2, or Rename tab in its menu). */
+  renamingId?: string | null;
+  /** Starts editing a tab's title in place, or ends it (`null`). */
+  onRenamingChange(id: string | null): void;
 }
 
 /** A Durable Terminal's tab mark: attached, detached (the shell runs on), ended. */
@@ -121,6 +125,8 @@ export function TabStrip({
   onSplit,
   onSaveTemporaryHost,
   onMoveToWindow,
+  renamingId = null,
+  onRenamingChange,
 }: TabStripProps) {
   const { t } = useTranslation();
   const shortcuts = useResolvedShortcuts(platform);
@@ -143,8 +149,11 @@ export function TabStrip({
     : tabs.map((tab) => ({ type: "tab", tab })), [grouping, tabs, vertical]);
   const ordered = groups.flatMap((group) => group.type === "host" ? group.tabs : [group.tab]);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  // A collapsed Host group opens while one of its tabs is renamed, so the field has somewhere to be.
+  const isCollapsed = (group: Extract<TabGroup, { type: "host" }>) =>
+    collapsed.has(group.host.id) && !group.tabs.some(({ id }) => id === renamingId);
   const visible = groups.flatMap((group) => group.type === "host"
-    ? collapsed.has(group.host.id) ? [] : group.tabs
+    ? isCollapsed(group) ? [] : group.tabs
     : [group.tab]);
   const focusableTabId = visible.find((tab) => tab.id === activeId)?.id ?? visible[0]?.id;
 
@@ -273,6 +282,7 @@ export function TabStrip({
       ? tab.layout.orientation === "horizontal" ? Columns2 : Rows2
       : kindIcons[pane.kind];
     const hue = tabHue(tab, host);
+    const renaming = tab.id === renamingId;
     return (
       <DraggableTab
         key={tab.id}
@@ -288,8 +298,8 @@ export function TabStrip({
         onAuxClick={() => !tab.locked && onTabAction({ type: "close", id: tab.id })}
         menu={<TabMenu
           tab={tab}
-          title={title}
           vertical={vertical}
+          onRename={() => onRenamingChange(tab.id)}
           onSaveTemporaryHost={onSaveTemporaryHost}
           onMoveToWindow={onMoveToWindow}
           onAction={(action) => {
@@ -324,7 +334,8 @@ export function TabStrip({
           tabIndex={!hidden && tab.id === focusableTabId ? 0 : -1}
           title={label}
           className={cn(
-            "focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg outline-none focus-visible:ring-[3px]",
+            "focus-visible:ring-ring/50 flex h-full min-w-0 items-center gap-2 rounded-lg outline-none focus-visible:ring-[3px]",
+            renaming && !compact ? "shrink-0" : "flex-1",
             compact ? "justify-center" : cn("pr-1 pl-2.5", grouped && "pl-4"),
           )}
           onClick={() => onActivate(tab.id)}
@@ -344,8 +355,8 @@ export function TabStrip({
           ) : (
             <TabIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
           )}
-          {!compact && <span className="truncate">{title}</span>}
-          <TabStatusIndicator status={commandStatus} compact={compact} />
+          {!compact && !renaming && <span className="truncate">{title}</span>}
+          {renaming ? null : <TabStatusIndicator status={commandStatus} compact={compact} />}
           {durable && <DurableIcon aria-hidden data-durable={durable} className={cn(
             "size-3 shrink-0",
             durableTone[durable],
@@ -365,6 +376,16 @@ export function TabStrip({
           )} />}
           {bellRang && <span aria-hidden data-terminal-bell className="pointer-events-none absolute inset-0 rounded-lg" />}
         </button>
+        {renaming && (
+          <TabTitleField
+            title={title}
+            compact={compact}
+            onDone={(next) => {
+              onRenamingChange(null);
+              if (next !== undefined && next !== title) onTabAction({ type: "renameTab", id: tab.id, title: next });
+            }}
+          />
+        )}
         {hue && (
           <span
             aria-hidden
@@ -376,7 +397,7 @@ export function TabStrip({
             style={tab.color ? { backgroundColor: `var(--ansi-${tab.color}-ink)` } : undefined}
           />
         )}
-        {tab.locked ? (
+        {renaming ? null : tab.locked ? (
           <span aria-hidden className={cn(
             "text-muted-foreground grid shrink-0 place-items-center",
             compact ? "absolute right-0.5 bottom-0.5 size-3" : "mr-1 size-5",
@@ -420,7 +441,7 @@ export function TabStrip({
       >
         {groups.flatMap((group) => {
           if (group.type === "tab") return [renderTab(group.tab)];
-          const closed = collapsed.has(group.host.id);
+          const closed = isCollapsed(group);
           const commandStatus = closed ? strongestTabStatus(group.tabs.map(statusOf)) : null;
           const bellRang = closed && group.tabs.some(({ id }) => flashing.has(id));
           const agentShared = closed && group.tabs.some(sharesTerminal);
@@ -560,6 +581,7 @@ function DraggableTab({
             drop.setNodeRef(el);
           }}
           {...drag.listeners}
+          data-tab={id}
           data-dragging={drag.isDragging || undefined}
           hidden={hidden}
           className={className}
@@ -572,5 +594,55 @@ function DraggableTab({
       </ContextMenuTrigger>
       {menu}
     </ContextMenu>
+  );
+}
+
+/**
+ * A tab's title edited in place: Enter saves, Esc keeps the title, leaving the field saves.
+ * `onDone` gets the typed title, or `undefined` to keep it; after Enter and Esc the tab has focus again.
+ */
+function TabTitleField({ title, compact, onDone }: { title: string; compact: boolean; onDone(title: string | undefined): void }) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(title);
+  const ref = useRef<HTMLInputElement>(null);
+  const done = useRef(false);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const finish = (next: string | undefined, refocus: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    const tab = ref.current?.closest("[data-tab]")?.querySelector<HTMLElement>('[role="tab"]');
+    onDone(next);
+    if (refocus) tab?.focus();
+  };
+  return (
+    <input
+      ref={ref}
+      value={draft}
+      aria-label={t("tabs.title")}
+      title={t("tabs.renameHint")}
+      spellCheck={false}
+      className={cn(
+        "bg-background text-foreground focus-visible:ring-ring/50 h-6 min-w-0 rounded-md border px-1.5 text-sm outline-none focus-visible:ring-2",
+        compact ? "absolute top-0.5 left-0 z-20 w-48 shadow-md" : "mr-1 flex-1",
+      )}
+      // Selecting text with the pointer must not drag the tab.
+      onPointerDown={(event) => event.stopPropagation()}
+      onChange={(event) => setDraft(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          finish(draft, true);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          finish(undefined, true);
+        }
+      }}
+      onBlur={() => finish(draft, false)}
+    />
   );
 }

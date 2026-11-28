@@ -86,6 +86,7 @@ function shell(activeKind: PaneKind["kind"] | null, status?: StatusInfo) {
             onNewLocalTerminal={() => {}}
             onNewLocalShell={() => {}}
             onSplit={() => {}}
+            onRenamingChange={() => {}}
           />}
           workspace={<><input aria-label="Terminal input" /><WorkspaceSection /></>}
           filePanel={<DockState />}

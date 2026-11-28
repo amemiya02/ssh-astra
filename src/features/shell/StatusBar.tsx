@@ -10,7 +10,7 @@ import type { BroadcastScope } from "@/features/workspace/broadcast";
 import { privacyModeSetting, togglePrivacyMode, workspaceHostName } from "@/features/workspace/privacy-mode";
 import type { ReconnectProgress } from "@/features/workspace/tabs";
 import type { Host } from "@/lib/ipc/hosts";
-import { watchTerminalLatency, type TerminalId } from "@/lib/ipc/terminal";
+import { watchTerminalLatency, type TerminalId, type TerminalSize } from "@/lib/ipc/terminal";
 import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { ThemeMenu } from "@/theme/ThemeMenu";
@@ -31,6 +31,8 @@ export interface StatusInfo {
   activeRemote: Host | null;
   /** The focused remote Terminal and its current Connection, when connected. */
   activeTerminal?: { id: TerminalId; generation: number };
+  /** The focused Terminal's (local or remote) columns and rows, once measured; none for other panes. */
+  terminalSize?: TerminalSize;
   saveTemporaryHost?(): void;
   /**
    * The running Broadcast and its group: a preset (`tab`, `window`) or a named one (`groupName`).
@@ -58,7 +60,10 @@ const emptyStatus: StatusInfo = {
   activeRemote: null,
 };
 
-/** The 24px bottom bar: Connections, Port forwards and transfers on the left; the focused Host, theme and Settings on the right. */
+/**
+ * The 24px bottom bar: Connections, Port forwards and transfers on the left; the focused Terminal's
+ * size, its Host, theme and Settings on the right.
+ */
 export function StatusBar({
   info = emptyStatus,
   onShowForwards,
@@ -76,7 +81,7 @@ export function StatusBar({
   const [{ enabled: agentEnabled }] = useSetting(agentAccessSetting);
   const [privacyMode] = useSetting(privacyModeSetting);
   const [{ showLatency }] = useSetting(terminalSetting);
-  const { connected, reconnecting, forwards, transfers, activeRemote, activeTerminal, saveTemporaryHost, broadcast, browse, updateNotice } = info;
+  const { connected, reconnecting, forwards, transfers, activeRemote, activeTerminal, terminalSize, saveTemporaryHost, broadcast, browse, updateNotice } = info;
   const transferStatus = transfers.bytesPerSecond > 0
     ? t("status.transfersSpeed", { count: transfers.count, speed: formatSize(Math.round(transfers.bytesPerSecond)) })
     : transfers.count > 0 ? t("status.transfers", { count: transfers.count }) : undefined;
@@ -184,6 +189,13 @@ export function StatusBar({
           {activeTerminal ? (
             <ConnectionLatency key={`${activeTerminal.id}:${activeTerminal.generation}`} terminalId={activeTerminal.id} />
           ) : <span className="truncate">{t("status.latencyUnavailable")}</span>}
+        </Segment>
+      )}
+      {terminalSize && (
+        <Segment>
+          <span data-terminal-size className="truncate tabular-nums" title={t("terminal.size.label", { cols: terminalSize.cols, rows: terminalSize.rows })}>
+            {t("terminal.size.overlay", { cols: terminalSize.cols, rows: terminalSize.rows })}
+          </span>
         </Segment>
       )}
       <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
