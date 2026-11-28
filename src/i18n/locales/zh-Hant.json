@@ -1170,7 +1170,9 @@
     "transfers": "傳輸：{{count}}",
     "transfersSpeed": "傳輸：{{count}} · {{speed}}/s",
     "browse": "唯讀瀏覽",
-    "browseStop": "離開唯讀瀏覽模式"
+    "browseStop": "離開唯讀瀏覽模式",
+    "shortcutWaiting": "{{keys}} …",
+    "shortcutWaitingLabel": "正在等待 {{keys}} 之後的下一個鍵，按 Esc 取消。"
   },
   "theme": {
     "menuLabel": "外觀：{{current}}",
@@ -1698,12 +1700,13 @@
     },
     "shortcuts": {
       "keyboard": "按鍵配置",
-      "description": "選取快速鍵即可錄製新的組合鍵。自訂快速鍵會取代該操作的所有預設組合鍵。",
+      "description": "選取快速鍵即可錄製新的組合鍵；視窗操作可以緊接著再按一個鍵，組成兩段式快速鍵。自訂快速鍵會取代該操作的所有預設組合鍵。",
       "edit": "修改「{{action}}」的快速鍵",
       "reset": "還原預設",
       "resetAll": "還原所有預設快速鍵",
       "resetAction": "還原「{{action}}」的預設快速鍵",
       "recording": "請按下快速鍵，按 Esc 取消。",
+      "secondStroke": "{{keys}} … 再按一個鍵，或按 Esc 只用這一組。",
       "unassigned": "未分配",
       "shellCtrlLetter": "Ctrl 加單一字母的組合鍵由終端機中的 shell 保留。請加上另一個修飾鍵。",
       "missingModifier": "請使用功能鍵，或加上 Ctrl、Alt 或系統修飾鍵。",

@@ -443,6 +443,19 @@ describe("AppShell", () => {
       expect(button("Turn off Broadcast")?.textContent).toContain("Broadcast · This tab");
     });
 
+    it("shows a two-stroke shortcut waiting for its second key in the status bar and, in Focus mode, the tab row", () => {
+      const container = render("local-terminal");
+      const waiting = () => container.querySelector('[role="status"][aria-label="Waiting for the next key of Ctrl+Shift+S. Esc cancels."]');
+      act(() => root!.render(shell("local-terminal", { ...status, shortcutSequence: "Ctrl+Shift+S" })));
+      expect(waiting()?.closest("footer")).not.toBeNull();
+      expect(waiting()?.textContent).toBe("Ctrl+Shift+S …");
+      act(() => focusAction()!.run());
+      expect(container.querySelector("footer")).toBeNull();
+      expect(waiting()?.textContent).toBe("Ctrl+Shift+S …");
+      act(() => root!.render(shell("local-terminal", { ...status, shortcutSequence: null })));
+      expect(waiting()).toBeNull();
+    });
+
     it("leaves to show a sidebar view or the File panel asked for", () => {
       const container = render("local-terminal");
       const view = (text: string) => [...container.querySelectorAll("aside > div")].find((el) => el.textContent === text)!;

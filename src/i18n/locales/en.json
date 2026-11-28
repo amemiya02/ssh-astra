@@ -1170,7 +1170,9 @@
     "transfers": "Transfers: {{count}}",
     "transfersSpeed": "Transfers: {{count}} · {{speed}}/s",
     "browse": "Browse mode",
-    "browseStop": "Leave browse mode"
+    "browseStop": "Leave browse mode",
+    "shortcutWaiting": "{{keys}} …",
+    "shortcutWaitingLabel": "Waiting for the next key of {{keys}}. Esc cancels."
   },
   "theme": {
     "menuLabel": "Appearance: {{current}}",
@@ -1698,12 +1700,13 @@
     },
     "shortcuts": {
       "keyboard": "Keyboard bindings",
-      "description": "Select a shortcut to record a new combination. Custom shortcuts replace the action’s default combinations.",
+      "description": "Select a shortcut to record a new combination; for window actions, a key pressed right after makes it a two-stroke shortcut. Custom shortcuts replace the action’s default combinations.",
       "edit": "Edit shortcut for {{action}}",
       "reset": "Reset",
       "resetAll": "Reset all shortcuts",
       "resetAction": "Reset shortcut for {{action}}",
       "recording": "Press a shortcut. Esc cancels.",
+      "secondStroke": "{{keys}} … Press a second key, or Esc to keep it alone.",
       "unassigned": "Unassigned",
       "shellCtrlLetter": "Ctrl + letter combinations are reserved for the Terminal shell. Add another modifier.",
       "missingModifier": "Use a function key or add Ctrl, Alt, or the system modifier.",

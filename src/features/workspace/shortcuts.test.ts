@@ -8,8 +8,22 @@ import {
   matchTerminalShortcut,
   paneNumberModifiers,
   resolveShortcuts,
+  captureSecondStroke,
+  leaderTimeout,
+  parseShortcutOverrides,
+  releaseShortcutKey,
+  sequenceLabel,
+  sequenceTimeout,
   shortcutLabel,
+  shortcutLabels,
+  shortcutNames,
+  stepShortcut,
+  takesSecondStroke,
   type KeyChord,
+  type KeyFocus,
+  type KeySequence,
+  type Modifier,
+  type ResolvedShortcuts,
   type ShortcutName,
 } from "./shortcuts";
 
@@ -222,14 +236,33 @@ describe("pane resize shortcuts", () => {
     ["ArrowDown", "down", "resizePaneDown", "↓"],
   ] as const;
 
-  it.each([
-    ["mac", { ctrlKey: true, metaKey: true, shiftKey: true }, "⌃⇧⌘"],
-    ["other", { altKey: true, shiftKey: true, metaKey: true }, "Alt+Shift+Win+"],
-  ] as const)("move the divider with the focus-by-direction chord plus a modifier from a focused Terminal on %s", (platform, mods, prefix) => {
+  it("move the divider with the focus-by-direction chord plus Shift from a focused Terminal on macOS", () => {
     for (const [code, direction, name, label] of arrows) {
-      expect(matchShortcut(chord(code, mods), platform)).toEqual({ type: "resizePane", direction });
-      expect(shortcutLabel(name, platform)).toBe(prefix + label);
+      expect(matchShortcut(chord(code, { ctrlKey: true, metaKey: true, shiftKey: true }), "mac")).toEqual({ type: "resizePane", direction });
+      expect(shortcutLabel(name, "mac")).toBe("⌃⇧⌘" + label);
     }
+  });
+
+  it("are Ctrl+Shift+S then an arrow elsewhere, each further arrow moving the divider again", () => {
+    const leader = chord("S", { ctrlKey: true, shiftKey: true });
+    for (const [code, direction, name, label] of arrows) {
+      expect(shortcutLabel(name, "other")).toBe(`Ctrl+Shift+S ${label}`);
+      const waiting = stepShortcut(null, leader, "other", "terminal").sequence;
+      const resized = stepShortcut(waiting, chord(code), "other", "terminal");
+      expect(resized.command).toEqual({ type: "resizePane", direction });
+      // Pressed again or held down, the arrow keeps resizing for a moment without the leader.
+      const again = stepShortcut(resized.sequence, { ...chord(code), repeat: true }, "other", "terminal");
+      expect(again.command).toEqual({ type: "resizePane", direction });
+      expect(sequenceTimeout(again.sequence)).toBe(1000);
+      expect(sequenceLabel(again.sequence, "other")).toBe("Ctrl+Shift+S");
+      // The other arrows resize too, as their own shortcuts.
+      expect(stepShortcut(resized.sequence, chord("ArrowUp"), "other", "terminal").take).toBe(true);
+      // Any other key ends it and goes on to the shell.
+      expect(stepShortcut(resized.sequence, chord("a"), "other", "terminal")).toEqual({ take: false, sequence: null });
+      expect(stepShortcut(resized.sequence, chord("Escape"), "other", "terminal")).toEqual({ take: true, sequence: null });
+    }
+    // The Win key no longer takes part: the system keeps Win+arrows.
+    expect(matchShortcut(chord("ArrowRight", { altKey: true, shiftKey: true, metaKey: true }), "other")).toBeNull();
   });
 
   it.each(["mac", "other"] as const)("takes no chord another default binds on %s", (platform) => {
@@ -241,7 +274,9 @@ describe("pane resize shortcuts", () => {
     if (!("overrides" in rebound)) throw new Error("unexpected conflict");
     const resolved = resolveShortcuts("other", rebound.overrides);
     expect(matchShortcut(chord("L", { ctrlKey: true, altKey: true, shiftKey: true }), resolved)).toEqual({ type: "resizePane", direction: "right" });
-    expect(matchShortcut(chord("ArrowRight", { altKey: true, shiftKey: true, metaKey: true }), resolved)).toBeNull();
+    const waiting = stepShortcut(null, chord("S", { ctrlKey: true, shiftKey: true }), resolved, "terminal").sequence;
+    expect(stepShortcut(waiting, chord("ArrowRight"), resolved, "terminal").command).toBeUndefined();
+    expect(stepShortcut(waiting, chord("ArrowLeft"), resolved, "terminal").command).toEqual({ type: "resizePane", direction: "left" });
     expect(shortcutLabel("resizePaneRight", resolved)).toBe("Ctrl+Alt+Shift+L");
   });
 });
@@ -493,3 +528,122 @@ describe("Rename tab", () => {
     expect(matchUnclaimedShortcut(f2, resolved, "app")).toBeNull();
   });
 });
+
+describe("two-stroke shortcuts", () => {
+  const leaderK = { code: "KeyK", key: "k", mods: ["meta"] } as const;
+  const twoStroke = (code: string, key: string, mods: Modifier[] = []) => ({ ...leaderK, then: { code, key, mods } });
+  const step = (sequence: KeySequence | null, c: KeyChord & { repeat?: boolean }, source: ResolvedShortcuts, focus: KeyFocus = "terminal") =>
+    stepShortcut(sequence, c, source, focus);
+
+  it("waits after the leader and runs the shortcut on the second key", () => {
+    const table = resolveShortcuts("mac", { commandPalette: { code: "KeyP", key: "p", mods: ["meta", "shift"] }, newTab: twoStroke("KeyT", "t") });
+    const leader = step(null, chord("k", { metaKey: true }), table);
+    expect(leader.take).toBe(true);
+    expect(leader.command).toBeUndefined();
+    expect(leader.sequence).not.toBeNull();
+    expect(sequenceLabel(leader.sequence, table)).toBe("⌘K");
+    const second = step(leader.sequence, chord("t"), table);
+    expect(second).toMatchObject({ take: true, command: { type: "newTab" } });
+    expect(sequenceLabel(second.sequence, table)).toBeUndefined();
+  });
+
+  const table = resolveShortcuts("mac", { newTab: twoStroke("KeyT", "t"), closePane: twoStroke("KeyW", "w") });
+  const afterLeader = () => step(null, chord("k", { metaKey: true }), table).sequence;
+
+  it("takes Esc and any other second key without running anything or reaching the shell", () => {
+    for (const second of [chord("Escape"), chord("x"), chord("t", { altKey: true })]) {
+      expect(step(afterLeader(), second, table)).toEqual({ take: true, sequence: null });
+    }
+  });
+
+  it("keeps waiting through a modifier on its own and the leader's auto-repeat", () => {
+    const waiting = afterLeader();
+    expect(step(waiting, chord("Shift", { shiftKey: true }, "ShiftLeft"), table)).toEqual({ take: true, sequence: waiting });
+    expect(step(waiting, { ...chord("k", { metaKey: true }), repeat: true }, table)).toEqual({ take: true, sequence: waiting });
+  });
+
+  it("takes the second key while the leader's modifiers are still held", () => {
+    expect(step(afterLeader(), chord("w", { metaKey: true }), table).command).toEqual({ type: "closePane" });
+  });
+
+  it("swallows the second key's auto-repeat until it is released", () => {
+    const ran = step(afterLeader(), chord("t"), table);
+    const held = { ...chord("t"), repeat: true };
+    expect(step(ran.sequence, held, table)).toEqual({ take: true, sequence: ran.sequence });
+    const released = releaseShortcutKey(ran.sequence, "KeyT");
+    expect(released).toBeNull();
+    expect(step(released, held, table)).toEqual({ take: false, sequence: null });
+    // A different key after a finished shortcut goes on as usual.
+    expect(step(ran.sequence, chord("x"), table)).toEqual({ take: false, sequence: null });
+  });
+
+  it("leaves a two-stroke shortcut out of single-chord matching", () => {
+    expect(matchShortcut(chord("k", { metaKey: true }), table)).toBeNull();
+    expect(matchShortcut(chord("t"), table)).toBeNull();
+  });
+
+  it("waits only as long as the timeouts allow", () => {
+    expect(sequenceTimeout(afterLeader())).toBe(leaderTimeout);
+    expect(sequenceTimeout(step(afterLeader(), chord("t"), table).sequence)).toBeUndefined();
+    expect(leaderTimeout).toBe(2000);
+  });
+
+  it("matches an app-only leader only outside a Terminal", () => {
+    const appOnly = resolveShortcuts("other", { renameTab: { code: "KeyG", key: "g", mods: ["ctrl", "alt"], then: { code: "KeyR", key: "r", mods: [] } } });
+    const leader = chord("g", { ctrlKey: true, altKey: true });
+    expect(stepShortcut(null, leader, appOnly, "terminal")).toEqual({ take: false, sequence: null });
+    const waiting = stepShortcut(null, leader, appOnly, "app").sequence;
+    // Claimed before the focused element: no longer waits for F2 to go unhandled.
+    expect(stepShortcut(waiting, chord("r"), appOnly, "app").command).toEqual({ type: "renameTab" });
+  });
+
+  it("writes the leader then the second key", () => {
+    expect(shortcutLabel("newTab", table)).toBe("⌘K T");
+    expect(shortcutLabels("closePane", table)).toEqual(["⌘K W"]);
+  });
+});
+
+describe("two-stroke shortcut conflicts", () => {
+  const leader = { code: "KeyK", key: "k", mods: ["meta"] } as const;
+  const then = (code: string, key: string) => ({ ...leader, then: { code, key, mods: [] } });
+
+  it("reports a prefix conflict between a single chord and another shortcut's leader, both ways", () => {
+    // ⌘K is the Command palette.
+    expect(editShortcut("mac", {}, "newTab", then("KeyT", "t"))).toEqual({ conflicts: ["commandPalette"] });
+    const replaced = editShortcut("mac", {}, "newTab", then("KeyT", "t"), true);
+    if (!("overrides" in replaced)) throw new Error("expected overrides");
+    expect(editShortcut("mac", replaced.overrides, "settings", leader)).toEqual({ conflicts: ["newTab"] });
+  });
+
+  it("lets two-stroke shortcuts share a leader with different second keys, not the same one", () => {
+    const overrides = { commandPalette: null, newTab: then("KeyT", "t") };
+    expect(editShortcut("mac", overrides, "closePane", then("KeyW", "w"))).toEqual({ overrides: { ...overrides, closePane: then("KeyW", "w") } });
+    expect(editShortcut("mac", overrides, "closePane", then("KeyT", "t"))).toEqual({ conflicts: ["newTab"] });
+  });
+
+  it("keeps two strokes only for window-wide shortcuts", () => {
+    expect(takesSecondStroke("newTab", "mac")).toBe(true);
+    expect(takesSecondStroke("find", "mac")).toBe(false);
+    const resolved = resolveShortcuts("mac", { commandPalette: null, find: then("KeyF", "f") });
+    expect(shortcutLabel("find", resolved)).toBe("⌘F");
+  });
+
+  it("reads saved two-stroke shortcuts and drops a broken second key", () => {
+    expect(parseShortcutOverrides({ newTab: then("KeyT", "t"), closePane: { ...leader, then: { code: "KeyW" } } }))
+      .toEqual({ newTab: then("KeyT", "t") });
+    const resolved = resolveShortcuts("mac", { commandPalette: null, newTab: { ...leader, then: { code: "Escape", key: "Escape", mods: [] } } });
+    expect(shortcutLabel("newTab", resolved)).toBe("⌘T");
+  });
+
+  it("records the second key with or without modifiers, never Esc", () => {
+    expect(captureSecondStroke(chord("Shift", { shiftKey: true }, "ShiftLeft"))).toBeNull();
+    expect(captureSecondStroke(chord("t"))).toEqual({ stroke: { code: "KeyT", key: "t", mods: [] } });
+    expect(captureSecondStroke(chord("%", { shiftKey: true }, "Digit5"))).toEqual({ stroke: { code: "Digit5", key: "%", mods: ["shift"] } });
+    expect(captureSecondStroke(chord("Escape"))).toEqual({ issue: "unsupportedKey" });
+  });
+
+  it.each(["mac", "other"] as const)("never occur in the default table on %s", (platform) => {
+    for (const name of shortcutNames) expect(editShortcut(platform, {}, name, undefined)).toEqual({ overrides: {} });
+  });
+});
+

@@ -890,6 +890,9 @@ it("records a replacement in Settings and uses it in the window and command pale
     expect(settingsFile.shortcuts).toBeUndefined();
   }
   expect(await press("w", "KeyW")).toBe(true);
+  // A second key could still follow (a two-stroke shortcut); Esc keeps the chord alone.
+  expect(settingsFile.shortcuts).toBeUndefined();
+  expect(await press("Escape", "Escape", {})).toBe(true);
   expect(document.body.textContent).toContain("already used by Close pane");
   expect(tabIds()).toEqual(["tab-settings"]);
   expect(settingsFile.shortcuts).toBeUndefined();

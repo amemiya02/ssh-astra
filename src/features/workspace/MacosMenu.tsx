@@ -66,7 +66,8 @@ export function MacosMenu({ shortcuts, canClosePane, runWorkspaceCommand }: Maco
     const item = (id: string, title: string, enabled: boolean, name?: ShortcutName) => {
       const binding = name && shortcuts.bindings.find((binding) => binding.name === name);
       if (!binding || !name) return { id, title, enabled };
-      if (binding.code && (nativeNamedKeys.has(binding.code) || nativeNumberedKey.test(binding.code))) {
+      // A native accelerator is one chord: a two-stroke shortcut's leader alone would run it.
+      if (!binding.then && binding.code && (nativeNamedKeys.has(binding.code) || nativeNumberedKey.test(binding.code))) {
         return { id, title, enabled, accelerator: [...binding.mods, binding.code].join("+") };
       }
       return { id, title: `${title} (${shortcutLabel(name, shortcuts)})`, enabled };

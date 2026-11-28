@@ -1,12 +1,16 @@
-import { useCallback, useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { shortcutSetting, useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import {
+  captureSecondStroke,
   captureShortcut,
+  capturedShortcutLabel,
   currentPlatform,
   editShortcut,
+  leaderTimeout,
   shortcutLabels,
+  takesSecondStroke,
   type CapturedShortcut,
   type ResolvedShortcuts,
   type ShortcutCaptureIssue,
@@ -51,6 +55,8 @@ function ShortcutRow({ name, setting, shortcuts, overrides }: {
   const chordId = useId();
   const recordButton = useRef<HTMLButtonElement>(null);
   const [recording, setRecording] = useState(false);
+  /** The first chord, while a second key can still follow it (`leaderTimeout`). */
+  const [first, setFirst] = useState<CapturedShortcut>();
   const [issue, setIssue] = useState<ShortcutCaptureIssue>();
   const [pending, setPending] = useState<{
     chord: CapturedShortcut | undefined;
@@ -71,27 +77,53 @@ function ShortcutRow({ name, setting, shortcuts, overrides }: {
     }
   }, [name, platform]);
 
+  const stopRecording = useCallback(() => {
+    setRecording(false);
+    setFirst(undefined);
+    setIssue(undefined);
+  }, []);
+  const finish = useCallback((chord: CapturedShortcut) => {
+    stopRecording();
+    apply(chord);
+  }, [apply, stopRecording]);
+
+  // Like the shortcut it records: with no second key in time, the first chord stands alone.
+  useEffect(() => {
+    if (!first) return;
+    const timer = setTimeout(() => finish(first), leaderTimeout);
+    return () => clearTimeout(timer);
+  }, [finish, first]);
+
   useLayoutEffect(() => {
     const target = recordButton.current;
     if (!recording || !context || !target) return;
     const handler = (event: KeyboardEvent) => {
+      if (first) {
+        // Esc never is a second key (it cancels the wait): it keeps the first chord alone.
+        if (event.key === "Escape") return finish(first);
+        const second = captureSecondStroke(event);
+        if (!second) return;
+        if ("issue" in second) setIssue(second.issue);
+        else finish({ ...first, then: second.stroke });
+        return;
+      }
       if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
-        setRecording(false);
-        setIssue(undefined);
+        stopRecording();
         return;
       }
       const result = captureShortcut(event, platform);
       if (!result) return;
       if ("issue" in result) {
         setIssue(result.issue);
-      } else {
+      } else if (takesSecondStroke(name, platform)) {
         setIssue(undefined);
-        setRecording(false);
-        apply(result.chord);
+        setFirst(result.chord);
+      } else {
+        finish(result.chord);
       }
     };
     return context.registerCapture(target, handler);
-  }, [apply, context, platform, recording]);
+  }, [context, finish, first, name, platform, recording, stopRecording]);
 
   const action = t(setting.title);
   const labels = shortcutLabels(name, shortcuts);
@@ -115,15 +147,15 @@ function ShortcutRow({ name, setting, shortcuts, overrides }: {
               event.currentTarget.focus();
               setPending(undefined);
               setIssue(undefined);
+              setFirst(undefined);
               setRecording(!recording);
             }}
-            onBlur={() => {
-              setRecording(false);
-              setIssue(undefined);
-            }}
+            onBlur={stopRecording}
           >
             <span id={chordId} aria-live="polite">
-              {recording ? t("settings.shortcuts.recording") : labels.join(" / ") || t("settings.shortcuts.unassigned")}
+              {first
+                ? t("settings.shortcuts.secondStroke", { keys: capturedShortcutLabel(first, platform) })
+                : recording ? t("settings.shortcuts.recording") : labels.join(" / ") || t("settings.shortcuts.unassigned")}
             </span>
           </Button>
           <Button

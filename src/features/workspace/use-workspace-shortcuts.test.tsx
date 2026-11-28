@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { paneNumberHoldDelay } from "./pane-number-hold";
-import type { WorkspaceCommand } from "./shortcuts";
+import { leaderTimeout, repeatTimeout, type Platform, type WorkspaceCommand } from "./shortcuts";
 import { useWorkspaceShortcuts } from "./use-workspace-shortcuts";
 
 let root: Root | undefined;
@@ -19,13 +19,18 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function Shortcuts({ run, onPaneNumbers }: { run(command: WorkspaceCommand): void; onPaneNumbers(shown: boolean): void }) {
-  useWorkspaceShortcuts("mac", run, undefined, { canShow: () => true, onChange: onPaneNumbers });
+function Shortcuts({ run, onPaneNumbers, platform = "mac", onSequence }: {
+  run(command: WorkspaceCommand): void;
+  onPaneNumbers(shown: boolean): void;
+  platform?: Platform;
+  onSequence?(leader: string | null): void;
+}) {
+  useWorkspaceShortcuts(platform, run, undefined, { canShow: () => true, onChange: onPaneNumbers }, onSequence);
   return null;
 }
 
 /** A Terminal's input as xterm has it, recording what reaches it. */
-function renderTerminal() {
+function renderTerminal(platform: Platform = "mac") {
   container = document.createElement("div");
   container.innerHTML = '<div class="xterm"><textarea class="xterm-helper-textarea"></textarea></div>';
   document.body.append(container);
@@ -34,12 +39,15 @@ function renderTerminal() {
   textarea.addEventListener("keydown", (event) => shell.push(event.key));
   const run = vi.fn<(command: WorkspaceCommand) => void>();
   const shown: boolean[] = [];
+  const waiting: (string | null)[] = [];
   root = createRoot(container.appendChild(document.createElement("div")));
-  act(() => root!.render(<Shortcuts run={run} onPaneNumbers={(value) => shown.push(value)} />));
+  act(() => root!.render(
+    <Shortcuts run={run} platform={platform} onPaneNumbers={(value) => shown.push(value)} onSequence={(leader) => waiting.push(leader)} />,
+  ));
   const press = (type: "keydown" | "keyup", key: string, code: string, init: KeyboardEventInit = {}) => act(() => {
     textarea.dispatchEvent(new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true, ...init }));
   });
-  return { press, shell, run, shown };
+  return { press, shell, run, shown, waiting };
 }
 
 describe("useWorkspaceShortcuts: pane numbers", () => {
@@ -131,5 +139,80 @@ describe("useWorkspaceShortcuts: F2", () => {
     act(() => root?.unmount());
     container?.remove();
     expect(pressF2('<div role="dialog"><button id="ok">OK</button></div>', "#ok").run).not.toHaveBeenCalled();
+  });
+});
+
+describe("useWorkspaceShortcuts: two-stroke shortcuts in a Terminal", () => {
+  // Resizing panes on Windows and Linux: Ctrl+Shift+S, then an arrow.
+  const leader = { ctrlKey: true, shiftKey: true };
+  const resizeLeft = { type: "resizePane", direction: "left" };
+
+  it("keeps the leader and the second key from the shell, showing the wait in between", () => {
+    const { press, shell, run, waiting } = renderTerminal("other");
+    press("keydown", "S", "KeyS", leader);
+    expect(waiting).toEqual(["Ctrl+Shift+S"]);
+    expect(run).not.toHaveBeenCalled();
+    press("keydown", "ArrowLeft", "ArrowLeft");
+    expect(run).toHaveBeenCalledWith(resizeLeft);
+    expect(shell).toEqual([]);
+  });
+
+  it("swallows an unknown second key and Esc, running nothing", () => {
+    const { press, shell, run, waiting } = renderTerminal("other");
+    press("keydown", "S", "KeyS", leader);
+    press("keydown", "x", "KeyX");
+    expect(waiting).toEqual(["Ctrl+Shift+S", null]);
+    press("keydown", "S", "KeyS", leader);
+    press("keydown", "Escape", "Escape");
+    expect(waiting).toEqual(["Ctrl+Shift+S", null, "Ctrl+Shift+S", null]);
+    expect(run).not.toHaveBeenCalled();
+    expect(shell).toEqual([]);
+    // Over: the next key is the shell's again.
+    press("keydown", "x", "KeyX");
+    expect(shell).toEqual(["x"]);
+  });
+
+  it("gives up waiting after the timeout, and the next key reaches the shell", () => {
+    const { press, shell, run, waiting } = renderTerminal("other");
+    press("keydown", "S", "KeyS", leader);
+    act(() => vi.advanceTimersByTime(leaderTimeout - 1));
+    expect(waiting).toEqual(["Ctrl+Shift+S"]);
+    act(() => vi.advanceTimersByTime(1));
+    expect(waiting).toEqual(["Ctrl+Shift+S", null]);
+    press("keydown", "ArrowLeft", "ArrowLeft");
+    expect(run).not.toHaveBeenCalled();
+    expect(shell).toEqual(["ArrowLeft"]);
+  });
+
+  it("keeps resizing with further arrows for a moment, then gives the arrows back", () => {
+    const { press, shell, run, waiting } = renderTerminal("other");
+    press("keydown", "S", "KeyS", leader);
+    press("keydown", "ArrowLeft", "ArrowLeft");
+    press("keydown", "ArrowLeft", "ArrowLeft", { repeat: true });
+    act(() => vi.advanceTimersByTime(repeatTimeout - 1));
+    press("keydown", "ArrowUp", "ArrowUp");
+    expect(run.mock.calls).toEqual([[resizeLeft], [resizeLeft], [{ type: "resizePane", direction: "up" }]]);
+    expect(waiting).toEqual(["Ctrl+Shift+S"]);
+    act(() => vi.advanceTimersByTime(repeatTimeout));
+    expect(waiting).toEqual(["Ctrl+Shift+S", null]);
+    press("keydown", "ArrowUp", "ArrowUp");
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(shell).toEqual(["ArrowUp"]);
+  });
+
+  it("ends the wait on input method composition and leaves the key to the input method", () => {
+    const { press, shell, run, waiting } = renderTerminal("other");
+    press("keydown", "S", "KeyS", leader);
+    press("keydown", "Process", "KeyA", { keyCode: 229 });
+    expect(waiting).toEqual(["Ctrl+Shift+S", null]);
+    expect(run).not.toHaveBeenCalled();
+    expect(shell).toEqual(["Process"]);
+  });
+
+  it("ends the wait when the window loses focus", () => {
+    const { press, waiting } = renderTerminal("other");
+    press("keydown", "S", "KeyS", leader);
+    act(() => window.dispatchEvent(new Event("blur")));
+    expect(waiting).toEqual(["Ctrl+Shift+S", null]);
   });
 });

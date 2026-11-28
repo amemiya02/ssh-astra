@@ -310,7 +310,7 @@ export const settingRows = {
     "settings.transfers.skipIdentical.description",
   ),
   resetShortcuts: row("shortcuts", "settings.shortcuts.keyboard",
-    { en: "keyboard bindings restore defaults hotkeys", zh: "键盘 按键 恢复默认 热键", "zh-Hant": "鍵盤 按鍵 還原預設 熱鍵" },
+    { en: "keyboard bindings restore defaults hotkeys two-stroke chord sequence leader prefix", zh: "键盘 按键 恢复默认 热键 两段式 组合 前缀", "zh-Hant": "鍵盤 按鍵 還原預設 熱鍵 兩段式 組合 前綴" },
     "settings.shortcuts.description",
   ),
   knownHosts: row("knownHosts", "settings.knownHosts.label",

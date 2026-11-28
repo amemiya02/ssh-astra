@@ -32,3 +32,16 @@ it("offers Focus mode in the View menu with its shortcut, worded as the palette 
   act(() => root.unmount());
   unregister();
 });
+
+it("gives a two-stroke shortcut no native accelerator, which would run it on the leader alone", async () => {
+  const unregister = paletteActions.register([{ id: "shell.toggleFocusMode", title: "Enter Focus mode", run() {} }]);
+  const shortcuts = resolveShortcuts("mac", {
+    toggleFocusMode: { code: "KeyJ", key: "j", mods: ["meta"], then: { code: "KeyF", key: "f", mods: [] } },
+  });
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<MacosMenu shortcuts={shortcuts} canClosePane runWorkspaceCommand={() => {}} />));
+  const spec = vi.mocked(setMacosMenu).mock.lastCall![0];
+  expect(spec.view).toContainEqual({ id: "shell.toggleFocusMode", title: "Enter Focus mode (⌘J F)", enabled: true });
+  act(() => root.unmount());
+  unregister();
+});

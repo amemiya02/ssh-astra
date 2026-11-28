@@ -103,21 +103,31 @@ export type ShortcutName = (typeof shortcutNames)[number];
 
 const modifiers = ["ctrl", "alt", "shift", "meta"] as const satisfies readonly Modifier[];
 
-type ShortcutChord = {
+/** One key press of a shortcut, matched by physical key. */
+interface Stroke {
   code: string;
   // Recorded character, for conflicts with defaults that match by symbol.
   key?: string;
   mods: readonly Modifier[];
-} | {
+}
+
+type ShortcutChord = (Stroke | {
   code?: never;
   key: string;
   mods: readonly Modifier[];
+}) & {
+  /** A two-stroke shortcut: this key follows the chord (the leader) within `leaderTimeout`. */
+  then?: Stroke;
 };
 
-export interface CapturedShortcut {
+export interface CapturedStroke {
   code: string;
   key: string;
   mods: readonly Modifier[];
+}
+
+export interface CapturedShortcut extends CapturedStroke {
+  then?: CapturedStroke;
 }
 
 /** Missing entries use the default. Null marks an action displaced by another shortcut. */
@@ -134,6 +144,11 @@ type Binding = NamedBinding & {
    * renames the selection in the File panel and the Host list.
    */
   unclaimed?: true;
+  /**
+   * As a two-stroke shortcut, its second key pressed again within `repeatTimeout` runs it again
+   * without the leader (holding the key down repeats it too).
+   */
+  repeatable?: true;
 };
 
 const split = (orientation: SplitOrientation): WorkspaceCommand => ({ type: "split", orientation });
@@ -158,7 +173,13 @@ const paneSwapBindings = (mods: Modifier[]): Binding[] =>
 
 // Held down, each repeat moves the divider again; the Terminals' sizes reach their shells coalesced.
 const paneResizeBindings = (mods: Modifier[]): Binding[] =>
-  paneResizeShortcuts.map(({ name, code, direction }) => ({ name, code, mods, command: { type: "resizePane", direction } }));
+  paneResizeShortcuts.map(({ name, code, direction }) => ({ name, code, mods, command: { type: "resizePane", direction }, repeatable: true }));
+
+// Two strokes: `leader`, then the arrow; each further arrow resizes again.
+const paneResizeAfter = (leader: Stroke): Binding[] =>
+  paneResizeShortcuts.map(({ name, code, direction }) => ({
+    name, ...leader, then: { code, mods: [] }, command: { type: "resizePane", direction }, repeatable: true,
+  }));
 
 function zoomBindings(mod: Modifier): Binding[] {
   const increase: WorkspaceCommand = { type: "zoomTerminalFont", step: 1 };
@@ -226,8 +247,9 @@ const bindings: Record<Platform, Binding[]> = {
     ...paneFocusBindings(["alt", "shift"]),
     ...paneNumberBindings(["alt", "shift"]),
     ...paneSwapBindings(["ctrl", "alt", "shift"]),
-    // Focus by direction plus Win: Ctrl+Shift+Up/Down select between commands.
-    ...paneResizeBindings(["alt", "shift", "meta"]),
+    // No single chord is left: Ctrl+Shift+Up/Down select between commands, and the system takes
+    // Win+arrows.
+    ...paneResizeAfter({ code: "KeyS", mods: ["ctrl", "shift"] }),
     { name: "nextTab", code: "PageDown", mods: ["ctrl"], command: { type: "cycleTab", step: 1 } },
     { name: "previousTab", code: "PageUp", mods: ["ctrl"], command: { type: "cycleTab", step: -1 } },
     { name: "nextPane", code: "KeyN", mods: ["ctrl", "shift"], command: { type: "cyclePane", step: 1 } },
@@ -348,9 +370,18 @@ function matches(chord: KeyChord, binding: ShortcutChord): boolean {
   return sameKey && holdsExactly(chord, binding.mods);
 }
 
-function overlaps(left: ShortcutChord, right: ShortcutChord): boolean {
+function overlaps(left: Omit<ShortcutChord, "then">, right: Omit<ShortcutChord, "then">): boolean {
   const sameKey = left.code && right.code ? left.code === right.code : left.key === right.key;
   return sameKey && left.mods.length === right.mods.length && left.mods.every((mod) => right.mods.includes(mod));
+}
+
+/**
+ * Two bindings can't both be kept: the same keys, or one's whole chord is the other's leader
+ * (a prefix conflict). Two-stroke shortcuts may share a leader when their second keys differ.
+ */
+function collides(left: ShortcutChord, right: ShortcutChord): boolean {
+  if (!overlaps(left, right)) return false;
+  return !left.then || !right.then || overlaps(left.then, right.then);
 }
 
 export type ShortcutCaptureIssue = "shellCtrlLetter" | "missingModifier" | "unsupportedKey";
@@ -367,12 +398,44 @@ function shortcutIssue({ code, key, mods }: CapturedShortcut, platform: Platform
   if (!mods.some((mod) => mod !== "shift") && !/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return "missingModifier";
 }
 
+/** A two-stroke shortcut's second key needs no modifier; Esc is never one (it cancels the wait). */
+function secondStrokeIssue({ code, key }: CapturedStroke): ShortcutCaptureIssue | undefined {
+  if (isModifierKey({ code, key }) || !code || !key || ["Unidentified", "Dead", "Process"].includes(key) ||
+    code === "Unidentified" || code === "Escape") return "unsupportedKey";
+}
+
+function captureIssue(chord: CapturedShortcut, platform: Platform): ShortcutCaptureIssue | undefined {
+  return shortcutIssue(chord, platform) ?? (chord.then && secondStrokeIssue(chord.then));
+}
+
 export function captureShortcut(event: KeyChord, platform: Platform):
   { chord: CapturedShortcut } | { issue: ShortcutCaptureIssue } | null {
   if (isModifierKey(event)) return null;
   const chord = { code: event.code, key: event.key, mods: modifiers.filter((mod) => pressed(event, mod)) };
   const issue = shortcutIssue(chord, platform);
   return issue ? { issue } : { chord };
+}
+
+/** The second key of a two-stroke shortcut being recorded; `null` for a modifier on its own. */
+export function captureSecondStroke(event: KeyChord):
+  { stroke: CapturedStroke } | { issue: ShortcutCaptureIssue } | null {
+  if (isModifierKey(event)) return null;
+  const stroke = { code: event.code, key: event.key, mods: modifiers.filter((mod) => pressed(event, mod)) };
+  const issue = secondStrokeIssue(stroke);
+  return issue ? { issue } : { stroke };
+}
+
+/** Only window-wide shortcuts can take two strokes; a Terminal's or the File panel's own match one key. */
+export function takesSecondStroke(name: ShortcutName, platform: Platform): boolean {
+  return defaults[platform].some((binding) => binding.name === name && binding.scope === "window");
+}
+
+function parseStroke(entry: unknown): CapturedStroke | undefined {
+  if (!entry || typeof entry !== "object" || !("code" in entry) || !("key" in entry) || !("mods" in entry) ||
+    typeof entry.code !== "string" || typeof entry.key !== "string" || !Array.isArray(entry.mods)) return undefined;
+  const savedMods = entry.mods;
+  const mods = modifiers.filter((mod) => savedMods.includes(mod));
+  return mods.length === savedMods.length ? { code: entry.code, key: entry.key, mods } : undefined;
 }
 
 export function parseShortcutOverrides(raw: unknown): ShortcutOverrides {
@@ -383,11 +446,16 @@ export function parseShortcutOverrides(raw: unknown): ShortcutOverrides {
     const entry = source[name];
     if (entry === null) {
       overrides[name] = null;
-    } else if (entry && typeof entry === "object" && "code" in entry && "key" in entry && "mods" in entry &&
-      typeof entry.code === "string" && typeof entry.key === "string" && Array.isArray(entry.mods)) {
-      const savedMods = entry.mods;
-      const mods = modifiers.filter((mod) => savedMods.includes(mod));
-      if (mods.length === savedMods.length) overrides[name] = { code: entry.code, key: entry.key, mods };
+      continue;
+    }
+    const first = parseStroke(entry);
+    if (!first) continue;
+    const saved = (entry as { then?: unknown }).then;
+    if (saved === undefined) {
+      overrides[name] = first;
+    } else {
+      const then = parseStroke(saved);
+      if (then) overrides[name] = { ...first, then };
     }
   }
   return overrides;
@@ -400,10 +468,10 @@ export function resolveShortcuts(platform: Platform, overrides: ShortcutOverride
   for (const name of shortcutNames) {
     const chord = overrides[name];
     if (chord === null) replaced.add(name);
-    if (!chord || shortcutIssue(chord, platform) || custom.some((binding) => overlaps(chord, binding))) continue;
+    if (!chord || captureIssue(chord, platform) || custom.some((binding) => collides(chord, binding))) continue;
     const template = defaults[platform].find((binding) => binding.name === name);
-    if (template) {
-      custom.push({ ...template, ...chord });
+    if (template && (!chord.then || template.scope === "window")) {
+      custom.push(applyChord(template, chord));
       replaced.add(name);
     }
   }
@@ -412,9 +480,18 @@ export function resolveShortcuts(platform: Platform, overrides: ShortcutOverride
     bindings: [
       ...custom,
       ...defaults[platform].filter((binding) =>
-        !replaced.has(binding.name) && !custom.some((override) => overlaps(override, binding))),
+        !replaced.has(binding.name) && !custom.some((override) => collides(override, binding))),
     ],
   };
+}
+
+/** A default binding of the action on the recorded keys; a leader is always claimed before the focused element. */
+function applyChord(template: ResolvedBinding, { code, key, mods, then }: CapturedShortcut): ResolvedBinding {
+  const binding: ResolvedBinding = { ...template, code, key, mods };
+  delete binding.then;
+  if (!then || binding.scope !== "window") return binding;
+  delete binding.unclaimed;
+  return { ...binding, then };
 }
 
 /** An undefined chord restores every default binding for the action. */
@@ -427,7 +504,7 @@ export function editShortcut(
 ): { conflicts: ShortcutName[] } | { overrides: ShortcutOverrides } {
   const proposed = chord ? [chord] : defaults[platform].filter((binding) => binding.name === name);
   const conflicts = [...new Set(resolveShortcuts(platform, overrides).bindings
-    .filter((binding) => binding.name !== name && proposed.some((key) => overlaps(key, binding)))
+    .filter((binding) => binding.name !== name && proposed.some((key) => collides(key, binding)))
     .map((binding) => binding.name))];
   if (conflicts.length && !replace) return { conflicts };
 
@@ -458,14 +535,108 @@ export function matchUnclaimedShortcut(chord: KeyChord, source: ShortcutSource, 
 }
 
 function matchWindow(chord: KeyChord, source: ShortcutSource, focus: KeyFocus, unclaimed: boolean) {
-  const binding = table(source).find((b) =>
-    b.scope === "window" && (b.unclaimed ?? false) === unclaimed && (focus === "app" || !b.appOnly) && matches(chord, b));
-  return binding?.scope === "window" ? binding.command : null;
+  const binding = windowBindings(source, focus).find((b) =>
+    !b.then && (b.unclaimed ?? false) === unclaimed && matches(chord, b));
+  return binding?.command ?? null;
+}
+
+function windowBindings(source: ShortcutSource, focus: KeyFocus): (Binding & { scope: "window" })[] {
+  return table(source).filter((b): b is Binding & { scope: "window" } =>
+    b.scope === "window" && (focus === "app" || !b.appOnly));
+}
+
+/** How long the window waits for a two-stroke shortcut's second key after its leader. */
+export const leaderTimeout = 2000;
+/** How long a repeatable two-stroke shortcut's second key keeps running it again without the leader. */
+export const repeatTimeout = 1000;
+
+/** A leader is recorded like any chord, by physical key. */
+type Leader = Stroke;
+
+/** Where the window is in a two-stroke shortcut between key presses (`null`: in none). */
+export type KeySequence =
+  /** The leader was pressed: the next key finishes the shortcut, or nothing. */
+  | { stage: "leader"; leader: Leader }
+  /** A repeatable shortcut ran: the second key of any repeatable one on this leader runs it again. */
+  | { stage: "repeat"; leader: Leader }
+  /** Another one ran: its second key, held down, repeats into nothing until released. */
+  | { stage: "held"; code: string };
+
+export interface KeyStep {
+  /** The window takes the key: nothing else (the Terminal, the shell) sees it. */
+  take: boolean;
+  command?: WorkspaceCommand;
+  sequence: KeySequence | null;
+}
+
+/**
+ * The second key matches as recorded, or, while the leader's modifiers are still held, as if
+ * pressed alone (Ctrl+Shift+S then Ctrl+Shift+← is Ctrl+Shift+S, ←).
+ */
+function matchesSecond(chord: KeyChord, then: Stroke, leader: Leader): boolean {
+  return matches(chord, then) || (then.mods.length === 0 && chord.code === then.code && holdsExactly(chord, leader.mods));
+}
+
+function secondStroke(chord: KeyChord, leader: Leader, source: ShortcutSource, focus: KeyFocus) {
+  return windowBindings(source, focus).find((b) => b.then && overlaps(b, leader) && matchesSecond(chord, b.then, leader));
+}
+
+/**
+ * One window keydown through the shortcut table, single chords and two-stroke ones alike. The
+ * leader is taken and starts a wait (`leaderTimeout`); whatever key follows is taken too: the
+ * second key runs its shortcut, Esc and any other key just end the wait, so none reaches the
+ * shell. Modifiers on their own and the leader's own auto-repeat keep waiting.
+ */
+export function stepShortcut(
+  sequence: KeySequence | null,
+  chord: KeyChord & { repeat?: boolean },
+  source: ShortcutSource,
+  focus: KeyFocus,
+): KeyStep {
+  if (sequence?.stage === "leader") {
+    if (isModifierKey(chord) || (chord.repeat && matches(chord, sequence.leader))) return { take: true, sequence };
+    const { leader } = sequence;
+    const binding = chord.code === "Escape" ? undefined : secondStroke(chord, leader, source, focus);
+    if (!binding) return { take: true, sequence: null };
+    const next: KeySequence = binding.repeatable ? { stage: "repeat", leader } : { stage: "held", code: chord.code };
+    return { take: true, command: binding.command, sequence: next };
+  }
+  if (sequence?.stage === "repeat") {
+    if (isModifierKey(chord)) return { take: true, sequence };
+    if (chord.code === "Escape") return { take: true, sequence: null };
+    const binding = secondStroke(chord, sequence.leader, source, focus);
+    if (binding?.repeatable) return { take: true, command: binding.command, sequence };
+  }
+  if (sequence?.stage === "held" && chord.repeat && chord.code === sequence.code) return { take: true, sequence };
+
+  const command = matchShortcut(chord, source, focus);
+  if (command) return { take: true, command, sequence: null };
+  const leader = windowBindings(source, focus).find((b) => b.then && matches(chord, b));
+  if (leader?.code !== undefined) return { take: true, sequence: { stage: "leader", leader: { code: leader.code, key: leader.key, mods: leader.mods } } };
+  return { take: false, sequence: null };
+}
+
+/** A keyup: letting go of a finished shortcut's second key stops swallowing its auto-repeat. */
+export function releaseShortcutKey(sequence: KeySequence | null, code: string): KeySequence | null {
+  return sequence?.stage === "held" && sequence.code === code ? null : sequence;
+}
+
+/** How long the window keeps `sequence` before dropping it, if it waits for anything. */
+export function sequenceTimeout(sequence: KeySequence | null): number | undefined {
+  if (sequence?.stage === "leader") return leaderTimeout;
+  if (sequence?.stage === "repeat") return repeatTimeout;
+}
+
+/** The leader to show while the window waits for a second key, written like `shortcutLabel`. */
+export function sequenceLabel(sequence: KeySequence | null, source: ShortcutSource): string | undefined {
+  if (sequence?.stage !== "leader" && sequence?.stage !== "repeat") return undefined;
+  return strokeLabel(sequence.leader, typeof source === "string" ? source : source.platform);
 }
 
 /** The modifiers that show pane numbers while held: pane 1's shortcut's, or none while it is unassigned. */
 export function paneNumberModifiers(source: ResolvedShortcuts): Modifier[] | undefined {
   const binding = source.bindings.find((b) => b.name === "pane1");
+  if (binding?.then) return undefined;
   return binding && modifiers.filter((mod) => binding.mods.includes(mod));
 }
 
@@ -506,13 +677,24 @@ function keyName(code: string): string {
   }[code] ?? physicalKeyName(code);
 }
 
+/** A two-stroke shortcut is its leader, a space, then the second key: `⌘K T`, `Ctrl+Shift+S ←`. */
 function chordLabel(binding: ShortcutChord, platform: Platform): string {
-  const key = binding.code === undefined ? binding.key : keyName(binding.code);
+  const first = strokeLabel(binding, platform);
+  return binding.then ? `${first} ${strokeLabel(binding.then, platform)}` : first;
+}
+
+function strokeLabel(binding: { code?: string; key?: string; mods: readonly Modifier[] }, platform: Platform): string {
+  const key = binding.code === undefined ? binding.key ?? "" : keyName(binding.code);
   if (platform === "mac") {
     // macOS orders modifiers ⌃⌥⇧⌘.
     return modifiers.filter((mod) => binding.mods.includes(mod)).map((mod) => macSymbols[mod]).join("") + key;
   }
   return [...modifiers.filter((mod) => binding.mods.includes(mod)).map((mod) => pcNames[mod]), key].join("+");
+}
+
+/** How recorded keys are written, before they are saved. */
+export function capturedShortcutLabel(chord: CapturedShortcut, platform: Platform): string {
+  return chordLabel(chord, platform);
 }
 
 /** How a named shortcut is written for tooltips and palette actions. */
@@ -525,7 +707,8 @@ export function shortcutLabel(name: ShortcutName, source: ShortcutSource): strin
 /** Physical keys written in the notation used by aria-keyshortcuts. */
 export function shortcutAriaLabel(name: ShortcutName, source: ResolvedShortcuts): string | undefined {
   const binding = source.bindings.find((b) => b.name === name);
-  if (!binding) return undefined;
+  // aria-keyshortcuts has no way to write a key sequence.
+  if (!binding || binding.then) return undefined;
   const names: Record<Modifier, string> = { ctrl: "Control", alt: "Alt", shift: "Shift", meta: "Meta" };
   const key = binding.code === undefined ? binding.key : physicalKeyName(binding.code);
   const keyToken = key === "+" ? "Plus" : key === " " ? "Space" : key;
