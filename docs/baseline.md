@@ -35,7 +35,8 @@ plain_port=$(docker compose -f "$compose_file" port ssh 22)
 delayed_port=$(docker compose -f "$compose_file" --profile performance port delayed 22)
 cargo run --locked --manifest-path src-tauri/Cargo.toml --release -p sshastra-core \
   --example performance -- list "${plain_port##*:}" "${delayed_port##*:}"
-docker compose -f "$compose_file" --profile performance down --rmi all
+docker compose -f "$compose_file" --profile performance down
+docker image rm "$SSHASTRA_IT_PROJECT-sshd"
 ```
 
 ### Results
