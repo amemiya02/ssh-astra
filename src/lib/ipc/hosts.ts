@@ -85,6 +85,8 @@ export interface HostDraft {
   terminalScheme?: string | null;
   /** Where a File panel on this Host opens the first time (`~/x` allowed); absent is home. */
   defaultDirectory?: string | null;
+  /** New Terminals run under the helper in `~/.sshastra` on the Host (ADR 0004). Off when absent. */
+  durableTerminal?: boolean;
 }
 
 /** A saved remote folder (`sshastra_core::hosts::Bookmark`). */
@@ -167,6 +169,25 @@ export function loadHostTree(onChange?: (event: HostTreeChange) => void): Promis
   return onChange
     ? invoke<HostTree>("host_tree_watch", { onChange: new Channel(onChange) })
     : invoke<HostTree>("host_tree");
+}
+
+/** Why a Terminal asked to be durable ran as an ordinary one (`sshastra_core::ssh::durable::DurableUnavailable`). */
+export type DurableUnavailable =
+  | { kind: "notIncluded" }
+  | { kind: "unsupportedSystem"; system: string }
+  | { kind: "homeTooLong"; home: string }
+  | { kind: "helperChanged" }
+  | { kind: "failed"; reason: string };
+
+export interface DurableSupport {
+  /** This build carries the helper. */
+  included: boolean;
+  /** Why the last Terminal asked to be durable on this Host was not, during this run of the app. */
+  unavailable: DurableUnavailable | null;
+}
+
+export function durableTerminalSupport(hostId?: HostId): Promise<DurableSupport> {
+  return invoke("durable_terminal_support", { hostId: hostId ?? null });
 }
 
 export function redetectHostOs(id: HostId): Promise<void> {

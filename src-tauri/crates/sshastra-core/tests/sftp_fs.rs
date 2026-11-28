@@ -62,6 +62,7 @@ async fn sftp(sshd: &Sshd) -> (SftpFs, tempfile::TempDir) {
         forwards: Vec::new(),
         bookmarks: Vec::new(),
         open_ssh_source: None,
+        durable_terminal: false,
     };
     let connection = manager
         .connect(&host, Arc::new(Trusting(sshd.password)))

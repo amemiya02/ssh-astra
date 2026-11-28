@@ -251,6 +251,7 @@ pub fn run() {
         .manage(TerminalRegistry::default())
         .manage(ClipboardImages::default())
         .manage(ConnectionsState::default())
+        .manage(commands::durable::DurableSupportState::default())
         .manage(TemporaryHosts::default())
         .manage(FsRegistry::default())
         .manage(Arc::new(PendingScreens::default()))
@@ -353,6 +354,7 @@ pub fn run() {
             commands::terminal::local_terminal_open,
             commands::terminal::local_terminal_wsl_paths,
             commands::terminal::remote_terminal_open,
+            commands::durable::durable_terminal_support,
             commands::terminal::prompt_answer,
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,

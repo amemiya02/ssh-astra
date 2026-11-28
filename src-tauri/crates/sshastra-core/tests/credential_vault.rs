@@ -135,6 +135,7 @@ fn host(sshd: &Sshd, auth: HostAuth) -> Host {
         forwards: Vec::new(),
         bookmarks: Vec::new(),
         open_ssh_source: None,
+        durable_terminal: false,
     }
 }
 
@@ -559,6 +560,7 @@ fn draft(sshd: &Sshd, auth: HostAuth) -> HostDraft {
         terminal_charset: None,
         terminal_backspace: None,
         default_directory: None,
+        durable_terminal: false,
     }
 }
 

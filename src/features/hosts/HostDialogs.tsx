@@ -1,6 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -19,7 +20,7 @@ import { ProxyFields } from "@/features/connect/ProxyFields";
 import { inheritedProxyForm, type ProxyField } from "@/features/connect/proxy-form";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import type { testHostConnection } from "@/lib/ipc/connections";
-import { agentPermissions, hostIcons, isTemporaryHost, type Group, type Host, type HostDraft, type HostId, type TerminalBackspace, type TerminalCharset } from "@/lib/ipc/hosts";
+import { agentPermissions, hostIcons, isTemporaryHost, type DetectedOs, type DurableSupport, type Group, type Host, type HostDraft, type HostId, type TerminalBackspace, type TerminalCharset } from "@/lib/ipc/hosts";
 import { cn } from "@/lib/utils";
 import { ansiHues } from "@/theme/monogram-ink";
 import { TerminalSchemeSelect } from "@/features/terminal/TerminalSchemeSelect";
@@ -87,6 +88,31 @@ const advancedFieldIds = {
   proxyCommand: "host-form-proxy-command",
 };
 
+/** Why Durable Terminal cannot be used on this Host, and whether that rules it out. */
+function durableNote(
+  t: TFunction,
+  support: DurableSupport | null,
+  detectedOs: DetectedOs | undefined,
+): { text: string; blocks: boolean } | null {
+  const reason = support && !support.included ? { kind: "notIncluded" as const } : support?.unavailable;
+  switch (reason?.kind) {
+    case "notIncluded":
+      return { text: t("hosts.durableTerminalUnavailable.notIncluded"), blocks: true };
+    case "unsupportedSystem":
+      return { text: t("hosts.durableTerminalUnavailable.unsupportedSystem", { system: reason.system }), blocks: true };
+    case "homeTooLong":
+      return { text: t("hosts.durableTerminalUnavailable.homeTooLong", { home: reason.home }), blocks: true };
+    case "helperChanged":
+      return { text: t("hosts.durableTerminalUnavailable.helperChanged"), blocks: false };
+    case "failed":
+      return { text: t("hosts.durableTerminalUnavailable.failed", { reason: reason.reason }), blocks: false };
+  }
+  if (detectedOs === "macos" || detectedOs === "freebsd") {
+    return { text: t("hosts.durableTerminalUnavailable.linuxOnly"), blocks: true };
+  }
+  return null;
+}
+
 type ConnectionTestState =
   | { status: "testing" }
   | { status: "succeeded"; values: HostFormValues }
@@ -100,6 +126,7 @@ export function HostFormDialogContent({
   save,
   testConnection,
   redetectOs,
+  durableSupport,
   onSaved,
   onCancel,
 }: {
@@ -111,6 +138,8 @@ export function HostFormDialogContent({
   save: (draft: HostDraft, id?: HostId) => Promise<Host>;
   testConnection: typeof testHostConnection;
   redetectOs: (id: HostId) => Promise<void>;
+  /** Whether this Host can have Durable Terminals; absent offers them unchecked. */
+  durableSupport?: (id?: HostId) => Promise<DurableSupport>;
   onSaved: (host: Host) => void;
   onCancel: () => void;
 }) {
@@ -137,6 +166,16 @@ export function HostFormDialogContent({
     ? connectionTest : null;
 
   useEffect(() => () => testAbort.current?.abort(), []);
+
+  const [support, setSupport] = useState<DurableSupport | null>(null);
+  const hostId = host?.id;
+  useEffect(() => {
+    if (!durableSupport || temporary) return;
+    let current = true;
+    durableSupport(hostId).then((answer) => { if (current) setSupport(answer); }, () => {});
+    return () => { current = false; };
+  }, [durableSupport, hostId, temporary]);
+  const durable = durableNote(t, support, host?.detectedOs);
 
   useLayoutEffect(() => {
     const field = saveError?.field ?? Object.keys(advancedFieldIds).find(
@@ -528,6 +567,30 @@ export function HostFormDialogContent({
                   </p>
                 </div>
               </div>
+              {!temporary && (
+                <div className="flex items-start gap-2">
+                  <Checkbox
+                    id="host-form-durable-terminal"
+                    checked={values.durableTerminal}
+                    disabled={durable?.blocks}
+                    aria-describedby={durable ? "host-form-durable-terminal-hint host-form-durable-terminal-unavailable" : "host-form-durable-terminal-hint"}
+                    onCheckedChange={(checked) => setValues((v) => ({ ...v, durableTerminal: checked === true }))}
+                  />
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="host-form-durable-terminal" className="text-xs">
+                      {t("hosts.fields.durableTerminal")}
+                    </Label>
+                    <p id="host-form-durable-terminal-hint" className="text-muted-foreground text-xs">
+                      {t("hosts.durableTerminalHint")}
+                    </p>
+                    {durable && (
+                      <p id="host-form-durable-terminal-unavailable" className="text-muted-foreground text-xs">
+                        {durable.text}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="grid gap-1.5">
                 <ProxyFields
                   id="host-form-proxy"

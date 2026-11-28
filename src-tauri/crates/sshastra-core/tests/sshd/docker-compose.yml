@@ -22,6 +22,9 @@
 #   kbdint    published: keyboard-interactive (PAM asks for the password)
 #             instead of the password method, either alone or as the second
 #             step after a public key ("partial success").
+#   nostreamlocal  published: refuses direct-streamlocal channels
+#             (`AllowStreamLocalForwarding no`), so Durable Terminals attach
+#             through the helper's exec fallback.
 #   counted   reachable from the test process like `ssh`, but only the
 #             Connection lifecycle tests use it, so they can count the TCP
 #             connections it sees (`Sshd::established_connections`).
@@ -183,6 +186,12 @@ services:
       - KbdInteractiveAuthentication=yes
       - -o
       - AuthenticationMethods=publickey,keyboard-interactive keyboard-interactive
+  nostreamlocal:
+    <<: *sshd
+    hostname: nostreamlocal
+    ports: ["127.0.0.1::22"]
+    networks: [public]
+    command: [/usr/sbin/sshd, -D, -e, -o, AllowStreamLocalForwarding=no]
   counted:
     <<: *sshd
     hostname: counted

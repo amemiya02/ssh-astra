@@ -63,6 +63,13 @@ jobs:
             exit 1
           fi
 
+      # The Durable Terminal Docker tests upload the helper, which the core
+      # embeds only when it is built (ADR 0004).
+      - name: Build the Durable Terminal helpers
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          pnpm helper:build
       - name: Test (Rust)
         working-directory: src-tauri
         # Docker OpenSSH integration tests run on Linux only (macOS runners

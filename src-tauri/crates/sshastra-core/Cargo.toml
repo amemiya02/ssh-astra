@@ -26,6 +26,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.11"
 sha2 = "0.11"
+# The Durable Terminal frame codec (ADR 0004); plain `std` code.
+sshastra-terminal-helper = { path = "../sshastra-terminal-helper" }
 thiserror.workspace = true
 tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros", "io-util", "fs", "process"] }
 uuid = { version = "1", features = ["v4", "serde"] }

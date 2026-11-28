@@ -96,6 +96,7 @@ async fn connect(port: &str, scratch: &Path) -> Arc<dyn RemoteFs> {
         forwards: Vec::new(),
         bookmarks: Vec::new(),
         open_ssh_source: None,
+        durable_terminal: false,
     };
     let connection = manager
         .connect(&host, Arc::new(FixtureLogin(key.fingerprint())))
