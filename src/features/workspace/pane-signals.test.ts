@@ -43,4 +43,19 @@ describe("pane signals", () => {
     signals.needsInput("a", false);
     expect(signals.get("a")?.needsInput).toBeFalsy();
   });
+
+  it("keeps the shell's reported directory until it changes or the Terminal goes", () => {
+    const signals = createPaneSignals();
+    const changed = vi.fn();
+    signals.subscribe(changed);
+    signals.cwd("a", "/srv");
+    signals.cwd("a", "/srv");
+    signals.progress("a", { state: "indeterminate" });
+    signals.progress("a", null);
+    expect(signals.get("a")?.cwd).toBe("/srv");
+    expect(changed).toHaveBeenCalledTimes(3);
+
+    signals.cwd("a", undefined);
+    expect(signals.get("a")).toBeUndefined();
+  });
 });

@@ -72,7 +72,7 @@ afterEach(() => {
   setSetting(terminalSetting, terminalSetting.defaults);
 });
 
-function renderWorkspace(initialPane: Pane = local("a")) {
+function renderWorkspace(initialPane: Pane = local("a"), titleTemplate?: string) {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -89,7 +89,8 @@ function renderWorkspace(initialPane: Pane = local("a")) {
           hosts={[]}
           activeId={state.activeId}
           platform="mac"
-          titleSource="shell"
+          titleSource={titleTemplate === undefined ? "shell" : "template"}
+          titleTemplate={titleTemplate}
           onActivate={(id) => dispatch({ type: "activate", id })}
           onTabAction={dispatch}
           onMove={() => {}}
@@ -385,5 +386,31 @@ describe("tab status", () => {
     }
     await emit([...new TextEncoder().encode("\x1b]9;4;0\x07")]);
     expect(status()).toBeUndefined();
+  });
+
+  it("titles the tab from its template as the directory and running command change", async () => {
+    const { send } = renderWorkspace(newPane({ kind: "remote-terminal", host }, "build"), "{dir} — {command}");
+    await act(async () => {});
+    const { onEvent } = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+      onEvent: { onmessage(message: unknown): void };
+    };
+    const emit = async (message: unknown) => {
+      act(() => onEvent.onmessage(message));
+      await flush();
+    };
+    const shell = (event: unknown) => emit({ shellIntegration: event });
+    send({ type: "open", tabId: "other", pane: local("other") });
+    const tab = document.getElementById("tab-work")!;
+    const title = () => tab.getAttribute("aria-label")?.split(" (")[0];
+
+    expect(title()).toBe("Build server");
+    await shell({ type: "availability", status: "available" });
+    await emit({ cwd: "/srv/app" });
+    await shell({ type: "promptStart", promptId: 1 });
+    expect(title()).toBe("app");
+    await shell({ type: "commandStart", commandLine: "make test" });
+    expect(title()).toBe("app — make test");
+    await shell({ type: "commandEnd", exitCode: 0 });
+    expect(title()).toBe("app");
   });
 });

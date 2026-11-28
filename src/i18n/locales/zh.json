@@ -1538,10 +1538,19 @@
       },
       "titleSource": {
         "label": "标签标题来源",
-        "description": "使用 Shell 标题或 Host 名称。选择 Host 名称时，本地终端使用默认名称。自定义标签名优先。",
+        "description": "使用 Shell 标题、Host 名称或模板。选择 Host 名称时，本地终端使用默认名称。自定义标签名优先。",
         "options": {
           "shell": "Shell 标题",
-          "host": "Host 名称"
+          "host": "Host 名称",
+          "template": "模板"
+        }
+      },
+      "titleTemplate": {
+        "label": "标签标题模板",
+        "description": "变量：{host} Host 名称，{cwd} 目录，{dir} 目录名，{title} 程序设置的标题，{command} 正在运行的命令，{progress} 进度。两个变量之间的文字只在两侧都有值时显示。什么都没有填上时，标签显示 Host 名称。隐私模式下不显示程序标题和命令。",
+        "preview": {
+          "running": "运行命令时",
+          "idle": "在提示符处"
         }
       },
       "showLatency": {

@@ -8,7 +8,9 @@ export interface PaneStatus {
   /** The newest progress its program reported. */
   progress?: TerminalProgress;
   /** Its newest Command mark: running while `endedAt` is missing. */
-  command?: { endedAt?: number; exitCode?: number };
+  command?: { endedAt?: number; exitCode?: number; commandLine?: string };
+  /** The directory its remote shell last reported, for a title template. */
+  cwd?: string;
 }
 
 /** The one status a tab shows, most urgent first. */

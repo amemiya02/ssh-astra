@@ -3,13 +3,15 @@ import { commandOutlines } from "@/features/terminal/command-outline";
 import { paneSignals } from "./pane-signals";
 import type { PaneStatus } from "./tab-status";
 
-function paneStatus(paneId: string): PaneStatus {
+/** A pane's status right now, outside React. */
+export function paneStatus(paneId: string): PaneStatus {
   const newest = commandOutlines.get(paneId)?.marks.commands().at(-1);
   const signal = paneSignals.get(paneId);
   return {
     needsInput: signal?.needsInput,
     progress: signal?.progress,
-    command: newest && { endedAt: newest.endedAt, exitCode: newest.exitCode },
+    command: newest && { endedAt: newest.endedAt, exitCode: newest.exitCode, commandLine: newest.commandLine ?? undefined },
+    cwd: signal?.cwd,
   };
 }
 
@@ -48,7 +50,7 @@ function createPaneStatusView(paneIds: readonly string[]) {
   };
 }
 
-/** Each pane's status for its tab: its newest Command mark, pending sign-in question and progress. */
+/** Each pane's status for its tab: its newest Command mark, pending sign-in question, progress and directory. */
 export function usePaneStatuses(paneIds: readonly string[]): ReadonlyMap<string, PaneStatus> {
   const key = paneIds.join("\n");
   const view = useMemo(() => createPaneStatusView(key === "" ? [] : key.split("\n")), [key]);

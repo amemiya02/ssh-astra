@@ -1538,10 +1538,19 @@
       },
       "titleSource": {
         "label": "Tab title source",
-        "description": "Use the shell title or the Host name. In Host mode, Local terminals use their default names. Custom tab names take priority.",
+        "description": "Use the shell title, the Host name, or a template. In Host mode, Local terminals use their default names. Custom tab names take priority.",
         "options": {
           "shell": "Shell title",
-          "host": "Host name"
+          "host": "Host name",
+          "template": "Template"
+        }
+      },
+      "titleTemplate": {
+        "label": "Tab title template",
+        "description": "Variables: {host} Host name, {cwd} directory, {dir} directory name, {title} program title, {command} running command, {progress} progress. Text between two variables appears only when both have a value. When nothing is filled in, the tab shows the Host name. Privacy mode leaves out the program title and the command.",
+        "preview": {
+          "running": "Running a command",
+          "idle": "At the prompt"
         }
       },
       "showLatency": {

@@ -420,6 +420,7 @@ export function TerminalSurface({
         // The integration reports PWD before each prompt. Keep it paired with
         // that prompt instead of accepting a later standalone OSC 7 report.
         reportedCwd = event.path;
+        paneSignals.cwd(paneId, event.path);
         return;
       }
       if (event.type === "shellIntegration") {
@@ -498,6 +499,7 @@ export function TerminalSurface({
       removeWriter();
       output.close();
       paneSignals.progress(paneId, null);
+      paneSignals.cwd(paneId, undefined);
       unregisterMove?.();
       if (id !== undefined) void closeTerminal(id).catch(() => undefined);
       id = undefined;
@@ -539,7 +541,10 @@ export function TerminalSurface({
           };
         });
         onOpenedRef.current?.(opened);
-        if (moved?.cwd) terminalCwds.report(paneId, moved.cwd);
+        if (moved?.cwd) {
+          terminalCwds.report(paneId, moved.cwd);
+          paneSignals.cwd(paneId, moved.cwd);
+        }
         // Catch up on any resize that happened while connecting or reattaching.
         const resize = () => {
           if (lifetime.signal.aborted || id !== opened) return;
@@ -601,6 +606,7 @@ export function TerminalSurface({
       stopNotifications();
       stopProgress();
       paneSignals.progress(paneId, null);
+      paneSignals.cwd(paneId, undefined);
       removeWriter();
       unregisterMove?.();
       onData.dispose();
