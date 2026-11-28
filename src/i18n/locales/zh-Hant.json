@@ -973,6 +973,13 @@
     "followSystemAction": "主題：依照系統"
   },
   "terminal": {
+    "commandMark": {
+      "started": "開始於 {{time}}",
+      "took": "耗時 {{duration}}",
+      "running": "執行中",
+      "exitCode": "結束代碼 {{code}}",
+      "noExitCode": "結束時沒有結束代碼"
+    },
     "imagePaste": {
       "failed": "無法儲存或貼上剪貼簿圖片。"
     },
@@ -1542,6 +1549,10 @@
           "menu": "開啟選單",
           "paste": "直接貼上"
         }
+      },
+      "commandDecorations": {
+        "label": "命令標記",
+        "description": "在每條命令的提示字元行首和捲軸上標出它成功、失敗還是仍在執行。滑鼠停在標記上可查看開始時間、耗時和結束代碼。需要 Shell 整合。"
       },
       "confirmMultilinePaste": {
         "label": "多行貼上前確認",

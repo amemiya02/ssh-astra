@@ -973,6 +973,13 @@
     "followSystemAction": "主题：跟随系统"
   },
   "terminal": {
+    "commandMark": {
+      "started": "开始于 {{time}}",
+      "took": "耗时 {{duration}}",
+      "running": "运行中",
+      "exitCode": "退出码 {{code}}",
+      "noExitCode": "结束时没有退出码"
+    },
     "imagePaste": {
       "failed": "无法保存或粘贴剪贴板图片。"
     },
@@ -1542,6 +1549,10 @@
           "menu": "打开菜单",
           "paste": "直接粘贴"
         }
+      },
+      "commandDecorations": {
+        "label": "命令标记",
+        "description": "在每条命令的提示符行首和滚动条上标出它成功、失败还是仍在运行。鼠标停在标记上可查看开始时间、耗时和退出码。需要 Shell 集成。"
       },
       "confirmMultilinePaste": {
         "label": "多行粘贴前确认",

@@ -973,6 +973,13 @@
     "followSystemAction": "Theme: Follow system"
   },
   "terminal": {
+    "commandMark": {
+      "started": "Started {{time}}",
+      "took": "Took {{duration}}",
+      "running": "Running",
+      "exitCode": "Exit code {{code}}",
+      "noExitCode": "Ended without an exit code"
+    },
     "imagePaste": {
       "failed": "Could not save or paste the clipboard image."
     },
@@ -1542,6 +1549,10 @@
           "menu": "Open menu",
           "paste": "Paste directly"
         }
+      },
+      "commandDecorations": {
+        "label": "Command marks",
+        "description": "Mark each command at the start of its prompt line and on the scrollbar: success, failure or still running. Point at a mark to see when it started, how long it took and its exit code. Requires Shell integration."
       },
       "confirmMultilinePaste": {
         "label": "Confirm multi-line paste",

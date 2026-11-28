@@ -38,6 +38,7 @@ describe("terminal preferences", () => {
     expect(prefs.showLatency).toBe(false);
     expect(prefs.logDirectory).toBeNull();
     expect(prefs.confirmMultilinePaste).toBe(true);
+    expect(prefs.commandDecorations).toBe(true);
   });
 
   it.each([false, true])("preserves an explicit right-click paste preference of %s", async (rightClickPaste) => {
@@ -79,6 +80,7 @@ describe("terminal preferences", () => {
       showLatency: true,
       logDirectory: "/tmp/my Terminal logs",
       confirmMultilinePaste: false,
+      commandDecorations: false,
     };
     (await openSettings(backend)).set(terminalSetting, changed);
     expect(backend.file.terminal).toEqual(changed);
@@ -123,6 +125,7 @@ describe("terminal preferences", () => {
         shellIntegration: "no",
         completionList: "yes",
         inlineImages: "off",
+        commandDecorations: "hide",
       },
     });
     expect((await openSettings(backend)).get(terminalSetting)).toEqual({

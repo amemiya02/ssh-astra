@@ -85,6 +85,8 @@ export function attachCommandMarks(xterm: Terminal) {
   const pending: { kind: MarkerKind; position?: Position }[] = [];
   let lastJump: { mark: Mark; viewportY: number } | undefined;
   let selection: { anchor: number; start: number; end: number } | undefined;
+  const listeners = new Set<() => void>();
+  const changed = () => listeners.forEach((listener) => listener());
 
   const cursor = (): Cell => {
     const buffer = xterm.buffer.normal;
@@ -105,6 +107,7 @@ export function attachCommandMarks(xterm: Terminal) {
     disposePosition(mark.prompt);
     disposePosition(mark.command);
     disposePosition(mark.end);
+    if (mark.command) changed();
   };
 
   const watch = (mark: Mark, position: Position) => {
@@ -163,11 +166,13 @@ export function attachCommandMarks(xterm: Terminal) {
     if (event.type === "commandStart" && last && !last.command && position) {
       last.command = { ...position, commandLine: event.commandLine, startedAt: Date.now() };
       watch(last, position);
+      changed();
       return;
     }
     if (event.type === "commandEnd" && last?.command && !last.end && position) {
       last.end = { ...position, exitCode: event.exitCode, endedAt: Date.now() };
       watch(last, position);
+      changed();
       return;
     }
     disposePosition(position);
@@ -186,6 +191,7 @@ export function attachCommandMarks(xterm: Terminal) {
     if (!position) return;
     last.end = { ...position, endedAt: Date.now() };
     watch(last, position);
+    changed();
   };
 
   /** The text between two cells, with soft-wrapped rows joined into logical lines. */
@@ -276,6 +282,15 @@ export function attachCommandMarks(xterm: Terminal) {
     interrupt() {
       xterm.write("", interrupt);
     },
+    /** Calls `listener` whenever a command starts, ends or leaves the screen history. */
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    /** The marker on a command's prompt line, for decorating it. */
+    marker(view: CommandMark): IMarker | undefined {
+      return marks.find((mark) => mark.view === view)?.prompt.marker;
+    },
     /** A finished command's output; a running one's output so far. */
     outputText(view: CommandMark): string | undefined {
       return outputText(marks.find((mark) => mark.view === view));
@@ -341,10 +356,12 @@ export function attachCommandMarks(xterm: Terminal) {
           watch(mark, end);
         }
       }
+      changed();
     },
     dispose() {
       osc.dispose();
       pending.splice(0).forEach(({ position }) => disposePosition(position));
+      listeners.clear();
       [...marks].forEach(drop);
     },
   };

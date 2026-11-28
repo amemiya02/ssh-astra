@@ -279,7 +279,7 @@ Pickers list light themes first, then dark, Astra's own at the head of each (`ap
 ### Named Rules
 **The Twelve Roles Rule.** A theme is exactly the twelve `ThemeUi` roles plus a complete Terminal palette, all `#rrggbb`. A new colour need is a role derived in `src/index.css` from those variables, never a literal in a component and never a thirteenth role added to one theme only. Literal hex lives in the theme and Terminal palette definitions under `src/theme`.
 
-**The AA Rule.** Every app theme passes WCAG AA (4.5:1), enforced per theme by `src/theme/themes.test.ts`: foreground on ground, surface and raised; muted foreground on surface and ground; primary foreground on primary; Terminal foreground on Terminal background. A theme port that fails is adjusted until it passes, not exempted. Monogram ink is held to 4.6:1 on every tile backing.
+**The AA Rule.** Every app theme passes WCAG AA (4.5:1), enforced per theme by `src/theme/themes.test.ts`: foreground on ground, surface and raised; muted foreground on surface and ground; primary foreground on primary; Terminal foreground on Terminal background. A theme port that fails is adjusted until it passes, not exempted. Monogram ink is held to 4.6:1 on every tile backing. Command mark colours are held to 3:1 (non-text) on the theme's Terminal background.
 
 **The One Accent Rule.** Primary marks what is primary, current, checked or focused. It is not decoration, not a heading colour and not a state colour.
 
@@ -385,6 +385,10 @@ Compact and native-feeling; controls recede until hovered, pressed or focused.
 Settings → Terminal enables the completion list, which is off by default. Ctrl+Space opens it in the focused remote Terminal at the end of a Shell integration prompt. The list uses the popover surface and monospaced candidate names. Up and Down change the selection, Enter or a click inserts it, and Esc dismisses it. Tab goes to the shell. When the shortcut is enabled but Shell integration or a verified prompt is unavailable, a short message appears in the same area.
 
 The bundled catalog supplies command names, subcommands and options. A path argument lists a single directory through SFTP on the Terminal's existing Connection, using the shell's reported working directory. Picking a completion inserts it in the command line for the user to review and run. See [catalog generation](docs/completion-catalog.md).
+
+### Command marks
+
+With Shell integration, each executed command gets a 3px rounded bar in the Terminal's left padding beside its prompt line and a tick on the left third of the scrollbar's overview ruler. Running is `primary`, success `success`, failure (non-zero exit) `destructive`, and a command whose shell went away without an exit code `muted-foreground`. `themes.test.ts` holds each to 3:1 on the theme's own Terminal background. Pointing at a bar shows a popover-surface tooltip to its right: the command line in mono, then the start time, the duration (or Running) and the exit code. The ruler and bars hide while a full-screen program has the alternate screen. Settings → Terminal → Command marks turns both off.
 
 ### Tabs
 - **Style:** pill tabs on the ground, 28px tall, 112 to 208px wide, 10px radius, 4px apart. A Host tab leads with its 20px Host tile and a Connection dot at the corner, named in the label and tooltip. Other tabs lead with a 14px kind icon at 70% opacity. The truncated title and 20px close button follow.

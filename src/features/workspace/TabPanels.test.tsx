@@ -7,6 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import { getSetting, setSetting } from "@/lib/storage";
 import { startI18n } from "@/i18n";
+import { appThemes } from "@/theme/themes";
 import type { Host } from "@/lib/ipc/hosts";
 import { TabPanels } from "./TabPanels";
 import { TabStrip } from "./TabStrip";
@@ -21,7 +22,7 @@ vi.mock("@/features/terminal/LocalTerminalView", () => ({
 vi.mock("@/features/terminal/XtermView", () => ({
   XtermView: ({ attach }: { attach(terminal: Terminal): () => void }) => {
     useEffect(() => {
-      const terminal = new Terminal();
+      const terminal = new Terminal({ allowProposedApi: true });
       const detach = attach(terminal);
       return () => {
         detach();
@@ -30,6 +31,11 @@ vi.mock("@/features/terminal/XtermView", () => ({
     }, [attach]);
     return null;
   },
+}));
+// The mocked XtermView leaves no ThemeProvider to need; the Command marks still read the painted theme.
+vi.mock("@/theme/theme-context", async (original) => ({
+  ...await original<typeof import("@/theme/theme-context")>(),
+  useTheme: () => ({ theme: appThemes.light }),
 }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {

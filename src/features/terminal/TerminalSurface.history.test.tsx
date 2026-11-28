@@ -38,7 +38,11 @@ async function mount(history = Promise.resolve(["echo saved command"]), completi
   vi.stubGlobal("__TAURI_INTERNALS__", { transformCallback: () => 12 });
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ addListener() {}, removeListener() {} }));
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  // jsdom has no canvas; the scrollbar's overview ruler needs a context to draw Command marks on.
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+    if (!this.classList.contains("xterm-decoration-overview-ruler")) return null;
+    return { clearRect() {}, fillRect() {} } as unknown as CanvasRenderingContext2D;
+  } as never);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(32 * 8);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(10);
   const openXterm = vi.spyOn(Terminal.prototype, "open");
@@ -339,4 +343,44 @@ it("copies the last command's output and jumps to its prompt from the keyboard",
     expect(container.querySelector(".xterm")).not.toBeNull();
     expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write")).toEqual([]);
   } finally { close(); }
+});
+
+it("shows a command's exit code and duration on its mark, and hides the marks when turned off", async () => {
+  const { container, emit, prompt, receive, close } = await mount();
+  const now = vi.spyOn(Date, "now");
+  try {
+    await prompt(true, "/srv");
+    now.mockReturnValue(10_000);
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode("make\r\n\x1b]6973;start;1;make\x07built\r\n") });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "make" } });
+    });
+    await receive("");
+    now.mockReturnValue(11_500);
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode("\x1b]6973;end;2\x07") });
+      emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: 2 } });
+    });
+    await prompt();
+    await receive("");
+
+    const mark = await vi.waitFor(() => {
+      const element = container.querySelector<HTMLElement>(".terminal-command-mark");
+      expect(element?.dataset.state).toBe("failure");
+      return element!;
+    });
+    act(() => { mark.dispatchEvent(new MouseEvent("mouseenter")); });
+    const tooltip = container.querySelector("[role=tooltip]");
+    expect(tooltip?.textContent).toContain("make");
+    expect(tooltip?.textContent).toContain("Took 1.5 s");
+    expect(tooltip?.textContent).toContain("Exit code 2");
+    act(() => { mark.dispatchEvent(new MouseEvent("mouseleave")); });
+    expect(container.querySelector("[role=tooltip]")).toBeNull();
+
+    act(() => setSetting(terminalSetting, { ...getSetting(terminalSetting), commandDecorations: false }));
+    await vi.waitFor(() => expect(container.querySelector(".terminal-command-mark")).toBeNull());
+  } finally {
+    now.mockRestore();
+    close();
+  }
 });
