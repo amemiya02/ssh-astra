@@ -286,3 +286,44 @@ describe("workspace startup", () => {
     });
   });
 });
+
+describe("a remote pane's Durable Terminal", () => {
+  const durable = { id: "0123456789abcdef", from: 4096 };
+
+  it("is saved with the pane, kept through a restart, and forgotten once its shell ends", () => {
+    let state = tabsReducer(emptyTabs, { type: "open", tabId: "work", pane: newPane({ kind: "remote-terminal", host }, "a") });
+    const before = state;
+    state = tabsReducer(state, { type: "durableTerminal", paneId: "a", durable });
+    expect(tabsReducer(state, { type: "durableTerminal", paneId: "a", durable: { ...durable } })).toBe(state);
+    expect(tabsReducer(before, { type: "durableTerminal", paneId: "a", durable: undefined })).toBe(before);
+
+    const saved = workspaceLayoutSetting.parse(JSON.parse(JSON.stringify(serializeWorkspaceLayout(state))));
+    expect(saved.tabs[0]?.layout).toEqual({ type: "pane", pane: { id: "a", kind: "remote-terminal", hostId: "kept", durable } });
+    const restored = restoreWorkspaceLayout(saved, [host], "layout");
+    expect(tabPanes(restored.tabs[0]!)[0]).toMatchObject({ id: "a", kind: "remote-terminal", durable, restoreConnection: "manual" });
+
+    const ended = tabsReducer(restored, { type: "durableTerminal", paneId: "a", durable: undefined });
+    expect(serializeWorkspaceLayout(ended).tabs[0]?.layout).toEqual(remote("a", "kept"));
+  });
+
+  it("is dropped when the saved one is not a Durable Terminal id and offset", () => {
+    for (const bad of [
+      { id: "0123456789ABCDEF", from: 0 },
+      { id: "../../etc/passwd", from: 0 },
+      { id: "0123456789abcdef", from: -1 },
+      { id: "0123456789abcdef", from: 1.5 },
+      { id: "0123456789abcdef" },
+      "0123456789abcdef",
+    ]) {
+      const raw = { activeId: "work", tabs: [{ id: "work", activePaneId: "a", layout: { type: "pane", pane: { id: "a", kind: "remote-terminal", hostId: "kept", durable: bad } } }] };
+      expect(workspaceLayoutSetting.parse(raw).tabs[0]?.layout, JSON.stringify(bad)).toEqual(remote("a", "kept"));
+    }
+  });
+
+  it("is not copied to a duplicated tab, which starts shells of its own", () => {
+    let state = tabsReducer(emptyTabs, { type: "open", tabId: "work", pane: newPane({ kind: "remote-terminal", host }, "a") });
+    state = tabsReducer(state, { type: "durableTerminal", paneId: "a", durable });
+    state = tabsReducer(state, { type: "duplicateTab", id: "work", tabId: "copy", paneIds: ["b"] });
+    expect(tabPanes(state.tabs[1]!)[0]).not.toHaveProperty("durable");
+  });
+});

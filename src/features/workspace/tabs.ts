@@ -3,7 +3,7 @@ import type { TabNotify } from "@/features/notifications/notification-policy";
 import { defaultTitleTemplate, type TerminalExitBehavior, type TerminalTitleSource } from "@/features/terminal/terminal-prefs";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
-import type { TerminalId } from "@/lib/ipc/terminal";
+import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
 import type { AnsiHue } from "@/theme/monogram-ink";
 import { paneNeighbors, resizePaneLayout, type PaneDirection, type SplitResize } from "./pane-layout";
 import { workspaceHostName } from "./privacy-mode";
@@ -20,7 +20,14 @@ export type PaneKind =
   /** The Host vault: search, recent and every Host as a card. One per window. */
   | { kind: "home" }
   | { kind: "local-terminal"; cwd?: string; shellId?: string }
-  | { kind: "remote-terminal"; host: Host; initialCwd?: string; expectedTarget?: SshLinkTarget }
+  | {
+    kind: "remote-terminal";
+    host: Host;
+    initialCwd?: string;
+    expectedTarget?: SshLinkTarget;
+    /** The Durable Terminal its shell runs as, saved so a restarted app attaches to it again. */
+    durable?: DurableTerminalRef;
+  }
   | { kind: "sftp"; host: Host }
   | { kind: "settings" }
   | { kind: "transfers" }
@@ -136,6 +143,7 @@ export type TabsAction =
   | { type: "connectRestoredPane"; paneId: string }
   | { type: "retitle"; paneId: string; title: string }
   | { type: "attachRemoteTerminal"; paneId: string; id: TerminalId | null; savedHost: boolean }
+  | { type: "durableTerminal"; paneId: string; durable: DurableTerminalRef | undefined }
   | { type: "showDockView"; paneId: string; view: TerminalDockView }
   | { type: "localCwd"; paneId: string; cwd: string }
   | { type: "status"; paneId: string; status: ConnectionStatus; reconnecting?: ReconnectProgress }
@@ -443,6 +451,12 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       return updatePane(state, action.paneId, (pane) => pane.kind === "remote-terminal"
         ? { ...pane, terminalId: action.id ?? undefined, savedHostTerminal: action.savedHost }
         : pane);
+    case "durableTerminal": {
+      const tab = tabOfPane(state, action.paneId);
+      const pane = tab && tabPanes(tab).find((pane) => pane.id === action.paneId);
+      if (pane?.kind !== "remote-terminal" || sameDurable(pane.durable, action.durable)) return state;
+      return updatePane(state, action.paneId, (pane) => ({ ...pane, durable: action.durable }));
+    }
     case "showDockView":
       return updatePane(state, action.paneId, (pane) => pane.kind === "remote-terminal"
         ? { ...pane, dockView: action.view }
@@ -469,6 +483,10 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       return tabsReducer(state, { type: "closePane", paneId: action.paneId });
     }
   }
+}
+
+function sameDurable(a: DurableTerminalRef | undefined, b: DurableTerminalRef | undefined): boolean {
+  return a?.id === b?.id && a?.from === b?.from;
 }
 
 /** A user exit is a shell that ended with an exit code while its Connection, if any, was still up. */

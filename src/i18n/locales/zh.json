@@ -1137,6 +1137,7 @@
     "starting": "正在启动 shell…",
     "exited": "进程已退出，退出码 {{code}}",
     "exitedUnknown": "进程已退出",
+    "outputMissing": "此处缺少部分输出：SSH Astra 未接入期间，主机只保留了最近的输出",
     "failedToStart": "shell 无法启动。",
     "failureDetail": "详情：{{message}}",
     "log": {

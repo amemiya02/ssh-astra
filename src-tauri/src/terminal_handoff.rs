@@ -107,7 +107,8 @@ impl TerminalRoute {
         let mut route = self.lock();
         match event {
             TerminalEvent::Connection(state) => {
-                route.running = matches!(state, ConnectionState::Connected);
+                route.running =
+                    matches!(state, ConnectionState::Connected | ConnectionState::Resumed);
                 // Authentication prompts are bound to their originating Window. Leave a
                 // reconnect that starts during the move entirely with the source.
                 if !route.running {

@@ -1,6 +1,7 @@
 import type { TabNotify } from "@/features/notifications/notification-policy";
 import { defineSection } from "@/lib/storage";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
+import type { DurableTerminalRef } from "@/lib/ipc/terminal";
 import { ansiHues } from "@/theme/monogram-ink";
 import { parseLocalShellId } from "@/features/terminal/terminal-prefs";
 import { layoutPanes, maxPanesPerTab, startupTabs, type Pane, type PaneLayout, type Tab, type TabsState } from "./tabs";
@@ -11,7 +12,9 @@ type HostedPaneKind = Extract<Pane, { host: unknown }>["kind"];
 export type SavedPane = { id: string } & (
   | { kind: "home" | "settings" | "transfers" }
   | { kind: "local-terminal"; cwd?: string; shellId?: string }
-  | { kind: HostedPaneKind; hostId: string }
+  | { kind: Exclude<HostedPaneKind, "remote-terminal">; hostId: string }
+  /** `durable`: the Durable Terminal to attach to again (ADR 0004). */
+  | { kind: "remote-terminal"; hostId: string; durable?: DurableTerminalRef }
 );
 
 export interface WorkspaceLayout {
@@ -19,7 +22,7 @@ export interface WorkspaceLayout {
   activeId: string | null;
 }
 
-/** Persists layout, pane identities, and Local terminal directories. */
+/** Persists layout, pane identities, Local terminal directories and remote panes' Durable Terminals. */
 export function serializeWorkspaceLayout(state: TabsState): WorkspaceLayout {
   const tabs = state.tabs.flatMap(({ id, activePaneId, layout, customTitle, color, locked, notify }) => {
     const saved = serializeLayout(layout);
@@ -51,6 +54,10 @@ function serializeLayout(layout: PaneLayout): PaneLayout<SavedPane> | undefined 
       ...(cwd === undefined ? {} : { cwd }),
       ...(shellId === undefined ? {} : { shellId }),
     } };
+  }
+  if (pane.kind === "remote-terminal") {
+    const { durable } = pane;
+    return { type: "pane", pane: { id, kind: pane.kind, hostId: pane.host.id, ...(durable ? { durable } : {}) } };
   }
   return { type: "pane", pane: "host" in pane ? { id, kind: pane.kind, hostId: pane.host.id } : { id, kind: pane.kind } };
 }
@@ -123,9 +130,19 @@ function parsePane(raw: unknown): SavedPane | undefined {
     case "sftp":
     case "port-forwards": {
       const hostId = isId(raw.hostId) ? raw.hostId : isRecord(raw.host) ? raw.host.id : undefined;
-      if (isId(hostId)) return { id, kind, hostId };
+      if (!isId(hostId)) return undefined;
+      const durable = kind === "remote-terminal" ? parseDurable(raw.durable) : undefined;
+      return kind === "remote-terminal" && durable ? { id, kind, hostId, durable } : { id, kind, hostId };
     }
   }
+}
+
+/** A Durable Terminal id is 16 lowercase hex digits; its offset a whole number of bytes. */
+function parseDurable(raw: unknown): DurableTerminalRef | undefined {
+  if (!isRecord(raw) || typeof raw.id !== "string" || !/^[0-9a-f]{16}$/.test(raw.id)) return undefined;
+  const { from } = raw;
+  if (typeof from !== "number" || !Number.isSafeInteger(from) || from < 0) return undefined;
+  return { id: raw.id, from };
 }
 
 function parseLayout(raw: unknown, readPane: ReadPane, depth: number): PaneLayout<SavedPane> | undefined {
@@ -200,7 +217,8 @@ export function restoreWorkspaceLayout(saved: WorkspaceLayout, hosts: readonly H
     if (kind === "port-forwards") return { type: "pane", pane: { id, kind, host } };
 
     const restoreConnection = mode === "connect" ? { order: order++ } : "manual";
-    return { type: "pane", pane: { id, kind, host, status: "disconnected", restoreConnection } };
+    const durable = pane.kind === "remote-terminal" ? pane.durable : undefined;
+    return { type: "pane", pane: { id, kind, host, status: "disconnected", restoreConnection, ...(durable ? { durable } : {}) } };
   }
 
   const tabs = saved.tabs.flatMap((tab): Tab[] => {

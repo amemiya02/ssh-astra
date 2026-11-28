@@ -2,7 +2,8 @@
  * The smoke test: one pass through what a user does first, against the Docker
  * OpenSSH server. New Host → decline the host key → retry in the same tab →
  * trust and sign in → run a command → `cd` → follow in the File panel → upload a file and find
- * it on the server.
+ * it on the server. Then: tabs come back after a restart, and a Durable Terminal's shell keeps
+ * running while the app is closed and is attached to again with what it printed meanwhile.
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -258,5 +259,87 @@ describe("sshastra", () => {
     await expect(activeTab().$('[data-status="connected"]')).toExist();
     await expect(focusedPane().$(".xterm")).toBeDisplayed();
     await expect($(`#${panel}`).$("button=Connect")).toBeDisplayed();
+  });
+
+  it("attaches to a Durable Terminal again after restarting and shows what it printed meanwhile", async () => {
+    const name = "E2E durable sshd";
+    await $('[role="tab"][id^="tab-"]').click();
+    await $("button=New Host").click();
+    await $("#host-form-name").setValue(name);
+    await $("#host-form-address").setValue("127.0.0.1");
+    await $("#host-form-port").clearValue();
+    await $("#host-form-port").setValue(String(sshd.port()));
+    await $("#host-form-user").setValue(sshd.USER);
+    await $("button=Advanced").click();
+    await $("#host-form-durable-terminal").click();
+    await expect($("#host-form-durable-terminal")).toHaveAttribute("aria-checked", "true");
+    await $("button=Save").click();
+    await $(`//*[@role='tabpanel' and starts-with(@id,'tabpanel-') and not(@hidden)]//button[contains(., '${name}')]`).click();
+
+    const password = () => $('[role="dialog"] input[type="password"]');
+    const signIn = async () => {
+      const trust = $("button=Save and trust");
+      await browser.waitUntil(async () => await password().isDisplayed() || await trust.isDisplayed());
+      if (await trust.isDisplayed()) await trust.click();
+      await password().waitForDisplayed();
+      await password().setValue(sshd.PASSWORD);
+      await $('[role="dialog"]').$("button=Connect").click();
+    };
+    await signIn();
+    const activeTab = () => $('[role="tab"][id^="tab-"][aria-selected="true"]');
+    await activeTab().$('[data-status="connected"]').waitForExist();
+    const tab = await activeTab().getAttribute("id");
+    const panel = await activeTab().getAttribute("aria-controls");
+    const paneId = await $(`#${panel} [id^="pane-"]`).getAttribute("id");
+    if (!tab || !panel || !paneId) throw new Error("The Durable Terminal's tab has no saved identity.");
+    const pane = () => $(`#${paneId}`);
+    const focusTerminal = async () => {
+      const input = await pane().$("textarea.xterm-helper-textarea");
+      await browser.execute((textarea) => textarea.focus(), input);
+    };
+    const pids = async () => [...(await terminalText()).matchAll(/^pid-(\d+)-end$/gm)].map((match) => match[1]);
+
+    await waitForTerminalText(/\$\s*$/m, "a prompt");
+    await focusTerminal();
+    await typeCommand("echo pid-$$-end");
+    await browser.waitUntil(async () => (await pids()).length === 1, { timeoutMsg: "the shell never printed its pid" });
+    const [pid] = await pids();
+    // Printed while the app is closed.
+    await typeCommand(`sleep 4; echo durable-${run}-$((6*7))`);
+    // The pane's saved Durable Terminal, if any (the settings file sorts its keys).
+    const savedDurable = () => browser.execute(async (id) => {
+      type Saved = { workspace?: { tabs?: unknown[] } };
+      const tauri = (window as unknown as { __TAURI_INTERNALS__: { invoke(command: string): Promise<Saved> } }).__TAURI_INTERNALS__;
+      const { workspace } = await tauri.invoke("settings_load");
+      let durable: unknown;
+      JSON.stringify(workspace?.tabs ?? [], (key, value: unknown) => {
+        const pane = value as { id?: unknown; kind?: unknown; durable?: unknown } | null;
+        if (key === "pane" && pane?.id === id && pane.kind === "remote-terminal") durable = pane.durable;
+        return value;
+      });
+      return durable === undefined ? null : JSON.stringify(durable);
+    }, paneId.replace(/^pane-/, ""));
+    await browser.waitUntil(async () => /^\{"from":\d+,"id":"[0-9a-f]{16}"\}$/.test(await savedDurable() ?? ""), {
+      timeoutMsg: "The pane's Durable Terminal was never saved.",
+    });
+
+    await restartSmokeApp(browser, async () => {
+      const quitDialog = $('[role="dialog"]');
+      await expect(quitDialog.$("h2")).toHaveText("Quit SSH Astra?");
+      await quitDialog.$("button=Quit").click().catch(() => undefined);
+    });
+    await prepareWindow();
+    await $(`#${tab}`).click();
+    await pane().$("button=Connect").click();
+    await signIn();
+    // The same shell, with the line it printed while the app was closed.
+    await waitForTerminalText(new RegExp(`^durable-${run}-42$`, "m"), "the output printed while the app was closed");
+    await focusTerminal();
+    await typeCommand("echo pid-$$-end");
+    await browser.waitUntil(async () => (await pids()).length === 2, { timeoutMsg: "the shell never printed its pid again" });
+    expect(await pids()).toEqual([pid, pid]);
+    // Ends the shell on the server too.
+    await typeCommand("exit");
+    await waitForTerminalText(/^Process exited with code 0$/m, "the shell's exit");
   });
 });

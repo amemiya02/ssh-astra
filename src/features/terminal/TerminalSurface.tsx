@@ -8,7 +8,15 @@ import { BroadcastPaneContext, isBroadcastRecipient } from "@/features/workspace
 import type { TerminalCommand } from "@/features/workspace/shortcuts";
 import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
-import { incomingPane, movedTerminalReady, movingSourcePane, receiveMoveFence, registerMovableTerminal, restoreTerminalScreen } from "@/features/workspace/tab-window-move";
+import {
+  incomingPane,
+  movedTerminalReady,
+  movingSourcePane,
+  quietScreen,
+  receiveMoveFence,
+  registerMovableTerminal,
+  restoreTerminalScreen,
+} from "@/features/workspace/tab-window-move";
 import { fileBrowsers } from "@/features/files/fileBrowsers";
 import { hostsStore } from "@/features/hosts/hostsStore";
 import { openPathInFilePanel } from "@/features/files/terminalPathLinks";
@@ -21,6 +29,7 @@ import type { HostId } from "@/lib/ipc/hosts";
 import {
   answerAgentScreen,
   closeTerminal,
+  isUp,
   resizeTerminal,
   saveClipboardImage,
   writeTerminal,
@@ -50,7 +59,7 @@ import { PathLinkTooltip } from "./PathLinkTooltip";
 import { createPathProbe } from "./path-probe";
 import type { TerminalLinks } from "./link-click";
 import { attachPathLinks, type PathLinkTarget } from "./xterm-path-links";
-import { shellIntegration, useShellIntegration } from "./shellIntegration";
+import { shellIntegration, useShellIntegration, type TrackedShell } from "./shellIntegration";
 import { attachStickyCommand } from "./sticky-command";
 import { attachCommandRange, type CommandRange } from "./command-range";
 import { trackShellPromptInput } from "./shell-prompt-input";
@@ -242,6 +251,12 @@ export function TerminalSurface({
     };
     let exited = false;
     let connected = true;
+    /** Its shell is a Durable Terminal: a dropped Connection comes back to the same shell. */
+    let durable = false;
+    /** The shell's Shell integration state when its Connection dropped, for the same shell resumed. */
+    let keptShell: TrackedShell | undefined;
+    /** Output a restarted app replays: shown as a restored screen, without side effects. */
+    let replaying: (() => void) | undefined;
     const moved = incomingPane(paneId);
     const resizes = coalesceResizes(resizeTerminal);
     let generation = moved?.generation ?? 0;
@@ -529,7 +544,7 @@ export function TerminalSurface({
     void openSurface((event) => {
       if (lifetime.signal.aborted || exited) return;
       if (event.type === "output") {
-        if (activity && activityTabId !== undefined && event.data.length > 0) {
+        if (activity && activityTabId !== undefined && event.data.length > 0 && !replaying) {
           activity.output(activityTabId);
           if (activity.claimOutputNotice(activityTabId)) notifyNewOutput(labelRef.current, activityTabId);
         }
@@ -563,7 +578,7 @@ export function TerminalSurface({
         const finished = shellIntegration.event(paneId, event.event, xterm.buffer.active.type === "normal");
         if (event.event.type === "availability") marks.interrupt();
         else if (shellIntegration.get(paneId).status === "available") marks.event(event.event, cwd);
-        if (finished) {
+        if (finished && !replaying) {
           notifyCommandFinished(labelRef.current, finished, activity && activityTabId !== undefined
             ? { id: activityTabId, ...activity.notification(activityTabId) }
             : undefined);
@@ -572,20 +587,54 @@ export function TerminalSurface({
         completion.refresh();
         return;
       }
+      if (event.type === "durable") {
+        durable = true;
+        return;
+      }
+      if (event.type === "replaying") {
+        if (event.replaying && !replaying) {
+          // Its Triggers and notifications ran before the app restarted.
+          triggers.suspend();
+          const loud = quietScreen(xterm);
+          replaying = () => {
+            loud();
+            triggers.resume();
+          };
+        } else if (!event.replaying && replaying) {
+          const done = replaying;
+          replaying = undefined;
+          // Once xterm has parsed what was replayed.
+          xterm.write("", done);
+        }
+        return;
+      }
+      if (event.type === "outputGap") {
+        // Not counted as output: the offset stays the core's byte count.
+        xterm.write(`\r\n\x1b[2m${tRef.current("terminal.outputMissing")}\x1b[0m\r\n`);
+        return;
+      }
       if (event.type === "connection") {
+        const up = isUp(event.state);
+        // A Durable Terminal comes back to the same shell, still in its modes, directory and command.
+        const sameShell = event.state.state === "resumed";
         const recovered = !connected && event.state.state === "connected";
-        connected = event.state.state === "connected";
+        if (connected && !up && durable) keptShell = shellIntegration.store.getState().get(paneId);
+        connected = up;
         // Not counted as output: the offset stays the core's byte count.
         if (recovered) xterm.write(RECONNECT_RESET);
-        cwd = undefined;
-        reportedCwd = undefined;
-        latestCwd = undefined;
+        if (!durable) {
+          cwd = undefined;
+          reportedCwd = undefined;
+          latestCwd = undefined;
+          marks.interrupt();
+        }
         resetSuggestions();
-        marks.interrupt();
         invalidateAgentReview(paneId, true);
         if (connected) {
           generation++;
-          shellIntegration.open(paneId, id);
+          if (sameShell && keptShell) shellIntegration.restore(paneId, { ...keptShell, terminalId: id });
+          else shellIntegration.open(paneId, id);
+          keptShell = undefined;
           if (id !== undefined) {
             enablePaste(id);
             registerWriter(id);

@@ -196,3 +196,43 @@ fn private_markers_preserve_order_even_when_every_byte_arrives_separately() {
         .map(TerminalEvent::ShellIntegration)
     );
 }
+
+#[test]
+fn the_ready_marker_says_where_it_began_even_in_an_earlier_chunk() {
+    for cut in 0..READY.len() {
+        let mut out = ShellOutput::default();
+        out.hide_until_ready();
+        let first = [b"echoed hook\r\n".as_slice(), &READY[..cut]].concat();
+        assert_eq!(out.feed(&first).ready_at, None);
+        let shown = out.feed(&[&READY[cut..], b"$ "].concat());
+        // `first` ends `cut` bytes into the marker.
+        assert_eq!(shown.ready_at, Some(-(cut as isize)), "cut at {cut}");
+    }
+    let mut out = ShellOutput::default();
+    out.hide_until_ready();
+    assert_eq!(
+        out.feed(&[b"hook".as_slice(), READY].concat()).ready_at,
+        Some(4)
+    );
+}
+
+#[test]
+fn output_replayed_from_the_ready_marker_turns_shell_integration_on_and_shows_everything() {
+    let mut out = ShellOutput::default();
+    out.expect_ready();
+    let replay = [READY, b"$ ", b"\x1b]6973;prompt\x07"].concat();
+    let shown = out.feed(&replay);
+    assert_eq!(shown.output, replay);
+    assert_eq!(
+        shown.events,
+        [
+            ShellIntegrationEvent::Availability {
+                status: ShellIntegrationStatus::Available
+            },
+            ShellIntegrationEvent::PromptStart { prompt_id: 1 },
+        ]
+        .map(TerminalEvent::ShellIntegration)
+    );
+    // Only the first marker counts.
+    assert!(out.feed(b"\x1b]6973;unsupported\x07").events.is_empty());
+}

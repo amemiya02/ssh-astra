@@ -29,10 +29,12 @@ export function listLocalShells(): Promise<LocalShell[]> {
 
 /**
  * Where a remote Terminal stands after its Connection dropped (mirrors
- * `sshastra_core::terminal::ConnectionState`). `connected` means it is back, with a new shell.
+ * `sshastra_core::terminal::ConnectionState`). `connected` means it is back, with a new shell;
+ * `resumed` that it is back attached to the same Durable Terminal, whose programs kept running.
  */
 export type ConnectionState =
   | { state: "connected" }
+  | { state: "resumed" }
   | { state: "reconnecting"; attempt: number; attempts: number }
   /** No more automatic tries; `reconnectTerminal` tries again. */
   | { state: "disconnected"; reason: string; reportReconnectFailure: boolean; kind?: string };
@@ -44,6 +46,20 @@ export type ShellIntegrationEvent =
   | { type: "promptStart"; promptId: number }
   | { type: "commandStart"; commandLine: string | null }
   | { type: "commandEnd"; exitCode: number };
+
+/** Whether a Connection state means the Terminal's shell is reachable. */
+export function isUp(state: ConnectionState): state is Extract<ConnectionState, { state: "connected" | "resumed" }> {
+  return state.state === "connected" || state.state === "resumed";
+}
+
+/**
+ * A Durable Terminal a remote pane shows (ADR 0004): its id on the Host and the helper's raw
+ * offset a restarted app replays its output from.
+ */
+export interface DurableTerminalRef {
+  id: string;
+  from: number;
+}
 
 export type TerminalOutputKind = "log" | "recording";
 
@@ -67,6 +83,12 @@ export type TerminalEvent =
   | { type: "output"; data: Uint8Array }
   /** Remote Terminals only. */
   | { type: "connection"; state: ConnectionState }
+  /** A Durable Terminal's output the Host dropped before the app received it. */
+  | { type: "outputGap"; missing: number }
+  /** The remote Terminal's shell is this Durable Terminal. */
+  | { type: "durable"; durable: DurableTerminalRef }
+  /** Output a restarted app replays from a Durable Terminal starts (`true`) or has all arrived. */
+  | { type: "replaying"; replaying: boolean }
   /** The shell's current directory, from the local process or remote Shell integration. */
   | { type: "cwd"; path: string }
   | { type: "shellIntegration"; event: ShellIntegrationEvent }
@@ -83,6 +105,9 @@ export type TerminalMessage =
   | ArrayBuffer
   | number[]
   | { connection: ConnectionState }
+  | { outputGap: number }
+  | { durable: DurableTerminalRef }
+  | { replaying: boolean }
   | { cwd: string }
   | { shellIntegration: ShellIntegrationEvent }
   | { terminalLog: TerminalOutputStatus }
@@ -98,6 +123,9 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if (message instanceof ArrayBuffer) return { type: "output", data: new Uint8Array(message) };
   if (Array.isArray(message)) return { type: "output", data: Uint8Array.from(message) };
   if ("connection" in message) return { type: "connection", state: message.connection };
+  if ("outputGap" in message) return { type: "outputGap", missing: message.outputGap };
+  if ("durable" in message) return { type: "durable", durable: message.durable };
+  if ("replaying" in message) return { type: "replaying", replaying: message.replaying };
   if ("cwd" in message) return { type: "cwd", path: message.cwd };
   if ("shellIntegration" in message) return { type: "shellIntegration", event: message.shellIntegration };
   if ("terminalLog" in message) return { type: "terminalLog", status: message.terminalLog };

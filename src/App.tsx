@@ -629,6 +629,11 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
             onConnectRestoredPane={(paneId) => dispatch({ type: "connectRestoredPane", paneId })}
             onTitleChange={retitle}
             onRemoteTerminal={(paneId, id, savedHost) => dispatch({ type: "attachRemoteTerminal", paneId, id, savedHost })}
+            onDurableTerminal={(paneId, durable) => {
+              // A Terminal leaving for another Window keeps its Durable Terminal there.
+              if (movingSourcePane(paneId)) return;
+              dispatch({ type: "durableTerminal", paneId, durable });
+            }}
             onLocalCwd={(paneId, cwd) => dispatch({ type: "localCwd", paneId, cwd })}
             onStatusChange={setStatus}
             onTerminalEnded={(paneId, end) => {

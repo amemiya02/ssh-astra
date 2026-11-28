@@ -525,3 +525,38 @@ fn attach_to_a_terminal_that_is_not_running_fails_with_a_reason() {
     assert!(output.stdout.is_empty());
     assert!(!output.stderr.is_empty());
 }
+
+fn status(dir: &Path) -> String {
+    let output = Command::new(BIN)
+        .args(["status", ID, "--dir"])
+        .arg(dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn status_tells_running_from_ended_and_cleans_up_after_an_ended_terminal() {
+    let helper = Helper::start(&[]);
+    assert_eq!(status(&helper.dir), "running\n");
+
+    let (mut client, _) = helper.attach(0);
+    client.type_line("exit 3");
+    assert_eq!(client.exit_code(), 3);
+    assert_eq!(helper.wait_ended(), "3");
+    assert_eq!(status(&helper.dir), "exit 3\n");
+    assert!(!helper.exit_file().exists(), "the exit file is read once");
+    assert_eq!(status(&helper.dir), "ended\n");
+
+    // A killed helper leaves a socket nobody listens on.
+    let helper = Helper::start(&[]);
+    unsafe { libc::kill(helper.helper, libc::SIGKILL) };
+    wait_for(|| !alive(helper.helper));
+    assert!(helper.socket.exists());
+    assert_eq!(status(&helper.dir), "ended\n");
+    assert!(!helper.socket.exists(), "the stale socket is removed");
+
+    let nothing = tempfile::tempdir().unwrap();
+    assert_eq!(status(&nothing.path().join(".sshastra")), "ended\n");
+}

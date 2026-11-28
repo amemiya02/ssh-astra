@@ -27,7 +27,14 @@ import {
 import { remoteHomeDirectory } from "@/lib/ipc/files";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
-import { reconnectTerminal, setTerminalTitle, type ConnectionState, type TerminalId } from "@/lib/ipc/terminal";
+import {
+  isUp,
+  reconnectTerminal,
+  setTerminalTitle,
+  type ConnectionState,
+  type DurableTerminalRef,
+  type TerminalId,
+} from "@/lib/ipc/terminal";
 import { transferHost } from "@/lib/ipc/transfers";
 import { getSetting, setSetting, useSetting } from "@/lib/storage";
 import type { ConnectionStatus, ReconnectProgress, TerminalEnd } from "@/features/workspace/tabs";
@@ -40,6 +47,7 @@ import { TerminalSurface, type OpenTerminal } from "./TerminalSurface";
 /** The tab dot while a dropped Connection is retried. */
 const statusAfterDrop: Record<ConnectionState["state"], ConnectionStatus> = {
   connected: "connected",
+  resumed: "connected",
   reconnecting: "connecting",
   disconnected: "disconnected",
 };
@@ -62,7 +70,7 @@ interface PendingPrompt {
 }
 
 interface Recovery {
-  state: Exclude<ConnectionState, { state: "connected" }>;
+  state: Exclude<ConnectionState, { state: "connected" | "resumed" }>;
   steps: ObservedProgress[];
 }
 
@@ -71,6 +79,8 @@ interface RemoteTerminalViewProps {
   host: Host;
   initialCwd?: string;
   expectedTarget?: SshLinkTarget;
+  /** The Durable Terminal this pane showed before the app restarted: attach to it again. */
+  durable?: DurableTerminalRef;
   savedHostTerminal?: boolean;
   /** Whether this is the focused pane of the shown tab. */
   active?: boolean;
@@ -92,6 +102,8 @@ interface RemoteTerminalViewProps {
   onTerminal?(id: TerminalId | null, savedHost: boolean): void;
   /** Its shell exited, or its dropped Connection could not be reopened; sent before `onStatusChange`. */
   onEnded?(end: TerminalEnd): void;
+  /** Its shell is this Durable Terminal (`undefined`: no longer one, it ended). */
+  onDurable?(durable: DurableTerminalRef | undefined): void;
 }
 
 /**
@@ -103,6 +115,7 @@ export function RemoteTerminalView({
   host,
   initialCwd,
   expectedTarget,
+  durable,
   savedHostTerminal,
   active = true,
   visible = active,
@@ -114,6 +127,7 @@ export function RemoteTerminalView({
   onCwd,
   onTerminal,
   onEnded,
+  onDurable,
 }: RemoteTerminalViewProps) {
   const { t } = useTranslation();
   const [privacyMode] = useSetting(privacyModeSetting);
@@ -183,12 +197,17 @@ export function RemoteTerminalView({
   const onCwdRef = useRef(onCwd);
   const onTerminalRef = useRef(onTerminal);
   const onEndedRef = useRef(onEnded);
+  const onDurableRef = useRef(onDurable);
+  // Read when the Terminal opens; the pane saves what the Terminal reports later.
+  const durableRef = useRef(durable);
   useEffect(() => {
     displayNameRef.current = displayHost.name;
     onStatusChangeRef.current = onStatusChange;
     onCwdRef.current = onCwd;
     onTerminalRef.current = onTerminal;
     onEndedRef.current = onEnded;
+    onDurableRef.current = onDurable;
+    durableRef.current = durable;
   });
 
   // A sign-in question waiting in a background tab shows on the tab.
@@ -208,13 +227,19 @@ export function RemoteTerminalView({
       const handleEvent: Parameters<OpenTerminal>[1] = (event) => {
         if (signal.aborted) return;
         if (event.type === "cwd") onCwdRef.current?.(event.path);
-        if (event.type === "exit") exited = true;
+        if (event.type === "durable") onDurableRef.current?.(event.durable);
+        if (event.type === "exit") {
+          exited = true;
+          // Its shell is gone: the pane starts a new one next time.
+          onDurableRef.current?.(undefined);
+        }
         onEvent(event);
         if (event.type !== "connection") return;
         const state = event.state;
-        setConnected(state.state === "connected");
-        if (state.state !== "connected") {
-          terminalCwds.resetReport(paneId);
+        setConnected(isUp(state));
+        if (!isUp(state)) {
+          // A Durable Terminal comes back to the same shell, in the same directory.
+          if (!durableRef.current) terminalCwds.resetReport(paneId);
           setDropQuestion(null);
         }
         if (state.state === "disconnected" && state.reportReconnectFailure) {
@@ -260,7 +285,7 @@ export function RemoteTerminalView({
           if (signal.aborted || exited) return;
           opening = false;
           setRecovery((current) => {
-            if (state.state === "connected") return null;
+            if (isUp(state)) return null;
             return { state, steps: state.state === "reconnecting" ? [] : current?.steps ?? [] };
           });
         },
@@ -273,7 +298,7 @@ export function RemoteTerminalView({
         return moved.id;
       }
       const registered = await openRemoteTerminal(
-        host.id, size, handleEvent, ask, updates, initialCwd, expectedTarget,
+        host.id, size, handleEvent, ask, updates, initialCwd, expectedTarget, durableRef.current,
       ).finally(() => {
         opening = false;
       });
