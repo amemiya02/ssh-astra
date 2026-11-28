@@ -62,7 +62,7 @@ Command lines the app records locally for each saved Host after the user runs th
 _Avoid_: Shell history, which belongs to the shell
 
 **Command mark**:
-The place of one executed command in a Terminal's screen history: its prompt, command line, directory, where its output starts and ends, its start and end times and its exit code. It exists only while Shell integration is available, and goes away when its lines are trimmed from the screen history.
+The place of one executed command in a Terminal's screen history: its prompt, command line, directory, where its output starts and ends, its start and end times and its exit code. It comes from Shell integration, or from prompt markers (OSC 133 / 633) the user's shell already sends for other terminals, and goes away when its lines are trimmed from the screen history. Without either, pressing Enter off the start of a line records a low-confidence mark that only command jumps use.
 _Avoid_: Block, cell
 
 **Folded command**:
