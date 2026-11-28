@@ -1086,7 +1086,12 @@
       "home": "家目錄",
       "cancel": "取消",
       "uploadFailed": "無法開始向 {{host}} 上傳檔案。",
-      "pasteFailed": "無法將拖入的路徑貼到此 shell。"
+      "pasteFailed": "無法將拖入的路徑貼到此 shell。",
+      "actionTitle": "上傳檔案還是輸入路徑？",
+      "actionBody": "將拖入的檔案上傳到 {{host}}，或將它們在本機上的路徑輸入到 shell。",
+      "upload": "上傳",
+      "typePaths": "輸入路徑",
+      "remember": "記住我的選擇"
     },
     "commandHistory": {
       "title": "命令歷史",
@@ -1763,6 +1768,15 @@
       "pasteImages": {
         "label": "將剪貼簿圖片貼上為路徑",
         "description": "剪貼簿中只有圖片時，將圖片儲存為 PNG 並貼上其路徑。遠端終端機會將 PNG 上傳至該主機的 SSH Astra 快取目錄。"
+      },
+      "remoteFileDrop": {
+        "label": "拖到遠端終端機上的檔案",
+        "description": "將檔案上傳到終端機的目前目錄，或將它們在本機上的路徑輸入到 shell。選擇「詢問」則每次拖放時選擇。",
+        "options": {
+          "ask": "詢問",
+          "upload": "上傳",
+          "path": "輸入路徑"
+        }
       },
       "shellIntegration": {
         "label": "Shell 整合",

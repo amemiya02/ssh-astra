@@ -65,6 +65,14 @@ describe("terminal preferences", () => {
     expect((await openSettings(backend)).get(terminalSetting).rightClick).toBe(rightClick);
   });
 
+  it("asks what a file dropped on a remote Terminal is for until a choice is remembered", async () => {
+    expect((await openSettings(memoryBackend())).get(terminalSetting).remoteFileDrop).toBe("ask");
+    for (const remoteFileDrop of ["ask", "upload", "path"] as const) {
+      expect((await openSettings(memoryBackend({ terminal: { remoteFileDrop } }))).get(terminalSetting).remoteFileDrop).toBe(remoteFileDrop);
+    }
+    expect((await openSettings(memoryBackend({ terminal: { remoteFileDrop: "copy" } }))).get(terminalSetting).remoteFileDrop).toBe("ask");
+  });
+
   it("repairs an unknown right-click action", async () => {
     expect((await openSettings(memoryBackend({ terminal: { rightClick: "open" } }))).get(terminalSetting).rightClick).toBe("menu");
   });
@@ -112,6 +120,7 @@ describe("terminal preferences", () => {
       linkOpen: "modifierClick" as const,
       clipboardWrites: "always" as const,
       pasteImages: true,
+      remoteFileDrop: "path" as const,
       shellIntegration: false,
       commandHistory: true,
       inlineSuggestions: false,

@@ -1086,7 +1086,12 @@
       "home": "Home folder",
       "cancel": "Cancel",
       "uploadFailed": "Could not start the upload to {{host}}.",
-      "pasteFailed": "Could not paste the dropped paths into this shell."
+      "pasteFailed": "Could not paste the dropped paths into this shell.",
+      "actionTitle": "Upload the files or type their paths?",
+      "actionBody": "Upload the dropped files to {{host}}, or type their paths on this computer into the shell.",
+      "upload": "Upload",
+      "typePaths": "Type paths",
+      "remember": "Remember my choice"
     },
     "commandHistory": {
       "title": "Command history",
@@ -1763,6 +1768,15 @@
       "pasteImages": {
         "label": "Paste clipboard images as paths",
         "description": "When the clipboard contains only an image, save it as a PNG and paste its path. Remote Terminals upload the PNG to the Host’s SSH Astra cache."
+      },
+      "remoteFileDrop": {
+        "label": "Files dropped on a remote Terminal",
+        "description": "Upload the files into the Terminal’s current folder, or type their paths on this computer into the shell. Ask lets you choose on each drop.",
+        "options": {
+          "ask": "Ask",
+          "upload": "Upload",
+          "path": "Type paths"
+        }
       },
       "shellIntegration": {
         "label": "Shell integration",

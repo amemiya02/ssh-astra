@@ -56,6 +56,11 @@ export interface TerminalPrefs {
   /** Saves an image-only clipboard as a PNG and pastes its path. */
   pasteImages: boolean;
   /**
+   * What files dropped on a remote Terminal do: ask each time (the dialog can remember the answer
+   * here), upload them, or type their local paths (`RemoteTerminalView`).
+   */
+  remoteFileDrop: TerminalRemoteFileDrop;
+  /**
    * Type the ShellIntegration hook into new remote bash/zsh shells so the File panel follows `cd`.
    * Read by the core too (`TerminalSettings`); applies to Terminals opened afterwards.
    */
@@ -114,6 +119,9 @@ export const terminalLinkOpenModes: readonly TerminalLinkOpen[] = ["click", "mod
 /** Open the Terminal menu, paste, copy the selection (paste when there is none), or do nothing. */
 export type TerminalRightClick = "menu" | "paste" | "copyOrPaste" | "none";
 export const terminalRightClickModes: readonly TerminalRightClick[] = ["menu", "paste", "copyOrPaste", "none"];
+/** Ask each time, upload the dropped files, or type their local paths, quoted for the shell. */
+export type TerminalRemoteFileDrop = "ask" | "upload" | "path";
+export const terminalRemoteFileDropModes: readonly TerminalRemoteFileDrop[] = ["ask", "upload", "path"];
 /** Never, only while the Terminal has the focus, or always. */
 export type TerminalClipboardWrites = "off" | "focused" | "always";
 export const terminalClipboardWriteModes: readonly TerminalClipboardWrites[] = ["off", "focused", "always"];
@@ -175,6 +183,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   clipboardWrites: "focused",
   linkOpen: "click",
   pasteImages: false,
+  remoteFileDrop: "ask",
   shellIntegration: true,
   commandHistory: false,
   inlineSuggestions: true,
@@ -250,6 +259,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs |
     clipboardWrites: terminalClipboardWriteModes.find((mode) => mode === raw.clipboardWrites) ?? d.clipboardWrites,
     linkOpen: terminalLinkOpenModes.find((mode) => mode === raw.linkOpen) ?? d.linkOpen,
     pasteImages: bool(raw.pasteImages, d.pasteImages),
+    remoteFileDrop: terminalRemoteFileDropModes.find((mode) => mode === raw.remoteFileDrop) ?? d.remoteFileDrop,
     shellIntegration: bool(raw.shellIntegration, d.shellIntegration),
     commandHistory: bool(raw.commandHistory, d.commandHistory),
     inlineSuggestions: bool(raw.inlineSuggestions, d.inlineSuggestions),
