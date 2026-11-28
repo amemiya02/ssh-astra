@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
 import { XtermView, type TerminalBrowse } from "@/features/terminal/XtermView";
 import type { Pane } from "@/features/workspace/tabs";
+import { writeQuietly } from "./tmux-pane-history";
 import { measureTmuxPane } from "./tmux-pane-metrics";
 import { ignoreTerminalQueries } from "./tmux-pane-queries";
 import { tmuxViews } from "./tmux-view";
@@ -34,6 +35,7 @@ export function TmuxPaneView({ pane, active, visible }: {
     const stopQueries = ignoreTerminalQueries(xterm);
     const detach = tmux.attach(tmuxPane, {
       write: (data, done) => xterm.write(data, done),
+      restore: (data, done) => writeQuietly(xterm, data, done),
       metrics: () => measureTmuxPane(xterm),
     });
     // Cells have a size once the screen is first drawn.

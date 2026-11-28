@@ -1425,15 +1425,32 @@ describe("tmux view", () => {
 
       // A pane's output goes to its screen; the Terminal's own screen gets none of it.
       const drawn: string[] = [];
-      tmuxViews.get("gateway")!.attach(2, { write: (data, done) => { drawn.push(new TextDecoder().decode(data)); done(); } });
+      tmuxViews.get("gateway")!.attach(2, {
+        write: (data, done) => { drawn.push(new TextDecoder().decode(data)); done(); },
+        restore: (data, done) => { drawn.push(`history ${new TextDecoder().decode(data)}`); done(); },
+      });
       act(() => onEvent.onmessage({ tmuxOutput: { pane: 2, data: btoa("$ ls\r\n") } }));
-      expect(drawn).toEqual(["$ ls\r\n"]);
+      act(() => onEvent.onmessage({ tmuxHistory: { pane: 2, data: btoa("\x1bc$ ") } }));
+      expect(drawn).toEqual(["$ ls\r\n", "history \x1bc$ "]);
       await new Promise<void>((resolve) => terminal.write("", resolve));
       expect(screenText(terminal)).not.toContain("ls");
+      // Each pane's history was asked for, one after the other, once its window was listed.
+      expect(ipc.mock.calls.filter(([command]) => command === "terminal_tmux_history").map(([, args]) => args))
+        .toEqual([{ id: 7, pane: 2 }, { id: 7, pane: 3 }]);
 
-      act(() => onEvent.onmessage({ tmux: { type: "left", reason: "exited", message: null } }));
-      expect(changes.at(-1)).toEqual({ type: "view", active: false });
+      const session = { socket: "/tmp/tmux-1000/default", server: 42, session: 0, created: 1_700_000_000 };
+      act(() => onEvent.onmessage({ tmux: { type: "session", session } }));
+      expect(changes.at(-1)).toEqual({ type: "session", session });
+
+      act(() => onEvent.onmessage({ tmux: { type: "left", reason: "connectionLost" } }));
+      expect(changes.at(-1)).toEqual({ type: "view", active: false, resumable: true });
       expect(tmuxViews.get("gateway")).toBeUndefined();
+
+      // The new shell found no such session: the Terminal says so and forgets it.
+      act(() => onEvent.onmessage({ tmux: { type: "notResumed" } }));
+      await new Promise<void>((resolve) => terminal.write("", resolve));
+      expect(screenText(terminal)).toContain("tmux view did not come back");
+      expect(changes.at(-1)).toEqual({ type: "session", session: undefined });
     } finally {
       act(() => {
         detach?.();

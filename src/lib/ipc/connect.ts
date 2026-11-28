@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { SshLinkTarget } from "./launches";
 import type { HostId } from "./hosts";
-import { decodeTerminalMessage, type ConnectionState, type DurableTerminalAttach, type TerminalEvent, type TerminalMessage, type TerminalId, type TerminalSize } from "./terminal";
+import { decodeTerminalMessage, type ConnectionState, type DurableTerminalAttach, type TerminalEvent, type TerminalMessage, type TerminalId, type TerminalSize, type TmuxSessionRef } from "./terminal";
 
 /** A question the backend asks while connecting (`src-tauri/src/prompts.rs`). */
 export type ConnectPrompt =
@@ -121,7 +121,8 @@ function sendPromptAnswer(id: number, answer: PromptAnswer): Promise<void> {
  * called for each question (host key, password, key passphrase,
  * keyboard-interactive). Rejects with a `CommandError`
  * (e.g. `kind: "hostKeyMismatch"`) when the connect fails. `durable` attaches to that running
- * Durable Terminal (a pane restored after a restart) instead of starting a shell.
+ * Durable Terminal (a pane restored after a restart) instead of starting a shell. `tmuxSession`:
+ * the tmux session its tmux view showed before the restart; the new shell attaches to it again.
  */
 export async function openRemoteTerminal(
   hostId: HostId,
@@ -132,10 +133,11 @@ export async function openRemoteTerminal(
   cwd?: string,
   expectedTarget?: SshLinkTarget,
   durable?: DurableTerminalAttach,
+  tmuxSession?: TmuxSessionRef,
 ): Promise<{ id: TerminalId; savedHost: boolean }> {
   const onPrompt = connectPromptChannel(ask, updates);
   const events = new Channel<TerminalMessage>((message) =>
     onEvent(decodeTerminalMessage(message)),
   );
-  return invoke("remote_terminal_open", { hostId, size, onEvent: events, onPrompt, cwd, expectedTarget, durable });
+  return invoke("remote_terminal_open", { hostId, size, onEvent: events, onPrompt, cwd, expectedTarget, durable, tmuxSession });
 }

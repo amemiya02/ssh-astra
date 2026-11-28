@@ -12,7 +12,13 @@ function fakeTmux(listing: string[], refuse?: (action: TmuxAction) => string | u
   const actions: TmuxAction[] = [];
   const acknowledged: number[] = [];
   const changes: TmuxWindowsChange[] = [];
+  const fetched: number[] = [];
+  const fetches: (() => void)[] = [];
   const view = createTmuxView({
+    history(pane) {
+      fetched.push(pane);
+      return new Promise<void>((resolve) => fetches.push(resolve));
+    },
     command(command) {
       commands.push(command);
       return Promise.resolve<TmuxReply>(command === LIST_WINDOWS ? { ok: true, lines: listing } : { ok: true, lines: [] });
@@ -24,7 +30,12 @@ function fakeTmux(listing: string[], refuse?: (action: TmuxAction) => string | u
     },
     acknowledge: (bytes) => acknowledged.push(bytes),
   }, (change) => changes.push(change));
-  return { view, commands, actions, acknowledged, changes, last: () => changes.at(-1) };
+  /** Lets the oldest history fetch finish. */
+  const fetchDone = async () => {
+    fetches.shift()?.();
+    await settle();
+  };
+  return { view, commands, actions, acknowledged, changes, fetched, fetchDone, last: () => changes.at(-1) };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -99,7 +110,7 @@ describe("tmux view", () => {
     let finish: (() => void)[] = [];
 
     tmux.view.output(1, bytes(1000));
-    tmux.view.attach(1, { write: (data, done) => { drawn.push(data.byteLength); finish.push(done); } });
+    tmux.view.attach(1, { write: (data, done) => { drawn.push(data.byteLength); finish.push(done); }, restore: () => undefined });
     expect(drawn).toEqual([1000]);
     tmux.view.output(1, bytes(OUTPUT_ACK_BATCH));
     expect(drawn).toEqual([1000, OUTPUT_ACK_BATCH]);
@@ -116,8 +127,57 @@ describe("tmux view", () => {
 
     expect(tmux.acknowledged.reduce((sum, n) => sum + n, 0)).toBe(OUTPUT_ACK_BATCH * 32);
     const drawn: number[] = [];
-    tmux.view.attach(3, { write: (data) => drawn.push(data.byteLength) });
+    tmux.view.attach(3, { write: (data) => drawn.push(data.byteLength), restore: () => undefined });
     expect(drawn.reduce((sum, n) => sum + n, 0)).toBeLessThanOrEqual(PENDING_PANE_OUTPUT);
+  });
+
+  it("fetches each pane's history once, one pane at a time, as tmux lists or adds panes", async () => {
+    const tmux = fakeTmux(["@1 0 %1 b25d,80x24,0,0,1  bash", "@4 1 %6 c0de,80x24,0,0{40x24,0,0,5,39x24,41,0,6}  vim"]);
+    tmux.view.start();
+    await settle();
+
+    expect(tmux.fetched).toEqual([1]);
+    await tmux.fetchDone();
+    expect(tmux.fetched).toEqual([1, 5]);
+    await tmux.fetchDone();
+    await tmux.fetchDone();
+    expect(tmux.fetched).toEqual([1, 5, 6]);
+
+    tmux.view.notification({ type: "layoutChange", window: 1, layout: "c0de,80x24,0,0[80x12,0,0,1,80x11,0,13,2]", visibleLayout: null, flags: "*" });
+    tmux.view.notification({ type: "sessionChanged", session: 0, name: "main" });
+    await settle();
+    expect(tmux.fetched).toEqual([1, 5, 6, 2]);
+    // Nothing more is fetched once tmux view ended.
+    tmux.view.notification({ type: "layoutChange", window: 1, layout: "c0de,80x24,0,0[80x12,0,0,1,80x11,0,13,3]", visibleLayout: null, flags: "*" });
+    tmux.view.close();
+    await tmux.fetchDone();
+    expect(tmux.fetched).toEqual([1, 5, 6, 2]);
+  });
+
+  it("draws a pane's history in place of what it showed, then the output after it", () => {
+    const tmux = fakeTmux([]);
+    const text = (data: string) => new TextEncoder().encode(data);
+    const drawn: string[] = [];
+    const finish: (() => void)[] = [];
+    const screen = {
+      write: (data: Uint8Array, done: () => void) => { drawn.push(`write ${new TextDecoder().decode(data)}`); finish.push(done); },
+      restore: (data: Uint8Array, done: () => void) => { drawn.push(`restore ${new TextDecoder().decode(data)}`); finish.push(done); },
+    };
+
+    // Before its screen is drawn: only the history and what came after it are kept.
+    tmux.view.output(1, text("old"));
+    tmux.view.history(1, text("history"));
+    tmux.view.output(1, text("new"));
+    expect(tmux.acknowledged.reduce((sum, n) => sum + n, 0)).toBe(0);
+    tmux.view.attach(1, screen);
+    expect(drawn).toEqual(["restore history", "write new"]);
+
+    // On a drawn screen: acknowledged once written, like output.
+    tmux.view.history(1, text("again"));
+    expect(drawn.at(-1)).toBe("restore again");
+    for (const done of finish) done();
+    tmux.view.close();
+    expect(tmux.acknowledged.reduce((sum, n) => sum + n, 0)).toBe("oldhistorynewagain".length);
   });
 
   it("types into a pane byte for byte, and nothing once tmux view ended", () => {
@@ -138,7 +198,7 @@ describe("tmux view: the app's actions and its size", () => {
   });
 
   const metrics: TmuxPaneMetrics = { cellWidth: 10, cellHeight: 20, chromeWidth: 30, chromeHeight: 16 };
-  const screen = { write: () => undefined, metrics: () => metrics };
+  const screen = { write: () => undefined, restore: () => undefined, metrics: () => metrics };
 
   it("does what the app asks in order and resolves with tmux's refusal, if any", async () => {
     const tmux = fakeTmux([], (action) => action.type === "splitPane" ? "no space for new pane" : undefined);

@@ -38,6 +38,7 @@ import {
   type ConnectionState,
   type DurableTerminalRef,
   type TerminalId,
+  type TmuxSessionRef,
 } from "@/lib/ipc/terminal";
 import { transferHost } from "@/lib/ipc/transfers";
 import { getSetting, setSetting, useSetting } from "@/lib/storage";
@@ -88,6 +89,8 @@ interface RemoteTerminalViewProps {
   expectedTarget?: SshLinkTarget;
   /** The Durable Terminal this pane showed before the app restarted: attach to it again. */
   durable?: DurableTerminalRef;
+  /** The tmux session its tmux view showed (`Pane.tmuxSession`): a restored pane's new shell attaches to it again. */
+  tmuxSession?: TmuxSessionRef;
   savedHostTerminal?: boolean;
   /** Whether this is the focused pane of the shown tab. */
   active?: boolean;
@@ -125,6 +128,7 @@ export function RemoteTerminalView({
   initialCwd,
   expectedTarget,
   durable,
+  tmuxSession,
   savedHostTerminal,
   active = true,
   visible = active,
@@ -242,6 +246,7 @@ export function RemoteTerminalView({
   const onDurableRef = useRef(onDurable);
   // Read when the Terminal opens; the pane saves what the Terminal reports later.
   const durableRef = useRef(durable);
+  const tmuxSessionRef = useRef(tmuxSession);
   useEffect(() => {
     displayNameRef.current = displayHost.name;
     onStatusChangeRef.current = onStatusChange;
@@ -250,6 +255,7 @@ export function RemoteTerminalView({
     onEndedRef.current = onEnded;
     onDurableRef.current = onDurable;
     durableRef.current = durable;
+    tmuxSessionRef.current = tmuxSession;
   });
 
   // A sign-in question waiting in a background tab shows on the tab.
@@ -351,6 +357,7 @@ export function RemoteTerminalView({
       }
       const registered = await openRemoteTerminal(
         host.id, size, handleEvent, ask, updates, initialCwd, expectedTarget, resume ?? durableRef.current,
+        tmuxSessionRef.current,
       ).finally(() => {
         opening = false;
       });

@@ -901,8 +901,10 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
               }}
               onLocalCwd={(paneId, cwd) => dispatch({ type: "localCwd", paneId, cwd })}
               onTmux={(paneId, change) => dispatch(change.type === "view"
-                ? { type: "tmuxView", paneId, active: change.active }
-                : { type: "tmuxWindows", paneId, windows: change.windows, current: change.current, chrome: change.chrome })}
+                ? { type: "tmuxView", paneId, active: change.active, resumable: change.resumable }
+                : change.type === "session"
+                  ? { type: "tmuxSession", paneId, session: change.session }
+                  : { type: "tmuxWindows", paneId, windows: change.windows, current: change.current, chrome: change.chrome })}
               onStatusChange={setStatus}
               onTerminalEnded={(paneId, end) => {
                 // A Terminal leaving for another Window ends here without its shell ending.

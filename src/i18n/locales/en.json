@@ -1538,7 +1538,8 @@
       "detach": "Detach",
       "paneLabel": "tmux pane %{{pane}}",
       "unavailable": "In tmux panes, Broadcast does not type, Shell integration is not set up, and files dropped are not uploaded in the Terminal.",
-      "refused": "tmux did not do that: {{message}}"
+      "refused": "tmux did not do that: {{message}}",
+      "notResumed": "tmux view did not come back: the tmux session it showed is no longer there."
     }
   },
   "proxy": {

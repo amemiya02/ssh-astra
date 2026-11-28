@@ -1538,7 +1538,8 @@
       "detach": "分離",
       "paneLabel": "tmux 窗格 %{{pane}}",
       "unavailable": "在 tmux 窗格中，廣播不會輸入，不設定 Shell 整合，拖入的檔案也不會在終端機中上傳。",
-      "refused": "tmux 沒有執行：{{message}}"
+      "refused": "tmux 沒有執行：{{message}}",
+      "notResumed": "tmux 檢視未能恢復：它顯示的 tmux 工作階段已不存在。"
     }
   },
   "proxy": {

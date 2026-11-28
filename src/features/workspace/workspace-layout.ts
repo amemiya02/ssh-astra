@@ -1,7 +1,7 @@
 import type { TabNotify } from "@/features/notifications/notification-policy";
 import { defineSection } from "@/lib/storage";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
-import type { DurableTerminalRef } from "@/lib/ipc/terminal";
+import type { DurableTerminalRef, TmuxSessionRef } from "@/lib/ipc/terminal";
 import { ansiHues } from "@/theme/monogram-ink";
 import { parseLocalShellId } from "@/features/terminal/terminal-prefs";
 import type { BroadcastGroup } from "./broadcast";
@@ -15,8 +15,8 @@ export type SavedPane = { id: string } & (
   | { kind: "home" | "settings" | "transfers" }
   | { kind: "local-terminal"; cwd?: string; shellId?: string }
   | { kind: Exclude<HostedPaneKind, "remote-terminal">; hostId: string }
-  /** `durable`: the Durable Terminal to attach to again (ADR 0004). */
-  | { kind: "remote-terminal"; hostId: string; durable?: DurableTerminalRef }
+  /** `durable`: the Durable Terminal to attach to again (ADR 0004); `tmuxSession`: the tmux session its tmux view showed. */
+  | { kind: "remote-terminal"; hostId: string; durable?: DurableTerminalRef; tmuxSession?: TmuxSessionRef }
 );
 
 /** A tab as saved: its layout, title, colour, lock and notifications, never live state. */
@@ -110,8 +110,10 @@ function serializeLayout(layout: PaneLayout): PaneLayout<SavedPane> | undefined 
     } };
   }
   if (pane.kind === "remote-terminal") {
-    const { durable } = pane;
-    return { type: "pane", pane: { id, kind: pane.kind, hostId: pane.host.id, ...(durable ? { durable } : {}) } };
+    const { durable, tmuxSession } = pane;
+    return { type: "pane", pane: {
+      id, kind: pane.kind, hostId: pane.host.id, ...(durable ? { durable } : {}), ...(tmuxSession ? { tmuxSession } : {}),
+    } };
   }
   return { type: "pane", pane: "host" in pane ? { id, kind: pane.kind, hostId: pane.host.id } : { id, kind: pane.kind } };
 }
@@ -185,8 +187,10 @@ function parsePane(raw: unknown): SavedPane | undefined {
     case "port-forwards": {
       const hostId = isId(raw.hostId) ? raw.hostId : isRecord(raw.host) ? raw.host.id : undefined;
       if (!isId(hostId)) return undefined;
-      const durable = kind === "remote-terminal" ? parseDurable(raw.durable) : undefined;
-      return kind === "remote-terminal" && durable ? { id, kind, hostId, durable } : { id, kind, hostId };
+      if (kind !== "remote-terminal") return { id, kind, hostId };
+      const durable = parseDurable(raw.durable);
+      const tmuxSession = parseTmuxSession(raw.tmuxSession);
+      return { id, kind, hostId, ...(durable ? { durable } : {}), ...(tmuxSession ? { tmuxSession } : {}) };
     }
   }
 }
@@ -197,6 +201,15 @@ function parseDurable(raw: unknown): DurableTerminalRef | undefined {
   const { from } = raw;
   if (typeof from !== "number" || !Number.isSafeInteger(from) || from < 0) return undefined;
   return { id: raw.id, from };
+}
+
+/** A tmux session as tmux reported it: an absolute socket path and whole numbers. */
+function parseTmuxSession(raw: unknown): TmuxSessionRef | undefined {
+  if (!isRecord(raw) || typeof raw.socket !== "string" || !raw.socket.startsWith("/")) return undefined;
+  const { server, session, created } = raw;
+  const whole = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  if (!whole(server) || !whole(session) || !whole(created)) return undefined;
+  return { socket: raw.socket, server, session, created };
 }
 
 function parseLayout(raw: unknown, readPane: ReadPane, depth: number): PaneLayout<SavedPane> | undefined {
@@ -281,7 +294,10 @@ export function restoreTab(
     const restoreConnection = mode === "connect" ? { order: nextOrder() }
       : mode === "connectOnSwitch" ? "whenShown" : "manual";
     const durable = pane.kind === "remote-terminal" ? pane.durable : undefined;
-    return { id, kind, host, status: "disconnected", restoreConnection, ...(durable ? { durable } : {}) };
+    const tmuxSession = pane.kind === "remote-terminal" ? pane.tmuxSession : undefined;
+    return {
+      id, kind, host, status: "disconnected", restoreConnection, ...(durable ? { durable } : {}), ...(tmuxSession ? { tmuxSession } : {}),
+    };
   }
   function restoreLayout(layout: PaneLayout<SavedPane>): PaneLayout | undefined {
     if (layout.type === "split") {
