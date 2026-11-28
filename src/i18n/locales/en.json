@@ -576,6 +576,14 @@
     "duplicate": "Duplicate tab",
     "moveToNewWindow": "Move to New Window",
     "moveToNewWindowFailed": "Could not move the tab to a new Window.",
+    "moveIntoWindowFailed": "Could not move the tab to the other Window.",
+    "moveRefused": {
+      "home": "Home stays in its Window: every Window has its own.",
+      "notTerminal": "Only Terminal tabs can be dragged to another Window. Open this page there instead.",
+      "tmuxView": "A tab showing a tmux view cannot move to another Window yet. Detach tmux first.",
+      "notReady": "The tab can move once its Terminals have opened.",
+      "onlyTab": "This is the Window's only tab. Drop it onto another Window to move it there."
+    },
     "rename": "Rename tab",
     "renameHint": "Enter saves, Esc cancels. Clear the title to use the automatic name.",
     "title": "Tab title",

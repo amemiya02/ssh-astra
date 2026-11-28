@@ -66,12 +66,44 @@ export function setMacosMenu(spec: MacosMenuSpec): Promise<void> {
   return invoke("macos_menu_set", { spec });
 }
 
-export function prepareTabMove(token: string, terminals: TerminalId[], temporaryHosts: HostId[]): Promise<void> {
-  return invoke("window_prepare_tab_move", { token, terminals, temporaryHosts });
+/** `into` names an open Window that takes the tab; without it a new Window opens for it. */
+export function prepareTabMove(token: string, terminals: TerminalId[], temporaryHosts: HostId[], into?: string): Promise<void> {
+  return invoke("window_prepare_tab_move", { token, terminals, temporaryHosts, into: into ?? null });
 }
 
-export function openTabMove(token: string, payload: object): Promise<void> {
-  return invoke("window_open_tab_move", { token, payload });
+/**
+ * A tab dropped outside its Window: the pointer (`x`, `y`) and where the drag started
+ * (`grabX`, `grabY`), in this Window's client coordinates.
+ */
+export interface TabDrop {
+  x: number;
+  y: number;
+  grabX: number;
+  grabY: number;
+}
+
+/** A new Window opened for a dropped tab (`drop`) appears under the pointer, this Window's size. */
+export function openTabMove(token: string, payload: object, drop?: TabDrop): Promise<void> {
+  return invoke("window_open_tab_move", { token, payload, drop: drop ?? null });
+}
+
+/** What is under a point outside this Window: still this Window (its frame), another Window, or the desktop. */
+export type TabDropTarget = { type: "inside" } | { type: "window"; label: string } | { type: "desktop" };
+
+export function tabDropTarget(x: number, y: number): Promise<TabDropTarget> {
+  return invoke("window_tab_drop_target", { x, y });
+}
+
+/**
+ * Calls `onIncoming` when another Window moves a tab into this open one (read it with
+ * `readIncomingTabMove`), and `onFailed` when that move fails before it completes.
+ * Does nothing outside the app. Returns the unsubscribe.
+ */
+export function onTabMovesIn(onIncoming: () => void, onFailed: () => void): () => void {
+  if (!isTauri()) return () => {};
+  const window = getCurrentWebviewWindow();
+  const subscriptions = [window.listen("tab-move-incoming", onIncoming), window.listen("tab-move-failed", onFailed)];
+  return () => subscriptions.forEach((subscription) => void subscription.then((unlisten) => unlisten(), () => undefined));
 }
 
 export function cancelTabMove(token: string): Promise<void> {

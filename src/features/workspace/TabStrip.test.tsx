@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
-import { TabStrip } from "./TabStrip";
+import { TabStrip, type TabDragOut } from "./TabStrip";
 import { WorkspaceDragContext } from "./WorkspaceDragContext";
 import { createTabActivity } from "./tab-activity";
 import { parseTmuxLayout } from "@/features/tmux/tmux-layout";
@@ -27,6 +27,7 @@ const activity = createTabActivity();
 /** A tab strip with the App's part: the tab state and which tab is being renamed. */
 function render(initial: TabsState, renaming: string | null = null) {
   const actions: TabMenuAction[] = [];
+  const draggedOut: [string, TabDragOut][] = [];
   let startRenaming: (id: string | null) => void = () => undefined;
   function Strip() {
     const [state, setState] = useState(initial);
@@ -53,6 +54,7 @@ function render(initial: TabsState, renaming: string | null = null) {
             onNewLocalTerminal={() => {}}
             onNewLocalShell={() => {}}
             onSplit={() => {}}
+            onDragOut={(id, drop) => draggedOut.push([id, drop])}
           />
         </WorkspaceDragContext>
       </TooltipProvider>
@@ -70,7 +72,7 @@ function render(initial: TabsState, renaming: string | null = null) {
   const press = (key: string) => act(() => {
     field()!.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }));
   });
-  return { actions, field, tab, type, press, rename: (id: string | null) => act(() => startRenaming(id)) };
+  return { actions, draggedOut, field, tab, type, press, rename: (id: string | null) => act(() => startRenaming(id)) };
 }
 
 const twoTabs = tabsReducer(
@@ -143,6 +145,30 @@ describe("TabStrip: renaming in place", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(field()?.closest('[data-tab="two"]')).not.toBeNull();
     expect(document.activeElement).toBe(field());
+  });
+});
+
+describe("TabStrip: dragging a tab out of the Window", () => {
+  const pointer = (target: EventTarget, type: string, clientX: number, clientY: number) => act(() => {
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, isPrimary: true, pointerId: 1, clientX, clientY }));
+  });
+  const drag = (element: HTMLElement, to: { x: number; y: number }) => {
+    pointer(element, "pointerdown", 40, 12);
+    pointer(document, "pointermove", 50, 12);
+    pointer(document, "pointermove", to.x, to.y);
+    pointer(document, "pointerup", to.x, to.y);
+  };
+
+  it("hands over a tab released outside the Window, with where it was grabbed", () => {
+    const { draggedOut, tab } = render(twoTabs);
+    drag(tab("one").closest<HTMLElement>("[data-tab]")!, { x: window.innerWidth + 200, y: 30 });
+    expect(draggedOut).toEqual([["one", { x: window.innerWidth + 200, y: 30, grabX: 40, grabY: 12 }]]);
+  });
+
+  it("keeps a tab released inside the Window", () => {
+    const { draggedOut, tab } = render(twoTabs);
+    drag(tab("one").closest<HTMLElement>("[data-tab]")!, { x: 300, y: 300 });
+    expect(draggedOut).toEqual([]);
   });
 });
 

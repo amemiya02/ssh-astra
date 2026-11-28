@@ -183,6 +183,8 @@ export type TabsAction =
   | { type: "cycle"; step: 1 | -1 }
   | { type: "move"; id: string; to: number }
   | { type: "removeMovedTab"; id: string }
+  /** A tab another Window moved here: it joins at the end and becomes the active tab. */
+  | { type: "adoptMovedTab"; tab: Tab }
   | { type: "split"; orientation: SplitOrientation; pane: Pane; paneId?: string }
   | ({ type: "resizeSplit"; tabId: string } & SplitResize)
   /** Moves the divider beside the active tab's focused pane one step that way (`resizePaneInDirection`). */
@@ -580,6 +582,9 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
       return duplicateTab(state, action);
     case "removeMovedTab":
       return closeTabs(state, action.id, "close", undefined, true);
+    case "adoptMovedTab":
+      if (state.tabs.some((tab) => tab.id === action.tab.id)) return state;
+      return { ...state, tabs: [...state.tabs, action.tab], activeId: action.tab.id };
     case "close":
     case "closeOthers":
       return closeTabs(state, action.id, action.type);
