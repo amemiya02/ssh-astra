@@ -571,6 +571,49 @@ describe("tabsReducer: focus by direction", () => {
   });
 });
 
+describe("tabsReducer: focus by pane number", () => {
+  // ┌─────┬─────┐
+  // │ a.1 │ a.3 │  a.3 was split off a.1, then a.2 off a.1 downwards:
+  // ├─────┤     │  layout order reads a.1, a.2, a.3.
+  // │ a.2 │     │
+  // └─────┴─────┘
+  function threePanes(): TabsState {
+    let state = withTabs(["a"], "a");
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.3") });
+    state = tabsReducer(state, { type: "focusPane", paneId: "a.1" });
+    return tabsReducer(state, { type: "split", orientation: "vertical", pane: local("a.2") });
+  }
+  const jump = (state: TabsState, index: number) => tabsReducer(state, { type: "focusPaneNumber", index });
+  const focused = (state: TabsState) => activeTab(state)?.activePaneId;
+
+  it("numbers panes in layout order, not in the order they were opened", () => {
+    expect(paneIds(threePanes(), "a")).toEqual(["a.1", "a.2", "a.3"]);
+    expect(focused(jump(threePanes(), 0))).toBe("a.1");
+    expect(focused(jump(threePanes(), 1))).toBe("a.2");
+    expect(focused(jump(threePanes(), 2))).toBe("a.3");
+  });
+
+  it("ignores a number with no pane, the pane already focused and an empty window", () => {
+    const state = threePanes();
+    expect(jump(state, 3)).toBe(state);
+    expect(focused(state)).toBe("a.2");
+    expect(jump(state, 1)).toBe(state);
+    expect(jump(emptyTabs, 0)).toBe(emptyTabs);
+  });
+
+  it("remembers the pane it left, so closing the new one goes back", () => {
+    let state = jump(threePanes(), 2);
+    state = jump(state, 0);
+    state = tabsReducer(state, { type: "closePane", paneId: "a.1" });
+    expect(focused(state)).toBe("a.3");
+  });
+
+  it("restores a maximized layout to show the pane it goes to", () => {
+    const state = tabsReducer(threePanes(), { type: "toggleMaximizePane" });
+    expect(activeTab(jump(state, 2))).toMatchObject({ activePaneId: "a.3", paneMaximized: undefined });
+  });
+});
+
 describe("tabsReducer: focus history", () => {
   const focused = (state: TabsState) => activeTab(state)?.activePaneId;
 
