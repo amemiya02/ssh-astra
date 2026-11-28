@@ -222,7 +222,7 @@ const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.l
  * Small-file cells also give the time per file in round trips (the median
  * SFTP `stat` time SSH Astra saw on that link). */
 function summary() {
-  const name = (r) => r.transfer ? "SSH Astra TransferQueue" : r.layer ? `SSH Astra ${r.layer}` : r.openssh ? `OpenSSH ${r.openssh}` : null;
+  const name = (r) => r.transfer ? `SSH Astra TransferQueue${r.packed ? ", packed" : ""}` : r.layer ? `SSH Astra ${r.layer}` : r.openssh ? `OpenSSH ${r.openssh}` : null;
   const rows = new Map();
   const rtts = new Map();
   for (const r of results) if (r.rtt_ms != null) rtts.set(r.link, [...(rtts.get(r.link) ?? []), r.rtt_ms]);
@@ -267,6 +267,7 @@ function summary() {
     });
     return ratios.length ? `${Math.round(median(ratios) * 100)}%` : "";
   };
+  if (![...rows.values()].some((row) => row.label === "OpenSSH scp")) return lines.join("\n");
   lines.push("", `Speed relative to OpenSSH scp in the same round (median over rounds):`, "");
   lines.push(`| Workload | Client | ${links.join(" | ")} |`, `| --- | --- |${links.map(() => " --- |").join("")}`);
   for (const row of [...rows.values()].sort((a, b) => order.indexOf(a.workload) - order.indexOf(b.workload))) {
