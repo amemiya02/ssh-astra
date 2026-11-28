@@ -164,6 +164,12 @@ describe("sshastra", () => {
       await relaunchSmokeApp();
       await expect(tab).toHaveAttribute("aria-controls", panelId);
       await expect(pane.$(".xterm")).toBeDisplayed();
+      // The second process refuses an argument it does not understand before handing anything over.
+      const refused = await relaunchSmokeApp(["--single-instance-check", "argument with spaces"]).then(
+        () => undefined, (error: Error & { code?: unknown }) => error);
+      expect(refused?.code).toBe(2);
+      expect(refused?.message).toContain("unknown argument");
+      await expect(tab).toHaveAttribute("aria-controls", panelId);
       const tabsBeforeLink = await tabIds();
       await relaunchSmokeApp([`ssh://${linkUser}:${linkPassword}@[${warmLink.address}]:${warmLink.port}`]);
       await cancelSshLink(warmLink, tabsBeforeLink);
