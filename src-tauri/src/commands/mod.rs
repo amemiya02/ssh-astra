@@ -7,6 +7,7 @@ pub mod command_history;
 pub mod connections;
 pub mod credentials;
 pub mod diagnostics;
+pub mod durable;
 pub mod edit;
 pub mod files;
 pub mod forwards;

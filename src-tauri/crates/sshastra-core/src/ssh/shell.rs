@@ -19,7 +19,7 @@ enum Command {
 
 /// What a [`RemoteShell`] reports. `Exit` or `Lost` comes last.
 #[derive(Debug)]
-pub(super) enum ShellEvent {
+pub(crate) enum ShellEvent {
     Output(Vec<u8>),
     /// The shell ended (or was closed).
     Exit {

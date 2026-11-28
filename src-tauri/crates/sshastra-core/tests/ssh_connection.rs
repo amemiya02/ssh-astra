@@ -194,6 +194,7 @@ fn host_at(address: &str, port: u16, user: &str) -> Host {
         forwards: Vec::new(),
         bookmarks: Vec::new(),
         open_ssh_source: None,
+        durable_terminal: false,
         group_id: None,
     }
 }
@@ -681,6 +682,7 @@ async fn an_unreachable_address_is_reported() {
         forwards: Vec::new(),
         bookmarks: Vec::new(),
         open_ssh_source: None,
+        durable_terminal: false,
         group_id: None,
     };
     let prompter = ScriptedPrompter::new(HostKeyDecision::SaveAndTrust, &[]);
@@ -1252,6 +1254,7 @@ fn behind(name: &str, jump: &Host) -> Host {
         forwards: Vec::new(),
         bookmarks: Vec::new(),
         open_ssh_source: None,
+        durable_terminal: false,
         group_id: None,
     }
 }

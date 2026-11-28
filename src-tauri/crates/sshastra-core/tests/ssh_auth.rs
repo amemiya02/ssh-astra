@@ -141,6 +141,7 @@ fn host(sshd: &Sshd, auth: HostAuth) -> Host {
         forwards: Vec::new(),
         bookmarks: Vec::new(),
         open_ssh_source: None,
+        durable_terminal: false,
         group_id: None,
     }
 }

@@ -164,6 +164,7 @@
       "identitiesOnly": "Identities only",
       "forwardAgent": "Agent forwarding",
       "allowLegacyAlgorithms": "Allow legacy algorithms",
+      "durableTerminal": "Durable Terminal",
       "openOnStartup": "Open at startup",
       "keepaliveSeconds": "Keepalive interval (seconds)",
       "postLoginCommand": "Post-login command",
@@ -211,6 +212,15 @@
     "identitiesOnlyHint": "When a key file is selected, offer only its matching key from ssh-agent and skip default key files.",
     "allowLegacyAlgorithmsHint": "Older SSH algorithms offer weaker protection. Enable only for this Host if it requires them. Reconnect to apply changes.",
     "openOnStartupHint": "Open a Terminal and connect when the app starts if this Host has no restored tab.",
+    "durableTerminalHint": "New Terminals keep running on the Host when the Connection drops or the app quits. SSH Astra places a small helper program in ~/.sshastra on the Host for this. Applies to Terminals opened afterwards.",
+    "durableTerminalUnavailable": {
+      "notIncluded": "Not available: this build of SSH Astra does not include the helper.",
+      "linuxOnly": "Not available on this Host: Durable Terminal runs only on Linux x86-64 and arm64.",
+      "unsupportedSystem": "Not available on this Host: Durable Terminal runs only on Linux x86-64 and arm64, and the Host reports {{system}}.",
+      "homeTooLong": "Not available on this Host: the home directory {{home}} is too long for the helper's socket.",
+      "helperChanged": "The last Terminal ran as an ordinary one: the helper on this Host was changed and could not be replaced. Remove ~/.sshastra on the Host to reset it.",
+      "failed": "The last Terminal ran as an ordinary one: {{reason}}"
+    },
     "forwardAgentHint": "While connected, the remote host can use your SSH keys through your local agent. Reconnect to apply changes.",
     "keepaliveHint": "Leave blank to follow the global setting. Enter 0 to turn keepalives off. Reconnect to apply changes.",
     "postLoginCommandHint": "Runs once when each new shell is ready, including after reconnecting.",

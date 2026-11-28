@@ -21,6 +21,8 @@ export interface HostFormValues {
   forwardAgent: boolean;
   allowLegacyAlgorithms: boolean;
   openOnStartup: boolean;
+  /** New Terminals run as Durable Terminals. */
+  durableTerminal: boolean;
   agentAccess: AgentPermission;
   proxy?: ProxyFormValues;
   /** Blank follows the global keepalive interval. */
@@ -39,7 +41,7 @@ export interface HostFormValues {
 type HostInputField = Exclude<
   keyof HostFormValues,
   "jumpHost" | "authType" | "identitiesOnly" | "forwardAgent" | "allowLegacyAlgorithms" | "terminalScheme" | "defaultDirectory" |
-  "postLoginCommand" | "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "agentAccess"
+  "postLoginCommand" | "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "agentAccess"
 >;
 /** Error codes; the UI maps them to copy under `hosts.errors.*`. */
 export type HostFormError = "required" | "port" | "keepaliveSeconds";
@@ -63,6 +65,7 @@ export const emptyHostForm: HostFormValues = {
   forwardAgent: false,
   allowLegacyAlgorithms: false,
   openOnStartup: false,
+  durableTerminal: false,
   agentAccess: "off",
   terminalCharset: "utf8",
   terminalBackspace: "del",
@@ -84,6 +87,7 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
     forwardAgent: host.forwardAgent ?? false,
     allowLegacyAlgorithms: host.allowLegacyAlgorithms ?? false,
     openOnStartup: host.openOnStartup ?? false,
+    durableTerminal: host.durableTerminal ?? false,
     agentAccess: host.agentAccess ?? "off",
     terminalCharset: host.terminalCharset ?? emptyHostForm.terminalCharset,
     terminalBackspace: host.terminalBackspace ?? emptyHostForm.terminalBackspace,
@@ -130,6 +134,7 @@ export function parseHostForm(values: HostFormValues, purpose: "save" | "test" =
     openOnStartup: values.openOnStartup,
   };
   if (values.agentAccess !== "off") draft.agentAccess = values.agentAccess;
+  if (values.durableTerminal) draft.durableTerminal = true;
   if (values.tags.length > 0) draft.tags = values.tags;
   if (values.icon) draft.icon = values.icon;
   if (values.color) draft.color = values.color;

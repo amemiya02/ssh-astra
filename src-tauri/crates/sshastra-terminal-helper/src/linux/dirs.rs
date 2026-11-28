@@ -37,3 +37,23 @@ pub fn ensure_private(path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Makes sure `path` is a real directory of this user that nobody else can
+/// open, without creating or changing it.
+pub fn check_private(path: &Path) -> Result<(), String> {
+    let shown = path.display();
+    let meta = fs::symlink_metadata(path).map_err(|e| format!("cannot read {shown}: {e}"))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!("{shown} is a symlink"));
+    }
+    if !meta.is_dir() {
+        return Err(format!("{shown} is not a directory"));
+    }
+    if meta.uid() != unsafe { libc::getuid() } {
+        return Err(format!("{shown} belongs to another user"));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(format!("{shown} is open to other users"));
+    }
+    Ok(())
+}

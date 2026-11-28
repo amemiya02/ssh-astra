@@ -7,7 +7,7 @@ import { usePaletteActions } from "@/features/palette/palette-actions";
 import { showToast } from "@/features/toasts/toastStore";
 import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { testHostConnection } from "@/lib/ipc/connections";
-import { isTemporaryHost, redetectHostOs, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportReport, type TemporaryHost } from "@/lib/ipc/hosts";
+import { durableTerminalSupport, isTemporaryHost, redetectHostOs, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportReport, type TemporaryHost } from "@/lib/ipc/hosts";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
 import { HostBatchDialogContent, type BatchQuestion } from "./HostBatchDialog";
 import { ConfirmRemoveDialogContent, HostFormDialogContent, type Removal } from "./HostDialogs";
@@ -280,6 +280,7 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
             save={save}
             testConnection={testHostConnection}
             redetectOs={redetectHostOs}
+            durableSupport={durableTerminalSupport}
             onCancel={() => setEditing(null)}
             onSaved={(host) => {
               if (temporary) onTemporaryHostSaved(host);

@@ -25,6 +25,7 @@ use serde::Serialize;
 use sshastra_core::agent::DirectoryRead;
 use sshastra_core::files::{FsError, SftpFs};
 use sshastra_core::hosts::HostId;
+use sshastra_core::ssh::durable::DurableId;
 use sshastra_core::ssh::{ConnectError, QuickConnectTarget, RemoteTerminal, RemoteTerminalOptions};
 use sshastra_core::terminal::{
     local_shell_command, local_shells, local_wsl_paths, ConnectionState, LocalPty, LocalShell,
@@ -39,6 +40,7 @@ use super::agent::PendingScreens;
 use super::command_history;
 use super::connections::{detect_os_on_current_connection, HostRoute};
 use super::settings::SettingsState;
+use crate::commands::durable::DurableSupportState;
 use crate::error::CommandResult;
 use crate::prompts::{ChannelPrompter, PromptAnswer, PromptEndpoint, PromptRequest};
 use crate::terminal_handoff::{TerminalDelivery, TerminalRoute};
@@ -275,6 +277,7 @@ pub async fn remote_terminal_open(
     settings: State<'_, SettingsState>,
     pending_screens: State<'_, Arc<PendingScreens>>,
     output_directory: State<'_, TerminalOutputDirectory>,
+    durable_support: State<'_, DurableSupportState>,
     host_id: HostId,
     size: TerminalSize,
     on_event: Channel<InvokeResponseBody>,
@@ -337,6 +340,8 @@ pub async fn remote_terminal_open(
     let mut options = RemoteTerminalOptions::for_host(&host, settings.shell_integration);
     options.initial_cwd = cwd;
     options.flow = output.flow();
+    // Temporary Hosts never place files on the server.
+    options.durable = (saved_host && host.durable_terminal).then(DurableId::random);
     let (reconnect_app, reconnect_host_id) = (app.clone(), host_id.clone());
     let mut sink = channel_sink(channel_route.clone());
     let terminal = RemoteTerminal::open_with_progress(
@@ -364,6 +369,9 @@ pub async fn remote_terminal_open(
         prompter,
     )
     .await?;
+    if let Some(status) = terminal.durable() {
+        durable_support.record(&host_id, status);
+    }
     // Open the PTY before using another session channel on the same SSH transport.
     detect_os_on_current_connection(app, host_id);
     let id = registry.insert_with_metadata(Box::new(terminal), output, metadata);

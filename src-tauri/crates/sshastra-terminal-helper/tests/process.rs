@@ -451,3 +451,77 @@ fn a_malformed_id_or_size_is_refused() {
     }
     assert!(!home.path().join(".sshastra").exists());
 }
+
+/// `attach <id>` relays its stdin and stdout to the socket unchanged, for
+/// Hosts that refuse `direct-streamlocal` channels.
+#[test]
+fn attach_relays_frames_between_its_stdio_and_the_socket() {
+    use std::process::Stdio;
+
+    let helper = Helper::start(&[]);
+    let mut relay = Command::new(BIN)
+        .args(["attach", ID, "--dir"])
+        .arg(&helper.dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = relay.stdin.take().unwrap();
+    let mut stdout = relay.stdout.take().unwrap();
+    let send = |stdin: &mut std::process::ChildStdin, frame: ClientFrame| {
+        let mut bytes = Vec::new();
+        frame.encode(&mut bytes);
+        stdin.write_all(&bytes).unwrap();
+    };
+    send(
+        &mut stdin,
+        ClientFrame::Hello(Hello {
+            version: VERSION,
+            mode: Mode::Attach,
+            from: 0,
+            size: Size { cols: 80, rows: 24 },
+        }),
+    );
+    send(
+        &mut stdin,
+        ClientFrame::Input(b"echo relayed-$((6*7))\n".to_vec()),
+    );
+
+    let mut decoder = Decoder::new();
+    let mut welcome = None;
+    let mut text = Vec::new();
+    while !contains(&text, "relayed-42") {
+        let mut buf = [0u8; 65536];
+        let n = stdout.read(&mut buf).unwrap();
+        assert!(n > 0, "relay ended early");
+        decoder.push(&buf[..n]);
+        while let Some(frame) = decoder.next_helper().unwrap() {
+            match frame {
+                HelperFrame::Welcome(w) => welcome = Some(w),
+                HelperFrame::Output { bytes, .. } => text.extend(bytes),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+    assert_eq!(welcome.unwrap().pid, helper.shell as u32);
+
+    // Closing stdin detaches: the relay exits and the shell keeps running.
+    drop(stdin);
+    assert!(relay.wait().unwrap().success());
+    assert!(alive(helper.shell));
+    let (_client, welcome) = helper.attach(0);
+    assert_eq!(welcome.pid, helper.shell as u32);
+}
+
+#[test]
+fn attach_to_a_terminal_that_is_not_running_fails_with_a_reason() {
+    let home = tempfile::tempdir().unwrap();
+    let output = Command::new(BIN)
+        .args(["attach", ID, "--dir"])
+        .arg(home.path().join(".sshastra"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(!output.stderr.is_empty());
+}

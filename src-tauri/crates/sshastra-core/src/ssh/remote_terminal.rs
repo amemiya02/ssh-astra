@@ -14,6 +14,12 @@
 //! The configured post-login command runs in each new shell after startup.
 //! A split Terminal also changes to its inherited directory in its first shell.
 //! After a reconnect the new shell restores the last reported directory.
+//!
+//! A Durable Terminal ([`RemoteTerminalOptions::durable`], ADR 0004) runs its
+//! shell under the helper on the Host instead of on a session channel. After
+//! a reconnect it attaches to the same shell again and types nothing into
+//! it. Where the Host cannot run the helper, it runs as an ordinary Terminal
+//! and [`RemoteTerminal::durable`] says why.
 
 use std::fmt::Write as _;
 use std::future::Future;
@@ -25,6 +31,7 @@ use tokio::time::Instant;
 
 use tokio::sync::{mpsc, oneshot, watch};
 
+use super::durable::{self, DurableId, DurableShell, DurableUnavailable};
 use super::progress::HopProgress;
 use super::shell::ShellEvent;
 use super::{
@@ -74,6 +81,8 @@ pub struct RemoteTerminalOptions {
     /// Holds back reading the shell while the screen is behind. The default
     /// never pauses.
     pub flow: OutputFlow,
+    /// Run the shell as this Durable Terminal on the Host (ADR 0004).
+    pub durable: Option<DurableId>,
 }
 
 impl RemoteTerminalOptions {
@@ -90,12 +99,20 @@ impl RemoteTerminalOptions {
 
 enum Command {
     Data(Vec<u8>),
-    ConnectionData { generation: u64, input: Vec<u8> },
-    FollowDirectory { prompt_id: u64, input: Vec<u8> },
+    ConnectionData {
+        generation: u64,
+        input: Vec<u8>,
+    },
+    FollowDirectory {
+        prompt_id: u64,
+        input: Vec<u8>,
+    },
     ObserveIdlePrompt(oneshot::Sender<IdlePrompt>),
     Resize(TerminalSize),
     Reconnect,
     Close,
+    /// The [`RemoteTerminal`] was dropped without closing (the app quits).
+    Detach,
 }
 
 /// A shell on a remote Host that reconnects when its Connection drops; see
@@ -103,10 +120,20 @@ enum Command {
 /// including [`TerminalEvent::Connection`] changes.
 pub struct RemoteTerminal {
     commands: mpsc::UnboundedSender<Command>,
+    durable: Option<DurableStatus>,
     retry_on_focus_or_wake: watch::Sender<bool>,
     connection: watch::Receiver<Option<(u64, Weak<Connection>)>>,
     charset: TerminalCharset,
     backspace: TerminalBackspace,
+}
+
+/// Whether a Terminal asked to be a Durable Terminal became one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DurableStatus {
+    /// Its shell runs under the helper on the Host.
+    Durable(DurableId),
+    /// It runs as an ordinary Terminal, for this reason.
+    Unavailable(DurableUnavailable),
 }
 
 impl RemoteTerminal {
@@ -188,7 +215,29 @@ impl RemoteTerminal {
             .map(|command| startup_line(options.charset, &command));
         let (shell_tx, shell_events) = mpsc::channel(super::shell::SHELL_EVENT_QUEUE);
         let connection = connect().await?;
-        let shell = start_shell(&connection, size, &shell_tx, progress.as_ref()).await?;
+        let (shell, durable) = match options.durable {
+            Some(id) => {
+                match start_durable(&connection, &id, size, &shell_tx, progress.as_ref()).await {
+                    Ok((shell, installed)) => (shell, Some((id, Ok(installed)))),
+                    Err(DurableStart::Unavailable(reason)) => {
+                        log::warn!("Durable Terminal unavailable: {reason}");
+                        let shell =
+                            start_shell(&connection, size, &shell_tx, progress.as_ref()).await?;
+                        (shell, Some((id, Err(reason))))
+                    }
+                    Err(DurableStart::Connection(e)) => return Err(e),
+                }
+            }
+            None => (
+                start_shell(&connection, size, &shell_tx, progress.as_ref()).await?,
+                None,
+            ),
+        };
+        let status = durable.as_ref().map(|(id, installed)| match installed {
+            Ok(_) => DurableStatus::Durable(id.clone()),
+            Err(reason) => DurableStatus::Unavailable(reason.clone()),
+        });
+        let durable = durable.and_then(|(id, installed)| Some((id, installed.ok()?)));
         let (commands, command_rx) = mpsc::unbounded_channel();
         let retry_on_focus_or_wake = watch::Sender::new(false);
         let (active_connection, connection) =
@@ -212,15 +261,23 @@ impl RemoteTerminal {
             shell_tx,
             shell_events,
             flow: options.flow,
+            durable,
         };
         tokio::spawn(runner.run(shell));
         Ok(Self {
             commands,
+            durable: status,
             retry_on_focus_or_wake,
             connection,
             charset: options.charset,
             backspace: options.backspace,
         })
+    }
+
+    /// For a Terminal opened with [`RemoteTerminalOptions::durable`],
+    /// whether it is a Durable Terminal.
+    pub fn durable(&self) -> Option<&DurableStatus> {
+        self.durable.as_ref()
     }
 
     fn send(&self, command: Command) -> Result<()> {
@@ -376,13 +433,61 @@ impl Terminal for RemoteTerminal {
 type Connect =
     Box<dyn Fn() -> super::BoxFuture<'static, Result<Arc<Connection>, ConnectError>> + Send + Sync>;
 type ShellProgress = (Host, Arc<dyn Prompter>);
+type Installed = Arc<durable::Installed>;
 
-async fn start_shell(
-    connection: &Arc<Connection>,
-    size: TerminalSize,
-    events: &mpsc::Sender<ShellEvent>,
+/// The shell a [`RemoteTerminal`] runs: on a session channel, or held by the
+/// Durable Terminal helper.
+enum Shell {
+    Plain(RemoteShell),
+    Durable(DurableShell),
+}
+
+impl Shell {
+    fn write(&mut self, data: &[u8]) -> Result<()> {
+        match self {
+            Shell::Plain(shell) => shell.write(data),
+            Shell::Durable(shell) => shell.write(data),
+        }
+    }
+
+    fn resize(&mut self, size: TerminalSize) -> Result<()> {
+        match self {
+            Shell::Plain(shell) => shell.resize(size),
+            Shell::Durable(shell) => shell.resize(size),
+        }
+    }
+
+    /// Ends the shell; a Durable Terminal's too.
+    fn close(&mut self) -> Result<()> {
+        match self {
+            Shell::Plain(shell) => shell.close(),
+            Shell::Durable(shell) => shell.terminate(),
+        }
+    }
+
+    /// The Terminal went away without closing: a Durable Terminal's shell
+    /// keeps running on the Host.
+    fn detach(&mut self) {
+        match self {
+            Shell::Plain(shell) => {
+                let _ = shell.close();
+            }
+            Shell::Durable(shell) => shell.detach(),
+        }
+    }
+
+    fn reconnect_failure_reported(&self) -> Arc<AtomicBool> {
+        Arc::clone(match self {
+            Shell::Plain(shell) => &shell.reconnect_failure_reported,
+            Shell::Durable(shell) => &shell.reconnect_failure_reported,
+        })
+    }
+}
+
+async fn with_progress<T>(
     progress: Option<&ShellProgress>,
-) -> Result<RemoteShell, ConnectError> {
+    start: impl Future<Output = Result<T, ConnectError>>,
+) -> Result<T, ConnectError> {
     let step = progress.map(|(host, prompter)| {
         HopProgress {
             host,
@@ -391,11 +496,75 @@ async fn start_shell(
         }
         .start(ConnectStage::Shell)
     });
-    let shell = connection.start_shell(size, events.clone()).await;
+    let shell = start.await;
     match step {
         Some(step) => step.finish(shell),
         None => shell,
     }
+}
+
+async fn start_shell(
+    connection: &Arc<Connection>,
+    size: TerminalSize,
+    events: &mpsc::Sender<ShellEvent>,
+    progress: Option<&ShellProgress>,
+) -> Result<Shell, ConnectError> {
+    with_progress(progress, connection.start_shell(size, events.clone()))
+        .await
+        .map(Shell::Plain)
+}
+
+enum DurableStart {
+    /// The Host cannot hold this Terminal; it runs as an ordinary one.
+    Unavailable(DurableUnavailable),
+    Connection(ConnectError),
+}
+
+/// Sets up the helper on the Host (once per Connection) and starts the
+/// Durable Terminal `id` under it.
+async fn start_durable(
+    connection: &Arc<Connection>,
+    id: &DurableId,
+    size: TerminalSize,
+    events: &mpsc::Sender<ShellEvent>,
+    progress: Option<&ShellProgress>,
+) -> std::result::Result<(Shell, Installed), DurableStart> {
+    let installed = durable::prepare(connection)
+        .await
+        .map_err(DurableStart::Unavailable)?;
+    let started = with_progress(progress, async {
+        Ok(DurableShell::start(Arc::clone(connection), &installed, id, size, events.clone()).await)
+    })
+    .await
+    .map_err(DurableStart::Connection)?;
+    let shell = started.map_err(DurableStart::Unavailable)?;
+    Ok((Shell::Durable(shell), installed))
+}
+
+/// Attaches again to the Durable Terminal `id` after its Connection dropped,
+/// from the raw offset its last shell had received.
+async fn attach_durable(
+    connection: &Arc<Connection>,
+    (id, installed): &(DurableId, Installed),
+    from: u64,
+    size: TerminalSize,
+    events: &mpsc::Sender<ShellEvent>,
+    progress: Option<&ShellProgress>,
+) -> Result<Shell, ConnectError> {
+    with_progress(progress, async {
+        DurableShell::attach(
+            Arc::clone(connection),
+            installed,
+            id,
+            from,
+            size,
+            events.clone(),
+        )
+        .await
+        .map(|(shell, _)| Shell::Durable(shell))
+        .map_err(|reason| ConnectError::Protocol(reason.to_string()))
+    })
+    .await
 }
 
 /// How long output must pause at what looks like a prompt (not after a
@@ -537,13 +706,16 @@ struct Runner {
     shell_events: mpsc::Receiver<ShellEvent>,
     /// While paused, shell events wait and the shell's reader stops.
     flow: OutputFlow,
+    /// The Durable Terminal this Terminal's shells run under, if it is one.
+    durable: Option<(DurableId, Installed)>,
 }
 
 impl Runner {
-    async fn run(mut self, mut shell: RemoteShell) {
+    async fn run(mut self, mut shell: Shell) {
         let mut cwd = None;
+        let mut fresh = true;
         loop {
-            let ended = self.serve(&mut shell, cwd).await;
+            let ended = self.serve(&mut shell, cwd, fresh).await;
             self.idle_prompt.send_replace(None);
             self.active_connection.send_replace(None);
             let Ok(last_cwd) = ended else {
@@ -551,9 +723,15 @@ impl Runner {
             };
             cwd = last_cwd;
             log::warn!("remote Terminal Connection lost");
-            let reported = Arc::clone(&shell.reconnect_failure_reported);
+            let reported = shell.reconnect_failure_reported();
+            let received = match &shell {
+                Shell::Durable(shell) => shell.received(),
+                Shell::Plain(_) => 0,
+            };
             drop(shell);
-            shell = match self.recover(&reported).await {
+            // A Durable Terminal's shell is still the same one.
+            fresh = self.durable.is_none();
+            shell = match self.recover(&reported, received).await {
                 Ok(shell) => shell,
                 Err(Stop::Closed) => return (self.sink)(TerminalEvent::Exit { code: None }),
             };
@@ -564,27 +742,32 @@ impl Runner {
     /// Runs `shell` until its Connection drops (`Ok` with its last reported
     /// directory) or it ends (`Err`,
     /// after sending `Exit`).
+    /// `fresh` is false for a Durable Terminal's shell attached again: it
+    /// already has its startup input and hook.
     async fn serve(
         &mut self,
-        shell: &mut RemoteShell,
+        shell: &mut Shell,
         mut cwd: Option<String>,
+        fresh: bool,
     ) -> std::result::Result<Option<String>, ()> {
         let mut output = ShellOutput::new(self.charset, self.prompt_id);
         let mut decoder = OutputDecoder::new(self.charset);
-        let post_login = self.post_login.as_deref();
+        let post_login = self.post_login.as_deref().filter(|_| fresh);
         let restore = cwd
             .as_deref()
+            .filter(|_| fresh)
             .and_then(|path| restore_directory_input(path, post_login, self.charset));
         let post_login = post_login.map(|command| startup_line(self.charset, command));
-        if !self.integration {
+        if !self.integration && fresh {
             self.report_integration(ShellIntegrationStatus::Disabled);
         }
-        let mut startup =
-            if self.integration || post_login.is_some() || self.split_startup_input.is_some() {
-                Startup::Waiting(Waiting::default())
-            } else {
-                Startup::Ready
-            };
+        let mut startup = if fresh
+            && (self.integration || post_login.is_some() || self.split_startup_input.is_some())
+        {
+            Startup::Waiting(Waiting::default())
+        } else {
+            Startup::Ready
+        };
         // User input waits until startup input has been sent.
         let mut typed = Vec::new();
         let mut integrated = false;
@@ -675,7 +858,7 @@ impl Runner {
                         startup = Startup::Ready;
                     }
                 },
-                command = self.commands.recv() => match command.unwrap_or(Command::Close) {
+                command = self.commands.recv() => match command.unwrap_or(Command::Detach) {
                     // Failures mean the shell is ending; its last event follows.
                     Command::Data(bytes) => {
                         follow_prompt.input(&bytes);
@@ -717,6 +900,11 @@ impl Runner {
                         (self.sink)(TerminalEvent::Exit { code: None });
                         return Err(());
                     }
+                    Command::Detach => {
+                        shell.detach();
+                        (self.sink)(TerminalEvent::Exit { code: None });
+                        return Err(());
+                    }
                 },
             }
         }
@@ -730,7 +918,7 @@ impl Runner {
         });
     }
 
-    fn finish_startup(&mut self, shell: &mut RemoteShell, input: Option<&[u8]>, typed: Vec<u8>) {
+    fn finish_startup(&mut self, shell: &mut Shell, input: Option<&[u8]>, typed: Vec<u8>) {
         if let Some(line) = self.split_startup_input.as_deref().or(input) {
             if shell.write(line).is_ok() {
                 self.split_startup_input = None;
@@ -755,7 +943,11 @@ impl Runner {
 
     /// A new shell on a new Connection: automatic tries with growing delays,
     /// then single tries on request.
-    async fn recover(&mut self, reported: &AtomicBool) -> std::result::Result<RemoteShell, Stop> {
+    async fn recover(
+        &mut self,
+        reported: &AtomicBool,
+        received: u64,
+    ) -> std::result::Result<Shell, Stop> {
         let (mut attempts, mut delay) = (self.policy.attempts.max(1), self.policy.first_delay);
         loop {
             let mut failure = None;
@@ -763,7 +955,7 @@ impl Runner {
                 log::info!("remote Terminal reconnect attempt={attempt} maxAttempts={attempts}");
                 self.report(ConnectionState::Reconnecting { attempt, attempts });
                 self.wait(delay).await?;
-                match self.try_connect().await? {
+                match self.try_connect(received).await? {
                     Ok(shell) => {
                         log::info!("remote Terminal reconnect result=success");
                         return Ok(shell);
@@ -812,7 +1004,7 @@ impl Runner {
     /// Handles a command while there is no shell. `true` means try now.
     fn idle(&mut self, command: Option<Command>) -> std::result::Result<bool, Stop> {
         match command.unwrap_or(Command::Close) {
-            Command::Close => Err(Stop::Closed),
+            Command::Close | Command::Detach => Err(Stop::Closed),
             Command::Reconnect => Ok(true),
             Command::Resize(size) => {
                 self.size = size;
@@ -855,7 +1047,8 @@ impl Runner {
     /// One connect and shell start, which the user can cut short by closing.
     async fn try_connect(
         &mut self,
-    ) -> std::result::Result<Result<RemoteShell, ReconnectError>, Stop> {
+        received: u64,
+    ) -> std::result::Result<Result<Shell, ReconnectError>, Stop> {
         let connecting = (self.connect)();
         tokio::pin!(connecting);
         let connection = loop {
@@ -870,13 +1063,28 @@ impl Runner {
             }
         };
         // The size may have changed while connecting.
-        let shell = start_shell(
-            &connection,
-            self.size,
-            &self.shell_tx,
-            self.progress.as_ref(),
-        )
-        .await
+        let shell = match &self.durable {
+            Some(durable) => {
+                attach_durable(
+                    &connection,
+                    durable,
+                    received,
+                    self.size,
+                    &self.shell_tx,
+                    self.progress.as_ref(),
+                )
+                .await
+            }
+            None => {
+                start_shell(
+                    &connection,
+                    self.size,
+                    &self.shell_tx,
+                    self.progress.as_ref(),
+                )
+                .await
+            }
+        }
         .map_err(ReconnectError::Shell);
         if shell.is_ok() {
             self.generation += 1;

@@ -23,6 +23,7 @@
 
 mod agent_forward;
 mod auth;
+pub mod durable;
 mod exec;
 mod handshake;
 mod held;
@@ -43,7 +44,7 @@ pub use held::{HeldConnections, HeldEvent};
 pub use host_keys::HostKeyRecord;
 pub use outbound_proxy::ProxyError;
 pub use progress::{AuthMethod, ConnectProgress, ConnectStage, ProgressStatus};
-pub use remote_terminal::{ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions};
+pub use remote_terminal::{DurableStatus, ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions};
 pub use shell::RemoteShell;
 
 use agent_forward::AgentForwarding;
@@ -644,6 +645,7 @@ impl ConnectionManager {
             jump_host: None,
             terminal_scheme: None,
             default_directory: None,
+            durable_terminal: false,
         }
         .into_host(HostId::generate())?;
         Ok(TemporaryHost {
@@ -1068,6 +1070,7 @@ impl ConnectionManager {
             authenticated_user: host.user.clone(),
             file_namespace,
             reconnect_failure_reported: Arc::default(),
+            durable: Default::default(),
             _proxy_command: None,
             _via: via,
         })
@@ -1121,6 +1124,9 @@ pub struct Connection {
     routes: Routes,
     agent_forwarding: Option<Arc<AgentForwarding>>,
     reconnect_failure_reported: Arc<AtomicBool>,
+    /// The Durable Terminal helper on this Host, once set up, and which
+    /// channel reaches it.
+    durable: durable::ConnectionDurable,
     /// The Jump host's Connection this one is tunnelled through, kept open
     /// for as long as this one is.
     _via: Option<Arc<Connection>>,
@@ -1187,6 +1193,17 @@ impl Connection {
             .channel_open_direct_tcpip(host, u32::from(port), orig_ip, u32::from(orig_port))
             .await?;
         Ok(channel.into_stream())
+    }
+
+    /// A byte stream to the Unix socket at `path` on the server (an OpenSSH
+    /// `direct-streamlocal@openssh.com` channel). sshd opens the socket as
+    /// the authenticated user; servers with `AllowStreamLocalForwarding no`
+    /// refuse it with `ChannelOpenFailure`.
+    pub(crate) async fn open_direct_streamlocal(
+        &self,
+        path: &str,
+    ) -> Result<russh::Channel<client::Msg>, russh::Error> {
+        self.handle.channel_open_direct_streamlocal(path).await
     }
 
     /// Whether the transport has ended (the server went away, keepalives

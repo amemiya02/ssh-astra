@@ -164,6 +164,7 @@
       "identitiesOnly": "仅使用指定密钥",
       "forwardAgent": "SSH agent 转发",
       "allowLegacyAlgorithms": "允许旧算法",
+      "durableTerminal": "Durable Terminal",
       "openOnStartup": "启动时打开",
       "keepaliveSeconds": "保活间隔（秒）",
       "postLoginCommand": "登录后命令",
@@ -211,6 +212,15 @@
     "identitiesOnlyHint": "指定密钥文件后，ssh-agent 只提供与该文件匹配的密钥，且跳过默认密钥文件。",
     "allowLegacyAlgorithmsHint": "较旧的 SSH 算法提供的保护较弱。仅在此主机需要时开启。更改后需重新连接。",
     "openOnStartupHint": "如果应用启动时没有为此 Host 恢复标签，则打开终端并连接。",
+    "durableTerminalHint": "Connection 断开或退出应用后，新开的终端仍在 Host 上继续运行。为此 SSH Astra 会在 Host 的 ~/.sshastra 中放置一个小型辅助程序。对之后打开的终端生效。",
+    "durableTerminalUnavailable": {
+      "notIncluded": "不可用：此版本的 SSH Astra 未包含辅助程序。",
+      "linuxOnly": "此 Host 不可用：Durable Terminal 仅支持 x86-64 和 arm64 的 Linux。",
+      "unsupportedSystem": "此 Host 不可用：Durable Terminal 仅支持 x86-64 和 arm64 的 Linux，而此 Host 报告的是 {{system}}。",
+      "homeTooLong": "此 Host 不可用：主目录 {{home}} 太长，无法放置辅助程序的套接字。",
+      "helperChanged": "上一个终端以普通终端运行：此 Host 上的辅助程序被改动过且无法替换。删除 Host 上的 ~/.sshastra 即可重置。",
+      "failed": "上一个终端以普通终端运行：{{reason}}"
+    },
     "forwardAgentHint": "连接期间，远端主机可以通过你的本机 SSH agent 使用你的 SSH 密钥。 更改后需重新连接。",
     "keepaliveHint": "留空则跟随全局设置，输入 0 则关闭保活。更改后需重新连接。",
     "postLoginCommandHint": "每次打开新的 shell 并就绪后执行一次，重连时也会执行。",
