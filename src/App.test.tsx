@@ -33,6 +33,7 @@ import { ThemeProvider } from "@/theme/ThemeProvider";
 import { statusClearDelay } from "@/features/workspace/tab-activity";
 import { OUTPUT_MERGE_MS } from "@/features/terminal/output-merge";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
+import { terminalSizes } from "@/features/terminal/terminal-sizes";
 import { App } from "./App";
 
 vi.hoisted(() => {
@@ -1343,6 +1344,56 @@ it("reopens closed tabs from the palette, newest first, and offers it only when 
   expect(tabIds()).toEqual(["tab-one"]);
   await reopenClosedTabShortcut();
   expect(tabIds()).toEqual(["tab-one", "tab-two"]);
+});
+
+it("renames a tab in place with F2 from outside a Terminal, and leaves F2 to the shell inside one", async () => {
+  renderTerminalMenu = true;
+  await render(workspace({ type: "open", tabId: "one", pane: local("a") }, { type: "open", tabId: "two", pane: local("b") }));
+  const titleField = () => document.querySelector<HTMLInputElement>('input[aria-label="Tab title"]');
+  const pressF2 = (target: Element) => act(async () => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", code: "F2", bubbles: true, cancelable: true }));
+  });
+  const terminal = document.querySelector("#pane-b .xterm-helper-textarea")!;
+  await pressF2(terminal);
+  expect(titleField()).toBeNull();
+
+  // The tab with focus, not only the active one.
+  const tabOne = document.getElementById("tab-one")!;
+  act(() => tabOne.focus());
+  await pressF2(tabOne);
+  const field = titleField()!;
+  expect(field.closest('[data-tab="one"]')).not.toBeNull();
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Build");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  expect(titleField()).toBeNull();
+  expect(tabOne.getAttribute("aria-label")).toBe("Build");
+});
+
+it("shows the focused Terminal's columns and rows in the status bar, and nothing on a page without one", async () => {
+  await render(workspace(
+    { type: "open", tabId: "one", pane: local("a") },
+    { type: "open", tabId: "two", pane: local("b") },
+    { type: "open", tabId: "settings", pane: newPane({ kind: "settings" }, "settings-pane") },
+  ));
+  const readout = () => document.querySelector("footer [data-terminal-size]")?.textContent ?? null;
+  act(() => {
+    terminalSizes.set("a", { cols: 80, rows: 24 });
+    terminalSizes.set("b", { cols: 132, rows: 43 });
+  });
+  expect(readout()).toBeNull();
+
+  await act(async () => document.getElementById("tab-two")!.click());
+  expect(readout()).toBe("132 × 43");
+  act(() => terminalSizes.set("b", { cols: 100, rows: 30 }));
+  expect(readout()).toBe("100 × 30");
+  await act(async () => document.getElementById("tab-one")!.click());
+  expect(readout()).toBe("80 × 24");
+  expect(document.querySelector("footer [data-terminal-size]")!.getAttribute("title")).toBe("80 columns, 24 rows");
+  await act(async () => document.getElementById("tab-settings")!.click());
+  expect(readout()).toBeNull();
 });
 
 it("forgets closed tabs and deletes their saved screens when privacy mode turns on", async () => {

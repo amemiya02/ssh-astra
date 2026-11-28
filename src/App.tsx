@@ -33,6 +33,7 @@ import { TerminalDock } from "@/features/resources/TerminalDock";
 import type { ResourceHistories } from "@/features/resources/resource-history";
 import { SnippetsSidebar } from "@/features/snippets/SnippetsSidebar";
 import { browseModes, useBrowseMode } from "@/features/terminal/browse-mode";
+import { useTerminalSize } from "@/features/terminal/terminal-sizes";
 import { terminalSetting, zoomTerminalFont } from "@/features/terminal/terminal-prefs";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
 import { terminalOutputKinds, terminalOutputs } from "@/features/terminal/terminal-outputs";
@@ -74,6 +75,7 @@ import {
   reconnectingHosts,
   remoteTerminalPaneIds,
   tabNotifySettings,
+  tabId as tabButtonId,
   tabPanes,
   tabTitle,
   type CloseAction,
@@ -223,6 +225,9 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   const paneMaximized = focused?.paneMaximized;
   const focusedPane = focused && activePane(focused);
   const focusedBrowsing = useBrowseMode(focusedPane?.id);
+  const focusedTerminalSize = useTerminalSize(
+    focusedPane?.kind === "local-terminal" || focusedPane?.kind === "remote-terminal" ? focusedPane.id : undefined,
+  );
   const focusedOutput = useStore(terminalOutputs.store, (snapshot) => focusedPaneId ? snapshot.get(focusedPaneId) : undefined);
   const hasFocusedTerminal = focusedPane?.kind === "local-terminal" || focusedPane?.kind === "remote-terminal";
   const [broadcast] = useState(() => createBroadcast(initialBroadcastGroups));
@@ -436,6 +441,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
     splitRef.current = split;
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** The tab whose title is being edited on the tab strip. */
+  const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
   const openWindow = useCallback(() => {
     if (!isTauri()) return;
     void newWindow().catch((error: unknown) => {
@@ -612,6 +619,12 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       case "moveTab":
         if (tab) dispatch({ type: "move", id: tab.id, to: tabs.indexOf(tab) + command.step });
         return;
+      case "renameTab": {
+        // The tab with keyboard focus on the strip, else the active one.
+        const target = tabs.find(({ id }) => document.activeElement?.id === tabButtonId(id)) ?? tab;
+        if (target) setRenamingTabId(target.id);
+        return;
+      }
       case "toggleBroadcast":
         return toggleBroadcast(command.scope);
       case "openPalette":
@@ -746,6 +759,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
               platform={platform}
               titleSource={titleSource}
               titleTemplate={titleTemplate}
+              renamingId={renamingTabId}
+              onRenamingChange={setRenamingTabId}
               onActivate={(id) => dispatch({ type: "activate", id })}
               onTabAction={(action) => {
                 switch (action.type) {
@@ -833,6 +848,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
               && focusedPane.status === "connected" && focusedPane.terminalId !== undefined
               ? { id: focusedPane.terminalId, generation: focusedPane.connectionGeneration ?? 0 }
               : undefined,
+            terminalSize: focusedTerminalSize,
             saveTemporaryHost: focusedTemporaryHost && (() => hostsController.openTemporaryHostEditor(focusedTemporaryHost)),
             browse: focusedPane && focusedBrowsing ? { stop: () => browseModes.stop(focusedPane.id) } : null,
             broadcast: broadcastMode && {
