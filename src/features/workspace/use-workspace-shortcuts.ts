@@ -1,6 +1,7 @@
 import { createContext, useCallback, useEffect, useMemo, useRef } from "react";
 import { getResolvedShortcuts } from "./shortcut-settings";
-import { matchShortcut, type KeyFocus, type Platform, type WorkspaceCommand } from "./shortcuts";
+import { createPaneNumberHold } from "./pane-number-hold";
+import { matchShortcut, paneNumberModifiers, type KeyFocus, type Platform, type WorkspaceCommand } from "./shortcuts";
 
 type Capture = (event: KeyboardEvent) => void;
 
@@ -14,13 +15,25 @@ function keyFocus(target: EventTarget | null): KeyFocus {
   return target instanceof Element && target.closest(".xterm") ? "terminal" : "app";
 }
 
-/** Dispatches window shortcuts and gives the Settings recorder first use of the same key presses. */
+export interface PaneNumbers {
+  /** The numbers would have something to choose from (the active tab shows more than one pane). */
+  canShow(): boolean;
+  onChange(shown: boolean): void;
+}
+
+/**
+ * Dispatches window shortcuts and gives the Settings recorder first use of the same key presses.
+ * Holding the pane number shortcuts' modifiers shows the pane numbers (`pane-number-hold.ts`);
+ * while they show, a key that is no shortcut reaches nothing.
+ */
 export function useWorkspaceShortcuts(
   platform: Platform,
   run: (command: WorkspaceCommand) => void,
   onKeyGesture?: (event: KeyboardEvent) => void,
+  paneNumbers?: PaneNumbers,
 ) {
   const runRef = useRef(run);
+  const paneNumbersRef = useRef(paneNumbers);
   const capture = useRef<{ target: EventTarget; handler: Capture } | null>(null);
   const registerCapture = useCallback((target: EventTarget, handler: Capture) => {
     const recording = { target, handler };
@@ -31,27 +44,44 @@ export function useWorkspaceShortcuts(
   }, []);
   useEffect(() => {
     runRef.current = run;
+    paneNumbersRef.current = paneNumbers;
   });
 
   useEffect(() => {
+    const hold = createPaneNumberHold({
+      modifiers: () => paneNumberModifiers(getResolvedShortcuts(platform)),
+      canShow: () => paneNumbersRef.current?.canShow() ?? false,
+      onChange: (shown) => paneNumbersRef.current?.onChange(shown),
+    });
     const onKeyDown = (event: KeyboardEvent) => {
       onKeyGesture?.(event);
+      const claimed = hold.keyDown(event);
       if (event.isComposing) return;
       const recording = capture.current;
       if (recording && recording.target === event.target) {
+        hold.cancel();
         event.preventDefault();
         event.stopPropagation();
         if (!event.repeat) recording.handler(event);
         return;
       }
       const command = matchShortcut(event, getResolvedShortcuts(platform), keyFocus(event.target));
-      if (!command) return;
+      if (!command && !claimed) return;
       event.preventDefault();
       event.stopPropagation();
-      runRef.current(command);
+      if (command) runRef.current(command);
     };
+    const onKeyUp = (event: KeyboardEvent) => hold.keyUp(event);
+    const onBlur = () => hold.cancel();
     window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
+    window.addEventListener("keyup", onKeyUp, { capture: true });
+    window.addEventListener("blur", onBlur);
+    return () => {
+      hold.cancel();
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+      window.removeEventListener("keyup", onKeyUp, { capture: true });
+      window.removeEventListener("blur", onBlur);
+    };
   }, [platform, onKeyGesture]);
 
   return useMemo(() => ({ platform, registerCapture }), [platform, registerCapture]);

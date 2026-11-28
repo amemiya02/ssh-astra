@@ -17,6 +17,8 @@ export type WorkspaceCommand =
   | { type: "cyclePane"; step: 1 | -1 }
   | { type: "toggleMaximizePane" }
   | { type: "focusPaneInDirection"; direction: PaneDirection }
+  /** 0-based, in layout order (`layoutPanes`). */
+  | { type: "focusPaneNumber"; index: number }
   | { type: "swapPane"; direction: PaneDirection }
   | { type: "moveTab"; step: 1 | -1 }
   /** 0-based; -1 is the last tab. */
@@ -40,7 +42,7 @@ export interface KeyChord {
   shiftKey: boolean;
 }
 
-type Modifier = "meta" | "ctrl" | "alt" | "shift";
+export type Modifier = "meta" | "ctrl" | "alt" | "shift";
 type FileHistoryShortcut = "fileBack" | "fileForward";
 type FileClipboardShortcut = "fileCopy" | "fileCut" | "filePaste";
 
@@ -58,6 +60,9 @@ export const paneFocusShortcuts = [
   { name: "focusPaneDown", code: "ArrowDown", direction: "down" },
 ] as const;
 
+/** Pane numbers (`pane-number-hold.ts`): holding these chords' modifiers shows each pane's number. */
+const numberedPaneShortcuts = ["pane1", "pane2", "pane3", "pane4", "pane5", "pane6", "pane7", "pane8"] as const;
+
 /** Command mark navigation a focused Terminal handles, by shortcut name. */
 const commandMarkShortcuts = [
   "previousCommand", "nextCommand", "selectToPreviousCommand", "selectToNextCommand",
@@ -73,6 +78,7 @@ export const shortcutNames = [
   "newTab", "newWindow", "closePane", "splitRight", "splitDown", "toggleMaximizePane",
   ...paneFocusShortcuts.map(({ name }) => name),
   ...paneSwapShortcuts.map(({ name }) => name),
+  ...numberedPaneShortcuts,
   "nextTab", "previousTab", "nextPane", "previousPane", "moveTabRight", "moveTabLeft",
   ...numberedTabShortcuts,
   "broadcastTab", "broadcastWindow", "commandPalette", "settings", "terminalZoomIn", "terminalZoomOut",
@@ -124,6 +130,10 @@ const goToTab = (mod: Modifier): Binding[] =>
 const paneFocusBindings = (mods: Modifier[]): Binding[] =>
   paneFocusShortcuts.map(({ name, code, direction }) => ({ name, code, mods, command: { type: "focusPaneInDirection", direction } }));
 
+// One per pane up to `maxPanesPerTab`, on the same modifiers as focus by direction.
+const paneNumberBindings = (mods: Modifier[]): Binding[] =>
+  numberedPaneShortcuts.map((name, index) => ({ name, code: `Digit${index + 1}`, mods, command: { type: "focusPaneNumber", index } }));
+
 const paneSwapBindings = (mods: Modifier[]): Binding[] =>
   paneSwapShortcuts.map(({ name, code, direction }) => ({ name, code, mods, command: { type: "swapPane", direction } }));
 
@@ -157,6 +167,7 @@ const bindings: Record<Platform, Binding[]> = {
     { name: "toggleMaximizePane", code: "Enter", mods: ["meta", "shift"], command: { type: "toggleMaximizePane" } },
     // Cmd+arrows edit the line, Ctrl+arrows switch Spaces, Option+arrows move by word.
     ...paneFocusBindings(["ctrl", "meta"]),
+    ...paneNumberBindings(["ctrl", "meta"]),
     ...paneSwapBindings(["meta", "alt"]),
     { name: "nextTab", code: "BracketRight", mods: ["meta", "shift"], command: { type: "cycleTab", step: 1 } },
     { name: "previousTab", code: "BracketLeft", mods: ["meta", "shift"], command: { type: "cycleTab", step: -1 } },
@@ -179,6 +190,7 @@ const bindings: Record<Platform, Binding[]> = {
     { name: "toggleMaximizePane", code: "Enter", mods: ["ctrl", "shift"], command: { type: "toggleMaximizePane" } },
     // Ctrl+arrows move by word or between commands, and Ctrl+Alt+arrows switch desktop workspaces.
     ...paneFocusBindings(["alt", "shift"]),
+    ...paneNumberBindings(["alt", "shift"]),
     ...paneSwapBindings(["ctrl", "alt", "shift"]),
     { name: "nextTab", code: "PageDown", mods: ["ctrl"], command: { type: "cycleTab", step: 1 } },
     { name: "previousTab", code: "PageUp", mods: ["ctrl"], command: { type: "cycleTab", step: -1 } },
@@ -290,9 +302,14 @@ function pressed(chord: KeyChord, mod: Modifier): boolean {
   return { meta: chord.metaKey, ctrl: chord.ctrlKey, alt: chord.altKey, shift: chord.shiftKey }[mod];
 }
 
+/** Exactly `mods` are held, no more. */
+export function holdsExactly(chord: KeyChord, mods: readonly Modifier[]): boolean {
+  return modifiers.every((mod) => pressed(chord, mod) === mods.includes(mod));
+}
+
 function matches(chord: KeyChord, binding: ShortcutChord): boolean {
   const sameKey = binding.code === undefined ? binding.key === chord.key : binding.code === chord.code;
-  return sameKey && modifiers.every((mod) => pressed(chord, mod) === binding.mods.includes(mod));
+  return sameKey && holdsExactly(chord, binding.mods);
 }
 
 function overlaps(left: ShortcutChord, right: ShortcutChord): boolean {
@@ -302,7 +319,7 @@ function overlaps(left: ShortcutChord, right: ShortcutChord): boolean {
 
 export type ShortcutCaptureIssue = "shellCtrlLetter" | "missingModifier" | "unsupportedKey";
 
-function isModifierKey({ code, key }: Pick<KeyChord, "code" | "key">): boolean {
+export function isModifierKey({ code, key }: Pick<KeyChord, "code" | "key">): boolean {
   return /^(Control|Shift|Alt|Meta)(Left|Right)$/.test(code) ||
     ["Control", "Shift", "Alt", "Meta", "AltGraph"].includes(key);
 }
@@ -399,6 +416,12 @@ export function matchShortcut(chord: KeyChord, source: ShortcutSource, focus: Ke
   const binding = table(source).find((b) =>
     b.scope === "window" && (focus === "app" || !b.appOnly) && matches(chord, b));
   return binding?.scope === "window" ? binding.command : null;
+}
+
+/** The modifiers that show pane numbers while held: pane 1's shortcut's, or none while it is unassigned. */
+export function paneNumberModifiers(source: ResolvedShortcuts): Modifier[] | undefined {
+  const binding = source.bindings.find((b) => b.name === "pane1");
+  return binding && modifiers.filter((mod) => binding.mods.includes(mod));
 }
 
 /** The Terminal's own command a key press inside it triggers (e.g. find), or `null`. */

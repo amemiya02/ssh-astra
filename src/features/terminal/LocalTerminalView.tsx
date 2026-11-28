@@ -81,12 +81,17 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
   const onCwdRef = useRef(onCwd);
   const onExitRef = useRef(onExit);
   const initialCwdRef = useRef(initialCwd);
+  // A pane dragged into another tab keeps its Terminal: Broadcast and tab activity read its tab now.
+  const tabIdRef = useRef(tabId);
+  const activityTabRef = useRef(activityTabId);
 
   useEffect(() => {
     tRef.current = t;
     onTitleChangeRef.current = onTitleChange;
     onCwdRef.current = onCwd;
     onExitRef.current = onExit;
+    tabIdRef.current = tabId;
+    activityTabRef.current = activityTabId;
   });
 
   const attach = useCallback((xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse) => {
@@ -128,6 +133,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       target: () => ({}),
       onFire: (trigger, line) => {
         if (trigger.action.type === "send") void sendFromTrigger(trigger, trigger.action, line);
+        const activityTabId = activityTabRef.current;
         if (trigger.action.type !== "notify" || !activity || activityTabId === undefined) return;
         notifyTrigger(tRef.current("tabs.localTerminal"), trigger.name, line, { id: activityTabId, ...activity.notification(activityTabId) });
       },
@@ -189,6 +195,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       const onEvent = (event: TerminalEvent) => {
         if (disposed || exited) return;
         if (event.type === "output") {
+          const activityTabId = activityTabRef.current;
           if (activityTabId !== undefined && event.data.length > 0) activity?.output(activityTabId);
           merged.push(event.data);
           return;
@@ -296,6 +303,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
             void writeTerminal(opened, pendingInput);
             pendingInput = "";
           }
+          const tabId = tabIdRef.current;
           if (broadcast && tabId !== undefined && paneId !== undefined) {
             unregisterWriter = registerBroadcastWriter(broadcast, xterm, {
               tabId, paneId, newShell,
@@ -345,6 +353,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     });
     const onResize = xterm.onResize(({ cols, rows }) => resizes.request({ cols, rows }));
     const stopBell = watchTerminalBell(xterm, () => {
+      const activityTabId = activityTabRef.current;
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
     const onBufferChange = xterm.buffer.onBufferChange((buffer) => {
@@ -387,7 +396,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       onBufferChange.dispose();
       if (id !== undefined) void closeTerminal(id);
     };
-  }, [activity, activityTabId, broadcast, paneId, shellId, tabId]);
+  }, [activity, broadcast, paneId, shellId]);
 
   return (
     <div ref={dropTarget} className="relative flex h-full min-h-0 flex-col">

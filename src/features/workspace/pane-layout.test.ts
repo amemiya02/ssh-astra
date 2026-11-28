@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { paneInDirection } from "./pane-layout";
+import { paneDropZone, paneInDirection } from "./pane-layout";
 import type { Pane, PaneLayout } from "./tabs";
 
 const leaf = (id: string): PaneLayout => ({ type: "pane", pane: { id, kind: "local-terminal" } satisfies Pane });
@@ -103,5 +103,27 @@ describe("paneInDirection", () => {
     const thirds = row([leaf("a"), 0.1], [leaf("b"), 0.2], [leaf("c"), 0.7]);
     expect(target(thirds, "c", "left")).toBe("b");
     expect(target(thirds, "a", "right")).toBe("b");
+  });
+});
+
+describe("paneDropZone", () => {
+  const rect = { left: 100, top: 50, width: 400, height: 200 };
+
+  it.each([
+    { x: 110, y: 150, zone: "left" },
+    { x: 490, y: 150, zone: "right" },
+    { x: 300, y: 55, zone: "up" },
+    { x: 300, y: 245, zone: "down" },
+    { x: 300, y: 150, zone: "center" },
+    // Nearest edge, measured as a share of the pane's size.
+    { x: 150, y: 70, zone: "up" },
+    { x: 120, y: 90, zone: "left" },
+  ] as const)("is $zone at ($x, $y)", ({ x, y, zone }) => {
+    expect(paneDropZone(rect, { x, y })).toBe(zone);
+  });
+
+  it("gives the nearest edge in the middle when the middle is not a drop zone", () => {
+    expect(paneDropZone(rect, { x: 290, y: 150 }, false)).toBe("left");
+    expect(paneDropZone(rect, { x: 300, y: 160 }, false)).toBe("down");
   });
 });

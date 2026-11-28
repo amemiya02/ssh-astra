@@ -506,6 +506,134 @@ describe("tabsReducer: pane swaps", () => {
   });
 });
 
+describe("tabsReducer: dragging a pane onto another", () => {
+  // a.1 | a.2 | a.3, a.1 focused.
+  const three = (): TabsState => ({ tabs: [tab("a", [local("a.1"), local("a.2"), local("a.3")])], activeId: "a" });
+
+  it("puts the pane to the left of the target as a sibling, sharing the target's space", () => {
+    const moved = tabsReducer(three(), { type: "movePane", paneId: "a.3", targetPaneId: "a.1", zone: "left" });
+    expect(paneIds(moved, "a")).toEqual(["a.3", "a.1", "a.2"]);
+    expect(moved.tabs[0]).toMatchObject({
+      activePaneId: "a.3",
+      layout: { orientation: "horizontal", children: [{ ratio: 0.25 }, { ratio: 0.25 }, { ratio: 0.5 }] },
+    });
+  });
+
+  it("puts the pane to the right of the target", () => {
+    const moved = tabsReducer(three(), { type: "movePane", paneId: "a.1", targetPaneId: "a.2", zone: "right" });
+    expect(paneIds(moved, "a")).toEqual(["a.2", "a.1", "a.3"]);
+    expect(moved.tabs[0]).toMatchObject({
+      layout: { orientation: "horizontal", children: [{ ratio: 0.25 }, { ratio: 0.25 }, { ratio: 0.5 }] },
+    });
+  });
+
+  it.each([
+    { zone: "up", order: ["a.3", "a.2"] },
+    { zone: "down", order: ["a.2", "a.3"] },
+  ] as const)("splits the target top to bottom when dropped $zone", ({ zone, order }) => {
+    const moved = tabsReducer(three(), { type: "movePane", paneId: "a.3", targetPaneId: "a.2", zone });
+    expect(moved.tabs[0]!.layout).toEqual({
+      type: "split",
+      orientation: "horizontal",
+      children: [
+        { ratio: 0.5, layout: { type: "pane", pane: local("a.1") } },
+        {
+          ratio: 0.5,
+          layout: {
+            type: "split",
+            orientation: "vertical",
+            children: order.map((id) => ({ ratio: 0.5, layout: { type: "pane", pane: local(id) } })),
+          },
+        },
+      ],
+    });
+    expect(moved.tabs[0]!.activePaneId).toBe("a.3");
+  });
+
+  it("swaps the two panes when dropped in the middle, keeping proportions", () => {
+    const state = tabsReducer(three(), { type: "resizeSplit", tabId: "a", path: [], after: 0, fraction: 0.25 });
+    const swapped = tabsReducer(state, { type: "movePane", paneId: "a.1", targetPaneId: "a.3", zone: "center" });
+    expect(paneIds(swapped, "a")).toEqual(["a.3", "a.2", "a.1"]);
+    expect(swapped.tabs[0]!.layout).toMatchObject({ children: [{ ratio: 1 / 6 }, { ratio: 0.5 }, { ratio: 1 / 3 }] });
+    expect(swapped.tabs[0]!.activePaneId).toBe("a.1");
+  });
+
+  it("ends a maximized view", () => {
+    const state = tabsReducer(three(), { type: "toggleMaximizePane" });
+    const moved = tabsReducer(state, { type: "movePane", paneId: "a.1", targetPaneId: "a.2", zone: "down" });
+    expect(moved.tabs[0]!.paneMaximized).toBeUndefined();
+  });
+
+  it("ignores a drop onto the pane itself or onto a pane of another tab", () => {
+    const state: TabsState = { ...three(), tabs: [...three().tabs, tab("b")] };
+    expect(tabsReducer(state, { type: "movePane", paneId: "a.1", targetPaneId: "a.1", zone: "left" })).toBe(state);
+    expect(tabsReducer(state, { type: "movePane", paneId: "a.1", targetPaneId: "b.1", zone: "left" })).toBe(state);
+  });
+});
+
+describe("tabsReducer: dragging a tab onto a pane", () => {
+  it("splits the target pane with the tab's layout and closes the dragged tab", () => {
+    const state: TabsState = { tabs: [tab("a", [local("a.1"), local("a.2")]), tab("b", [local("b.1"), local("b.2")])], activeId: "a" };
+    const focused = tabsReducer(state, { type: "focusPane", paneId: "b.2" });
+    const moved = tabsReducer({ ...focused, activeId: "a" }, { type: "moveTabToPane", tabId: "b", targetPaneId: "a.2", side: "down" });
+    expect(ids(moved)).toEqual(["a"]);
+    expect(moved.activeId).toBe("a");
+    expect(moved.tabs[0]).toMatchObject({ activePaneId: "b.2" });
+    expect(moved.tabs[0]!.layout).toEqual({
+      type: "split",
+      orientation: "horizontal",
+      children: [
+        { ratio: 0.5, layout: { type: "pane", pane: local("a.1") } },
+        {
+          ratio: 0.5,
+          layout: {
+            type: "split",
+            orientation: "vertical",
+            children: [
+              { ratio: 0.5, layout: { type: "pane", pane: local("a.2") } },
+              { ratio: 0.5, layout: focused.tabs[1]!.layout },
+            ],
+          },
+        },
+      ],
+    });
+  });
+
+  it("puts a one-pane tab beside the target in the same row", () => {
+    const state: TabsState = { tabs: [tab("a", [local("a.1"), local("a.2")]), tab("b")], activeId: "a" };
+    const moved = tabsReducer(state, { type: "moveTabToPane", tabId: "b", targetPaneId: "a.1", side: "left" });
+    expect(paneIds(moved, "a")).toEqual(["b.1", "a.1", "a.2"]);
+    expect(moved.tabs[0]!.layout).toMatchObject({ orientation: "horizontal", children: [{ ratio: 0.25 }, { ratio: 0.25 }, { ratio: 0.5 }] });
+  });
+
+  it("refuses a drop that would pass the tab's pane limit", () => {
+    const five = Array.from({ length: 5 }, (_, at) => local(`a.${at + 1}`));
+    const four = Array.from({ length: 4 }, (_, at) => local(`b.${at + 1}`));
+    const state: TabsState = { tabs: [tab("a", five), tab("b", four)], activeId: "a" };
+    expect(tabsReducer(state, { type: "moveTabToPane", tabId: "b", targetPaneId: "a.1", side: "right" })).toBe(state);
+    const three: TabsState = { tabs: [tab("a", five), tab("b", four.slice(0, 3))], activeId: "a" };
+    expect(paneIds(tabsReducer(three, { type: "moveTabToPane", tabId: "b", targetPaneId: "a.1", side: "right" }), "a"))
+      .toHaveLength(8);
+  });
+
+  it("refuses its own tab, a locked tab, and panes that cannot share a tab", () => {
+    const web = host("web");
+    const state: TabsState = {
+      tabs: [
+        tab("a", [local("a.1"), local("a.2")]),
+        { ...tab("locked"), locked: true },
+        tab("sftp", [{ id: "files", kind: "sftp", host: web }]),
+        tab("home", [{ id: "home", kind: "home" }]),
+      ],
+      activeId: "a",
+    };
+    for (const tabId of ["a", "locked", "sftp", "home"]) {
+      expect(tabsReducer(state, { type: "moveTabToPane", tabId, targetPaneId: "a.1", side: "left" })).toBe(state);
+    }
+    expect(tabsReducer(state, { type: "moveTabToPane", tabId: "a", targetPaneId: "files", side: "left" })).toBe(state);
+  });
+});
+
 describe("tabsReducer: focus by direction", () => {
   // ┌─────┬─────┐
   // │     │ a.2 │
@@ -568,6 +696,49 @@ describe("tabsReducer: focus by direction", () => {
   it("while a pane is maximized, stays maximized at the tab's edge", () => {
     const state = tabsReducer(threePanes(), { type: "toggleMaximizePane" });
     expect(move(state, "right")).toBe(state);
+  });
+});
+
+describe("tabsReducer: focus by pane number", () => {
+  // ┌─────┬─────┐
+  // │ a.1 │ a.3 │  a.3 was split off a.1, then a.2 off a.1 downwards:
+  // ├─────┤     │  layout order reads a.1, a.2, a.3.
+  // │ a.2 │     │
+  // └─────┴─────┘
+  function threePanes(): TabsState {
+    let state = withTabs(["a"], "a");
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.3") });
+    state = tabsReducer(state, { type: "focusPane", paneId: "a.1" });
+    return tabsReducer(state, { type: "split", orientation: "vertical", pane: local("a.2") });
+  }
+  const jump = (state: TabsState, index: number) => tabsReducer(state, { type: "focusPaneNumber", index });
+  const focused = (state: TabsState) => activeTab(state)?.activePaneId;
+
+  it("numbers panes in layout order, not in the order they were opened", () => {
+    expect(paneIds(threePanes(), "a")).toEqual(["a.1", "a.2", "a.3"]);
+    expect(focused(jump(threePanes(), 0))).toBe("a.1");
+    expect(focused(jump(threePanes(), 1))).toBe("a.2");
+    expect(focused(jump(threePanes(), 2))).toBe("a.3");
+  });
+
+  it("ignores a number with no pane, the pane already focused and an empty window", () => {
+    const state = threePanes();
+    expect(jump(state, 3)).toBe(state);
+    expect(focused(state)).toBe("a.2");
+    expect(jump(state, 1)).toBe(state);
+    expect(jump(emptyTabs, 0)).toBe(emptyTabs);
+  });
+
+  it("remembers the pane it left, so closing the new one goes back", () => {
+    let state = jump(threePanes(), 2);
+    state = jump(state, 0);
+    state = tabsReducer(state, { type: "closePane", paneId: "a.1" });
+    expect(focused(state)).toBe("a.3");
+  });
+
+  it("restores a maximized layout to show the pane it goes to", () => {
+    const state = tabsReducer(threePanes(), { type: "toggleMaximizePane" });
+    expect(activeTab(jump(state, 2))).toMatchObject({ activePaneId: "a.3", paneMaximized: undefined });
   });
 });
 
