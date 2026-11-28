@@ -10,12 +10,16 @@ repository.workspace = true
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 encoding_rs = "0.8"
+# zlib for In-terminal transfer payloads.
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 hmac = "0.13"
 glob = "0.3"
 httparse = "1"
 keyring = "4"
 log.workspace = true
+# In-terminal transfer checksums (the protocol uses MD5).
+md5 = "0.8"
 notify = "8"
 portable-pty = "0.9"
 regex = "1"

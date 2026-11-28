@@ -5,6 +5,7 @@
 mod command_history;
 mod encoding;
 mod flow;
+mod in_terminal_transfer;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod local_cwd;
 mod local_pty;
@@ -21,6 +22,8 @@ pub use command_history::CommandHistory;
 pub(crate) use encoding::OutputDecoder;
 pub use encoding::{TerminalBackspace, TerminalCharset};
 pub use flow::OutputFlow;
+pub(crate) use in_terminal_transfer::{Action as TransferAction, TransferFilter};
+pub use in_terminal_transfer::{InTerminalTransfer, InTerminalTransferSettings, LocalEnd};
 pub use local_pty::{LocalPty, ShellCommand};
 pub use local_shells::{local_shell_command, local_shells, local_wsl_paths, LocalShell};
 pub use log_text::TerminalLogText;

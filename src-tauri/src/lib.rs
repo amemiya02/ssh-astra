@@ -262,6 +262,9 @@ pub fn run() {
         .manage(TemporaryHosts::default())
         .manage(FsRegistry::default())
         .manage(Arc::new(PendingScreens::default()))
+        .manage(Arc::new(
+            commands::in_terminal_transfer::PendingTransferQuestions::default(),
+        ))
         .manage(Arc::new(PendingReviews::default()))
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(true) => {
@@ -367,6 +370,7 @@ pub fn run() {
             commands::durable::durable_host_files,
             commands::durable::durable_host_files_clear,
             commands::terminal::prompt_answer,
+            commands::in_terminal_transfer::terminal_transfer_answer,
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,
             commands::terminal::terminal_output_ack,

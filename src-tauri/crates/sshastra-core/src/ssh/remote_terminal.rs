@@ -46,9 +46,10 @@ use super::{
 };
 use crate::hosts::Host;
 use crate::terminal::{
-    ConnectionState, IdlePrompt, OutputBuffer, OutputDecoder, OutputFlow, Result,
-    ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, Terminal, TerminalBackspace,
-    TerminalCharset, TerminalError, TerminalEvent, TerminalSize, INJECTION,
+    ConnectionState, IdlePrompt, InTerminalTransfer, OutputBuffer, OutputDecoder, OutputFlow,
+    Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, Terminal,
+    TerminalBackspace, TerminalCharset, TerminalError, TerminalEvent, TerminalSize, TransferAction,
+    TransferFilter, INJECTION,
 };
 use sshastra_terminal_helper::protocol::Welcome;
 
@@ -111,6 +112,9 @@ pub struct RemoteTerminalOptions {
     /// a saved screen knows where the output goes on
     /// ([`RemoteTerminal::resume_at`]).
     pub screen: Option<OutputBuffer>,
+    /// Run In-terminal transfers (`tsz`) started in the shell. Off by
+    /// default: their trigger lines are shown like other output.
+    pub in_terminal_transfer: InTerminalTransfer,
 }
 
 impl RemoteTerminalOptions {
@@ -287,6 +291,10 @@ impl RemoteTerminal {
         });
         let (commands, command_rx) = mpsc::unbounded_channel();
         let retry_on_focus_or_wake = watch::Sender::new(false);
+        let transfer = options.in_terminal_transfer.filter();
+        if let Some(transfer) = &transfer {
+            transfer.resize(size.cols);
+        }
         let (active_connection, connection) =
             watch::channel(Some((0, Arc::downgrade(&connection))));
         let runner = Runner {
@@ -314,6 +322,7 @@ impl RemoteTerminal {
             offsets: offsets.as_ref().map(|(_, table)| table.clone()),
             announce: None,
             replay_until: None,
+            transfer,
         };
         match shell {
             Some(shell) => {
@@ -843,6 +852,9 @@ struct Runner {
     /// While output a restarted app attached to is replayed: the raw offset
     /// where the replay ends.
     replay_until: Option<u64>,
+    /// The In-terminal transfer stage between Shell integration and the
+    /// screen ([`RemoteTerminalOptions::in_terminal_transfer`]).
+    transfer: Option<TransferFilter>,
 }
 
 impl Runner {
@@ -913,7 +925,14 @@ impl Runner {
                 parsers = None;
             }
             shell = match self.recover(&reported).await {
-                Ok(shell) => shell,
+                Ok(shell) => {
+                    if !fresh {
+                        if let Some(transfer) = &mut self.transfer {
+                            transfer.connection_resumed();
+                        }
+                    }
+                    shell
+                }
                 Err(Stop::Closed) => return (self.sink)(TerminalEvent::Exit { code: None }),
                 Err(Stop::Ended(code)) => {
                     if let Some((_, decoder)) = parsers.as_mut() {
@@ -1006,7 +1025,12 @@ impl Runner {
         let mut follow_prompt = FollowPrompt::default();
         loop {
             let deadline = startup.deadline();
-            let paused = self.flow.is_paused();
+            let paused = self.flow.is_paused()
+                || self
+                    .transfer
+                    .as_ref()
+                    .is_some_and(TransferFilter::is_backlogged);
+            let transferring = self.transferring();
             tokio::select! {
                 // Shell events first: output that arrived before a close is shown.
                 biased;
@@ -1068,7 +1092,9 @@ impl Runner {
                             self.announce_durable(replay_from);
                         }
                         self.end_replay_at_offset(output, decoder);
-                        if matches!(startup, Startup::Ready) {
+                        // Raw bytes a transfer took have no place on the
+                        // screen: no point maps into them.
+                        if matches!(startup, Startup::Ready) && !self.transferring() {
                             self.record_offset(output);
                         }
                     }
@@ -1084,20 +1110,42 @@ impl Runner {
                     }
                     Some(ShellEvent::Exit { code }) => {
                         self.show(decoder.decode(output.reveal(), true));
+                        self.show_held();
                         (self.sink)(TerminalEvent::Exit { code });
                         return Err(());
                     }
                     Some(ShellEvent::Lost) => {
                         // A Durable Terminal's output goes on where it stopped.
-                        if self.durable.is_none() {
+                        let same_shell = self.durable.is_some();
+                        if !same_shell {
                             self.show(decoder.decode(Vec::new(), true));
+                            self.show_held();
+                        }
+                        if let Some(transfer) = &mut self.transfer {
+                            transfer.connection_lost(same_shell);
                         }
                         return Ok(cwd);
                     }
                     // Unreachable: `shell_tx` keeps the channel open.
                     None => return Err(()),
                 },
-                () = self.flow.ready(), if paused => {}
+                () = self.flow.ready(), if paused && self.flow.is_paused() => {}
+                action = next_transfer_action(&mut self.transfer), if transferring || paused => {
+                    match action {
+                        Some(TransferAction::Shell(input)) => {
+                            let _ = shell.write(&input);
+                        }
+                        Some(TransferAction::Screen(text)) => {
+                            (self.sink)(TerminalEvent::Output(text));
+                        }
+                        Some(TransferAction::Finish(Some(input))) => {
+                            let _ = shell.write(&input);
+                        }
+                        // The transfer took the output it was behind on, or
+                        // ended with nothing more to type.
+                        Some(TransferAction::Finish(None)) | None => {}
+                    }
+                }
                 () = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
                     if matches!(startup, Startup::Waiting(_)) && self.integration {
                         let _ = shell.write(INJECTION.as_bytes());
@@ -1116,6 +1164,14 @@ impl Runner {
                 },
                 command = self.commands.recv() => match command.unwrap_or(Command::Detach) {
                     // Failures mean the shell is ending; its last event follows.
+                    Command::Data(bytes) if self.transferring() => {
+                        if let Some(transfer) = &mut self.transfer {
+                            transfer.keys(&bytes);
+                        }
+                    }
+                    // Nothing else may type into a transfer.
+                    Command::ConnectionData { .. } | Command::FollowDirectory { .. }
+                        if self.transferring() => {}
                     Command::Data(bytes) => {
                         follow_prompt.input(&bytes);
                         self.report_idle_prompt(follow_prompt.idle);
@@ -1148,6 +1204,9 @@ impl Runner {
                     }
                     Command::Resize(size) => {
                         self.size = size;
+                        if let Some(transfer) = &self.transfer {
+                            transfer.resize(size.cols);
+                        }
                         let _ = shell.resize(size);
                     }
                     Command::Reconnect => {}
@@ -1195,10 +1254,36 @@ impl Runner {
         }
     }
 
+    /// Passes screen output through the In-terminal transfer stage to the
+    /// sink.
     fn show(&mut self, output: Vec<u8>) {
+        if output.is_empty() {
+            return;
+        }
+        let replaying = self.replay_until.is_some();
+        let output = match &mut self.transfer {
+            Some(transfer) => transfer.output(output, replaying),
+            None => output,
+        };
         if !output.is_empty() {
             (self.sink)(TerminalEvent::Output(output));
         }
+    }
+
+    /// The shell's output stopped: show what the transfer stage held back
+    /// as a possible trigger line.
+    fn show_held(&mut self) {
+        if let Some(held) = self.transfer.as_mut().map(TransferFilter::take_held) {
+            if !held.is_empty() {
+                (self.sink)(TerminalEvent::Output(held));
+            }
+        }
+    }
+
+    fn transferring(&self) -> bool {
+        self.transfer
+            .as_ref()
+            .is_some_and(TransferFilter::is_active)
     }
 
     fn report_integration(&mut self, status: ShellIntegrationStatus) {
@@ -1349,6 +1434,13 @@ impl Runner {
                 .send_replace(Some((self.generation, Arc::downgrade(&connection))));
         }
         Ok(shell)
+    }
+}
+
+async fn next_transfer_action(transfer: &mut Option<TransferFilter>) -> Option<TransferAction> {
+    match transfer {
+        Some(transfer) => transfer.next().await,
+        None => std::future::pending().await,
     }
 }
 

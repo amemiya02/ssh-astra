@@ -82,6 +82,12 @@ export interface AgentScreenSnapshot {
   truncated: boolean;
 }
 
+/** An In-terminal transfer asking this Terminal's renderer something (`terminal_transfer_answer`). */
+export interface TransferQuestion {
+  requestId: number;
+  question: "downloadDirectory";
+}
+
 export type TerminalOutputStatus =
   | { state: "active" }
   | { state: "stopped" }
@@ -102,6 +108,7 @@ export type TerminalEvent =
   | { type: "shellIntegration"; event: ShellIntegrationEvent }
   | { type: "terminalLog" | "recording"; status: TerminalOutputStatus }
   | { type: "agentScreen"; request: AgentScreenRequest }
+  | { type: "inTerminalTransfer"; question: TransferQuestion }
   | { type: "agentReview"; request: AgentReviewRequest }
   | { type: "agentReviewClosed"; id: number }
   | { type: "localShellFallback" }
@@ -121,6 +128,7 @@ export type TerminalMessage =
   | { terminalLog: TerminalOutputStatus }
   | { recording: TerminalOutputStatus }
   | { agentScreen: AgentScreenRequest }
+  | { inTerminalTransfer: TransferQuestion }
   | { agentReview: AgentReviewRequest }
   | { agentReviewClosed: number }
   | { localShellFallback: true }
@@ -141,6 +149,7 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if ("agentReview" in message) return { type: "agentReview", request: message.agentReview };
   if ("agentReviewClosed" in message) return { type: "agentReviewClosed", id: message.agentReviewClosed };
   if ("agentScreen" in message) return { type: "agentScreen", request: message.agentScreen };
+  if ("inTerminalTransfer" in message) return { type: "inTerminalTransfer", question: message.inTerminalTransfer };
   if ("moveFence" in message) return { type: "moveFence", token: message.moveFence };
   if ("localShellFallback" in message) return { type: "localShellFallback" };
   return { type: "exit", code: message.exitCode };
@@ -271,6 +280,11 @@ export function setTerminalOutput(id: TerminalId, kind: TerminalOutputKind, acti
 
 export function pickTerminalOutputDirectory(title: string): Promise<string | null> {
   return open({ directory: true, multiple: false, title });
+}
+
+/** Answers an In-terminal transfer question: the folder to save a download in, or `null` to decline. */
+export function answerTransferQuestion(requestId: number, path: string | null): Promise<void> {
+  return invoke("terminal_transfer_answer", { requestId, path });
 }
 
 /** Saves an image-only clipboard and returns its local or uploaded PNG path. */
