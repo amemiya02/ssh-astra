@@ -11,8 +11,8 @@ use crate::hosts::HostId;
 use crate::ssh::BoxFuture;
 
 use super::{
-    ConnectionState, IdlePrompt, OutputKind, Result, Terminal, TerminalError, TerminalEvent,
-    TerminalOutput, TerminalSize,
+    ConnectionState, IdlePrompt, OutputKind, OutputSince, Result, Terminal, TerminalError,
+    TerminalEvent, TerminalOutput, TerminalSize,
 };
 
 /// Identifies an open Terminal across the IPC boundary.
@@ -212,6 +212,12 @@ impl TerminalRegistry {
     pub fn acknowledge_output(&self, id: TerminalId, bytes: usize) -> Result<()> {
         self.output(id)?.flow().acknowledge(bytes);
         Ok(())
+    }
+
+    /// This Terminal's output from offset `from` on, with the bytes already
+    /// dropped from its buffer counted as missing.
+    pub fn output_since(&self, id: TerminalId, from: u64) -> Result<OutputSince> {
+        self.output(id)?.buffer().since(from)
     }
 
     /// A new screen took over this Terminal with `outstanding` output bytes

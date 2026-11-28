@@ -12,7 +12,9 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::recording::RecordingWriter;
-use super::{OutputFlow, Result, TerminalError, TerminalEvent, TerminalLogText, TerminalSize};
+use super::{
+    OutputBuffer, OutputFlow, Result, TerminalError, TerminalEvent, TerminalLogText, TerminalSize,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {
@@ -37,6 +39,7 @@ pub struct TerminalOutput {
     // An idle Terminal does not lock, parse, copy or allocate per output chunk.
     capturing: AtomicBool,
     flow: OutputFlow,
+    buffer: OutputBuffer,
 }
 
 struct OutputState {
@@ -67,7 +70,20 @@ impl TerminalOutput {
             }),
             capturing,
             flow: OutputFlow::new(),
+            buffer: OutputBuffer::new(),
         }
+    }
+
+    /// Keeps this Terminal's output in `buffer` instead of a buffer of its own.
+    pub fn with_buffer(mut self, buffer: OutputBuffer) -> Self {
+        self.buffer = buffer;
+        self
+    }
+
+    /// The last of this Terminal's output, by offset. Every output byte passed
+    /// on by [`wrap`](Self::wrap) is recorded before it reaches the sink.
+    pub fn buffer(&self) -> OutputBuffer {
+        self.buffer.clone()
     }
 
     /// The backpressure on this Terminal's output: every output byte passed on
@@ -85,6 +101,7 @@ impl TerminalOutput {
         move |event| {
             output.observe(&event);
             if let TerminalEvent::Output(bytes) = &event {
+                output.buffer.push(bytes);
                 output.flow.delivered(bytes.len());
             }
             sink(event);

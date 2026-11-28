@@ -85,6 +85,10 @@ _Avoid_: Local session
 A local plain-text file of a Terminal's output while logging is active. The same file continues across a remote Terminal's reconnections.
 _Avoid_: Session log
 
+**Output offset**:
+The position of a byte in a Terminal's output, counted from 0 when the Terminal opens and continuing across its reconnections. A screen that shows everything before an offset asks for the output from that offset on; output the app no longer holds is reported as missing.
+_Avoid_: Sequence number, cursor
+
 **Recording**:
 A timed record of a Terminal's output and size changes that can be replayed with an asciicast player.
 _Avoid_: Session recording, capture

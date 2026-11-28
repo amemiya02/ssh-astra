@@ -7,10 +7,16 @@ import { acknowledgeTerminalOutput, type TerminalId } from "@/lib/ipc/terminal";
  */
 export const OUTPUT_ACK_BATCH = 32 * 1024;
 
-/** Counts output bytes xterm has written and acknowledges them to the core. */
-export function trackOutputAcks() {
+/**
+ * Counts output bytes xterm has written and acknowledges them to the core.
+ * `offset` is the Terminal's output offset the screen has reached: everything
+ * the core sent before it is on the screen. A screen that starts from another
+ * Window's copy starts at that copy's offset.
+ */
+export function trackOutputAcks(start = 0) {
   let id: TerminalId | undefined;
   let written = 0;
+  let offset = start;
   const flush = (all: boolean) => {
     if (id === undefined || written === 0 || (!all && written < OUTPUT_ACK_BATCH)) return;
     const bytes = written;
@@ -21,6 +27,7 @@ export function trackOutputAcks() {
     /** xterm has written `bytes` more output. */
     written(bytes: number) {
       written += bytes;
+      offset += bytes;
       flush(false);
     },
     /** The Terminal opened: output written before it had an id is acknowledged now. */
@@ -28,6 +35,8 @@ export function trackOutputAcks() {
       id = opened;
       flush(true);
     },
+    /** The output offset after the last byte on the screen. */
+    offset: () => offset,
     detach() {
       id = undefined;
       written = 0;

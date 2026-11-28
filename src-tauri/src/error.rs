@@ -83,6 +83,7 @@ impl From<TerminalError> for CommandError {
             Io(_) => "io",
             Log(_) | Recording(_) => "io",
             NotFound(_) => "notFound",
+            OffsetAhead { .. } => "invalid",
         };
         Self::new(kind, err)
     }

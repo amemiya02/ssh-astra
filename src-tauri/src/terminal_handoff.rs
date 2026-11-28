@@ -1,10 +1,16 @@
 //! Routes a live Terminal to one renderer and fences its output during a tab move.
+//!
+//! While a tab moves, its Terminals' output goes to no renderer: it stays in
+//! each Terminal's [`OutputBuffer`], and whichever renderer ends up with the
+//! Terminal (the new Window, or the old one if the move fails) receives it from
+//! the output offset its screen has reached. Other messages that arrive
+//! meanwhile are held with the offset they follow, so they keep their place.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::json;
 use sshastra_core::monitor::ResourceInterval;
-use sshastra_core::terminal::{ConnectionState, TerminalEvent};
+use sshastra_core::terminal::{ConnectionState, OutputBuffer, OutputFlow, TerminalEvent};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::{oneshot, watch, Mutex as AsyncMutex};
 
@@ -12,6 +18,17 @@ use crate::prompts::{PromptEndpoint, PromptRequest};
 
 const MAX_PENDING_BYTES: usize = 1024 * 1024;
 const MAX_PENDING_MESSAGES: usize = 4096;
+/// Output after the fence beyond this ends the move. A Terminal pauses at
+/// `OutputFlow::HIGH_WATER` unacknowledged bytes, so a move reaches this only if
+/// something else feeds it; it stays clear of the buffer's capacity by more
+/// than any one output chunk, so all of it can still be replayed.
+const MAX_MOVE_OUTPUT: usize = 768 * 1024;
+const _: () = assert!(
+    MAX_MOVE_OUTPUT > OutputFlow::HIGH_WATER + 64 * 1024
+        && MAX_MOVE_OUTPUT + 256 * 1024 <= OutputBuffer::CAPACITY
+);
+/// Replayed output goes out in messages of at most this size.
+const REPLAY_CHUNK: usize = 64 * 1024;
 
 pub(crate) type MoveResult = watch::Sender<Option<bool>>;
 
@@ -26,7 +43,10 @@ pub(crate) struct TerminalRoute(Mutex<Route>);
 
 pub(crate) struct Route {
     pub(crate) delivery: TerminalDelivery,
-    pending: Option<PendingOutput>,
+    buffer: OutputBuffer,
+    /// The output offset after the last output routed, delivered or not.
+    offset: u64,
+    pending: Option<PendingMove>,
     running: bool,
     resource_subscription: Option<ActiveResources>,
     resource_channel: Arc<AsyncMutex<()>>,
@@ -47,19 +67,24 @@ struct ActiveResources {
     interval: watch::Sender<ResourceInterval>,
 }
 
-struct PendingOutput {
+struct PendingMove {
     token: String,
     result: MoveResult,
-    messages: Vec<InvokeResponseBody>,
+    /// The output offset at the fence: the source's screen ends here.
+    fence: u64,
+    /// Messages after the fence, each with the output offset it follows.
+    messages: Vec<(u64, InvokeResponseBody)>,
     bytes: usize,
-    /// Terminal output among `bytes`, which the destination will acknowledge.
-    output_bytes: usize,
 }
 
 impl TerminalRoute {
-    pub(crate) fn new(delivery: TerminalDelivery) -> Arc<Self> {
+    /// `buffer` is the Terminal's own: everything sent as output must have been
+    /// recorded there first, in the same order.
+    pub(crate) fn new(delivery: TerminalDelivery, buffer: OutputBuffer) -> Arc<Self> {
         Arc::new(Self(Mutex::new(Route {
             delivery,
+            buffer,
+            offset: 0,
             pending: None,
             running: true,
             resource_subscription: None,
@@ -222,12 +247,12 @@ impl Route {
             return false;
         }
         self.stop_live_subscriptions();
-        self.pending = Some(PendingOutput {
+        self.pending = Some(PendingMove {
             token: token.into(),
             result: result.clone(),
+            fence: self.offset,
             messages: Vec::new(),
             bytes: 0,
-            output_bytes: 0,
         });
         true
     }
@@ -238,39 +263,56 @@ impl Route {
             .is_some_and(|pending| pending.token == token)
     }
 
-    /// Sends the held output to `delivery` and returns how many output bytes
-    /// that was: the new renderer acknowledges those, the old one never will.
-    pub(crate) fn adopt(&mut self, delivery: TerminalDelivery) -> usize {
+    /// Whether a renderer whose screen shows the output before `from` can take
+    /// over: no output after it has been dropped from the buffer.
+    pub(crate) fn can_resume_from(&self, from: u64) -> bool {
+        self.buffer
+            .between(from, self.offset)
+            .is_ok_and(|replay| replay.missing == 0)
+    }
+
+    /// Makes `delivery` the renderer, sends it the output from `from` on with
+    /// the messages held meanwhile, and returns how many output bytes that was:
+    /// the new renderer acknowledges those, the old one never will.
+    pub(crate) fn adopt(&mut self, delivery: TerminalDelivery, from: u64) -> usize {
         self.delivery = delivery;
-        let output_bytes = self
-            .pending
-            .as_ref()
-            .map_or(0, |pending| pending.output_bytes);
-        self.flush();
-        output_bytes
+        self.resume(from)
     }
 
     pub(crate) fn rollback(&mut self, token: &str) {
         if self.prepared(token) {
-            self.flush();
+            self.resume_source();
         }
     }
 
     fn send(&mut self, message: InvokeResponseBody) {
+        if let InvokeResponseBody::Raw(data) = &message {
+            self.offset += data.len() as u64;
+        }
         if let Some(pending) = &mut self.pending {
-            let bytes = match &message {
-                InvokeResponseBody::Raw(data) => {
-                    pending.output_bytes = pending.output_bytes.saturating_add(data.len());
-                    data.len()
+            match message {
+                // Already in the buffer, from where it is replayed.
+                InvokeResponseBody::Raw(_) => {
+                    if self.offset - pending.fence > MAX_MOVE_OUTPUT as u64 {
+                        self.abort();
+                    }
+                    return;
                 }
-                InvokeResponseBody::Json(json) => json.len(),
-            };
-            pending.bytes = pending.bytes.saturating_add(bytes);
-            if pending.bytes <= MAX_PENDING_BYTES && pending.messages.len() < MAX_PENDING_MESSAGES {
-                pending.messages.push(message);
-                return;
+                InvokeResponseBody::Json(json) => {
+                    pending.bytes = pending.bytes.saturating_add(json.len());
+                    if pending.bytes <= MAX_PENDING_BYTES
+                        && pending.messages.len() < MAX_PENDING_MESSAGES
+                    {
+                        pending
+                            .messages
+                            .push((self.offset, InvokeResponseBody::Json(json)));
+                        return;
+                    }
+                    self.abort();
+                    let _ = self.delivery.events.send(InvokeResponseBody::Json(json));
+                    return;
+                }
             }
-            self.abort();
         }
         let _ = self.delivery.events.send(message);
     }
@@ -279,15 +321,57 @@ impl Route {
         if let Some(pending) = &self.pending {
             pending.result.send_replace(Some(false));
         }
-        self.flush();
+        self.resume_source();
     }
 
-    fn flush(&mut self) {
-        if let Some(pending) = self.pending.take() {
-            for message in pending.messages {
-                let _ = self.delivery.events.send(message);
-            }
+    /// The source keeps the Terminal: its screen ends at the fence.
+    fn resume_source(&mut self) {
+        if let Some(fence) = self.pending.as_ref().map(|pending| pending.fence) {
+            self.resume(fence);
         }
+    }
+
+    fn resume(&mut self, from: u64) -> usize {
+        let Some(pending) = self.pending.take() else {
+            return 0;
+        };
+        let mut at = from;
+        let mut replayed = 0;
+        for (offset, message) in pending.messages {
+            if offset > at {
+                replayed += self.replay(at, offset);
+                at = offset;
+            }
+            let _ = self.delivery.events.send(message);
+        }
+        if self.offset > at {
+            replayed += self.replay(at, self.offset);
+        }
+        replayed
+    }
+
+    /// Sends the buffered output from `from` to `to` and returns its length.
+    fn replay(&self, from: u64, to: u64) -> usize {
+        let output = match self.buffer.between(from, to) {
+            Ok(output) => output,
+            Err(error) => {
+                log::warn!("Terminal output could not be replayed: {error}");
+                return 0;
+            }
+        };
+        if output.missing > 0 {
+            log::warn!(
+                "{} Terminal output bytes were dropped before replay",
+                output.missing
+            );
+        }
+        for chunk in output.bytes.chunks(REPLAY_CHUNK) {
+            let _ = self
+                .delivery
+                .events
+                .send(InvokeResponseBody::Raw(chunk.to_vec()));
+        }
+        output.bytes.len()
     }
 }
 
@@ -329,7 +413,7 @@ mod tests {
         use tokio::sync::oneshot::error::TryRecvError;
 
         let (source, _messages) = renderer("source");
-        let route = TerminalRoute::new(source);
+        let route = TerminalRoute::new(source, OutputBuffer::new());
         let mut first = route
             .lock()
             .start_resources(1, ResourceInterval::default())
@@ -378,7 +462,7 @@ mod tests {
         use tokio::sync::oneshot::error::TryRecvError;
 
         let (source, _messages) = renderer("source");
-        let route = TerminalRoute::new(source);
+        let route = TerminalRoute::new(source, OutputBuffer::new());
         let mut first = route.lock().start_latency(1).unwrap();
         let mut second = route.lock().start_latency(2).unwrap();
         assert_eq!(first.try_recv(), Err(TryRecvError::Closed));
@@ -397,52 +481,137 @@ mod tests {
         assert!(route.lock().start_latency(4).is_none());
     }
 
+    /// Records output the way a Terminal does: in its buffer, then on the route.
+    fn out(route: &TerminalRoute, buffer: &OutputBuffer, bytes: &[u8]) {
+        buffer.push(bytes);
+        route.send(InvokeResponseBody::Raw(bytes.to_vec()));
+    }
+
+    fn json(receive: &mut mpsc::UnboundedReceiver<InvokeResponseBody>) -> String {
+        match receive.try_recv().unwrap() {
+            InvokeResponseBody::Json(json) => json,
+            InvokeResponseBody::Raw(_) => panic!("expected a JSON message"),
+        }
+    }
+
+    /// All output up to the next JSON message or the end of what was sent.
+    fn output_run(receive: &mut mpsc::UnboundedReceiver<InvokeResponseBody>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        while let Ok(message) = receive.try_recv() {
+            match message {
+                InvokeResponseBody::Raw(data) => bytes.extend(data),
+                InvokeResponseBody::Json(json) => panic!("unexpected {json}"),
+            }
+        }
+        bytes
+    }
+
     #[test]
     fn moving_a_terminal_sends_each_side_of_the_fence_to_one_window() {
         let (source, mut old) = renderer("source");
         let (target, mut new) = renderer("target");
-        let route = TerminalRoute::new(source);
+        let buffer = OutputBuffer::new();
+        let route = TerminalRoute::new(source, buffer.clone());
         let (result, _) = watch::channel(None);
-        route.send(InvokeResponseBody::Raw(b"before".to_vec()));
+        out(&route, &buffer, b"before");
         assert!(route.lock().prepare("move", &result));
-        route.send(InvokeResponseBody::Raw(b"during".to_vec()));
+        out(&route, &buffer, b"during");
 
         assert_eq!(output(&mut old), b"before");
-        assert!(
-            matches!(old.try_recv(), Ok(InvokeResponseBody::Json(fence)) if fence == r#"{"moveFence":"move"}"#)
-        );
+        assert_eq!(json(&mut old), r#"{"moveFence":"move"}"#);
         assert!(old.try_recv().is_err());
         assert!(new.try_recv().is_err());
 
-        assert_eq!(route.lock().adopt(target), b"during".len());
-        route.send(InvokeResponseBody::Raw(b"after".to_vec()));
-        assert_eq!(output(&mut new), b"during");
-        assert_eq!(output(&mut new), b"after");
+        // The new Window shows everything before offset 6 already.
+        assert!(route.lock().can_resume_from(6));
+        assert_eq!(route.lock().adopt(target, 6), b"during".len());
+        out(&route, &buffer, b"after");
+        assert_eq!(output_run(&mut new), b"duringafter");
         assert!(old.try_recv().is_err());
+    }
+
+    #[test]
+    fn events_during_a_move_keep_their_place_in_the_output() {
+        let (source, _old) = renderer("source");
+        let (target, mut new) = renderer("target");
+        let buffer = OutputBuffer::new();
+        let route = TerminalRoute::new(source, buffer.clone());
+        let (result, _) = watch::channel(None);
+        out(&route, &buffer, b"seen");
+        assert!(route.lock().prepare("move", &result));
+        route.send(InvokeResponseBody::Json(r#"{"cwd":"/a"}"#.into()));
+        out(&route, &buffer, b"ab");
+        route.send(InvokeResponseBody::Json(r#"{"cwd":"/b"}"#.into()));
+        out(&route, &buffer, b"cd");
+
+        assert_eq!(route.lock().adopt(target, 4), 4);
+        assert_eq!(json(&mut new), r#"{"cwd":"/a"}"#);
+        assert_eq!(output(&mut new), b"ab");
+        assert_eq!(json(&mut new), r#"{"cwd":"/b"}"#);
+        assert_eq!(output_run(&mut new), b"cd");
+    }
+
+    #[test]
+    fn a_new_window_can_resume_only_from_output_the_buffer_still_has() {
+        let (source, _old) = renderer("source");
+        let buffer = OutputBuffer::with_capacity(4);
+        let route = TerminalRoute::new(source, buffer.clone());
+        let (result, _) = watch::channel(None);
+        out(&route, &buffer, b"abcdef");
+        assert!(route.lock().prepare("move", &result));
+        assert!(route.lock().can_resume_from(6));
+        assert!(route.lock().can_resume_from(2));
+        assert!(!route.lock().can_resume_from(1), "byte 1 was dropped");
+        assert!(!route.lock().can_resume_from(7), "past the output");
     }
 
     #[test]
     fn a_closed_destination_or_output_overflow_resumes_the_source_in_order() {
         for overflow in [false, true] {
             let (source, mut old) = renderer("source");
-            let route = TerminalRoute::new(source);
+            let buffer = OutputBuffer::new();
+            let route = TerminalRoute::new(source, buffer.clone());
             let (result, state) = watch::channel(None);
             assert!(route.lock().prepare("move", &result));
             assert!(matches!(old.try_recv(), Ok(InvokeResponseBody::Json(_))));
-            route.send(InvokeResponseBody::Raw(b"pending".to_vec()));
+            out(&route, &buffer, b"pending");
 
+            let mut expected = b"pending".to_vec();
             if overflow {
-                let chunk = vec![b'!'; MAX_PENDING_BYTES];
-                route.send(InvokeResponseBody::Raw(chunk.clone()));
-                assert_eq!(*state.borrow(), Some(false));
-                assert_eq!(output(&mut old), b"pending");
-                assert_eq!(output(&mut old), chunk);
+                let chunk = vec![b'!'; 64 * 1024];
+                while state.borrow().is_none() {
+                    out(&route, &buffer, &chunk);
+                    expected.extend(&chunk);
+                }
+                assert!(expected.len() > MAX_MOVE_OUTPUT);
             } else {
                 route.lock().rollback("move");
-                assert_eq!(output(&mut old), b"pending");
             }
-            route.send(InvokeResponseBody::Raw(b"live".to_vec()));
-            assert_eq!(output(&mut old), b"live");
+            out(&route, &buffer, b"live");
+            expected.extend(b"live");
+            assert_eq!(output_run(&mut old), expected);
         }
+    }
+
+    #[test]
+    fn too_many_events_during_a_move_resume_the_source_in_order() {
+        let (source, mut old) = renderer("source");
+        let buffer = OutputBuffer::new();
+        let route = TerminalRoute::new(source, buffer.clone());
+        let (result, state) = watch::channel(None);
+        assert!(route.lock().prepare("move", &result));
+        assert!(matches!(old.try_recv(), Ok(InvokeResponseBody::Json(_))));
+        out(&route, &buffer, b"x");
+        for _ in 0..MAX_PENDING_MESSAGES {
+            route.send(InvokeResponseBody::Json("{}".into()));
+        }
+        assert!(state.borrow().is_none());
+        route.send(InvokeResponseBody::Json("{}".into()));
+        assert_eq!(*state.borrow(), Some(false));
+        assert_eq!(output(&mut old), b"x");
+        for _ in 0..=MAX_PENDING_MESSAGES {
+            assert_eq!(json(&mut old), "{}");
+        }
+        assert!(old.try_recv().is_err());
     }
 }

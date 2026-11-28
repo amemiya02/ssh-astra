@@ -232,3 +232,116 @@ mod backpressure {
         reader.join().unwrap();
     }
 }
+
+mod output_offsets {
+    use std::sync::Arc;
+
+    use sshastra_core::terminal::{
+        ConnectionState, OutputBuffer, Result, Terminal, TerminalError, TerminalEvent, TerminalId,
+        TerminalOutput, TerminalRegistry, TerminalSize,
+    };
+
+    const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
+
+    struct Shell;
+
+    impl Terminal for Shell {
+        fn write(&mut self, _data: &[u8]) -> Result<()> {
+            Ok(())
+        }
+        fn resize(&mut self, _size: TerminalSize) -> Result<()> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn open(
+        output: TerminalOutput,
+    ) -> (
+        TerminalRegistry,
+        TerminalId,
+        impl FnMut(TerminalEvent) + Send,
+    ) {
+        let registry = TerminalRegistry::default();
+        let output = Arc::new(output);
+        let sink = output.wrap(|_| {});
+        let id = registry.insert_with_output(Box::new(Shell), output);
+        (registry, id, sink)
+    }
+
+    fn plain() -> TerminalOutput {
+        TerminalOutput::new("Local", SIZE, None, |_, _| {})
+    }
+
+    #[test]
+    fn offsets_start_at_zero_and_only_grow_with_output() {
+        let (registry, id, mut sink) = open(plain());
+        let start = registry.output_since(id, 0).unwrap();
+        assert_eq!(
+            (start.missing, start.bytes.as_slice(), start.end),
+            (0, &b""[..], 0)
+        );
+
+        sink(TerminalEvent::Output(b"abc".to_vec()));
+        sink(TerminalEvent::Cwd("/tmp".into()));
+        sink(TerminalEvent::Output(b"defg".to_vec()));
+        let all = registry.output_since(id, 0).unwrap();
+        assert_eq!(
+            (all.missing, all.bytes.as_slice(), all.end),
+            (0, &b"abcdefg"[..], 7)
+        );
+        let tail = registry.output_since(id, 3).unwrap();
+        assert_eq!(
+            (tail.missing, tail.bytes.as_slice(), tail.end),
+            (0, &b"defg"[..], 7)
+        );
+
+        // A reconnect keeps counting: the Terminal's offsets never restart.
+        sink(TerminalEvent::Connection(ConnectionState::Connected));
+        sink(TerminalEvent::Output(b"hi".to_vec()));
+        let after = registry.output_since(id, 7).unwrap();
+        assert_eq!(
+            (after.missing, after.bytes.as_slice(), after.end),
+            (0, &b"hi"[..], 9)
+        );
+    }
+
+    #[test]
+    fn a_range_already_dropped_is_reported_missing() {
+        let (registry, id, mut sink) = open(plain().with_buffer(OutputBuffer::with_capacity(8)));
+        sink(TerminalEvent::Output(b"01234".to_vec()));
+        sink(TerminalEvent::Output(b"56789".to_vec()));
+
+        let all = registry.output_since(id, 0).unwrap();
+        assert_eq!(
+            (all.missing, all.bytes.as_slice(), all.end),
+            (2, &b"23456789"[..], 10)
+        );
+        let kept = registry.output_since(id, 4).unwrap();
+        assert_eq!((kept.missing, kept.bytes.as_slice()), (0, &b"456789"[..]));
+
+        // One chunk larger than the whole buffer keeps only its end.
+        sink(TerminalEvent::Output(b"abcdefghij".to_vec()));
+        let since = registry.output_since(id, 9).unwrap();
+        assert_eq!(
+            (since.missing, since.bytes.as_slice(), since.end),
+            (3, &b"cdefghij"[..], 20)
+        );
+    }
+
+    #[test]
+    fn an_offset_the_terminal_has_not_reached_is_refused() {
+        let (registry, id, mut sink) = open(plain());
+        sink(TerminalEvent::Output(b"abc".to_vec()));
+        assert!(matches!(
+            registry.output_since(id, 4),
+            Err(TerminalError::OffsetAhead { offset: 4, end: 3 })
+        ));
+        assert!(matches!(
+            registry.output_since(TerminalId::from(99), 0),
+            Err(TerminalError::NotFound(_))
+        ));
+    }
+}
