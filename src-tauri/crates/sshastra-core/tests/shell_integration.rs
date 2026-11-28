@@ -114,6 +114,7 @@ impl Shell {
             forwards: Vec::new(),
             bookmarks: Vec::new(),
             open_ssh_source: None,
+            durable_terminal: false,
         };
         let mut options = RemoteTerminalOptions::for_host(&host, shell_integration);
         options.initial_cwd = initial_cwd.map(str::to_owned);

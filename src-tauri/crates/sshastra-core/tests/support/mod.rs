@@ -62,6 +62,8 @@ pub enum Service {
     Flaky,
     /// Accepts TCP but never speaks SSH (no banner).
     Silent,
+    /// Refuses `direct-streamlocal` channels (`AllowStreamLocalForwarding no`).
+    NoStreamLocal,
 }
 
 impl Service {
@@ -78,6 +80,7 @@ impl Service {
             Service::Counted => "counted",
             Service::Flaky => "flaky",
             Service::Silent => "silent",
+            Service::NoStreamLocal => "nostreamlocal",
         }
     }
 }

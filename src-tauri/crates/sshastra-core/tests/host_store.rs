@@ -33,6 +33,7 @@ fn draft(name: &str) -> HostDraft {
         terminal_charset: None,
         terminal_backspace: None,
         default_directory: None,
+        durable_terminal: false,
     }
 }
 
@@ -127,6 +128,53 @@ fn saving_and_editing_a_host_keeps_at_most_ten_normalized_tags() {
 }
 
 #[test]
+fn a_hosts_durable_terminal_choice_is_saved_and_read_back() {
+    let (_dir, path) = store_path();
+    let mut store = HostStore::open(&path).unwrap();
+    let plain = store.upsert(None, draft("plain")).unwrap();
+    let durable = store
+        .upsert(
+            None,
+            HostDraft {
+                durable_terminal: true,
+                ..draft("durable")
+            },
+        )
+        .unwrap();
+    assert!(durable.durable_terminal);
+
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let saved = |id: &HostId| {
+        file["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|host| host["id"] == id.to_string())
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(saved(&durable.id)["durableTerminal"], true);
+    // Off is the default and is not written.
+    assert!(saved(&plain.id).get("durableTerminal").is_none());
+
+    let mut reopened = HostStore::open(&path).unwrap();
+    assert!(reopened.get(&durable.id).unwrap().durable_terminal);
+    assert!(!reopened.get(&plain.id).unwrap().durable_terminal);
+    let copy = reopened.duplicate_host(&durable.id, "copy").unwrap();
+    assert!(copy.durable_terminal);
+    reopened
+        .upsert(Some(durable.id.clone()), draft("durable"))
+        .unwrap();
+    assert!(
+        !HostStore::open(&path)
+            .unwrap()
+            .get(&durable.id)
+            .unwrap()
+            .durable_terminal
+    );
+}
+
+#[test]
 fn a_hosts_own_terminal_colour_scheme_is_kept_across_restarts() {
     let (_dir, path) = store_path();
     let prod = HostStore::open(&path)
@@ -194,7 +242,7 @@ fn a_version_4_file_is_migrated_with_no_default_directories() {
     store.upsert(None, draft("new")).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 23);
+    assert_eq!(json["version"], 24);
 }
 
 #[test]
@@ -377,7 +425,7 @@ fn the_file_is_versioned_json() {
 
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 23);
+    assert_eq!(json["version"], 24);
     assert_eq!(json["hosts"][0]["name"], "web");
     assert_eq!(json["hosts"][0]["auth"]["type"], "password");
 }
