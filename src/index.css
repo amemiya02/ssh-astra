@@ -183,6 +183,21 @@
   box-shadow: inset 0 0 0 2px var(--primary);
 }
 
+/* A Command mark sits in the Terminal's left padding, beside its prompt line; xterm sets the cell's own left and width inline. */
+.xterm .terminal-command-mark {
+  left: -10px !important;
+  width: 7px !important;
+  cursor: default;
+}
+
+.xterm .terminal-command-mark::before {
+  content: "";
+  position: absolute;
+  inset: 15% 2px;
+  border-radius: 9999px;
+  background: var(--command-mark-color);
+}
+
 .xterm .terminal-history-suggestion {
   direction: ltr;
   unicode-bidi: isolate-override;
