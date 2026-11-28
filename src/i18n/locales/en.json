@@ -1718,6 +1718,22 @@
       "agentAccess": "Agent access",
       "diagnostics": "Diagnostics"
     },
+    "globalHotkey": {
+      "label": "Global hotkey",
+      "description": "Shows or hides SSH Astra from any app. One combination for this computer, without a second key. If nothing happens when you press it, another app may be using it.",
+      "edit": "Record global hotkey",
+      "recording": "Press a combination. Esc cancels.",
+      "unassigned": "Not set",
+      "clear": "Clear",
+      "clearLabel": "Clear global hotkey",
+      "taken": "{{keys}} is used by the system or another app. Record other keys.",
+      "failed": "Could not save the global hotkey.",
+      "wayland": "Wayland doesn’t give apps global hotkeys. To bring SSH Astra forward from the keyboard, add a shortcut that runs sshastra in your desktop’s keyboard settings.",
+      "unavailable": "Global hotkeys aren’t available here.",
+      "globalMissingModifier": "Add Ctrl, Alt, or the system modifier.",
+      "globalTypingKey": "Other apps type with these keys or use them for their own commands. Add another modifier.",
+      "underApp": "In SSH Astra these keys also run {{action}}; while the global hotkey is set, it takes them."
+    },
     "shortcuts": {
       "keyboard": "Keyboard bindings",
       "description": "Select a shortcut to record a new combination; for window actions, a key pressed right after makes it a two-stroke shortcut. Custom shortcuts replace the action’s default combinations.",

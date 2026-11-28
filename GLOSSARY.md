@@ -53,6 +53,10 @@ _Avoid_: Zen mode, distraction-free mode, full screen
 A keyboard shortcut of two key presses: a first chord (the leader), then one more key within a short wait. Nothing typed during the wait reaches a Terminal.
 _Avoid_: chord, key sequence, prefix key
 
+**Global hotkey**:
+One key combination for the whole computer that shows or hides SSH Astra from any app, off until the user records one. It is never a Two-stroke shortcut, and the system or another app can own its keys.
+_Avoid_: global shortcut, system shortcut, quake key
+
 **Terminal**:
 One interactive shell running over a Connection, shown as a tab or a split pane.
 _Avoid_: Session, console, shell tab

@@ -1718,6 +1718,22 @@
       "agentAccess": "代理访问",
       "diagnostics": "诊断"
     },
+    "globalHotkey": {
+      "label": "全局热键",
+      "description": "在任何应用里呼出或隐藏 SSH Astra。整台电脑只有一组，不能有第二个键。按下后没有反应时，可能是其他应用占用了它。",
+      "edit": "录入全局热键",
+      "recording": "请按下组合键，按 Esc 取消。",
+      "unassigned": "未设置",
+      "clear": "清除",
+      "clearLabel": "清除全局热键",
+      "taken": "{{keys}} 已被系统或其他应用占用，请换一组按键。",
+      "failed": "无法保存全局热键。",
+      "wayland": "Wayland 不允许应用使用全局热键。如需用键盘呼出 SSH Astra，请在桌面环境的键盘设置里添加一个运行 sshastra 的快捷键。",
+      "unavailable": "此处无法使用全局热键。",
+      "globalMissingModifier": "请加上 Ctrl、Alt 或系统修饰键。",
+      "globalTypingKey": "其他应用会用这组按键输入文字或执行自己的命令，请再加一个修饰键。",
+      "underApp": "在 SSH Astra 里这组按键还用于{{action}}；设置全局热键后由全局热键接管。"
+    },
     "shortcuts": {
       "keyboard": "键盘绑定",
       "description": "选择一个快捷键即可录入新的组合键；窗口操作可以紧接着再按一个键，组成两段式快捷键。自定义快捷键会替换该操作的所有默认组合键。",
