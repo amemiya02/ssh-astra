@@ -1,0 +1,353 @@
+import type { IMarker, Terminal } from "@xterm/xterm";
+import type { ShellIntegrationEvent } from "@/lib/ipc/terminal";
+
+/** One executed command's place in a Terminal's screen history. */
+export interface CommandMark {
+  /** The buffer line of its prompt. */
+  readonly line: number;
+  readonly commandLine: string | null;
+  /** The directory reported at its prompt. */
+  readonly cwd?: string;
+  /** Epoch milliseconds. */
+  readonly startedAt: number;
+  readonly endedAt?: number;
+  /** Missing while running, or when the shell never reported it (its Connection dropped). */
+  readonly exitCode?: number;
+}
+
+interface Cell {
+  line: number;
+  column: number;
+}
+
+/** A Terminal's Command marks by normal-buffer line, carried with its screen to another Window. */
+export interface CommandMarkSnapshot {
+  prompt: Cell;
+  cwd?: string;
+  command?: Cell & { commandLine: string | null; startedAt: number };
+  end?: Cell & { exitCode?: number; endedAt: number };
+}
+
+type MarkerKind = "prompt" | "start" | "end";
+
+/** A place in the normal buffer; the marker follows its line through scrolling and reflow. */
+interface Position {
+  marker: IMarker;
+  column: number;
+}
+
+interface Mark {
+  prompt: Position;
+  cwd?: string;
+  command?: Position & { commandLine: string | null; startedAt: number };
+  end?: Position & { exitCode?: number; endedAt: number };
+  view: CommandMark;
+}
+
+const markerKinds: Partial<Record<ShellIntegrationEvent["type"], MarkerKind>> = {
+  promptStart: "prompt",
+  commandStart: "start",
+  commandEnd: "end",
+};
+
+/** Positions the parser saw that the core has not reported yet. */
+const maxPendingPositions = 16;
+
+function markerKind(data: string): MarkerKind | undefined {
+  if (data === "prompt") return "prompt";
+  if (data.startsWith("start;")) return "start";
+  if (data.startsWith("end;")) return "end";
+}
+
+/** A marker on a normal-buffer line, also while a full-screen program has the alternate buffer. */
+function normalMarker(xterm: Terminal, line: number): IMarker | undefined {
+  const buffer = xterm.buffer.normal;
+  if (line < 0 || line >= buffer.length) return;
+  if (xterm.buffer.active.type === "normal") return xterm.registerMarker(line - buffer.baseY - buffer.cursorY);
+  // xterm 6 registers public markers only in the active buffer.
+  const { _core } = xterm as unknown as { _core: { buffers: { normal: { addMarker(line: number): IMarker } } } };
+  return _core.buffers.normal.addMarker(line);
+}
+
+function findLast<T>(items: readonly T[], matches: (item: T) => boolean): T | undefined {
+  for (let i = items.length - 1; i >= 0; i--) if (matches(items[i]!)) return items[i];
+}
+
+const cell = ({ marker, column }: Position): Cell => ({ line: marker.line, column });
+
+/**
+ * The Command marks of one Terminal. The parser records where each Shell
+ * integration marker was drawn; the core's event for it, which arrives after
+ * its whole chunk of output, supplies the command line and exit code.
+ */
+export function attachCommandMarks(xterm: Terminal) {
+  const marks: Mark[] = [];
+  const pending: { kind: MarkerKind; position?: Position }[] = [];
+  let lastJump: { mark: Mark; viewportY: number } | undefined;
+  let selection: { anchor: number; start: number; end: number } | undefined;
+
+  const cursor = (): Cell => {
+    const buffer = xterm.buffer.normal;
+    return { line: buffer.baseY + buffer.cursorY, column: buffer.cursorX };
+  };
+
+  const at = ({ line, column }: Cell): Position | undefined => {
+    const marker = normalMarker(xterm, line);
+    return marker && { marker, column };
+  };
+
+  const disposePosition = (position: Position | undefined) => position?.marker.dispose();
+
+  const drop = (mark: Mark) => {
+    const index = marks.indexOf(mark);
+    if (index === -1) return;
+    marks.splice(index, 1);
+    disposePosition(mark.prompt);
+    disposePosition(mark.command);
+    disposePosition(mark.end);
+  };
+
+  const watch = (mark: Mark, position: Position) => {
+    // Trimmed screen history disposes the marker; the whole mark goes with it.
+    position.marker.onDispose(() => drop(mark));
+  };
+
+  const add = (prompt: Position, cwd: string | undefined): Mark => {
+    const mark: Mark = { prompt, cwd, view: undefined! };
+    mark.view = {
+      get line() { return mark.prompt.marker.line; },
+      get commandLine() { return mark.command?.commandLine ?? null; },
+      get cwd() { return mark.cwd; },
+      get startedAt() { return mark.command?.startedAt ?? 0; },
+      get endedAt() { return mark.end?.endedAt; },
+      get exitCode() { return mark.end?.exitCode; },
+    };
+    marks.push(mark);
+    watch(mark, prompt);
+    return mark;
+  };
+
+  const osc = xterm.parser.registerOscHandler(6973, (data) => {
+    const kind = markerKind(data);
+    if (kind) {
+      const position = xterm.buffer.active.type === "normal" ? at(cursor()) : undefined;
+      pending.push({ kind, position });
+      while (pending.length > maxPendingPositions) disposePosition(pending.shift()?.position);
+    }
+    return false;
+  });
+
+  /** Where the parser saw this marker, or the cursor if it saw none. */
+  const take = (kind: MarkerKind): Position | undefined => {
+    while (pending.length > 0) {
+      const next = pending.shift()!;
+      if (next.kind === kind) return next.position;
+      disposePosition(next.position);
+    }
+    return xterm.buffer.active.type === "normal" ? at(cursor()) : undefined;
+  };
+
+  const current = (): Mark | undefined => marks.at(-1);
+
+  const apply = (event: ShellIntegrationEvent, cwd: string | undefined) => {
+    const kind = markerKinds[event.type];
+    if (!kind) return;
+    const position = take(kind);
+    const last = current();
+    if (event.type === "promptStart") {
+      // A prompt left without a command was not an executed command.
+      if (last && !last.command) drop(last);
+      if (position) add(position, cwd);
+      return;
+    }
+    if (event.type === "commandStart" && last && !last.command && position) {
+      last.command = { ...position, commandLine: event.commandLine, startedAt: Date.now() };
+      watch(last, position);
+      return;
+    }
+    if (event.type === "commandEnd" && last?.command && !last.end && position) {
+      last.end = { ...position, exitCode: event.exitCode, endedAt: Date.now() };
+      watch(last, position);
+      return;
+    }
+    disposePosition(position);
+  };
+
+  /** Ends a running command where the screen stands; its shell is gone. */
+  const interrupt = () => {
+    const last = current();
+    if (!last) return;
+    if (!last.command) {
+      drop(last);
+      return;
+    }
+    if (last.end) return;
+    const position = at(cursor());
+    if (!position) return;
+    last.end = { ...position, endedAt: Date.now() };
+    watch(last, position);
+  };
+
+  /** The text between two cells, with soft-wrapped rows joined into logical lines. */
+  const textBetween = (from: Cell, to: Cell): string => {
+    const buffer = xterm.buffer.normal;
+    const lines: string[] = [];
+    let text = "";
+    for (let row = from.line; row <= to.line; row++) {
+      const line = buffer.getLine(row);
+      if (!line) break;
+      const start = row === from.line ? from.column : 0;
+      const last = row === to.line;
+      if (last && to.column <= start && text === "") break;
+      const wraps = !last && buffer.getLine(row + 1)?.isWrapped === true;
+      text += line.translateToString(!wraps, start, last ? to.column : xterm.cols);
+      if (!wraps) {
+        lines.push(text.replace(/ +$/, ""));
+        text = "";
+      }
+    }
+    return lines.join("\n");
+  };
+
+  const outputText = (mark: Mark | undefined): string | undefined => {
+    if (!mark?.command) return;
+    return textBetween(cell(mark.command), mark.end ? cell(mark.end) : cursor());
+  };
+
+  const executed = () => marks.filter((mark) => mark.command);
+  const finished = () => findLast(marks, (mark) => mark.end !== undefined);
+
+  /** The line just past the newest command: the current prompt, or below the cursor while a command runs. */
+  const bottomLine = () => {
+    const last = current();
+    return last && !last.command ? last.prompt.marker.line : cursor().line + 1;
+  };
+
+  /** The command jumped to last while the view stays there, or else the top of the view. */
+  const origin = (commands: Mark[]): { index: number } | { line: number } => {
+    const buffer = xterm.buffer.active;
+    const index = lastJump && buffer.viewportY === lastJump.viewportY ? commands.indexOf(lastJump.mark) : -1;
+    if (index !== -1) return { index };
+    return { line: buffer.viewportY === buffer.baseY ? Infinity : buffer.viewportY };
+  };
+
+  const target = (commands: Mark[], direction: "previous" | "next"): Mark | undefined => {
+    const from = origin(commands);
+    if ("index" in from) return commands[from.index + (direction === "previous" ? -1 : 1)];
+    return direction === "previous"
+      ? findLast(commands, (mark) => mark.prompt.marker.line < from.line)
+      : commands.find((mark) => mark.prompt.marker.line > from.line);
+  };
+
+  /** Selects whole lines from where the selection began up to `line`, which is left out. */
+  const selectTo = (line: number, commands: Mark[]) => {
+    const position = xterm.getSelectionPosition();
+    let anchor = selection?.anchor;
+    if (!selection || position?.start.y !== selection.start || position.end.y !== selection.end) {
+      const from = origin(commands);
+      anchor = "index" in from ? commands[from.index]!.prompt.marker.line
+        : from.line === Infinity ? bottomLine() : from.line;
+    }
+    const start = Math.min(line, anchor!);
+    const end = Math.max(line, anchor!) - 1;
+    selection = undefined;
+    if (end < start) {
+      xterm.clearSelection();
+      return;
+    }
+    xterm.selectLines(start, end);
+    const selected = xterm.getSelectionPosition();
+    if (selected) selection = { anchor: anchor!, start: selected.start.y, end: selected.end.y };
+  };
+
+  return {
+    /** Every executed command still in the screen history, oldest first. */
+    commands(): CommandMark[] {
+      return executed().map((mark) => mark.view);
+    },
+    /**
+     * Reports a Shell integration event once the output before it is on the
+     * screen. `cwd` is the directory reported at the current prompt.
+     */
+    event(event: ShellIntegrationEvent, cwd?: string) {
+      xterm.write("", () => apply(event, cwd));
+    },
+    /** The shell went away (its Connection dropped or a new shell started) once the output before now is shown. */
+    interrupt() {
+      xterm.write("", interrupt);
+    },
+    /** A finished command's output; a running one's output so far. */
+    outputText(view: CommandMark): string | undefined {
+      return outputText(marks.find((mark) => mark.view === view));
+    },
+    /** The output of the newest finished command. */
+    lastOutput(): string | undefined {
+      return outputText(finished());
+    },
+    /**
+     * Scrolls to the previous or next command's prompt; with `select`, extends
+     * the selection there. False when there is nothing to jump to or a
+     * full-screen program has the screen, so the key can go to the program.
+     */
+    jump(direction: "previous" | "next", select = false): boolean {
+      const commands = executed();
+      if (xterm.buffer.active.type !== "normal" || commands.length === 0) return false;
+      const mark = target(commands, direction);
+      if (select) selectTo(mark ? mark.prompt.marker.line : bottomLine(), commands);
+      if (mark) {
+        xterm.scrollToLine(mark.prompt.marker.line);
+        lastJump = { mark, viewportY: xterm.buffer.active.viewportY };
+      } else if (direction === "next") {
+        xterm.scrollToBottom();
+        lastJump = undefined;
+      }
+      return true;
+    },
+    /** Selects the output of the newest finished command. */
+    selectOutput(): boolean {
+      const mark = finished();
+      if (xterm.buffer.active.type !== "normal" || !mark?.command || !mark.end) return false;
+      const { command, end } = mark;
+      const length = (end.marker.line - command.marker.line) * xterm.cols + end.column - command.column;
+      if (length > 0) xterm.select(command.column, command.marker.line, length);
+      else xterm.clearSelection();
+      return true;
+    },
+    snapshot(): CommandMarkSnapshot[] {
+      return marks.map(({ prompt, cwd, command, end }) => ({
+        prompt: cell(prompt),
+        cwd,
+        command: command && { ...cell(command), commandLine: command.commandLine, startedAt: command.startedAt },
+        end: end && { ...cell(end), exitCode: end.exitCode, endedAt: end.endedAt },
+      }));
+    },
+    /** Call once the moved screen is written, before it is resized to its new home. */
+    restore(snapshot: readonly CommandMarkSnapshot[] | undefined) {
+      for (const saved of snapshot ?? []) {
+        const prompt = at(saved.prompt);
+        const command = saved.command && at(saved.command);
+        const end = saved.end && at(saved.end);
+        if (!prompt || (saved.command && !command) || (saved.end && !end)) {
+          [prompt, command, end].forEach(disposePosition);
+          continue;
+        }
+        const mark = add(prompt, saved.cwd);
+        if (saved.command && command) {
+          mark.command = { ...command, commandLine: saved.command.commandLine, startedAt: saved.command.startedAt };
+          watch(mark, command);
+        }
+        if (saved.end && end) {
+          mark.end = { ...end, exitCode: saved.end.exitCode, endedAt: saved.end.endedAt };
+          watch(mark, end);
+        }
+      }
+    },
+    dispose() {
+      osc.dispose();
+      pending.splice(0).forEach(({ position }) => disposePosition(position));
+      [...marks].forEach(drop);
+    },
+  };
+}
+
+export type CommandMarks = ReturnType<typeof attachCommandMarks>;
