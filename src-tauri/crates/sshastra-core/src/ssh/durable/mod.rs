@@ -21,6 +21,7 @@
 //! the helper's flow control and, through it, the program on the PTY.
 
 mod install;
+mod manage;
 mod shell;
 
 use std::fmt;
@@ -30,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub(crate) use install::{prepare, ConnectionDurable, Installed};
+pub use manage::{clear, end, host_files, list, HostFile, HostFiles, RunningDurable};
 pub(crate) use shell::{AttachError, DurableShell};
 
 mod embedded {

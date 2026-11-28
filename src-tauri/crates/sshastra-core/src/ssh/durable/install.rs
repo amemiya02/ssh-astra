@@ -57,6 +57,12 @@ impl ConnectionDurable {
     pub(crate) fn exec_fallback(&self) -> bool {
         self.exec_fallback.load(Ordering::Relaxed)
     }
+
+    /// The helper was removed from the Host: the next Durable Terminal
+    /// probes and uploads again.
+    pub(crate) async fn forget(&self) {
+        *self.setup.lock().await = None;
+    }
 }
 
 /// The helper on `connection`'s Host, probed, uploaded and checked on first

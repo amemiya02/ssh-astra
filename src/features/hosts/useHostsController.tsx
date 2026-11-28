@@ -7,9 +7,11 @@ import { usePaletteActions } from "@/features/palette/palette-actions";
 import { showToast } from "@/features/toasts/toastStore";
 import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { testHostConnection } from "@/lib/ipc/connections";
+import { clearHostAppFiles, endDurableTerminal, hostAppFiles, listDurableTerminals } from "@/lib/ipc/durable";
 import { durableTerminalSupport, isTemporaryHost, redetectHostOs, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportReport, type TemporaryHost } from "@/lib/ipc/hosts";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
 import { HostBatchDialogContent, type BatchQuestion } from "./HostBatchDialog";
+import { DurableTerminalsDialogContent, HostAppFilesDialogContent } from "./DurableDialogs";
 import { ConfirmRemoveDialogContent, HostFormDialogContent, type Removal } from "./HostDialogs";
 import type { HostBatchActions, HostListActions } from "./HostList";
 import { HostImportDialogContent } from "./HostImportDialog";
@@ -25,6 +27,8 @@ export interface HostOpeners {
   openAll(hosts: readonly Host[]): void;
   openSftp(host: Host): void;
   openForwards(host: Host): void;
+  /** Opens a tab attached to Durable Terminal `id` on the Host (or shows the one that has it). */
+  attachDurable(host: Host, id: string): void;
 }
 
 /**
@@ -65,6 +69,8 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
   const [removing, setRemoving] = useState<Removal | null>(null);
   const [batch, setBatch] = useState<BatchQuestion | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  /** The Durable Terminal list or the app files of a Host, while open. */
+  const [durableDialog, setDurableDialog] = useState<{ kind: "terminals" | "files"; host: Host } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const held = useConnections((s) => s.held);
   const connecting = useConnections((s) => s.connecting);
@@ -205,6 +211,8 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
     },
     disconnect: (host) => void attempt(() => connectionsStore.getState().disconnect(host.id)),
     isHeld: (host) => held.includes(host.id) || connecting.includes(host.id),
+    durableTerminals: (host) => setDurableDialog({ kind: "terminals", host }),
+    clearAppFiles: (host) => setDurableDialog({ kind: "files", host }),
     edit: (host) => setEditing(host),
     duplicate: async (host) => {
       const copy = await attempt(() => store().duplicateHost(host.id, t("hosts.copyName", { name: host.name })));
@@ -301,6 +309,32 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
           }}
         />
       )}
+      <Dialog open={durableDialog !== null} onOpenChange={(open) => !open && setDurableDialog(null)}>
+        {durableDialog?.kind === "terminals" && (
+          <DurableTerminalsDialogContent
+            key={durableDialog.host.id}
+            host={durableDialog.host}
+            list={() => listDurableTerminals(durableDialog.host.id, ask)}
+            end={(id) => endDurableTerminal(durableDialog.host.id, id, ask)}
+            attach={(id) => openers.attachDurable(durableDialog.host, id)}
+            onClose={() => setDurableDialog(null)}
+          />
+        )}
+        {durableDialog?.kind === "files" && (
+          <HostAppFilesDialogContent
+            key={durableDialog.host.id}
+            host={durableDialog.host}
+            load={() => hostAppFiles(durableDialog.host.id, ask)}
+            clear={() => clearHostAppFiles(durableDialog.host.id, ask)}
+            onCleared={(dir) => {
+              const name = durableDialog.host.name;
+              setDurableDialog(null);
+              showToast((t) => t("hosts.appFiles.cleared", { dir, host: name }));
+            }}
+            onClose={() => setDurableDialog(null)}
+          />
+        )}
+      </Dialog>
       <Dialog open={importDialog !== null} onOpenChange={(open) => !open && setImportDialog(null)}>
         {importDialog === "source" ? (
           <HostImportDialogContent onImport={importSource} onClose={() => setImportDialog(null)} />

@@ -249,8 +249,12 @@ export function answerAgentScreen(requestId: number, snapshot: AgentScreenSnapsh
   return invoke("terminal_agent_screen", { requestId, snapshot });
 }
 
-export function closeTerminal(id: TerminalId): Promise<void> {
-  return invoke("terminal_close", { id });
+/**
+ * Closes a Terminal. With `detach`, a Durable Terminal keeps running on its Host; otherwise its
+ * shell ends. Other Terminals end either way.
+ */
+export function closeTerminal(id: TerminalId, detach = false): Promise<void> {
+  return invoke("terminal_close", { id, detach });
 }
 
 export function setTerminalOutput(id: TerminalId, kind: TerminalOutputKind, action: "start" | "stop"): Promise<void> {

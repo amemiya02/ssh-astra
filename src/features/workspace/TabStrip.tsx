@@ -1,4 +1,4 @@
-import { ArrowDownUp, Cable, ChevronRight, CircleDot, Columns2, FileText, House, Lock, PanelLeftClose, PanelLeftOpen, Plus, Rows2, Settings, SquareTerminal, Waypoints, X } from "lucide-react";
+import { ArrowDownUp, Cable, ChevronRight, CircleDot, Columns2, FileText, House, Infinity as DurableIcon, Lock, PanelLeftClose, PanelLeftOpen, Plus, Rows2, Settings, SquareTerminal, Waypoints, X } from "lucide-react";
 import {
   DndContext,
   PointerSensor,
@@ -42,10 +42,12 @@ import {
   tabHue,
   tabId,
   tabPanelId,
+  tabDurableState,
   tabPanes,
   tabStatus,
   tabTitle,
   type ConnectionStatus,
+  type DurableState,
   type PaneKind,
   type SplitOrientation,
   type Tab,
@@ -71,6 +73,13 @@ interface TabStripProps {
   onSaveTemporaryHost?(host: TemporaryHost): void;
   onMoveToWindow?(tab: Tab): void;
 }
+
+/** A Durable Terminal's tab mark: attached, detached (the shell runs on), ended. */
+const durableTone: Record<DurableState, string> = {
+  attached: "text-success",
+  detached: "text-warning",
+  ended: "text-muted-foreground",
+};
 
 const statusDot: Record<ConnectionStatus, string> = {
   connecting: "bg-warning",
@@ -236,6 +245,7 @@ export function TabStrip({
       ? undefined
       : { template: titleTemplate, live: paneTitleLive(paneStatuses.get(pane.id)) });
     const status = tabStatus(tab);
+    const durable = tabDurableState(tab);
     const commandStatus = statusOf(tab);
     const bellRang = flashing.has(tab.id);
     const panes = tabPanes(tab);
@@ -244,6 +254,7 @@ export function TabStrip({
     const agentShared = sharesTerminal(tab);
     const details = [
       status && t(`tabs.status.${status}`),
+      durable && t(`tabs.durable.${durable}`),
       tab.locked && t("tabs.locked"),
       ...tabStatusLabels(commandStatus, t),
       bellRang && t("tabs.terminalBell"),
@@ -329,6 +340,11 @@ export function TabStrip({
           )}
           {!compact && <span className="truncate">{title}</span>}
           <TabStatusIndicator status={commandStatus} compact={compact} />
+          {durable && <DurableIcon aria-hidden data-durable={durable} className={cn(
+            "size-3 shrink-0",
+            durableTone[durable],
+            compact && "absolute top-0.5 right-1 size-2.5",
+          )} />}
           {logging && <FileText aria-hidden className={cn(
             "text-warning size-3 shrink-0",
             compact && "absolute bottom-0.5 left-1 size-2.5",

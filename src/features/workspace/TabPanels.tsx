@@ -38,7 +38,7 @@ interface TabPanelsProps {
   onTitleChange(paneId: string, title: string): void;
   onRemoteTerminal?(paneId: string, id: TerminalId | null, savedHost: boolean): void;
   /** A remote pane's shell is this Durable Terminal (`undefined`: it ended). */
-  onDurableTerminal?(paneId: string, durable: DurableTerminalRef | undefined): void;
+  onDurableTerminal?(paneId: string, durable: DurableTerminalRef | undefined, ended?: boolean): void;
   onLocalCwd(paneId: string, cwd: string): void;
   onStatusChange(paneId: string, status: ConnectionStatus, reconnecting?: ReconnectProgress): void;
   /** A Terminal's shell exited or its Connection was lost for good; the pane may close (`terminalEnded`). */
@@ -218,7 +218,7 @@ function PaneContent({
           onTitleChange={(title) => onTitleChange(pane.id, title)}
           onStatusChange={(status, reconnecting) => onStatusChange(pane.id, status, reconnecting)}
           onEnded={(end) => onTerminalEnded?.(pane.id, end)}
-          onDurable={(durable) => onDurableTerminal?.(pane.id, durable)}
+          onDurable={(durable, ended) => onDurableTerminal?.(pane.id, durable, ended)}
           onCwd={(path) => terminalCwds.report(pane.id, path)}
           onTerminal={(id, savedHost) => {
             terminalCwds.attach(pane.id, id);

@@ -8,6 +8,7 @@ use sshastra_core::hosts::HostStoreError;
 use sshastra_core::known_hosts::KnownHostsError;
 use sshastra_core::settings::SettingsError;
 use sshastra_core::snippets::SnippetStoreError;
+use sshastra_core::ssh::durable::DurableUnavailable;
 use sshastra_core::ssh::{ConnectError, HostKeyRecord};
 use sshastra_core::ssh_config_export::ExportError;
 use sshastra_core::terminal::TerminalError;
@@ -171,6 +172,12 @@ impl From<ForwardError> for CommandError {
             }
             None => Self::new(kind, &err),
         }
+    }
+}
+
+impl From<DurableUnavailable> for CommandError {
+    fn from(err: DurableUnavailable) -> Self {
+        Self::new("durableFailed", err)
     }
 }
 

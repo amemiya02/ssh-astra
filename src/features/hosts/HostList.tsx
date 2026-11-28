@@ -40,6 +40,10 @@ export interface HostListActions {
   disconnect(host: Host): void;
   /** Whether the Host is held by "Connect only" (or connecting). */
   isHeld(host: Host): boolean;
+  /** Lists the Durable Terminals running on the Host, to attach to or end. */
+  durableTerminals(host: Host): void;
+  /** Shows what SSH Astra keeps on the Host and offers to clear it. */
+  clearAppFiles(host: Host): void;
   edit(host: Host): void;
   duplicate(host: Host): void;
   remove(item: { kind: "host"; host: Host } | { kind: "group"; group: Group }): void;

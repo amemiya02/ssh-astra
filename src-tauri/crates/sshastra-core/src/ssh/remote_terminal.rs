@@ -93,7 +93,10 @@ pub struct RemoteTerminalOptions {
     /// restarted), so attach to it from this raw offset (the `from` of an
     /// earlier [`TerminalEvent::Durable`]) instead of starting it. Its output
     /// from there is replayed between [`TerminalEvent::Replaying`] events. If
-    /// it has ended, the Terminal ends at once with its exit code.
+    /// it has ended, the Terminal ends at once with its exit code. `0`
+    /// replays all the helper holds (a Durable Terminal attached to from the
+    /// Host's list); with Shell integration on, what comes before the hook's
+    /// ready marker stays hidden.
     pub resume_from: Option<u64>,
 }
 
@@ -817,13 +820,21 @@ impl Runner {
                     self.report_integration(ShellIntegrationStatus::Disabled);
                 }
                 let mut output = ShellOutput::new(self.charset, self.prompt_id);
+                let mut decoder = OutputDecoder::new(self.charset);
                 if self.integration {
-                    output.expect_ready();
+                    if self.raw == 0 {
+                        // From the very start (a Durable Terminal found on
+                        // the Host): its hidden startup stays hidden up to
+                        // the ready marker, as when it started.
+                        output.hide_until_ready();
+                    } else {
+                        output.expect_ready();
+                    }
                 }
-                parsers = Some((output, OutputDecoder::new(self.charset)));
                 (self.sink)(TerminalEvent::Replaying(true));
                 self.replay_until = Some(next);
-                self.end_replay_at_offset();
+                self.end_replay_at_offset(&mut output, &mut decoder);
+                parsers = Some((output, decoder));
             }
             Opening::Ended(_) => unreachable!("an ended Durable Terminal has no shell to run"),
         }
@@ -835,6 +846,9 @@ impl Runner {
                 )
             });
             let ended = self.serve(&mut shell, cwd, fresh, output, decoder).await;
+            if self.replay_until.is_some() {
+                self.reveal_replay(output, decoder);
+            }
             self.end_replay();
             self.idle_prompt.send_replace(None);
             self.active_connection.send_replace(None);
@@ -871,9 +885,20 @@ impl Runner {
     }
 
     /// Ends a replay once the output up to its end was taken.
-    fn end_replay_at_offset(&mut self) {
+    fn end_replay_at_offset(&mut self, output: &mut ShellOutput, decoder: &mut OutputDecoder) {
         if self.replay_until.is_some_and(|until| self.raw >= until) {
+            self.reveal_replay(output, decoder);
             self.end_replay();
+        }
+    }
+
+    /// Shows replayed output held back for a ready marker it did not have
+    /// (Shell integration was off or timed out when the shell started, or
+    /// the helper no longer holds the startup).
+    fn reveal_replay(&mut self, output: &mut ShellOutput, decoder: &mut OutputDecoder) {
+        if output.is_hiding() {
+            let held = output.reveal();
+            self.show(decoder.decode(held, false));
         }
     }
 
@@ -995,14 +1020,14 @@ impl Runner {
                             startup = Startup::Ready;
                             self.announce_durable(replay_from);
                         }
-                        self.end_replay_at_offset();
+                        self.end_replay_at_offset(output, decoder);
                     }
                     Some(ShellEvent::Missing(missing)) => {
                         // What was cut off mid-character stays cut off.
                         self.show(decoder.decode(Vec::new(), true));
                         self.raw += missing;
                         (self.sink)(TerminalEvent::OutputGap { missing });
-                        self.end_replay_at_offset();
+                        self.end_replay_at_offset(output, decoder);
                     }
                     Some(ShellEvent::Exit { code }) => {
                         self.show(decoder.decode(output.reveal(), true));

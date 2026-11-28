@@ -1033,7 +1033,7 @@ describe("a Durable Terminal", () => {
       view.emit({ durable: { id: "fedcba9876543210", from: 7 } });
       expect(onDurable).toHaveBeenLastCalledWith({ id: "fedcba9876543210", from: 7 });
       view.emit({ exitCode: 3 });
-      expect(onDurable).toHaveBeenLastCalledWith(undefined);
+      expect(onDurable).toHaveBeenLastCalledWith(undefined, true);
     } finally {
       view.close();
     }
