@@ -3,7 +3,8 @@
  * OpenSSH server. New Host → decline the host key → retry in the same tab →
  * trust and sign in → run a command → `cd` → follow in the File panel → upload a file and find
  * it on the server. Then: tabs come back after a restart, and a Durable Terminal's shell keeps
- * running while the app is closed and is attached to again with what it printed meanwhile.
+ * running while the app is closed and is attached to again with what it printed meanwhile, and a
+ * Terminal shows its last screen again after a restart.
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -341,5 +342,49 @@ describe("sshastra", () => {
     // Ends the shell on the server too.
     await typeCommand("exit");
     await waitForTerminalText(/^Process exited with code 0$/m, "the shell's exit");
+  });
+
+  it("shows a Terminal's last screen again after restarting, then its new shell", async () => {
+    await $('[role="tab"][id^="tab-"]').click();
+    await $("button=Local terminal").click();
+    const activeTab = () => $('[role="tab"][id^="tab-"][aria-selected="true"]');
+    const panel = await activeTab().getAttribute("aria-controls");
+    const paneId = await $(`#${panel} [id^="pane-"]`).getAttribute("id");
+    if (!panel || !paneId) throw new Error("The Local terminal's tab has no saved identity.");
+    const pane = () => $(`#${paneId}`);
+    await pane().$(".xterm").waitForDisplayed();
+    const input = await pane().$("textarea.xterm-helper-textarea");
+    await browser.execute((textarea) => textarea.focus(), input);
+    await typeCommand(`echo "history-$((6 * 7))-${run}"`);
+    await waitForTerminalText(new RegExp(`^history-42-${run}$`, "m"), "the command's output");
+
+    // Saved once its output pauses.
+    const savedScreen = () => browser.execute(async (id) => {
+      const tauri = (window as unknown as { __TAURI_INTERNALS__: { invoke(command: string, args: unknown): Promise<{ screen: string } | null> } }).__TAURI_INTERNALS__;
+      return (await tauri.invoke("screen_snapshot_load", { paneId: id }))?.screen ?? "";
+    }, paneId.replace(/^pane-/, ""));
+    await browser.waitUntil(async () => (await savedScreen()).includes(`history-42-${run}`), {
+      timeoutMsg: "The Terminal's screen was never saved.",
+    });
+
+    await restartSmokeApp(browser, async () => {
+      // Asked only while a Connection is still open.
+      const quit = $('[role="dialog"]').$("button=Quit");
+      if (await quit.waitForDisplayed({ timeout: 3000 }).then(() => true, () => false)) {
+        await quit.click().catch(() => undefined);
+      }
+    });
+    await prepareWindow();
+    await $(`[aria-controls="${panel}"]`).click();
+    await pane().$(".xterm").waitForDisplayed();
+    await waitForTerminalText(
+      new RegExp(`^history-42-${run}$[\\s\\S]*^Restored from the previous session$`, "m"),
+      "the screen it had before the restart",
+    );
+    // A new shell runs after it.
+    const restartedInput = await pane().$("textarea.xterm-helper-textarea");
+    await browser.execute((textarea) => textarea.focus(), restartedInput);
+    await typeCommand(`echo "after-$((7 * 7))-${run}"`);
+    await waitForTerminalText(new RegExp(`^Restored from the previous session$[\\s\\S]*^after-49-${run}$`, "m"), "the new shell's output");
   });
 });

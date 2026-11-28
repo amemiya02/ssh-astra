@@ -1236,6 +1236,21 @@ it("closes a Local terminal and an unconnected restored pane without asking", as
   expect(terminalCloses()).toHaveLength(1);
 });
 
+it("deletes a Terminal pane's saved screen when it closes, and keeps the other panes' screens", async () => {
+  const deletes = () => vi.mocked(invoke).mock.calls
+    .filter(([command]) => command === "screen_snapshots_delete")
+    .map(([, args]) => (args as { paneIds: string[] }).paneIds);
+  await render(workspace(
+    { type: "open", tabId: "restored", pane: { ...remote("restored"), restoreConnection: "manual" } },
+    { type: "open", tabId: "work", pane: local("local") },
+  ));
+  await closePaneShortcut();
+  await vi.waitFor(() => expect(deletes()).toEqual([["local"]]));
+
+  await clickButton("Close Test Host");
+  await vi.waitFor(() => expect(deletes()).toEqual([["local"], ["restored"]]));
+});
+
 it.each([
   ["reconnecting", { connection: { state: "reconnecting", attempt: 1, attempts: 3 } }],
   ["disconnected", { connection: { state: "disconnected", reason: "Connection closed", reportReconnectFailure: false } }],

@@ -141,6 +141,10 @@ enum DurableMessage {
 pub struct DurableAttach {
     id: DurableId,
     from: u64,
+    /// Set when `from` ends a saved screen: whether Shell integration was on
+    /// in the shell there (`RemoteTerminalOptions::resume_integrated`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    integrated: Option<bool>,
 }
 
 fn send_json(channel: &Channel<InvokeResponseBody>, message: &impl Serialize) {
@@ -177,7 +181,14 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
                 send_routed_json(&route, &DurableMessage::OutputGap(missing));
             }
             TerminalEvent::Durable { id, from } => {
-                send_routed_json(&route, &DurableMessage::Durable(DurableAttach { id, from }));
+                send_routed_json(
+                    &route,
+                    &DurableMessage::Durable(DurableAttach {
+                        id,
+                        from,
+                        integrated: None,
+                    }),
+                );
             }
             TerminalEvent::Replaying(replaying) => {
                 send_routed_json(&route, &DurableMessage::Replaying(replaying));
@@ -378,12 +389,19 @@ pub async fn remote_terminal_open(
     // Temporary Hosts never place files on the server.
     if saved_host && host.durable_terminal {
         match durable {
-            Some(DurableAttach { id, from }) => {
+            Some(DurableAttach {
+                id,
+                from,
+                integrated,
+            }) => {
                 options.durable = Some(id);
                 options.resume_from = Some(from);
+                options.resume_integrated = integrated;
             }
             None => options.durable = Some(DurableId::random()),
         }
+        // A saved screen of it records where its output goes on.
+        options.screen = Some(output.buffer());
     }
     let (reconnect_app, reconnect_host_id) = (app.clone(), host_id.clone());
     let mut sink = channel_sink(channel_route.clone());

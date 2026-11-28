@@ -14,6 +14,7 @@ mod output;
 mod output_buffer;
 mod recording;
 mod registry;
+mod screen_snapshots;
 mod shell_integration;
 
 pub use command_history::CommandHistory;
@@ -26,6 +27,7 @@ pub use log_text::TerminalLogText;
 pub use output::{OutputKind, OutputStatus, TerminalOutput};
 pub use output_buffer::{OutputBuffer, OutputSince};
 pub use registry::{SavedTerminalMetadata, TerminalId, TerminalRegistry};
+pub use screen_snapshots::{ScreenSnapshot, ScreenSnapshots};
 pub use shell_integration::{CwdParser, ShellOutput, Shown, INJECTION, REPORT_CWD};
 
 use serde::{Deserialize, Serialize};
@@ -192,6 +194,11 @@ pub trait Terminal: Send {
     fn write(&mut self, data: &[u8]) -> Result<()>;
     /// The running remote shell's transport and generation, if any.
     fn connection(&self) -> Option<(u64, std::sync::Arc<crate::ssh::Connection>)> {
+        None
+    }
+    /// For a Durable Terminal: where a restarted app attaches to it after
+    /// showing a screen saved at screen offset `screen`.
+    fn durable_resume_at(&self, _screen: u64) -> Option<crate::ssh::durable::DurableResume> {
         None
     }
     /// Observes the idle prompt after previously queued Terminal input.

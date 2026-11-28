@@ -8,6 +8,9 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { hostsStore } from "./features/hosts/hostsStore";
 import { restoreBroadcastGroups, restoreWorkspaceLayout, workspaceLayoutSetting } from "./features/workspace/workspace-layout";
 import { incomingTabMove } from "./features/workspace/tab-window-move";
+import { savedScreens } from "./features/terminal/screen-history";
+import { tabPanes, type TabsState } from "./features/workspace/tabs";
+import { retainScreenSnapshots } from "./lib/ipc/screens";
 import { workspaceSetting } from "./features/workspace/workspace-prefs";
 import { startI18n } from "./i18n";
 import { watchFrontendErrors } from "./lib/ipc/diagnostics";
@@ -40,6 +43,10 @@ async function start() {
   const startupTabsAcrossWindows = rawWorkspaces?.map((layout) =>
     restoreWorkspaceLayout(workspaceLayoutSetting.parse(layout), tree.hosts, mode)) ?? null;
   if (startupTabsAcrossWindows) startupTabsAcrossWindows.push(initialTabs);
+  // Restored panes show the screens they had; saved screens of panes no Window restored go.
+  const paneIds = (state: TabsState) => state.tabs.flatMap(tabPanes).map((pane) => pane.id);
+  if (!incoming) savedScreens.expect(paneIds(initialTabs));
+  if (startupTabsAcrossWindows) void retainScreenSnapshots(startupTabsAcrossWindows.flatMap(paneIds)).catch(() => undefined);
 
   const root = document.getElementById("root");
   if (!root) throw new Error("#root element missing from index.html");

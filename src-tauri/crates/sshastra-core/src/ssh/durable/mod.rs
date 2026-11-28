@@ -22,6 +22,7 @@
 
 mod install;
 mod manage;
+mod offsets;
 mod shell;
 
 use std::fmt;
@@ -32,6 +33,7 @@ use sha2::{Digest, Sha256};
 
 pub(crate) use install::{prepare, ConnectionDurable, Installed};
 pub use manage::{clear, end, host_files, list, HostFile, HostFiles, RunningDurable};
+pub use offsets::{DurableResume, OffsetTable};
 pub(crate) use shell::{AttachError, DurableShell};
 
 mod embedded {

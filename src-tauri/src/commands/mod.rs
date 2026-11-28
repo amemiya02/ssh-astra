@@ -16,6 +16,7 @@ pub mod hosts;
 pub mod known_hosts;
 pub mod notifications;
 pub mod resources;
+pub mod screens;
 mod session_folder;
 pub mod settings;
 pub mod snippets;

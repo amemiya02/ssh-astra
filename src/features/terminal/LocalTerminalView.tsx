@@ -41,6 +41,7 @@ import { looksLikeSecretPrompt, triggerSendApprovals, triggerSendInput } from ".
 import { registerBroadcastWriter } from "./xterm-broadcast";
 import { triggerSetting, type Trigger, type TriggerAction } from "./triggers";
 import { attachTriggers } from "./xterm-triggers";
+import { restoreSavedScreen, saveScreenWhenIdle, savedScreens } from "./screen-history";
 
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
 
@@ -99,6 +100,8 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     let unregisterWriter: (() => void) | undefined;
     let releaseOutput: (() => void) | undefined;
     let screenOutput: OutputMerger | undefined;
+    /** The output offset the current shell's screen has reached. */
+    let screenOffset = () => 0;
     // ConPTY can ask xterm for its cursor position before the open call returns an id.
     let pendingInput = "";
     /** No shell attached: the next Enter starts one. */
@@ -171,6 +174,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       // The exit message can arrive before the open call resolves; this shell must not be adopted then.
       let exited = false;
       const acks = trackOutputAcks(moved?.offset);
+      screenOffset = acks.offset;
       const outputWatch = createOutputWatch();
       const merged = mergeOutput((data) => {
         outputWatch.feed(data);
@@ -223,7 +227,19 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         onExitRef.current?.(event.code);
       };
       const open = async () => {
-        if (!moved?.local) return openLocalTerminal(size(), onEvent, cwd, shellId ?? getSetting(terminalSetting).localShell ?? undefined);
+        if (!moved?.local) {
+          // After a restart: the screen it had, then the new shell.
+          if (paneId !== undefined && savedScreens.restoring(paneId)) {
+            const saved = await savedScreens.take(paneId);
+            lifetime.signal.throwIfAborted();
+            if (saved) {
+              await restoreSavedScreen(xterm, saved, lifetime.signal, {
+                triggers, newShell: tRef.current("terminal.restoredScreen"),
+              });
+            }
+          }
+          return openLocalTerminal(size(), onEvent, cwd, shellId ?? getSetting(terminalSetting).localShell ?? undefined);
+        }
         await Promise.resolve();
         lifetime.signal.throwIfAborted();
         // The moved screen already ran its Triggers in the other Window.
@@ -248,6 +264,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
           }
           id = opened;
           acks.attach(opened);
+          if (paneId !== undefined) savedScreens.done(paneId);
           const isCurrent = () => !disposed && !exited && id === opened;
           const pastePaths = async (paths: string[]) => {
             if (!isCurrent()) return;
@@ -337,9 +354,16 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       ? undefined
       : watchTerminalProgress(xterm, (progress) => paneSignals.progress(paneId, progress));
     start(initialCwdRef.current, paneId === undefined ? undefined : incomingPane(paneId));
+    const screenSaver = paneId === undefined ? undefined : saveScreenWhenIdle(xterm, {
+      paneId,
+      canSave: () => id !== undefined && !disposed && !movingSourcePane(paneId),
+      terminal: () => ({ id, durable: false }),
+      offset: () => screenOffset(),
+    });
 
     return () => {
       disposed = true;
+      screenSaver?.dispose();
       pathLinks.dispose();
       triggers.dispose();
       setPathLink(undefined);

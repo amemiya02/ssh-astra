@@ -33,6 +33,8 @@ import {
   resizeTerminal,
   saveClipboardImage,
   writeTerminal,
+  type DurableTerminalAttach,
+  type DurableTerminalRef,
   type TerminalEvent,
   type TerminalId,
   type TerminalSize,
@@ -82,6 +84,7 @@ import { attachHistorySuggestions } from "./xterm-history-suggestions";
 import { attachLocalEcho } from "./xterm-local-echo";
 import { attachTriggers } from "./xterm-triggers";
 import { durableClose } from "./durable-close";
+import { restoreSavedScreen, saveScreenWhenIdle, savedScreens } from "./screen-history";
 
 /** Runs a Command mark shortcut; false leaves the key to the program. */
 function runCommandMarkShortcut(marks: CommandMarks, shortcut: TerminalCommand): boolean {
@@ -105,6 +108,8 @@ export type OpenTerminal = (
   size: TerminalSize,
   onEvent: (event: TerminalEvent) => void,
   signal: AbortSignal,
+  /** Attach to the pane's Durable Terminal from the end of the saved screen shown. */
+  resume?: DurableTerminalAttach,
 ) => Promise<TerminalId>;
 
 interface Props {
@@ -133,6 +138,13 @@ interface Props {
    * as one paste. `null` while it is not connected.
    */
   typeRef?: RefObject<((text: string) => Promise<void>) | null>;
+  /**
+   * The Durable Terminal a pane restored after a restart attaches to again: its saved screen is
+   * shown only if it ends where that Terminal's output can go on.
+   */
+  durable?: DurableTerminalRef;
+  /** Whether the pane's screen is saved for after a restart (not for panes that are not restored). */
+  savesScreen?: boolean;
 }
 
 /**
@@ -153,6 +165,8 @@ export function TerminalSurface({
   historyHostId,
   onTitleChange,
   typeRef,
+  durable: restoredDurable,
+  savesScreen = true,
 }: Props) {
   const { t } = useTranslation();
   const { broadcast, tabId } = useContext(BroadcastPaneContext) ?? {};
@@ -170,6 +184,8 @@ export function TerminalSurface({
   const labelRef = useRef(label);
   const activeRef = useRef(active);
   const historyHostRef = useRef(historyHostId);
+  const restoredDurableRef = useRef(restoredDurable);
+  const savesScreenRef = useRef(savesScreen);
   const suggestionsRef = useRef<ReturnType<typeof attachHistorySuggestions> | null>(null);
   const completionRef = useRef<ReturnType<typeof trackTerminalCompletion> | null>(null);
   const marksRef = useRef<CommandMarks | null>(null);
@@ -207,6 +223,7 @@ export function TerminalSurface({
     hostRef.current = host;
     activeRef.current = active;
     historyHostRef.current = historyHostId;
+    savesScreenRef.current = savesScreen;
     suggestionsRef.current?.refresh();
     completionRef.current?.refresh();
     invalidateAgentReview(paneId);
@@ -269,6 +286,8 @@ export function TerminalSurface({
     let reportedCwd: string | undefined;
     /** The directory the shell reported last, whatever prompt it belongs to. */
     let latestCwd = moved?.cwd;
+    /** The directory of a Durable Terminal shown again after a restart. */
+    let restoredCwd: string | undefined;
     let unregisterMove: (() => void) | undefined;
     let unregisterWriter: (() => void) | undefined;
     let localEcho: ReturnType<typeof attachLocalEcho> | undefined;
@@ -529,24 +548,51 @@ export function TerminalSurface({
     if (moved?.recording) output.status("recording", { state: "active" });
     const size = () => ({ cols: xterm.cols, rows: xterm.rows });
 
+    /** Shows the screen a pane restored after a restart had, and says how its Terminal opens after it. */
+    async function restoreScreen(): Promise<DurableTerminalAttach | undefined> {
+      const saved = await savedScreens.take(paneId);
+      lifetime.signal.throwIfAborted();
+      if (!saved) return;
+      const attachTo = restoredDurableRef.current;
+      // A Durable Terminal's output goes on after its screen, or replays it all if the screen does not match.
+      const resume = attachTo && saved.durable?.id === attachTo.id ? saved.durable : undefined;
+      if (attachTo && !resume) return;
+      await restoreSavedScreen(xterm, saved, lifetime.signal, {
+        triggers,
+        onScreen: () => {
+          marks.restore(saved.view.marks);
+          if (!resume) marks.interrupt();
+        },
+        newShell: resume ? undefined : tRef.current("terminal.restoredScreen"),
+      });
+      if (resume && saved.view.shell) shellIntegration.restore(paneId, saved.view.shell);
+      if (resume && saved.view.cwd !== undefined) {
+        latestCwd = saved.view.cwd;
+        restoredCwd = saved.view.cwd;
+      }
+      return resume;
+    }
+
     async function openSurface(onEvent: (event: TerminalEvent) => void) {
-      if (moved) {
-        await Promise.resolve();
-        lifetime.signal.throwIfAborted();
-        // The moved screen already ran its Triggers in the other Window.
-        triggers.suspend();
-        try {
-          await restoreTerminalScreen(xterm, moved, lifetime.signal, () => marks.restore(moved.marks));
-        } finally {
-          triggers.resume();
-        }
-        if (moved.shell) {
-          const { command } = moved.shell;
-          shellIntegration.restore(paneId, {
-            ...moved.shell,
-            command: command && { ...command, startedAt: command.startedAt - performance.timeOrigin },
-          });
-        }
+      if (!moved) {
+        const resume = savedScreens.restoring(paneId) ? await restoreScreen() : undefined;
+        return openRef.current(size(), onEvent, lifetime.signal, resume);
+      }
+      await Promise.resolve();
+      lifetime.signal.throwIfAborted();
+      // The moved screen already ran its Triggers in the other Window.
+      triggers.suspend();
+      try {
+        await restoreTerminalScreen(xterm, moved, lifetime.signal, () => marks.restore(moved.marks));
+      } finally {
+        triggers.resume();
+      }
+      if (moved.shell) {
+        const { command } = moved.shell;
+        shellIntegration.restore(paneId, {
+          ...moved.shell,
+          command: command && { ...command, startedAt: command.startedAt - performance.timeOrigin },
+        });
       }
       return openRef.current(size(), onEvent, lifetime.signal);
     }
@@ -739,9 +785,11 @@ export function TerminalSurface({
           };
         });
         onOpenedRef.current?.(opened);
-        if (moved?.cwd) {
-          terminalCwds.report(paneId, moved.cwd);
-          paneSignals.cwd(paneId, moved.cwd);
+        savedScreens.done(paneId);
+        const shownCwd = moved?.cwd ?? restoredCwd;
+        if (shownCwd) {
+          terminalCwds.report(paneId, shownCwd);
+          paneSignals.cwd(paneId, shownCwd);
         }
         // Catch up on any resize that happened while connecting or reattaching.
         const resize = () => {
@@ -783,8 +831,19 @@ export function TerminalSurface({
     const stopBell = watchTerminalBell(xterm, () => {
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
+    const screenSaver = saveScreenWhenIdle(xterm, {
+      paneId,
+      canSave: () => savesScreenRef.current && id !== undefined && !exited && !replaying && !lifetime.signal.aborted &&
+        !movingSourcePane(paneId),
+      terminal: () => ({ id, durable }),
+      offset: acks.offset,
+      marks: () => marks.snapshot(),
+      shell: () => shellIntegration.store.getState().get(paneId),
+      cwd: () => latestCwd,
+    });
 
     return () => {
+      screenSaver.dispose();
       lifetime.abort();
       screenOutput.dispose();
       acks.detach();

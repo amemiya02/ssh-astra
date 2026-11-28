@@ -113,6 +113,21 @@ impl OutputBuffer {
     }
 }
 
+/// The same buffer, not equal contents.
+impl PartialEq for OutputBuffer {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for OutputBuffer {}
+
+impl std::fmt::Debug for OutputBuffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "OutputBuffer(end {})", self.end())
+    }
+}
+
 impl Default for OutputBuffer {
     fn default() -> Self {
         Self::new()
