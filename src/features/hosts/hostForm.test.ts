@@ -84,7 +84,7 @@ describe("hostFormFrom", () => {
       authType: "password",
       identityFile: "",
       identitiesOnly: false,
-      forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false,
+      forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false, durableTerminal: false,
       agentAccess: "approval",
       terminalCharset: "utf8",
       terminalBackspace: "del",
@@ -100,6 +100,17 @@ describe("hostFormFrom", () => {
     const form = hostFormFrom(host);
     expect(form).toMatchObject({ authType: "key", identityFile: "/keys/id_rsa", identitiesOnly: true, forwardAgent: true, allowLegacyAlgorithms: true, openOnStartup: true });
     expect(parseHostForm(form)).toEqual({ ok: true, draft: { ...host, id: undefined, groupId: undefined, forwards: undefined } });
+  });
+
+  it("round-trips a Durable Terminal Host and leaves the choice out when off", () => {
+    const host = { id: "3", name: "build", address: "build.local", port: 22, user: "ci", auth: { type: "auto" as const }, durableTerminal: true, jumpHost: null, groupId: null, forwards: [] };
+    const form = hostFormFrom(host);
+    expect(form.durableTerminal).toBe(true);
+    const saved = parseHostForm(form);
+    expect(saved.ok && saved.draft.durableTerminal).toBe(true);
+    const off = parseHostForm({ ...form, durableTerminal: false });
+    expect(off.ok && "durableTerminal" in off.draft).toBe(false);
+    expect(hostFormFrom({ ...host, durableTerminal: undefined }).durableTerminal).toBe(false);
   });
 
   it("round-trips a Host's own Terminal colour scheme", () => {

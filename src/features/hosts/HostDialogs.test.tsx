@@ -254,6 +254,48 @@ describe("Host editor", () => {
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ forwardAgent: !enabled }), "prod");
   });
 
+  it.each([undefined, true])("offers Durable Terminal in Advanced, says it places files on the Host, and saves when toggled from %s", async (enabled) => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    const durableSupport = vi.fn(async () => ({ included: true, unavailable: null }));
+    await renderEditor({ host: { ...host, durableTerminal: enabled }, save, durableSupport });
+
+    act(() => button("Advanced").click());
+    const durable = field("Durable Terminal");
+    expect(durableSupport).toHaveBeenCalledWith("prod");
+    expect(durable.getAttribute("aria-checked")).toBe(String(enabled ?? false));
+    expect(durable.hasAttribute("disabled")).toBe(false);
+    expect(document.getElementById(durable.getAttribute("aria-describedby")!)?.textContent)
+      .toContain("places a small helper program in ~/.sshastra on the Host");
+
+    act(() => durable.click());
+    await act(async () => button("Save").click());
+    expect(save.mock.calls[0]?.[0].durableTerminal ?? false).toBe(!enabled);
+  });
+
+  it.each([
+    ["a build without the helper", { included: false, unavailable: null }, undefined, "this build of SSH Astra does not include the helper", true],
+    ["a Host detected as macOS", { included: true, unavailable: null }, "macos" as const, "runs only on Linux x86-64 and arm64.", true],
+    ["a Host that reported another system", { included: true, unavailable: { kind: "unsupportedSystem" as const, system: "FreeBSD amd64" } }, undefined, "the Host reports FreeBSD amd64", true],
+    ["a home too long for the socket", { included: true, unavailable: { kind: "homeTooLong" as const, home: "/home/long" } }, undefined, "/home/long is too long", true],
+    ["a changed helper", { included: true, unavailable: { kind: "helperChanged" as const } }, undefined, "Remove ~/.sshastra on the Host to reset it.", false],
+    ["a failed start", { included: true, unavailable: { kind: "failed" as const, reason: "noexec home" } }, undefined, "ordinary one: noexec home", false],
+  ])("explains why Durable Terminal is unavailable for %s", async (_case, support, detectedOs, text, disabled) => {
+    await renderEditor({ host: { ...host, detectedOs }, durableSupport: vi.fn(async () => support) });
+
+    act(() => button("Advanced").click());
+    const durable = field("Durable Terminal");
+    expect(durable.hasAttribute("disabled")).toBe(disabled);
+    expect(durable.getAttribute("aria-describedby")).toBe("host-form-durable-terminal-hint host-form-durable-terminal-unavailable");
+    expect(document.getElementById("host-form-durable-terminal-unavailable")?.textContent).toContain(text);
+  });
+
+  it("does not offer Durable Terminal for a Temporary Host", async () => {
+    await renderEditor({ host: { ...host, temporary: true } as Host, durableSupport: vi.fn(async () => ({ included: true, unavailable: null })) });
+
+    act(() => button("Advanced").click());
+    expect([...document.querySelectorAll("label")].some((label) => label.textContent === "Durable Terminal")).toBe(false);
+  });
+
   it.each([undefined, true])("shows the legacy algorithm risk in Advanced and saves when toggled from %s", async (enabled) => {
     const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
     await renderEditor({ host: { ...host, allowLegacyAlgorithms: enabled }, save });

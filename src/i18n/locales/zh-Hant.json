@@ -164,6 +164,7 @@
       "identitiesOnly": "僅使用指定金鑰",
       "forwardAgent": "SSH agent 轉送",
       "allowLegacyAlgorithms": "允許舊演算法",
+      "durableTerminal": "Durable Terminal",
       "openOnStartup": "啟動時開啟",
       "keepaliveSeconds": "保活間隔（秒）",
       "postLoginCommand": "登入後指令",
@@ -211,6 +212,15 @@
     "identitiesOnlyHint": "指定金鑰檔案後，ssh-agent 只提供與該檔案相符的金鑰，並略過預設金鑰檔案。",
     "allowLegacyAlgorithmsHint": "較舊的 SSH 演算法提供的保護較弱。僅在此主機需要時開啟。變更後請重新連線。",
     "openOnStartupHint": "如果應用程式啟動時沒有為此 Host 還原分頁，則開啟終端機並連線。",
+    "durableTerminalHint": "Connection 中斷或結束應用程式後，新開的終端機仍在 Host 上繼續執行。為此 SSH Astra 會在 Host 的 ~/.sshastra 中放置一個小型輔助程式。對之後開啟的終端機生效。",
+    "durableTerminalUnavailable": {
+      "notIncluded": "無法使用：此版本的 SSH Astra 未包含輔助程式。",
+      "linuxOnly": "此 Host 無法使用：Durable Terminal 僅支援 x86-64 和 arm64 的 Linux。",
+      "unsupportedSystem": "此 Host 無法使用：Durable Terminal 僅支援 x86-64 和 arm64 的 Linux，而此 Host 回報的是 {{system}}。",
+      "homeTooLong": "此 Host 無法使用：主目錄 {{home}} 太長，無法放置輔助程式的通訊端。",
+      "helperChanged": "上一個終端機以一般終端機執行：此 Host 上的輔助程式遭到變更且無法替換。刪除 Host 上的 ~/.sshastra 即可重設。",
+      "failed": "上一個終端機以一般終端機執行：{{reason}}"
+    },
     "forwardAgentHint": "連線期間，遠端主機可透過本機的 SSH agent 使用您的 SSH 金鑰。變更後請重新連線。",
     "keepaliveHint": "留空可沿用全域設定，輸入 0 可停用保活。變更後請重新連線。",
     "postLoginCommandHint": "每次開啟新的 shell 並就緒後執行一次，重新連線時也會執行。",
