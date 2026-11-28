@@ -7,7 +7,7 @@ import { useStore } from "zustand";
 import { connectionsStore, useConnections } from "@/features/connect/connectionsStore";
 import { hostConnections } from "@/features/connect/hostConnection";
 import { AgentReviewDialog } from "@/features/agent/AgentReviewDialog";
-import { SshLinkConfirmation } from "@/features/connect/SshLinkConfirmation";
+import { LaunchRequests } from "@/features/connect/LaunchRequests";
 import { CommandDialog, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { FilePanelContent, type FilePanelPane } from "@/features/files/FilePanelContent";
 import { terminalCwds } from "@/features/files/terminalCwds";
@@ -106,7 +106,7 @@ import { workspaceSetting } from "@/features/workspace/workspace-prefs";
 import { paneTitleLive } from "@/features/workspace/title-template";
 import { paneStatus, terminalActivity } from "@/features/workspace/use-pane-statuses";
 import { createTemporaryHost, forgetTemporaryHost, isTemporaryHost, type Host, type HostId, type QuickConnectTarget } from "@/lib/ipc/hosts";
-import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
+import type { SshLinkTarget } from "@/lib/ipc/launches";
 import { readCommandError, refusal } from "@/lib/ipc/connect";
 import { endDurableTerminal } from "@/lib/ipc/durable";
 import { newWindow, onTabMovesIn, tabDropTarget, type TabDrop } from "@/lib/ipc/windows";
@@ -952,10 +952,17 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       <NewBroadcastGroupDialog broadcast={broadcast} />
       <TimedSendDialog broadcast={broadcast} request={timedSendRequest} candidates={timedSendCandidates}
         onClose={() => timedSendRequests.setState({ request: null })} />
-      <SshLinkConfirmation onConnect={(target, host) => {
-        if (host) openRemoteTerminal(host, undefined, target);
-        else void openQuickConnect(target, target);
-      }} />
+      <LaunchRequests
+        tabs={tabs}
+        focusedPaneId={focusedPaneId}
+        broadcast={broadcast}
+        onConnect={(target, host) => {
+          if (host) openRemoteTerminal(host, undefined, target);
+          else void openQuickConnect(target, target);
+        }}
+        onOpenHost={(host) => openRemoteTerminal(host)}
+        onFocusPane={(paneId) => dispatch({ type: "focusPane", paneId })}
+      />
       {pendingClose?.durable && (
         <CloseDurableDialog
           count={pendingClose.durable.length}

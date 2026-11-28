@@ -1,19 +1,53 @@
-//! Brings the running desktop instance forward and retains confirmed-safe destination fields.
+//! The command line and launch hand-off: brings the running desktop instance forward and keeps
+//! what a launch asked for (only confirmed-safe fields) until a window takes it.
 
+mod cli;
 mod pending;
 mod ssh_link;
 
+pub(crate) use cli::LaunchRequest;
+use cli::{CliError, Invocation};
 use pending::PendingLaunches;
-use ssh_link::SshLinkTarget;
-use std::ffi::OsStr;
+use std::ffi::OsString;
+use std::io::Write;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewWindow};
 
-/// Start with the desktop URI supplied as argv on Linux and Windows.
-pub(super) fn startup() -> PendingLaunches {
-    let launches = PendingLaunches::default();
-    if let Some(link) = cli_link(std::env::args_os()) {
-        launches.forward([link]);
+/// Reads this process's arguments before any window or single-instance hand-off. Help and
+/// version print and exit; anything not understood prints why plus the help and exits non-zero,
+/// so a bad second invocation never reaches the running app.
+pub(super) fn command_line() -> Option<LaunchRequest> {
+    match parse_args(std::env::args_os()) {
+        Ok(Invocation::Start(request)) => request,
+        Ok(Invocation::Help) => exit_with(0, cli::help()),
+        Ok(Invocation::Version) => exit_with(0, cli::version() + "\n"),
+        Err(error) => exit_with(2, format!("sshastra: {error}\n\n{}", cli::help())),
     }
+}
+
+fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, CliError> {
+    let local_user = whoami::username().ok();
+    cli::parse(args, local_user.as_deref())
+}
+
+fn exit_with(code: i32, text: String) -> ! {
+    // A release build on Windows has no console of its own: write to the one it was run from.
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+    let _ = if code == 0 {
+        std::io::stdout().write_all(text.as_bytes())
+    } else {
+        std::io::stderr().write_all(text.as_bytes())
+    };
+    std::process::exit(code)
+}
+
+/// Starts with what this (first) instance's own command line asked for.
+pub(super) fn startup(request: Option<LaunchRequest>) -> PendingLaunches {
+    let launches = PendingLaunches::default();
+    launches.forward(request);
     launches
 }
 
@@ -22,25 +56,14 @@ pub(super) fn forward(app: &AppHandle, argv: Vec<String>, _cwd: String) {
     if crate::login_launch::requested(&argv) {
         return;
     }
-    if app.state::<PendingLaunches>().forward(cli_link(argv)) {
+    // The second process already refused arguments it does not understand before handing off.
+    let request = match parse_args(argv.into_iter().map(OsString::from)) {
+        Ok(Invocation::Start(request)) => request,
+        _ => None,
+    };
+    if app.state::<PendingLaunches>().forward(request) {
         schedule_activation(app);
     }
-}
-
-fn cli_link(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Option<SshLinkTarget> {
-    let mut args = args.into_iter().skip(1);
-    let candidate = args.next()?;
-    if args.next().is_some() {
-        return None;
-    }
-    parse_link(candidate.as_ref().to_str()?)
-}
-
-fn parse_link(candidate: &str) -> Option<SshLinkTarget> {
-    let local_user = (!candidate.contains('@'))
-        .then(|| whoami::username().ok())
-        .flatten();
-    ssh_link::parse(candidate, local_user.as_deref())
 }
 
 #[cfg(target_os = "macos")]
@@ -48,7 +71,13 @@ pub(super) fn opened(app: &AppHandle, urls: Vec<tauri::Url>) {
     let links = urls
         .iter()
         .take(pending::MAX_PENDING_LAUNCHES)
-        .filter_map(|url| parse_link(url.as_str()))
+        .filter_map(|url| {
+            let local_user = (!url.as_str().contains('@'))
+                .then(|| whoami::username().ok())
+                .flatten();
+            ssh_link::parse(url.as_str(), local_user.as_deref())
+        })
+        .map(|target| LaunchRequest::Link { target })
         .collect::<Vec<_>>();
     if !links.is_empty() && app.state::<PendingLaunches>().forward(links) {
         schedule_activation(app);
@@ -87,29 +116,16 @@ fn activate_window(app: &AppHandle) {
     };
     let label = window.label();
     if app.state::<PendingLaunches>().target_for_activation(label) {
-        let _ = app.emit_to(EventTarget::webview_window(label), "ssh-link-pending", ());
+        let _ = app.emit_to(EventTarget::webview_window(label), "launch-pending", ());
     }
 }
 
 #[tauri::command]
-pub(crate) fn take_ssh_links(
+pub(crate) fn take_launches(
     window: WebviewWindow,
     pending: State<'_, PendingLaunches>,
-) -> Vec<SshLinkTarget> {
-    pending.take_links(window.label())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::cli_link;
-
-    #[test]
-    fn only_a_single_ssh_url_argument_is_a_desktop_link() {
-        assert!(cli_link(["sshastra", "ssh://deploy@example.test"]).is_some());
-        assert!(cli_link(["sshastra"]).is_none());
-        assert!(cli_link(["sshastra", "--other", "ssh://deploy@example.test"]).is_none());
-        assert!(cli_link(["sshastra", "https://example.test"]).is_none());
-    }
+) -> Vec<LaunchRequest> {
+    pending.take(window.label())
 }
 
 #[cfg(feature = "e2e")]

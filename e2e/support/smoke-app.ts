@@ -10,7 +10,7 @@ export const smokeBinary = resolve(
 );
 export const smokeLogs = resolve(import.meta.dirname, "../artifacts/logs");
 
-export async function relaunchSmokeApp(args = ["--single-instance-check", "argument with spaces"]): Promise<void> {
+export async function relaunchSmokeApp(args: string[] = []): Promise<void> {
   const home = process.env.SSHASTRA_E2E_HOME;
   if (!home) throw new Error("The SSH Astra smoke test sandbox is missing.");
   await promisify(execFile)(smokeBinary, args, {

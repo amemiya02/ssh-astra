@@ -2533,6 +2533,25 @@
     "quickConnect": "Connect using Quick connect?",
     "connect": "Connect"
   },
+  "launch": {
+    "host": {
+      "notFound": "No saved Host has the name or id “{{name}}”.",
+      "ambiguous": "More than one saved Host is named “{{name}}”. Rename one or use its id."
+    },
+    "snippet": {
+      "notFound": "No saved Snippet has the name or id “{{name}}”.",
+      "ambiguous": "More than one saved Snippet is named “{{name}}”. Rename one or use its id.",
+      "unavailable": "Could not read the Snippets: {{message}}"
+    },
+    "hostNotOpen": "{{name}} has no open Terminal in this window.",
+    "noFocusedTerminal": "No Terminal on a Host has the focus. Name the Host with --host.",
+    "snippetNotOnHost": "The Snippet “{{snippet}}” is not offered on {{host}}.",
+    "runSnippet": {
+      "title": "Run Snippet?",
+      "description": "A program asked SSH Astra to run “{{snippet}}” in a Terminal on {{host}}.",
+      "run": "Run"
+    }
+  },
   "quickConnect": {
     "connectTo": "Connect to {{target}}",
     "saveAsHost": "Save as Host",

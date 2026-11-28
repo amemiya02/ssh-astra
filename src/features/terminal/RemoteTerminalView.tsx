@@ -29,7 +29,7 @@ import {
 } from "@/lib/ipc/connect";
 import { remoteHomeDirectory } from "@/lib/ipc/files";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
-import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
+import type { SshLinkTarget } from "@/lib/ipc/launches";
 import {
   inTerminalUploadAvailable,
   isUp,
