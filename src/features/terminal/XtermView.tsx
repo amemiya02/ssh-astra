@@ -30,7 +30,7 @@ import { TerminalSearchBar, type SearchDirection, type SearchResults } from "./T
 import { BroadcastPaneContext, type Broadcast } from "@/features/workspace/broadcast";
 import { movingSourcePane } from "@/features/workspace/tab-window-move";
 import { getResolvedShortcuts } from "@/features/workspace/shortcut-settings";
-import { currentPlatform, matchTerminalShortcut, type TerminalCommand } from "@/features/workspace/shortcuts";
+import { currentPlatform, matchTerminalShortcut, operatingSystem, type TerminalCommand } from "@/features/workspace/shortcuts";
 import { linkClick, linkModifier, type HoveredLink, type TerminalLinks } from "./link-click";
 import { planPaste, type PendingPaste } from "./terminal-input";
 import { TerminalPaneMenuContext } from "./terminal-pane-menu";
@@ -47,6 +47,7 @@ import { attachTerminalHighlighting } from "./xterm-highlighting";
 import { attachTerminalImages } from "./xterm-images";
 import { attachManualHighlights, highlightableSelection } from "./xterm-manual-highlights";
 import { attachScrollPin, type ScrollPin, type ScrollPinView } from "./scroll-pin";
+import { attachKeyRules } from "./xterm-key-rules";
 import { attachWordHighlights } from "./xterm-word-highlights";
 
 type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
@@ -276,8 +277,13 @@ export function XtermView({
     fitIfVisible();
 
     const platform = currentPlatform();
+    const keyRules = attachKeyRules(xterm, operatingSystem());
     xterm.attachCustomKeyEventHandler((event) => {
-      if (event.type !== "keydown" || event.isComposing) return true;
+      if (event.type !== "keydown") return true;
+      // Input method keys belong to xterm's composition handling, never to a shortcut or feature.
+      const rule = keyRules.keydown(event);
+      if (rule === "inputMethod") return true;
+      if (rule === "inputMethodText") return false;
       const shortcut = matchTerminalShortcut(event, getResolvedShortcuts(platform));
       if (onTerminalKeyRef.current?.(event, shortcut)) {
         event.preventDefault();
@@ -397,6 +403,7 @@ export function XtermView({
       onResults.dispose();
       onScrollView.dispose();
       scrollPin.dispose();
+      keyRules.dispose();
       scrollPinRef.current = null;
       setScrollView({ away: false, newOutput: false });
       onSelection.dispose();

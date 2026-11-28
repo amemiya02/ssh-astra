@@ -55,6 +55,7 @@ interface MountOptions {
   atEmptyPrompt?: boolean;
   runAtPrompt?(commandLine: string): boolean;
   quickConnect?(target: QuickConnectTarget): void;
+  onTerminalKey?(event: KeyboardEvent): boolean;
 }
 
 function mountTerminal(
@@ -90,7 +91,7 @@ function mountTerminal(
   let terminal!: Terminal;
   const input: string[] = [];
   const imagePasteRef = { current: pasteImage ?? null };
-  const render = ({ atEmptyPrompt, runAtPrompt, quickConnect }: MountOptions) => act(() => root.render(
+  const render = ({ atEmptyPrompt, runAtPrompt, quickConnect, onTerminalKey }: MountOptions) => act(() => root.render(
     <ThemeContext.Provider value={{
       theme: appThemes.light,
       settings: appearanceSetting.defaults,
@@ -105,7 +106,7 @@ function mountTerminal(
         <TerminalPaneMenuContext.Provider value={quickConnect && { quickConnect }}>
           <TooltipProvider>
             <XtermView active imagePasteRef={imagePasteRef} historyHostId={historyHostId} canPasteHistory={() => true}
-              atEmptyPrompt={atEmptyPrompt} runAtPrompt={runAtPrompt} attach={(xterm) => {
+              atEmptyPrompt={atEmptyPrompt} runAtPrompt={runAtPrompt} onTerminalKey={onTerminalKey} attach={(xterm) => {
                 terminal = xterm;
                 const subscription = xterm.onData((data) => input.push(data));
                 return () => subscription.dispose();
@@ -853,6 +854,121 @@ it("relays IME text committed by xterm as keyboard input", async () => {
   } finally {
     cleanup();
   }
+});
+
+describe("input method key fixes", () => {
+  const userAgents = {
+    mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0",
+    linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  };
+  const onPlatform = (platform: keyof typeof userAgents) =>
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgents[platform]);
+  const keyEvent = (type: string, init: KeyboardEventInit) => new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init });
+  const dispatch = (terminal: Terminal, event: Event) => {
+    act(() => { terminal.textarea!.dispatchEvent(event); });
+    return event;
+  };
+  /** What the web view inserts into xterm's textarea for a key or an input method's commit. */
+  const insertText = (terminal: Terminal, text: string) => {
+    terminal.textarea!.value += text;
+    return dispatch(terminal, new InputEvent("input", { bubbles: true, composed: true, data: text, inputType: "insertText" }));
+  };
+
+  it("keeps a key the input method confirms away from the app's key handling", () => {
+    onPlatform("mac");
+    const onTerminalKey = vi.fn(() => false);
+    const { terminal, input, cleanup } = mountTerminal(undefined, undefined, undefined, { onTerminalKey });
+    try {
+      // WebKit: the composition has already ended, but the Enter that confirmed it is still the IME's.
+      dispatch(terminal, keyEvent("keydown", { key: "Enter", code: "Enter", keyCode: 229 }));
+      expect(onTerminalKey).not.toHaveBeenCalled();
+      expect(input).toEqual([]);
+
+      dispatch(terminal, keyEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13 }));
+      expect(onTerminalKey).toHaveBeenCalledTimes(1);
+      expect(input).toEqual(["\r"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("types the Chinese punctuation an input method makes of a punctuation key on Linux, and relays it", () => {
+    onPlatform("linux");
+    const { terminal, input, inTab, cleanup } = broadcastFixture();
+    try {
+      const comma = dispatch(terminal, keyEvent("keydown", { key: ",", code: "Comma", keyCode: 188 }));
+      expect(comma.defaultPrevented).toBe(false);
+      expect(input).toEqual([]);
+      insertText(terminal, "，");
+      dispatch(terminal, keyEvent("keyup", { key: ",", code: "Comma", keyCode: 188 }));
+      expect(input).toEqual(["，"]);
+      expect(inTab.mock.calls).toEqual([["，"]]);
+
+      // Without an input method the key's keypress carries the character, typed once.
+      dispatch(terminal, keyEvent("keydown", { key: ".", code: "Period", keyCode: 190 }));
+      dispatch(terminal, keyEvent("keypress", { key: ".", code: "Period", charCode: 46, keyCode: 46 }));
+      insertText(terminal, ".");
+      dispatch(terminal, keyEvent("keyup", { key: ".", code: "Period", keyCode: 190 }));
+      expect(input).toEqual(["，", "."]);
+      expect(inTab.mock.calls).toEqual([["，"], ["."]]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("brings a scrolled-up Terminal back to the bottom for punctuation an input method types, like any typing", async () => {
+    onPlatform("linux");
+    const { terminal, input, cleanup } = mountTerminal();
+    const buffer = () => terminal.buffer.active;
+    try {
+      await act(async () => new Promise<void>((resolve) =>
+        terminal.write(Array.from({ length: 60 }, (_, i) => `${i}\r\n`).join(""), resolve)));
+      const scrollable = terminal.element!.querySelector(".xterm-scrollable-element")!;
+      act(() => { scrollable.dispatchEvent(new WheelEvent("wheel", { deltaY: -50, bubbles: true, cancelable: true })); });
+      expect(buffer().viewportY).toBeLessThan(buffer().baseY);
+
+      dispatch(terminal, keyEvent("keydown", { key: ",", code: "Comma", keyCode: 188 }));
+      insertText(terminal, "，");
+      expect(input).toEqual(["，"]);
+      expect(buffer().viewportY).toBe(buffer().baseY);
+      await act(async () => new Promise<void>((resolve) => terminal.write("more\r\n", resolve)));
+      expect(buffer().viewportY).toBe(buffer().baseY);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("types the punctuation key's own character on macOS and Windows without waiting", () => {
+    onPlatform("windows");
+    const { terminal, input, cleanup } = mountTerminal();
+    try {
+      const comma = dispatch(terminal, keyEvent("keydown", { key: ",", code: "Comma", keyCode: 188 }));
+      expect(comma.defaultPrevented).toBe(true);
+      expect(input).toEqual([","]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("types what an input method commits when Shift switches it to English on Windows, and relays it", () => {
+    onPlatform("windows");
+    const { terminal, input, inTab, cleanup } = broadcastFixture();
+    try {
+      dispatch(terminal, keyEvent("keydown", { key: "Shift", code: "ShiftLeft", keyCode: 16, shiftKey: true }));
+      insertText(terminal, "nihao");
+      dispatch(terminal, keyEvent("keyup", { key: "Shift", code: "ShiftLeft", keyCode: 16 }));
+      expect(input).toEqual(["nihao"]);
+      expect(inTab.mock.calls).toEqual([["nihao"]]);
+
+      // A typed key is still sent once, though the web view inserts it too.
+      dispatch(terminal, keyEvent("keydown", { key: "x", code: "KeyX", keyCode: 88 }));
+      insertText(terminal, "x");
+      expect(input).toEqual(["nihao", "x"]);
+    } finally {
+      cleanup();
+    }
+  });
 });
 
 const pasteDialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
