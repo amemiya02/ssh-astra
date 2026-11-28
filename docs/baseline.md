@@ -107,7 +107,7 @@ The debug E2E build opened one and then two idle Home Windows in the same app pr
 
 ## Transfer speed
 
-`pnpm performance:transfers [both|plain|100ms] [rounds] [--large-only]` measures transfers alone, from the repository root, on macOS or Linux with Docker Compose v2 and the OpenSSH client. It builds the core `performance` example in release mode, starts the plain and delayed OpenSSH services in a dedicated Compose project, runs each measurement once per round (default one round), and takes the project down afterwards. Stdout gets JSON lines; stderr gets progress and, at the end, the summary table below (medians over rounds). One round on both links takes over an hour, mostly for the small files on the 100 ms link. With `--large-only`, a round takes a few minutes.
+`pnpm performance:transfers [both|plain|100ms] [rounds] [--large-only] [--queue-only]` measures transfers alone, from the repository root, on macOS or Linux with Docker Compose v2 and the OpenSSH client. It builds the core `performance` example in release mode, starts the plain and delayed OpenSSH services in a dedicated Compose project, runs each measurement once per round (default one round), and takes the project down afterwards. Stdout gets JSON lines; stderr gets progress and, at the end, the summary table below (medians over rounds). One round on both links takes over an hour, mostly for the small files on the 100 ms link. With `--large-only`, a round takes a few minutes. `--queue-only` measures only TransferQueue and OpenSSH's `tar` through `ssh`, which takes a few minutes per round with the small files.
 
 The same 32 MiB file and 1,000 1 KiB files go through each layer in turn, so the layer where time goes shows up as the first one that is much slower than the one below it:
 
