@@ -349,7 +349,7 @@ impl RemoteTerminal {
                     .tmux_session
                     .filter(|_| !matches!(opening, Opening::Resumed { .. })),
             ),
-            tmux_writes: Vec::new(),
+            tmux_ask_session: false,
             tmux_deadline: None,
         };
         match shell {
@@ -926,8 +926,8 @@ struct Runner {
     /// Who waits for the replies to the tmux commands sent, the session tmux
     /// view shows, pane history fetches and attaching to tmux again.
     tmux_client: TmuxClient,
-    /// tmux commands of the client's own, written after the output in hand.
-    tmux_writes: Vec<String>,
+    /// Ask which session tmux view shows, once the output in hand is taken.
+    tmux_ask_session: bool,
     /// Until when control mode may take to start after the attach line.
     tmux_deadline: Option<Instant>,
 }
@@ -1222,7 +1222,7 @@ impl Runner {
                         for event in self.tmux_client.connection_lost(left) {
                             (self.sink)(TerminalEvent::Tmux(event));
                         }
-                        self.tmux_writes.clear();
+                        self.tmux_ask_session = false;
                         self.tmux_deadline = None;
                         return Ok(cwd);
                     }
@@ -1440,11 +1440,14 @@ impl Runner {
 
     /// Writes the tmux commands of the client's own.
     fn write_tmux(&mut self, shell: &mut Shell) {
-        if !self.tmux_writes.is_empty() {
-            let lines = std::mem::take(&mut self.tmux_writes);
-            if self.tmux.is_active() {
-                let _ = shell.write(&self.tmux_lines(&lines));
-            }
+        if std::mem::take(&mut self.tmux_ask_session)
+            && self.tmux.is_active()
+            && shell
+                .write(&self.tmux_lines(&[TmuxSession::QUERY.into()]))
+                .is_ok()
+        {
+            // Paired once written: a reply is for what was written before it.
+            self.tmux_client.asked_session();
         }
         if !self.tmux_client.is_resuming() {
             self.tmux_deadline = None;
@@ -1468,7 +1471,7 @@ impl Runner {
                     // Replies to commands sent before a restart are replayed too.
                     let can_ask = self.replay_until.is_none();
                     let handled = self.tmux_client.event(event, can_ask);
-                    self.tmux_writes.extend(handled.write);
+                    self.tmux_ask_session |= handled.ask_session;
                     for event in handled.events {
                         (self.sink)(TerminalEvent::Tmux(event));
                     }

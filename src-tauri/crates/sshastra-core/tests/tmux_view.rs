@@ -1023,7 +1023,8 @@ async fn a_session_that_is_gone_leaves_the_shell_and_says_so() {
     let gone = identity(&sshd, &socket, "first");
     // A new tmux server on the same socket: its first session has the same id.
     sshd.run_as_tester(&format!(
-        "tmux -L {socket} kill-server; tmux -L {socket} -f /dev/null new-session -d -s second"
+        "tmux -L {socket} kill-server; \
+         for try in $(seq 50); do tmux -L {socket} -f /dev/null new-session -d -s second && break; sleep 0.2; done"
     ));
     let other = identity(&sshd, &socket, "second");
     assert_eq!(other.session, gone.session);

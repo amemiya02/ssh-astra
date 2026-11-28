@@ -48,11 +48,12 @@ enum Resume {
     },
 }
 
-/// What to do after one event: events to pass on, then lines to write.
+/// What to do after one event: events to pass on, then whether to ask
+/// which session tmux view shows ([`TmuxClient::asked_session`]).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Handled {
     pub events: Vec<TmuxEvent>,
-    pub write: Vec<String>,
+    pub ask_session: bool,
 }
 
 /// Starting a new shell where tmux view should come back.
@@ -84,6 +85,11 @@ impl TmuxClient {
             wanted: resume,
             resume: Resume::Idle,
         }
+    }
+
+    /// [`TmuxSession::QUERY`] was written (after [`Handled::ask_session`]).
+    pub(crate) fn asked_session(&mut self) {
+        self.waiting.push_back(Waiter::Session);
     }
 
     /// A command from the app was written; `reply` gets its answer.
@@ -277,10 +283,7 @@ impl TmuxClient {
                     handled.events = held;
                 }
                 handled.events.push(event);
-                if can_ask {
-                    self.waiting.push_back(Waiter::Session);
-                    handled.write.push(TmuxSession::QUERY.into());
-                }
+                handled.ask_session = can_ask;
             }
             event => handled.events.push(event),
         }
@@ -392,12 +395,18 @@ mod tests {
         }))
     }
 
-    /// Feeds events and collects what is passed on.
+    /// Feeds events, writing the session query when asked, and collects
+    /// what is passed on.
     fn feed(client: &mut TmuxClient, events: Vec<TmuxEvent>) -> Vec<TmuxEvent> {
-        events
-            .into_iter()
-            .flat_map(|event| client.event(event, true).events)
-            .collect()
+        let mut passed = Vec::new();
+        for event in events {
+            let handled = client.event(event, true);
+            passed.extend(handled.events);
+            if handled.ask_session {
+                client.asked_session();
+            }
+        }
+        passed
     }
 
     #[test]
@@ -408,7 +417,8 @@ mod tests {
             [TmuxEvent::Entered]
         );
         let asked = client.event(session_changed(), true);
-        assert_eq!(asked.write, [TmuxSession::QUERY]);
+        assert!(asked.ask_session);
+        client.asked_session();
 
         let (tx, mut rx) = oneshot::channel();
         client.sent(tx);

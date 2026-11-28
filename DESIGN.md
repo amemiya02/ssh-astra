@@ -629,7 +629,7 @@ If the Connection drops, a scrollable overlay covers the Terminal and shows the 
 
 Both the Connection view and the overlay offer a ghost Connection details button. It opens a dialog with the Connection details as selectable mono text in a `muted` block and a Copy button; the text follows steps still coming in. In privacy mode every address in it, the target line too, shows its stand-in, and the copy is the text as shown.
 
-While tmux runs in control mode in a Terminal (tmux view), a `text-xs` muted status row with a 1px `border` top rule sits below the Terminal, like the Shell integration notice: "tmux view: …" and an outline `xs` Detach button (refused in browse mode). The screen above keeps what it showed before tmux started. When a new shell cannot return to the tmux session (it is gone), a dim line on the Terminal says so, like the missing-output line.
+While tmux runs in control mode in a Terminal (tmux view), a `text-xs` muted status row with a 1px `border` top rule sits below the Terminal, like the Shell integration notice: "tmux view: …" and an outline `xs` Detach button (refused in browse mode). The screen above keeps what it showed before tmux started. When a new shell cannot return to the tmux session (it is gone), a dim (SGR 2) line written on the Terminal says so.
 
 ### Security surfaces
 - **Fingerprint block:** `muted` fill, 1px border, 10px radius, 12px by 14px padding; a `text-xs` muted label above the fingerprint in mono, breaking anywhere, selectable.
