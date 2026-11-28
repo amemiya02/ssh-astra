@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 
 interface Props {
@@ -160,6 +161,8 @@ function KeyboardInteractiveQuestion({
   onAnswer: Props["onAnswer"];
 }) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
+  const shown = (text: string) => privacy.text(text, [prompt.host]);
   const [answers, setAnswers] = useState(() => prompt.prompts.map(() => ""));
   return (
     <form
@@ -171,10 +174,10 @@ function KeyboardInteractiveQuestion({
     >
       <DialogHeader>
         <DialogTitle>
-          {prompt.name || t("connect.keyboardInteractive.title", { user: prompt.user, host: prompt.host })}
+          {shown(prompt.name) || t("connect.keyboardInteractive.title", { user: prompt.user, host: privacy.address(prompt.host) })}
         </DialogTitle>
         <DialogDescription className="whitespace-pre-line">
-          {prompt.instructions || t("connect.keyboardInteractive.description")}
+          {shown(prompt.instructions) || t("connect.keyboardInteractive.description")}
         </DialogDescription>
       </DialogHeader>
       {prompt.prompts.map((question, index) => {
@@ -182,7 +185,7 @@ function KeyboardInteractiveQuestion({
         return (
           <div key={index} className="grid gap-1.5">
             <Label htmlFor={inputId} className="text-xs whitespace-pre-line">
-              {question.text}
+              {shown(question.text)}
             </Label>
             <Input
               id={inputId}
@@ -215,7 +218,8 @@ function HostKeyQuestion({
   onAnswer: Props["onAnswer"];
 }) {
   const { t } = useTranslation();
-  const target = prompt.port === 22 ? prompt.host : `${prompt.host}:${prompt.port}`;
+  const host = usePrivacy().address(prompt.host);
+  const target = prompt.port === 22 ? host : `${host}:${prompt.port}`;
   return (
     <>
       <DialogHeader>
@@ -254,6 +258,7 @@ function PasswordQuestion({
   hideCredentialSaving: Props["hideCredentialSaving"];
 }) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   const [password, setPassword] = useState("");
   const [save, setSave] = useState(false);
   const inputId = `prompt-${prompt.id}-password`;
@@ -266,7 +271,7 @@ function PasswordQuestion({
       }}
     >
       <DialogHeader>
-        <DialogTitle>{t(prompt.proxy ? "proxy.prompt.title" : "connect.password.title", { user: prompt.user, host: prompt.host })}</DialogTitle>
+        <DialogTitle>{t(prompt.proxy ? "proxy.prompt.title" : "connect.password.title", { user: prompt.user, host: privacy.address(prompt.host) })}</DialogTitle>
         <DialogDescription>{t(prompt.proxy ? "proxy.prompt.description" : "connect.password.description")}</DialogDescription>
       </DialogHeader>
       <div className="grid gap-1.5">

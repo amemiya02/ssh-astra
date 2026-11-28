@@ -1,6 +1,7 @@
 import { LoaderCircle, Unplug } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import type { Host } from "@/lib/ipc/hosts";
 import type { ConnectionState } from "@/lib/ipc/terminal";
 import { ConnectionDetailsButton } from "./ConnectionDetailsButton";
@@ -14,14 +15,17 @@ interface Props {
   onReconnect(): void;
   /** The Connection's details as text (`formatConnectionDetails`), offered to read and copy. */
   details?(): string;
+  /** Addresses the reason may name besides saved Hosts', e.g. a Temporary Host's. */
+  addresses?: readonly string[];
 }
 
 /**
  * Covers a remote Terminal whose Connection dropped. While automatic tries run it shows
  * their progress; after the last failure it keeps those steps and offers manual Reconnect.
  */
-export function DisconnectedOverlay({ host, state, steps, onReconnect, details }: Props) {
+export function DisconnectedOverlay({ host, state, steps, onReconnect, details, addresses }: Props) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   return (
     <div className="bg-overlay absolute inset-0 z-10 flex items-center justify-center p-4">
       <div className="bg-popover text-popover-foreground shadow-overlay grid max-h-full w-full max-w-lg gap-3 overflow-auto rounded-xl border px-5 py-4">
@@ -39,7 +43,7 @@ export function DisconnectedOverlay({ host, state, steps, onReconnect, details }
             <p className="text-muted-foreground text-xs break-all">
               {state.kind === "sshLinkTargetChanged"
                 ? t("connect.errors.sshLinkTargetChanged")
-                : state.reason || t("connect.lost.failed")}
+                : privacy.text(state.reason, addresses) || t("connect.lost.failed")}
             </p>
           )}
         </div>

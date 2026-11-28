@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { dropMove, type DragItem, type DropPosition, type DropTarget, type MoveOp, type TreeNode } from "./hostTree";
 import { ConnectionDot } from "@/features/connect/ConnectionDot";
 import type { HostConnection } from "@/features/connect/hostConnection";
-import { privacyModeSetting } from "@/features/workspace/privacy-mode";
+import { privacyModeSetting, privateTarget, workspaceHostName } from "@/features/workspace/privacy-mode";
 import { HostMonogram } from "./HostMonogram";
 import { OpenSshMissing } from "./openSshSync";
 import { emptyHostSelection, selectHost, type HostSelection } from "./host-selection";
@@ -481,6 +481,7 @@ function HostRowButton({
   onDelete(): void;
 }) {
   const { t } = useTranslation();
+  const shownName = workspaceHostName(host, privacyMode);
   return (
     <button
       type="button"
@@ -512,9 +513,9 @@ function HostRowButton({
       }}
     >
       <HostMonogram host={host} />
-      <span className={cn("flex items-center gap-1.5", privacyMode ? "min-w-0" : "max-w-[65%] shrink-0")}>
+      <span className="flex max-w-[65%] shrink-0 items-center gap-1.5">
         <span className="truncate font-medium">
-          <Highlighted text={host.name} indexes={matches?.name} />
+          {shownName === host.name ? <Highlighted text={host.name} indexes={matches?.name} /> : shownName}
         </span>
         <OpenSshMissing host={host} />
         {connection && (
@@ -524,13 +525,15 @@ function HostRowButton({
           </>
         )}
       </span>
-      {!privacyMode && (
-        <span className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-xs">
-          <Highlighted text={host.user} indexes={matches?.user} />@
-          <Highlighted text={host.address} indexes={matches?.address} />
-          {host.port === 22 ? "" : `:${host.port}`}
-        </span>
-      )}
+      <span className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-xs">
+        {privacyMode ? privateTarget(host, true) : (
+          <>
+            <Highlighted text={host.user} indexes={matches?.user} />@
+            <Highlighted text={host.address} indexes={matches?.address} />
+            {host.port === 22 ? "" : `:${host.port}`}
+          </>
+        )}
+      </span>
     </button>
   );
 }

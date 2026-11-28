@@ -120,7 +120,7 @@ export function FilePanelContent({ pane, peers = [], onOpenSftp, tabbed }: {
         <DropdownMenuRadioGroup value={peer?.id ?? ""} onValueChange={setPeerId}>
           <DropdownMenuRadioItem value="">{t("files.peer.currentOnly")}</DropdownMenuRadioItem>
           {candidates.map((candidate) => (
-            <DropdownMenuRadioItem key={candidate.id} value={candidate.id}>{workspaceHostName(candidate.host, t, privacyMode)}</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem key={candidate.id} value={candidate.id}>{workspaceHostName(candidate.host, privacyMode)}</DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
@@ -148,7 +148,7 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
 }) {
   const { t } = useTranslation();
   const [privacyMode] = useSetting(privacyModeSetting);
-  const hostName = workspaceHostName(pane.host, t, privacyMode);
+  const hostName = workspaceHostName(pane.host, privacyMode);
   const { collapsed, dock } = useFilePanelDock();
   const store = fileBrowsers.get(pane.id, pane.host.id, pane.host.defaultDirectory);
   const phase = useStore(store, (s) => s.phase);

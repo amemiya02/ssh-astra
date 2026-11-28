@@ -16,6 +16,8 @@ import { startI18n } from "./i18n";
 import { watchFrontendErrors } from "./lib/ipc/diagnostics";
 import { tauriSettingsBackend } from "./lib/ipc/settings";
 import { startupWorkspaces } from "./lib/ipc/windows";
+import { privacySalt } from "./lib/ipc/system";
+import { startPrivacySalt } from "./features/workspace/privacy-mode";
 import { browserStore, getSetting, localStorageBackend, startSettings } from "./lib/storage";
 import { applyInitialAppearance } from "./theme/theme";
 import { ThemeProvider } from "./theme/ThemeProvider";
@@ -26,6 +28,7 @@ async function start() {
   if (isTauri()) await startSettings(tauriSettingsBackend, getCurrentWebviewWindow().label === "main" ? browserStore() : undefined);
   else await startSettings(localStorageBackend(browserStore()));
   await applyInitialAppearance();
+  if (isTauri()) await startPrivacySalt(privacySalt);
   startI18n();
 
   // Resolve Host ids from the saved workspace only after the Host list is available.

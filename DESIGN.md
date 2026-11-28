@@ -333,9 +333,9 @@ Within a tab, the focused pane splits to the right or down. Nested panes share a
 
 **Host list selection.** Click a Host or press Space to select it. Cmd or Ctrl toggles a Host and Shift selects a range in the displayed Host order. The sidebar footer shows the selection count and opens actions for the selection. Enter or double-click opens a Terminal on the focused Host.
 
-**Command palette.** A Host row shows its Connection dot (with `tabs.status` text for assistive tech) and, when a Terminal on it is open in the Window, an Open badge (1px border, 4px corners, `text-xs` muted). Choosing it switches to that Terminal; holding Cmd (macOS) or Ctrl while pressing Enter or clicking opens another. A leading `>` lists only actions, a leading `@` only the focused remote Terminal's commands, newest first, as 8px state dots and mono command lines (addresses hidden in privacy mode, folded ones noted as Folded); choosing one scrolls the Terminal there like the Command outline. Without Command marks `@` says why instead of a list. A muted `text-xs` line under the list names both prefixes and the modifier.
+**Command palette.** A Host row shows its Connection dot (with `tabs.status` text for assistive tech) and, when a Terminal on it is open in the Window, an Open badge (1px border, 4px corners, `text-xs` muted). Choosing it switches to that Terminal; holding Cmd (macOS) or Ctrl while pressing Enter or clicking opens another. A leading `>` lists only actions, a leading `@` only the focused remote Terminal's commands, newest first, as 8px state dots and mono command lines (stand-in addresses in privacy mode, folded ones noted as Folded); choosing one scrolls the Terminal there like the Command outline. Without Command marks `@` says why instead of a list. A muted `text-xs` line under the list names both prefixes and the modifier.
 
-**Quick connect.** A valid SSH address adds an outline action above the Hosts on Home and the first result in the command palette. Both read “Connect to …” and switch to “Quick connect” in privacy mode. An exact saved Host name takes priority in either search.
+**Quick connect.** A valid SSH address adds an outline action above the Hosts on Home and the first result in the command palette. Both read “Connect to …”; in privacy mode they name the address’s stand-in without the user. An exact saved Host name takes priority in either search.
 
 **Save as Host.** A Temporary Host offers this action in its tab menu and, when focused, at the right of the status bar. The Host editor fills in the connection details and asks for a name. Saving keeps the same Connection, Terminals and File panels.
 
@@ -503,7 +503,7 @@ While a Terminal (local or remote) is focused, a segment before the address show
 
 When enabled in Terminal settings, the latency segment beside the focused remote Terminal's address shows its most recent SSH keepalive round-trip time in tabular milliseconds. It reads “Latency unavailable” before the first sample or when the Connection cannot provide one.
 
-The privacy toggle sits beside the theme menu. Its pressed state uses the `selected` surface and an eye-off icon. While active, Host cards, rows, tabs, and the status bar show Host names in place of connection details. Address search remains available and the Port forward count stays visible.
+The privacy toggle sits beside the theme menu. Its pressed state uses the `selected` surface and an eye-off icon. While active, every address the app shows (Host cards and rows, tabs, the status bar, the palette, prompts, Port forwards, error messages, toasts and notifications) appears as its stand-in: an address of the same family from the documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32, names under example.com), the same one for the same address throughout the run. User names in `user@address` are left out. Terminal screens, editor fields and anything copied or saved keep the real text. Address search remains available and the Port forward count stays visible.
 
 When Agent access is enabled, a status bar segment shows its name and a cable icon. Click it to turn access off for all Hosts. The tab strip shows the same icon and names the shared state in the tab label whenever an open Terminal in that tab is exposed. A collapsed Host group carries the icon for its shared tabs.
 
@@ -626,7 +626,7 @@ Rows pair a status icon and explicit status text with the current authentication
 
 If the Connection drops, a scrollable overlay covers the Terminal and shows the attempt count and the same progress list for the current attempt. After the final failure, the overlay keeps that attempt's steps and the error text with the Reconnect button.
 
-Both the Connection view and the overlay offer a ghost Connection details button. It opens a dialog with the Connection details as selectable mono text in a `muted` block and a Copy button; the text follows steps still coming in. In privacy mode it leaves out the target line and shows `[address hidden]` for every address.
+Both the Connection view and the overlay offer a ghost Connection details button. It opens a dialog with the Connection details as selectable mono text in a `muted` block and a Copy button; the text follows steps still coming in. In privacy mode every address in it, the target line too, shows its stand-in, and the copy is the text as shown.
 
 While tmux runs in control mode in a Terminal (tmux view), a `text-xs` muted status row with a 1px `border` top rule sits below the Terminal, like the Shell integration notice: "tmux view: …" and an outline `xs` Detach button (refused in browse mode). The screen above keeps what it showed before tmux started.
 

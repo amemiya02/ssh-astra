@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { beforeAll, expect, it, vi } from "vitest";
 import i18n, { startI18n } from "@/i18n";
 import type { ConnectPrompt } from "@/lib/ipc/connect";
+import { privacyModeSetting } from "@/features/workspace/privacy-mode";
+import { setSetting } from "@/lib/storage";
 import { ConnectPromptDialog } from "./ConnectPromptDialog";
 
 const prompt: ConnectPrompt = {
@@ -42,5 +44,35 @@ it.each([
   } finally {
     act(() => root.unmount());
     container.remove();
+  }
+});
+
+it("shows stand-ins for the address in host key, password and keyboard-interactive questions in privacy mode", async () => {
+  await i18n.changeLanguage("en");
+  setSetting(privacyModeSetting, true);
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const shown = () => document.querySelector('[role="dialog"]')!.textContent!;
+  const questions: ConnectPrompt[] = [
+    { ...prompt, host: "db.corp.lan", port: 2222 },
+    { type: "password", id: 2, host: "10.9.8.7", user: "deploy", retry: false, canSave: false },
+    { type: "keyboardInteractive", id: 3, host: "db.corp.lan", user: "deploy", name: "", instructions: "Code for db.corp.lan (10.9.8.7)",
+      prompts: [{ text: "Code sent to 10.9.8.7:", echo: true }] },
+  ];
+  try {
+    for (const question of questions) {
+      await act(async () => root.render(<ConnectPromptDialog prompt={question} open onAnswer={() => {}} />));
+      expect(shown()).not.toContain("db.corp.lan");
+      expect(shown()).not.toContain("10.9.8.7");
+    }
+    await act(async () => root.render(<ConnectPromptDialog prompt={questions[0]!} open onAnswer={() => {}} />));
+    expect(shown()).toMatch(/host-[0-9a-f]{6}\.example\.com:2222/);
+    expect(shown()).toContain("SHA256:test");
+    await act(async () => root.render(<ConnectPromptDialog prompt={questions[1]!} open onAnswer={() => {}} />));
+    expect(shown()).toMatch(/deploy@(192\.0\.2|198\.51\.100|203\.0\.113)\.\d+/);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    setSetting(privacyModeSetting, false);
   }
 });

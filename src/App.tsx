@@ -45,7 +45,7 @@ import { requestNewBroadcastGroup } from "@/features/workspace/broadcast-group-r
 import { interruptionCounts } from "@/features/workspace/interruption-counts";
 import { MacosMenu } from "@/features/workspace/MacosMenu";
 import { paneNeighbors, resizePaneInDirection } from "@/features/workspace/pane-layout";
-import { privacyModeSetting, togglePrivacyMode } from "@/features/workspace/privacy-mode";
+import { privacyModeSetting, privateTarget, togglePrivacyMode, workspaceHostName } from "@/features/workspace/privacy-mode";
 import { QuitConfirmation } from "@/features/workspace/QuitConfirmation";
 import { useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { currentPlatform, paneFocusShortcuts, paneResizeShortcuts, paneSwapShortcuts, shortcutLabel, type WorkspaceCommand } from "@/features/workspace/shortcuts";
@@ -662,7 +662,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   const connectingHeld = useConnections((s) => s.connecting);
   const running = useMemo(() => runningForwards({ states: forwardStates }), [forwardStates]);
   const connected = useMemo(() => activeConnections(connectedHosts(state), running, hosts, held), [state, running, hosts, held]);
-  const forwards = runningRules(running, hosts).map(({ rule }) => forwardStatusText(rule, t));
+  const forwards = runningRules(running, hosts).map(({ rule }) => forwardStatusText(rule, t, privacyMode));
   const reconnecting = reconnectingHosts(state);
   // "Connect only" Hosts can be disconnected from the palette.
   const heldHosts = useMemo(() => hosts.filter((host) => held.includes(host.id)), [hosts, held]);
@@ -933,10 +933,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
             >
               <Server aria-hidden />
               <span className="min-w-0">
-                <span className="block truncate font-medium">{host.name}</span>
-                {!privacyMode && (
-                  <span className="text-muted-foreground block truncate text-xs">{host.user}@{host.address}</span>
-                )}
+                <span className="block truncate font-medium">{workspaceHostName(host, privacyMode)}</span>
+                <span className="text-muted-foreground block truncate text-xs">{privacyMode ? privateTarget(host, true) : `${host.user}@${host.address}`}</span>
               </span>
             </CommandItem>
           ))}

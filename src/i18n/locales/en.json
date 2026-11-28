@@ -1674,7 +1674,6 @@
       "copy": "Copy",
       "heading": "Connection details: {{host}}",
       "target": "Target: {{target}}",
-      "hiddenAddress": "[address hidden]",
       "prompt": {
         "hostKey": "Asked to trust the host key of {{host}} ({{algorithm}} {{fingerprint}})",
         "password": "Asked for the password of {{target}}",
@@ -2525,9 +2524,7 @@
     "connect": "Connect"
   },
   "quickConnect": {
-    "action": "Quick connect",
     "connectTo": "Connect to {{target}}",
-    "temporaryHost": "Temporary Host",
     "saveAsHost": "Save as Host",
     "saveAsHostDescription": "Name this Host to add it to your Host list. Open Terminals and File panels stay connected.",
     "noLongerAvailable": "This Temporary Host is no longer available.",

@@ -52,7 +52,7 @@ export function GlobalTransfersPane({ visible }: { visible: boolean }) {
         ) : groups.map(({ host, transfers }) => (
           <section key={host ? `host:${host.id}` : "unknown"} className="border-b py-2 last:border-b-0">
             <h2 className="text-muted-foreground truncate text-xs font-semibold">
-              {host ? workspaceHostName(host, t, privacyMode) : t("transfers.unknownHost")}
+              {host ? workspaceHostName(host, privacyMode) : t("transfers.unknownHost")}
             </h2>
             <ul className="divide-y">
               {transfers.map((transfer) => (

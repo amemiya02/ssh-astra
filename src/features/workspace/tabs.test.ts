@@ -1133,7 +1133,7 @@ describe("reconnectingHosts", () => {
 });
 
 describe("tabTitle", () => {
-  const names = { "tabs.home": "Home", "tabs.localTerminal": "Local terminal", "tabs.settings": "Settings", "tabs.portForwards": "Port forwards", "tabs.sftp": "SFTP", "quickConnect.temporaryHost": "Temporary Host", "transfers.title": "Transfers" };
+  const names = { "tabs.home": "Home", "tabs.localTerminal": "Local terminal", "tabs.settings": "Settings", "tabs.portForwards": "Port forwards", "tabs.sftp": "SFTP", "transfers.title": "Transfers" };
   const t = (key: keyof typeof names) => names[key];
 
   it("names the Home tab", () => {
@@ -1237,13 +1237,27 @@ describe("tabTitle", () => {
         .toBe("Settings");
     });
 
-    it("in privacy mode leaves out the program title, the command line and a Temporary Host's address", () => {
+    it("in privacy mode leaves out the program title and the command line, and shows a Temporary Host as its address's stand-in without the user", () => {
       const temporary = { ...host("tmp", "deploy@10.0.0.5"), temporary: true as const };
       const terminal = titled(remote("r.1", temporary));
-      expect(tabTitle(terminal, t, 1, "template", true, { template: "{host} {title} {command} {dir} {progress}", live }))
-        .toBe("Temporary Host app 40%");
+      const fake = /^(192\.0\.2|198\.51\.100|203\.0\.113)\.\d+/;
+      const title = tabTitle(terminal, t, 1, "template", true, { template: "{host} {title} {command} {dir} {progress}", live });
+      expect(title).toMatch(new RegExp(`${fake.source} app 40%$`));
       expect(tabTitle({ ...terminal, customTitle: "deploy@10.0.0.5" }, t, 1, "template", true, { template: "{title}", live }))
-        .toBe("Temporary Host");
+        .toBe(title.replace(" app 40%", ""));
+    });
+
+    it("in privacy mode shows stand-ins for addresses in Host names, also on SFTP and Port forwards tabs", () => {
+      const named = { ...host("h", "db.internal"), address: "db.internal" };
+      const titles = (privacyMode: boolean) => [
+        tabTitle(tab("r", [remote("r.1", named)]), t, 1, "host", privacyMode),
+        tabTitle(tab("s", [{ id: "s.1", kind: "sftp", host: named }]), t, 1, "host", privacyMode),
+        tabTitle(tab("p", [{ id: "p.1", kind: "port-forwards", host: named }]), t, 1, "host", privacyMode),
+      ];
+      expect(titles(false)).toEqual(["db.internal", "SFTP · db.internal", "Port forwards · db.internal"]);
+      const [name, ...others] = titles(true);
+      expect(name).toMatch(/^host-[0-9a-f]{6}\.example\.com$/);
+      expect(others).toEqual([`SFTP · ${name}`, `Port forwards · ${name}`]);
     });
   });
 });

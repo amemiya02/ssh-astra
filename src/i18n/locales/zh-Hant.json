@@ -1674,7 +1674,6 @@
       "copy": "複製",
       "heading": "連線詳情：{{host}}",
       "target": "目標：{{target}}",
-      "hiddenAddress": "[位址已隱藏]",
       "prompt": {
         "hostKey": "詢問是否信任 {{host}} 的主機金鑰（{{algorithm}} {{fingerprint}}）",
         "password": "詢問 {{target}} 的密碼",
@@ -2525,9 +2524,7 @@
     "connect": "連線"
   },
   "quickConnect": {
-    "action": "快速連線",
     "connectTo": "連線到 {{target}}",
-    "temporaryHost": "臨時主機",
     "saveAsHost": "儲存為 Host",
     "saveAsHostDescription": "為這台主機命名並加入 Host 清單。已開啟的終端機和檔案面板會保持連線。",
     "noLongerAvailable": "此臨時主機已無法使用。",

@@ -3,11 +3,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { agentAccessSetting, setAgentAccess } from "@/features/agent/agent-access";
-import { quickConnectLabel } from "@/features/connect/quick-connect";
 import { formatSize } from "@/features/files/fileList";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import type { BroadcastScope } from "@/features/workspace/broadcast";
-import { privacyModeSetting, togglePrivacyMode, workspaceHostName } from "@/features/workspace/privacy-mode";
+import { privacyModeSetting, privateTarget, togglePrivacyMode, workspaceHostName } from "@/features/workspace/privacy-mode";
 import type { ReconnectProgress } from "@/features/workspace/tabs";
 import type { Host } from "@/lib/ipc/hosts";
 import { watchTerminalLatency, type TerminalId, type TerminalSize } from "@/lib/ipc/terminal";
@@ -86,14 +85,14 @@ export function StatusBar({
   const transferStatus = transfers.bytesPerSecond > 0
     ? t("status.transfersSpeed", { count: transfers.count, speed: formatSize(Math.round(transfers.bytesPerSecond)) })
     : transfers.count > 0 ? t("status.transfers", { count: transfers.count }) : undefined;
-  const activeRemoteLabel = activeRemote && (privacyMode ? workspaceHostName(activeRemote, t, true) : quickConnectLabel(activeRemote));
+  const activeRemoteLabel = activeRemote && privateTarget(activeRemote, privacyMode);
   return (
     <footer className="text-muted-foreground bg-background flex h-6 shrink-0 items-stretch border-t text-xs">
       <StatusAlerts broadcast={broadcast} browse={browse} shortcutSequence={shortcutSequence} />
       <div role="status" className="flex min-w-0 flex-1 items-stretch overflow-hidden">
         {connected.length === 0 && reconnecting.length === 0 && <Segment>{t("status.noConnections")}</Segment>}
         {connected.map((host) => {
-          const name = workspaceHostName(host, t, privacyMode);
+          const name = workspaceHostName(host, privacyMode);
           return (
             <Segment key={host.id} title={t("status.connectedTo", { hosts: name })}>
               <span aria-hidden className="bg-success size-1.5 shrink-0 rounded-full" />
@@ -105,14 +104,14 @@ export function StatusBar({
           <Segment key={host.id}>
             <span aria-hidden className="bg-warning size-1.5 shrink-0 animate-pulse rounded-full" />
             <span className="truncate tabular-nums">{t("status.reconnecting", {
-              host: workspaceHostName(host, t, privacyMode), attempt, attempts,
+              host: workspaceHostName(host, privacyMode), attempt, attempts,
             })}</span>
           </Segment>
         ))}
         {forwards.length > 0 && (
           <Segment
             as="button"
-            title={privacyMode ? undefined : t("status.forwards", { list: forwards.join(", ") })}
+            title={t("status.forwards", { list: forwards.join(", ") })}
             onClick={onShowForwards}
           >
             <Waypoints className="size-3" aria-hidden />
@@ -147,7 +146,7 @@ export function StatusBar({
       )}
       <div className="flex shrink-0 items-center gap-0.5 pr-1.5">
         {activeRemoteLabel && (
-          <span className={cn("mr-1 truncate", !privacyMode && "font-mono")} title={activeRemoteLabel}>
+          <span className="mr-1 truncate font-mono" title={activeRemoteLabel}>
             {activeRemoteLabel}
           </span>
         )}

@@ -9,7 +9,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { exposeTerminal } from "@/lib/e2e";
-import { quickConnectLabel } from "@/features/connect/quick-connect";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { SnippetBar } from "@/features/snippets/SnippetBar";
 import { SnippetMenu } from "@/features/snippets/SnippetMenu";
 import { useSnippetBar } from "@/features/snippets/use-snippet-bar";
@@ -127,6 +127,7 @@ export function XtermView({
   children,
 }: XtermViewProps) {
   const { t, i18n } = useTranslation();
+  const privacy = usePrivacy();
   const { theme } = useTheme();
   const { broadcast, paneId, tabId } = useContext(BroadcastPaneContext) ?? {};
   const paneMenu = useContext(TerminalPaneMenuContext);
@@ -801,7 +802,7 @@ export function XtermView({
                   {runAtPrompt && (
                     <ContextMenuItem disabled={!atEmptyPrompt || !menuLink.connectable || browsing}
                       onSelect={() => runAtPrompt(pingCommand(menuLink.address))}>
-                      <Activity />{t("terminal.address.ping", { address: menuLink.address })}
+                      <Activity />{t("terminal.address.ping", { address: privacy.address(menuLink.address) })}
                     </ContextMenuItem>
                   )}
                   {paneMenu?.quickConnect && (
@@ -809,7 +810,7 @@ export function XtermView({
                       menuFocus.current = "managed";
                       paneMenu.quickConnect?.({ address: menuLink.address, port: 22 });
                     }}>
-                      <Plug />{t("quickConnect.connectTo", { target: quickConnectLabel({ address: menuLink.address, port: 22 }) })}
+                      <Plug />{t("quickConnect.connectTo", { target: privacy.target({ address: menuLink.address, port: 22 }) })}
                     </ContextMenuItem>
                   )}
                   <ContextMenuItem onSelect={() => void copyTextWithToast(menuLink.address).catch(() => undefined)}>

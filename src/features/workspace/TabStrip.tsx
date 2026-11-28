@@ -341,7 +341,7 @@ export function TabStrip({
           onClick={() => onActivate(tab.id)}
         >
           {host ? (
-            <HostMonogram host={{ ...host, name: workspaceHostName(host, t, privacyMode) }}>
+            <HostMonogram host={{ ...host, name: workspaceHostName(host, privacyMode) }}>
               {status && <span
                 data-status={status}
                 className={cn(
@@ -447,7 +447,7 @@ export function TabStrip({
           const agentShared = closed && group.tabs.some(sharesTerminal);
           const current = closed && group.tabs.some(({ id }) => id === activeId);
           const host = savedById.get(group.host.id) ?? group.host;
-          const name = workspaceHostName(host, t, privacyMode);
+          const name = workspaceHostName(host, privacyMode);
           const panes = closed ? group.tabs.flatMap(tabPanes) : [];
           const status = panes.some((pane) => "reconnecting" in pane && pane.reconnecting)
             ? "connecting"

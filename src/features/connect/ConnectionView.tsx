@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type { CommandError, ConnectProgress } from "@/lib/ipc/connect";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import type { Host, HostId } from "@/lib/ipc/hosts";
 import { ConnectErrorPanel } from "./ConnectErrorPanel";
 import { ConnectionDetailsButton } from "./ConnectionDetailsButton";
@@ -26,8 +27,11 @@ interface Hop {
   steps: Map<Stage, ObservedProgress>;
 }
 
+/** Each hop's steps. `host.name` is shown as given; Jump hosts' names show stand-ins for addresses in privacy mode. */
 export function ConnectionSteps({ host, steps }: { host: Pick<Host, "id" | "name">; steps: ObservedProgress[] }) {
   const { t, i18n } = useTranslation();
+  const privacy = usePrivacy();
+  const hopName = (step: ObservedProgress) => step.hostId === host.id ? host.name : privacy.text(step.hostName);
   const running = steps.find((step) => step.status === "running");
   const [now, setNow] = useState(() => performance.now());
 
@@ -41,7 +45,7 @@ export function ConnectionSteps({ host, steps }: { host: Pick<Host, "id" | "name
   for (const step of steps) {
     let hop = hops.get(step.hostId);
     if (!hop) {
-      hop = { name: step.hostId === host.id ? host.name : step.hostName, jumpHost: step.jumpHost, steps: new Map() };
+      hop = { name: hopName(step), jumpHost: step.jumpHost, steps: new Map() };
       hops.set(step.hostId, hop);
     }
     hop.steps.set(step.stage, step);
@@ -88,7 +92,7 @@ export function ConnectionSteps({ host, steps }: { host: Pick<Host, "id" | "name
       })}
       <span className="sr-only" role="status">
         {running && t("connect.progress.announcement", {
-          host: running.hostId === host.id ? host.name : running.hostName,
+          host: hopName(running),
           stage: t(`connect.progress.stage.${running.stage}`),
         })}
       </span>
@@ -105,9 +109,11 @@ interface Props {
   onClose(): void;
   /** The Connection's details as text (`formatConnectionDetails`), offered to read and copy. */
   details?(): string;
+  /** Addresses an error may name besides saved Hosts' (`ConnectErrorPanel`), e.g. a Temporary Host's. */
+  addresses?: readonly string[];
 }
 
-export function ConnectionView({ host, steps, error, onRetry, onEditHost, onClose, details }: Props) {
+export function ConnectionView({ host, steps, error, onRetry, onEditHost, onClose, details, addresses }: Props) {
   const { t } = useTranslation();
   return (
     <div className="bg-surface absolute inset-0 overflow-auto px-4 py-5 sm:px-6">
@@ -118,7 +124,7 @@ export function ConnectionView({ host, steps, error, onRetry, onEditHost, onClos
         {error && (
           <>
             <div className="[&>*]:m-0">
-              <ConnectErrorPanel error={error} />
+              <ConnectErrorPanel error={error} addresses={addresses} />
             </div>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={onRetry}>{t("connect.progress.retry")}</Button>

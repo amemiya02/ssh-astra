@@ -4,7 +4,7 @@ import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
 import { formatSize } from "@/features/files/fileList";
 import { showToast } from "@/features/toasts/toastStore";
-import { privacyModeSetting, workspaceHostName } from "@/features/workspace/privacy-mode";
+import { privacyModeSetting, privateText, workspaceHostName } from "@/features/workspace/privacy-mode";
 import { revealDownload, type Transfer } from "@/lib/ipc/transfers";
 import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
@@ -26,8 +26,8 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
         ? 100
         : 0;
   const Direction = { upload: ArrowUp, download: ArrowDown, copy: ArrowRight }[transfer.direction];
-  const sourceName = transfer.sourceHost && workspaceHostName(transfer.sourceHost, t, privacyMode);
-  const targetName = transfer.targetHost && workspaceHostName(transfer.targetHost, t, privacyMode);
+  const sourceName = transfer.sourceHost && workspaceHostName(transfer.sourceHost, privacyMode);
+  const targetName = transfer.targetHost && workspaceHostName(transfer.targetHost, privacyMode);
   const source = sourceName ? `${sourceName} · ${transfer.source}` : transfer.source;
   const target = targetName ? `${targetName} · ${transfer.target}` : transfer.target;
   const route = `${source} → ${target}`;
@@ -45,7 +45,7 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
       detail = t("transfers.state.conflict");
       break;
     case "failed":
-      detail = state.message;
+      detail = privateText(state.message, privacyMode);
       break;
     case "cancelled":
       detail = t("transfers.state.cancelled");

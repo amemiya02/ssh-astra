@@ -48,7 +48,7 @@ export function ConflictDialog() {
           <p className="bg-muted rounded-lg border px-3.5 py-3 font-mono text-xs break-all">
             {conflict?.targetHost && (
               <span className="mb-0.5 block font-sans font-medium">
-                {workspaceHostName(conflict.targetHost, t, privacyMode)}
+                {workspaceHostName(conflict.targetHost, privacyMode)}
               </span>
             )}
             {path}

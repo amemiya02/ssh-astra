@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { cn } from "@/lib/utils";
 import { commandMarkDot, commandMarkState } from "./command-decorations";
 import type { CommandMark } from "./command-marks";
@@ -46,6 +47,7 @@ function OutputPreview({ source, mark }: { source: CommandOutlineSource; mark: C
  */
 export function CommandOutline({ paneId, previewSide = "left" }: { paneId: string; previewSide?: "left" | "top" }) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   const source = useCommandOutlineSource(paneId);
   const { status, atEmptyPrompt } = useShellIntegration(paneId);
   const commands = useOutlineCommands(source);
@@ -82,7 +84,7 @@ export function CommandOutline({ paneId, previewSide = "left" }: { paneId: strin
                       className="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset">
                       <span aria-hidden className={cn("size-2 shrink-0 rounded-full", commandMarkDot[state])} />
                       <span dir="ltr" className={cn("min-w-0 flex-1 truncate font-mono text-xs", !mark.commandLine && "text-muted-foreground italic")}>
-                        {mark.commandLine || t("terminal.commandOutline.unknownCommand")}
+                        {mark.commandLine ? privacy.text(mark.commandLine) : t("terminal.commandOutline.unknownCommand")}
                       </span>
                       {state === "failure" && (
                         <span className="text-destructive shrink-0 font-mono text-xs tabular-nums"

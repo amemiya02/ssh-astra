@@ -342,15 +342,15 @@ export interface TabTitleTemplate {
 }
 
 type TabTitleKey =
-  | "tabs.home" | "tabs.localTerminal" | "tabs.settings" | "tabs.portForwards" | "tabs.sftp"
-  | "quickConnect.temporaryHost" | "transfers.title";
+  | "tabs.home" | "tabs.localTerminal" | "tabs.settings" | "tabs.portForwards" | "tabs.sftp" | "transfers.title";
 
 /**
  * The tab's custom title or its focused pane's automatic label. In shell mode, a program's title
  * takes priority over the kind's name; in template mode a Terminal's title is `template`
  * (`evaluateTitleTemplate`), or the automatic label when that leaves nothing. Privacy mode uses
- * only automatic labels because custom and shell titles can contain connection details, and
- * leaves the program title and command line out of a template. `ordinal` is 1-based among tabs
+ * only automatic labels because custom and shell titles can contain connection details, shows
+ * stand-ins for addresses in Host names (`workspaceHostName`), and leaves the program title and
+ * command line out of a template. `ordinal` is 1-based among tabs
  * of the same kind.
  */
 export function tabTitle(
@@ -387,15 +387,15 @@ function automaticTitle(pane: Pane, t: (key: TabTitleKey) => string, ordinal: nu
       return ordinal > 1 ? `${name} ${ordinal}` : name;
     }
     case "remote-terminal":
-      return workspaceHostName(pane.host, t, privacyMode);
+      return workspaceHostName(pane.host, privacyMode);
     case "sftp":
-      return `${t("tabs.sftp")} · ${workspaceHostName(pane.host, t, privacyMode)}`;
+      return `${t("tabs.sftp")} · ${workspaceHostName(pane.host, privacyMode)}`;
     case "settings":
       return t("tabs.settings");
     case "transfers":
       return t("transfers.title");
     case "port-forwards":
-      return `${t("tabs.portForwards")} · ${pane.host.name}`;
+      return `${t("tabs.portForwards")} · ${workspaceHostName(pane.host, privacyMode)}`;
   }
 }
 
