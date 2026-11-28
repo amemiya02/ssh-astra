@@ -201,9 +201,9 @@ export const settingRows = {
   ),
   remoteFileDrop: row("terminal", "settings.terminal.remoteFileDrop.label",
     {
-      en: "drag drop file upload path type remote Terminal ask remember",
-      zh: "拖放 拖入 文件 上传 路径 输入 远程 终端 询问 记住",
-      "zh-Hant": "拖放 拖入 檔案 上傳 路徑 輸入 遠端 終端機 詢問 記住",
+      en: "drag drop file upload path type remote Terminal ask remember trz trzsz in-terminal",
+      zh: "拖放 拖入 文件 上传 路径 输入 远程 终端 询问 记住 trz trzsz 终端内",
+      "zh-Hant": "拖放 拖入 檔案 上傳 路徑 輸入 遠端 終端機 詢問 記住 trz trzsz 終端機內",
     },
     "settings.terminal.remoteFileDrop.description",
   ),

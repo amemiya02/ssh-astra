@@ -30,6 +30,7 @@ import { remoteHomeDirectory } from "@/lib/ipc/files";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
 import {
+  inTerminalUploadAvailable,
   isUp,
   reconnectTerminal,
   setTerminalTitle,
@@ -44,7 +45,7 @@ import { incomingPane } from "@/features/workspace/tab-window-move";
 import { stageMovedTerminal } from "@/lib/ipc/windows";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { terminalSetting } from "./terminal-prefs";
-import { TerminalSurface, type OpenTerminal } from "./TerminalSurface";
+import { TerminalSurface, type InTerminalUpload, type OpenTerminal } from "./TerminalSurface";
 
 /** The tab dot while a dropped Connection is retried. */
 const statusAfterDrop: Record<ConnectionState["state"], ConnectionStatus> = {
@@ -61,9 +62,12 @@ function updateConnectionSteps(previous: ObservedProgress[], progress: ObservedP
   return previous.map((step, i) => i === index ? progress : step);
 }
 
-/** Files dropped on the Terminal: first whether to upload them, then (if the shell has not said) where to. */
+/**
+ * Files dropped on the Terminal: first whether to upload them (`inTerminal`: an In-terminal transfer is offered,
+ * the Host has `trz`), then (if the shell has not said) where to.
+ */
 type DropQuestion =
-  | { step: "action"; paths: string[] }
+  | { step: "action"; paths: string[]; inTerminal: boolean }
   | { step: "destination"; paths: string[]; panelPath: string | null };
 
 interface PendingPrompt {
@@ -168,6 +172,24 @@ export function RemoteTerminalView({
     else setDropQuestion({ step: "destination", paths, panelPath: fileBrowsers.find(paneId)?.getState().path ?? null });
   };
   const typeRef = useRef<((text: string) => Promise<void>) | null>(null);
+  const uploadRef = useRef<((paths: string[]) => Promise<InTerminalUpload>) | null>(null);
+  /** Whether this Connection's Host has `trz`, asked once per Connection on the first drop. */
+  const trzCheck = useRef<Promise<boolean> | null>(null);
+  const hasTrz = () => {
+    const id = terminalId.current;
+    if (id === null) return Promise.resolve(false);
+    trzCheck.current ??= inTerminalUploadAvailable(id).catch(() => false);
+    return trzCheck.current;
+  };
+  const uploadInTerminal = async (paths: string[]) => {
+    try {
+      const result = await (uploadRef.current?.(paths) ?? Promise.resolve<InTerminalUpload>("notAtPrompt"));
+      if (result === "notAtPrompt") showToast((t) => t("terminal.fileDrop.inTerminalNotAtPrompt"), "error");
+      if (result === "broadcasting") showToast((t) => t("terminal.fileDrop.inTerminalBroadcasting"), "error");
+    } catch {
+      showToast((t) => t("terminal.fileDrop.inTerminalFailed"), "error");
+    }
+  };
   // The remote shell is not known; bash, zsh, sh and ksh all read POSIX single quotes literally.
   const typePaths = async (paths: string[]) => {
     try {
@@ -178,20 +200,23 @@ export function RemoteTerminalView({
       showToast((t) => t("terminal.fileDrop.pasteFailed"), "error");
     }
   };
-  const drop = useOsFileDrop(dropTarget, visible && connected, (paths) => {
+  const dropped = async (paths: string[]) => {
     const action = getSetting(terminalSetting).remoteFileDrop;
-    if (action === "upload") uploadDropped(paths);
-    else if (action === "path") void typePaths(paths);
-    else {
-      setRememberDrop(false);
-      setDropQuestion({ step: "action", paths });
-    }
-  });
-  const chooseDropAction = (action: "upload" | "path") => {
+    if (action === "upload") return uploadDropped(paths);
+    if (action === "path") return void typePaths(paths);
+    // Offered only when the Host has the program; otherwise the question leaves it out.
+    const inTerminal = await hasTrz();
+    if (action === "inTerminal" && inTerminal) return void uploadInTerminal(paths);
+    setRememberDrop(false);
+    setDropQuestion({ step: "action", paths, inTerminal });
+  };
+  const drop = useOsFileDrop(dropTarget, visible && connected, (paths) => void dropped(paths));
+  const chooseDropAction = (action: "upload" | "inTerminal" | "path") => {
     if (dropQuestion?.step !== "action") return;
     if (rememberDrop) setSetting(terminalSetting, { ...getSetting(terminalSetting), remoteFileDrop: action });
     setDropQuestion(null);
     if (action === "upload") uploadDropped(dropQuestion.paths);
+    else if (action === "inTerminal") void uploadInTerminal(dropQuestion.paths);
     else void typePaths(dropQuestion.paths);
   };
   const chooseDropDirectory = (directory: string | null) => {
@@ -245,6 +270,8 @@ export function RemoteTerminalView({
         if (event.type !== "connection") return;
         const state = event.state;
         setConnected(isUp(state));
+        // A new Connection may reach a Host set up differently: ask again.
+        if (!isUp(state)) trzCheck.current = null;
         if (!isUp(state)) {
           // A Durable Terminal comes back to the same shell, in the same directory.
           if (!durableRef.current) terminalCwds.resetReport(paneId);
@@ -363,6 +390,7 @@ export function RemoteTerminalView({
             onOpenError={onOpenError}
             onOpened={(id) => {
               terminalId.current = id;
+              trzCheck.current = null;
               onTerminalRef.current?.(id, onSavedHost.current);
               if (onSavedHost.current && shellTitle.current) {
                 void setTerminalTitle(id, shellTitle.current).catch(() => undefined);
@@ -389,6 +417,7 @@ export function RemoteTerminalView({
             colorScheme={host.terminalScheme}
             historyHostId={temporary ? undefined : host.id}
             typeRef={typeRef}
+            uploadRef={uploadRef}
             durable={durable}
             savesScreen={!temporary}
             onTitleChange={(title) => {
@@ -416,7 +445,10 @@ export function RemoteTerminalView({
           <DialogContent showCloseButton={false}>
             <DialogHeader>
               <DialogTitle>{t("terminal.fileDrop.actionTitle")}</DialogTitle>
-              <DialogDescription>{t("terminal.fileDrop.actionBody", { host: displayHost.name })}</DialogDescription>
+              <DialogDescription>
+                {t(dropQuestion.inTerminal ? "terminal.fileDrop.actionBodyInTerminal" : "terminal.fileDrop.actionBody",
+                  { host: displayHost.name })}
+              </DialogDescription>
             </DialogHeader>
             <div className="flex items-center gap-2">
               <Checkbox id={`${paneId}-drop-remember`} checked={rememberDrop} onCheckedChange={(next) => setRememberDrop(next === true)} />
@@ -425,6 +457,9 @@ export function RemoteTerminalView({
             <DialogFooter>
               <Button variant="outline" autoFocus onClick={() => setDropQuestion(null)}>{t("terminal.fileDrop.cancel")}</Button>
               <Button variant="outline" onClick={() => chooseDropAction("path")}>{t("terminal.fileDrop.typePaths")}</Button>
+              {dropQuestion.inTerminal && (
+                <Button variant="outline" onClick={() => chooseDropAction("inTerminal")}>{t("terminal.fileDrop.inTerminal")}</Button>
+              )}
               <Button onClick={() => chooseDropAction("upload")}>{t("terminal.fileDrop.upload")}</Button>
             </DialogFooter>
           </DialogContent>

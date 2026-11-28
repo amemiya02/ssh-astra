@@ -1272,7 +1272,8 @@
       "inTerminal": "在终端内上传",
       "inTerminalNotAtPrompt": "在终端内上传需要 shell 停在空提示符处。",
       "inTerminalFailed": "无法在这个终端里开始上传。",
-      "actionBodyInTerminal": "把拖入的文件上传到 {{host}}，或在这个终端里用 trz 上传到 shell 的当前文件夹，或把它们在本机上的路径输入到 shell。"
+      "actionBodyInTerminal": "把拖入的文件上传到 {{host}}，或在这个终端里用 trz 上传到 shell 的当前文件夹，或把它们在本机上的路径输入到 shell。",
+      "inTerminalBroadcasting": "广播正在向这个终端输入时，无法在终端内上传。"
     },
     "commandHistory": {
       "title": "命令历史",
@@ -2120,7 +2121,7 @@
           "ask": "询问",
           "upload": "上传",
           "path": "输入路径",
-          "inTerminal": "在终端内上传（trz）"
+          "inTerminal": "终端内（trz）"
         }
       },
       "shellIntegration": {

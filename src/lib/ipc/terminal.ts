@@ -82,10 +82,13 @@ export interface AgentScreenSnapshot {
   truncated: boolean;
 }
 
-/** An In-terminal transfer asking this Terminal's renderer something (`terminal_transfer_answer`). */
+/**
+ * An In-terminal transfer asking this Terminal's renderer something (`terminal_transfer_answer`): the folder
+ * a download (`tsz`) goes to, or the files / folders an upload (`trz`, `trz -d`) sends.
+ */
 export interface TransferQuestion {
   requestId: number;
-  question: "downloadDirectory";
+  question: "downloadDirectory" | "uploadFiles" | "uploadFolders";
 }
 
 export type TerminalOutputStatus =
@@ -109,6 +112,8 @@ export type TerminalEvent =
   | { type: "terminalLog" | "recording"; status: TerminalOutputStatus }
   | { type: "agentScreen"; request: AgentScreenRequest }
   | { type: "inTerminalTransfer"; question: TransferQuestion }
+  /** An In-terminal transfer started or ended in this Terminal. */
+  | { type: "inTerminalTransferRunning"; running: boolean }
   | { type: "agentReview"; request: AgentReviewRequest }
   | { type: "agentReviewClosed"; id: number }
   | { type: "localShellFallback" }
@@ -129,6 +134,7 @@ export type TerminalMessage =
   | { recording: TerminalOutputStatus }
   | { agentScreen: AgentScreenRequest }
   | { inTerminalTransfer: TransferQuestion }
+  | { inTerminalTransferRunning: boolean }
   | { agentReview: AgentReviewRequest }
   | { agentReviewClosed: number }
   | { localShellFallback: true }
@@ -150,6 +156,9 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if ("agentReviewClosed" in message) return { type: "agentReviewClosed", id: message.agentReviewClosed };
   if ("agentScreen" in message) return { type: "agentScreen", request: message.agentScreen };
   if ("inTerminalTransfer" in message) return { type: "inTerminalTransfer", question: message.inTerminalTransfer };
+  if ("inTerminalTransferRunning" in message) {
+    return { type: "inTerminalTransferRunning", running: message.inTerminalTransferRunning };
+  }
   if ("moveFence" in message) return { type: "moveFence", token: message.moveFence };
   if ("localShellFallback" in message) return { type: "localShellFallback" };
   return { type: "exit", code: message.exitCode };
@@ -282,9 +291,30 @@ export function pickTerminalOutputDirectory(title: string): Promise<string | nul
   return open({ directory: true, multiple: false, title });
 }
 
-/** Answers an In-terminal transfer question: the folder to save a download in, or `null` to decline. */
-export function answerTransferQuestion(requestId: number, path: string | null): Promise<void> {
-  return invoke("terminal_transfer_answer", { requestId, path });
+/** Answers an In-terminal transfer question: the download folder or the files to upload, or `null` to decline. */
+export function answerTransferQuestion(requestId: number, paths: string[] | null): Promise<void> {
+  return invoke("terminal_transfer_answer", { requestId, paths });
+}
+
+/** The native picker for what an In-terminal upload sends: files, or folders; `null` if cancelled. */
+export async function pickInTerminalUploads(folders: boolean, title: string): Promise<string[] | null> {
+  const picked = await open({ multiple: true, directory: folders, title });
+  return picked && picked.length > 0 ? picked : null;
+}
+
+/** Broadcast types into this remote Terminal (`on`) or no longer does: no In-terminal transfer starts while it does. */
+export function setTerminalBroadcasting(id: TerminalId, on: boolean): Promise<void> {
+  return invoke("terminal_set_broadcasting", { id, on });
+}
+
+/** Uploads dropped `paths` with an In-terminal transfer, typing `trz` only while the shell is still at `promptId`. */
+export function uploadAtPrompt(id: TerminalId, promptId: number, paths: string[]): Promise<void> {
+  return invoke("terminal_upload_at_prompt", { id, promptId, paths });
+}
+
+/** Whether a remote Terminal's Host has the In-terminal upload program (`trz`). */
+export function inTerminalUploadAvailable(id: TerminalId): Promise<boolean> {
+  return invoke("terminal_in_terminal_upload_available", { id });
 }
 
 /** Saves an image-only clipboard and returns its local or uploaded PNG path. */

@@ -1272,7 +1272,8 @@
       "inTerminal": "在終端機內上傳",
       "inTerminalNotAtPrompt": "在終端機內上傳需要 shell 停在空提示字元處。",
       "inTerminalFailed": "無法在這個終端機裡開始上傳。",
-      "actionBodyInTerminal": "把拖入的檔案上傳到 {{host}}，或在這個終端機裡用 trz 上傳到 shell 的目前資料夾，或把它們在本機上的路徑輸入到 shell。"
+      "actionBodyInTerminal": "把拖入的檔案上傳到 {{host}}，或在這個終端機裡用 trz 上傳到 shell 的目前資料夾，或把它們在本機上的路徑輸入到 shell。",
+      "inTerminalBroadcasting": "廣播正在向這個終端機輸入時，無法在終端機內上傳。"
     },
     "commandHistory": {
       "title": "命令歷史",
@@ -2120,7 +2121,7 @@
           "ask": "詢問",
           "upload": "上傳",
           "path": "輸入路徑",
-          "inTerminal": "在終端機內上傳（trz）"
+          "inTerminal": "終端機內（trz）"
         }
       },
       "shellIntegration": {

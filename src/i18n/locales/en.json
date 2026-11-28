@@ -1272,7 +1272,8 @@
       "inTerminal": "Upload in Terminal",
       "inTerminalNotAtPrompt": "Upload in Terminal needs the shell waiting at an empty prompt.",
       "inTerminalFailed": "Could not start the upload in this Terminal.",
-      "actionBodyInTerminal": "Upload the dropped files to {{host}}, upload them in this Terminal with trz into the shell’s current folder, or type their paths on this computer into the shell."
+      "actionBodyInTerminal": "Upload the dropped files to {{host}}, upload them in this Terminal with trz into the shell’s current folder, or type their paths on this computer into the shell.",
+      "inTerminalBroadcasting": "Upload in Terminal is off while Broadcast types into this Terminal."
     },
     "commandHistory": {
       "title": "Command history",
@@ -2120,7 +2121,7 @@
           "ask": "Ask",
           "upload": "Upload",
           "path": "Type paths",
-          "inTerminal": "Upload in Terminal (trz)"
+          "inTerminal": "In Terminal (trz)"
         }
       },
       "shellIntegration": {
