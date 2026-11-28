@@ -183,6 +183,13 @@ export function movedTerminalReady(paneId: string): Promise<void> | undefined {
 
 type MovedScreen = Pick<MovedPane, "grid" | "screen" | "scrollOffset">;
 
+const restoring = new WeakSet<XTerm>();
+
+/** Whether `xterm` is parsing a restored screen, whose sequences (e.g. a clipboard write) must have no effect. */
+export function restoringScreen(xterm: XTerm): boolean {
+  return restoring.has(xterm);
+}
+
 /** `onScreen` runs once the screen is written at its original size, before it reflows to this Window's. */
 export async function restoreTerminalScreen(
   xterm: XTerm, moved: MovedScreen, signal: AbortSignal, onScreen?: () => void,
@@ -191,7 +198,12 @@ export async function restoreTerminalScreen(
   const visible = Boolean(xterm.element?.offsetWidth);
   xterm.options.disableStdin = true;
   xterm.resize(moved.grid.cols, moved.grid.rows);
-  await new Promise<void>((resolve) => xterm.write(moved.screen, resolve));
+  restoring.add(xterm);
+  try {
+    await new Promise<void>((resolve) => xterm.write(moved.screen, resolve));
+  } finally {
+    restoring.delete(xterm);
+  }
   signal.throwIfAborted();
   onScreen?.();
   if (visible) xterm.resize(cols, rows);

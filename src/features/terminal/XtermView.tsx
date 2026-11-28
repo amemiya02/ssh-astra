@@ -39,6 +39,7 @@ import { useTerminalPrefs } from "./terminal-prefs-context";
 import { invalidSearchQuery, searchQueryFromSelection, type TerminalSearchOption, type TerminalSearchOptions } from "./terminal-search";
 import { pingCommand, timestampTexts, unixTimestamp, type UnixTimestamp } from "./terminal-addresses";
 import { attachAddressLinks } from "./xterm-address-links";
+import { attachClipboardWrites } from "./xterm-clipboard";
 import { attachTerminalHighlighting } from "./xterm-highlighting";
 import { attachTerminalImages } from "./xterm-images";
 import { attachManualHighlights, highlightableSelection } from "./xterm-manual-highlights";
@@ -83,7 +84,8 @@ function appearanceOptions(
  * xterm.js with everything a Terminal tab shares, whatever it is attached to:
  * the user's font, size, ligatures and colour scheme (live), find in scrollback,
  * clickable links (opened by a click or Cmd/Ctrl-click, `linkOpen`; the menu opens
- * or copies the one under the pointer), copy on select, right-click paste and paste confirmation.
+ * or copies the one under the pointer), copy on select, right-click paste, paste confirmation and
+ * programs' clipboard writes (OSC 52, `clipboardWrites`).
  */
 export function XtermView({
   label, active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
@@ -318,6 +320,10 @@ export function XtermView({
       xterm.selectAll();
     };
     const onTitle = xterm.onTitleChange((title) => onTitleChangeRef.current?.(title));
+    const clipboardWrites = attachClipboardWrites(xterm, {
+      mode: () => prefsRef.current.clipboardWrites,
+      write: (text) => void writeClipboardText(text).catch(() => undefined),
+    });
 
     // Every paste goes through the planner; capture runs before xterm's own handler.
     const onPaste = (event: ClipboardEvent) => {
@@ -377,6 +383,7 @@ export function XtermView({
       onResults.dispose();
       onSelection.dispose();
       onTitle.dispose();
+      clipboardWrites.dispose();
       unexpose();
       addressLinks.dispose();
       wordHighlights.dispose();

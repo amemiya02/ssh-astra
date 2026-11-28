@@ -2,11 +2,12 @@ import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { BroadcastPaneContext, createBroadcast } from "@/features/workspace/broadcast";
+import { restoreTerminalScreen } from "@/features/workspace/tab-window-move";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import type { Terminal } from "@xterm/xterm";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { beforeAll, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { shortcutSetting } from "@/features/workspace/shortcut-settings";
 import { startI18n } from "@/i18n";
@@ -21,7 +22,8 @@ import { commandOutlines } from "./command-outline";
 import { TerminalPaneMenuContext } from "./terminal-pane-menu";
 import type { QuickConnectTarget } from "@/lib/ipc/hosts";
 import { XtermView } from "./XtermView";
-import { terminalSetting } from "./terminal-prefs";
+import { defaultTerminalPrefs, terminalSetting, type TerminalPrefs } from "./terminal-prefs";
+import { maxClipboardWriteBytes } from "./xterm-clipboard";
 
 vi.hoisted(() => {
   // xterm checks for a canvas while its module loads.
@@ -1067,4 +1069,123 @@ it("marks every match in the scrollbar beside the Command mark ticks", async () 
     marks.dispose();
     cleanup();
   }
+});
+
+describe("programs writing the clipboard (OSC 52)", () => {
+  const osc52 = (text: string, selection = "c") =>
+    `\x1b]52;${selection};${btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(""))}\x07`;
+
+  async function screenWithMode(clipboardWrites: TerminalPrefs["clipboardWrites"]) {
+    const original = getSetting(terminalSetting);
+    setSetting(terminalSetting, { ...original, clipboardWrites, copyOnSelect: false });
+    const mounted = mountTerminal();
+    vi.mocked(writeText).mockResolvedValue(undefined);
+    const write = (text: string) => act(async () => new Promise<void>((resolve) => mounted.terminal.write(text, resolve)));
+    return {
+      ...mounted,
+      write,
+      cleanup() {
+        mounted.cleanup();
+        vi.mocked(writeText).mockReset();
+        setSetting(terminalSetting, original);
+      },
+    };
+  }
+
+  it("copies what a program sends while its Terminal is focused, by default", async () => {
+    const { terminal, write, cleanup } = await screenWithMode(defaultTerminalPrefs.clipboardWrites);
+    try {
+      act(() => terminal.focus());
+      await write(osc52("yanked in vim — ✓"));
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("yanked in vim — ✓");
+
+      // tmux leaves the selection out.
+      await write(osc52("from tmux", ""));
+      expect(writeText).toHaveBeenLastCalledWith("from tmux");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("ignores a program's copy while its Terminal or the window is not focused, in the default mode", async () => {
+    const { terminal, write, cleanup } = await screenWithMode("focused");
+    try {
+      act(() => terminal.blur());
+      await write(osc52("background job"));
+      act(() => terminal.focus());
+      vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      await write(osc52("another app is in front"));
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("copies without focus when always allowed, and never when turned off", async () => {
+    const always = await screenWithMode("always");
+    try {
+      act(() => always.terminal.blur());
+      await always.write(osc52("always"));
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("always");
+    } finally {
+      always.cleanup();
+    }
+
+    const off = await screenWithMode("off");
+    try {
+      act(() => off.terminal.focus());
+      await off.write(osc52("off"));
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      off.cleanup();
+    }
+  });
+
+  it("never answers a request to read the clipboard", async () => {
+    const { terminal, input, write, cleanup } = await screenWithMode("always");
+    vi.mocked(readText).mockResolvedValue("secret");
+    try {
+      act(() => terminal.focus());
+      await write("\x1b]52;c;?\x07\x1b]52;;?\x1b\\");
+      await write("$ ");
+      expect(readText).not.toHaveBeenCalled();
+      expect(writeText).not.toHaveBeenCalled();
+      expect(input).toEqual([]);
+      expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe("$ ");
+    } finally {
+      cleanup();
+      vi.mocked(readText).mockReset();
+    }
+  });
+
+  it("drops a copy over the size limit, or one that is not valid text", async () => {
+    const { terminal, write, cleanup } = await screenWithMode("always");
+    try {
+      act(() => terminal.focus());
+      await write(osc52("x".repeat(maxClipboardWriteBytes + 1)));
+      await write("\x1b]52;c;not base64!\x07");
+      await write(`\x1b]52;c;${btoa("\xff\xfe")}\x07`);
+      expect(writeText).not.toHaveBeenCalled();
+
+      await write(osc52("x".repeat(maxClipboardWriteBytes)));
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("x".repeat(maxClipboardWriteBytes));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("copies nothing while a moved tab's screen is restored", async () => {
+    const { terminal, write, cleanup } = await screenWithMode("always");
+    try {
+      await act(() => restoreTerminalScreen(terminal, {
+        grid: { cols: terminal.cols, rows: terminal.rows }, screen: `restored${osc52("from the old Window")}`, scrollOffset: 0,
+      }, new AbortController().signal));
+      expect(writeText).not.toHaveBeenCalled();
+
+      await write(osc52("after the move"));
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("after the move");
+    } finally {
+      cleanup();
+    }
+  });
 });
