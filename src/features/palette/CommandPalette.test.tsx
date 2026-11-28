@@ -247,6 +247,19 @@ describe("recent directories", () => {
     }
   });
 
+  it("hides them in privacy mode", () => {
+    setSetting(privacyModeSetting, true);
+    const unregister = commandOutlines.register("pane", marksSource([]));
+    try {
+      render({ commandsPaneId: "pane", commandsHostId: "web" });
+      expect(options().some((node) => node.dataset.value?.startsWith("directory:"))).toBe(false);
+      search("/tmp");
+      expect(options().some((node) => node.dataset.value?.startsWith("directory:"))).toBe(false);
+    } finally {
+      unregister();
+    }
+  });
+
   it("shows nothing for a Host with no recent directories", () => {
     const unregister = commandOutlines.register("pane", marksSource([]));
     try {

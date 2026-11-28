@@ -119,9 +119,10 @@ function PaletteContent({
 
   const rows = useMemo((): Row[] => {
     const recency = new Map(recentHostIds(recent).map((id, i) => [id, i]));
-    // `cd` is typed only at an empty prompt (the Run again rule), never into tmux view.
+    // `cd` is typed only at an empty prompt (the Run again rule), never into tmux view; privacy mode hides the list.
     const paneId = commandsPaneId;
-    const canCd = source !== undefined && paneId !== undefined && commandsHostId !== undefined && atEmptyPrompt && !tmuxViews.get(paneId);
+    const canCd = source !== undefined && paneId !== undefined && commandsHostId !== undefined && atEmptyPrompt &&
+      !tmuxViews.get(paneId) && !privacy.privacyMode;
     const here = paneId === undefined ? undefined : paneSignals.get(paneId)?.cwd;
     const directories = canCd ? recentDirectories(visited, commandsHostId).flatMap((path) => {
       const quoted = path === here ? null : insertValue(path, "unknown", "bare");
