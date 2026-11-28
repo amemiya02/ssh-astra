@@ -22,6 +22,7 @@ import { quoteDroppedPaths } from "./dropped-paths";
 import { XtermView } from "./XtermView";
 import { terminalPasteInput } from "./terminal-input";
 import { terminalOutputs } from "./terminal-outputs";
+import { trackOutputAcks } from "./output-acks";
 import { terminalSetting } from "./terminal-prefs";
 
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
@@ -105,6 +106,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       xterm.options.cursorBlink = true;
       // The exit message can arrive before the open call resolves; this shell must not be adopted then.
       let exited = false;
+      const acks = trackOutputAcks();
       const output = paneId === undefined ? undefined : terminalOutputs.track(paneId);
       releaseOutput = output?.close;
       if (moved?.log) output?.status("log", { state: "active" });
@@ -117,7 +119,8 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         }
         if (event.type === "output") {
           if (activityTabId !== undefined && event.data.length > 0) activity?.output(activityTabId);
-          xterm.write(event.data);
+          const bytes = event.data.byteLength;
+          xterm.write(event.data, () => acks.written(bytes));
           return;
         }
         if (event.type === "cwd") {
@@ -137,6 +140,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         // Local terminals have no Connection and no ShellIntegration.
         if (event.type !== "exit") return;
         exited = true;
+        acks.detach();
         if (id !== undefined) void closeTerminal(id).catch(() => undefined);
         const message =
           event.code === null
@@ -164,6 +168,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
             return;
           }
           id = opened;
+          acks.attach(opened);
           canResize = moved === undefined;
           const isCurrent = () => !disposed && !exited && id === opened;
           const pastePaths = async (paths: string[]) => {
