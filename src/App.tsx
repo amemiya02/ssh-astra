@@ -47,6 +47,8 @@ import { currentPlatform, paneSwapShortcuts, shortcutLabel, type WorkspaceComman
 import { TabPanels } from "@/features/workspace/TabPanels";
 import { ConflictDialog } from "@/features/transfers/ConflictDialog";
 import { TriggerSendDialog } from "@/features/terminal/TriggerSendDialog";
+import { TimedSendDialog, type TimedSendCandidate } from "@/features/terminal/TimedSendDialog";
+import { requestTimedSend, timedSendRequests, useTakesInput } from "@/features/terminal/timed-send-runs";
 import { showToast } from "@/features/toasts/toastStore";
 import { transferSummary, transfersStore, useTransfers } from "@/features/transfers/transfersStore";
 import { CloseTerminalsDialog } from "@/features/workspace/CloseTerminalsDialog";
@@ -398,6 +400,25 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
     ),
   );
 
+  const focusedTakesInput = useTakesInput(broadcast, hasFocusedTerminal ? focusedPaneId : undefined);
+  usePaletteActions(
+    useMemo((): PaletteAction[] => focusedTakesInput && !focusedBrowsing && focusedPaneId ? [{
+      id: "terminal.timedSend",
+      title: t("terminal.timedSend.title"),
+      run: () => requestTimedSend({ paneId: focusedPaneId, text: "" }),
+    }] : [], [focusedBrowsing, focusedPaneId, focusedTakesInput, t]),
+  );
+  const timedSendRequest = useStore(timedSendRequests, (snapshot) => snapshot.request);
+  // Every Terminal of the Window, named by its tab (and its place in a split tab).
+  const timedSendCandidates = useMemo((): TimedSendCandidate[] => timedSendRequest === null ? [] : tabs.flatMap((tab, index) => {
+    const title = paletteTabs[index]?.title ?? "";
+    const terminals = tabPanes(tab).filter((pane) => pane.kind === "local-terminal" || pane.kind === "remote-terminal");
+    return terminals.map((pane, place) => ({
+      paneId: pane.id,
+      label: terminals.length > 1 ? `${title} · ${t("tabs.pane", { index: place + 1, count: terminals.length })}` : title,
+    }));
+  }), [paletteTabs, t, tabs, timedSendRequest]);
+
   usePaletteActions(
     useMemo((): PaletteAction[] => {
       if (focusedLayout?.type !== "split" || !focusedPaneId) return [];
@@ -664,6 +685,8 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
       {hostsController.dialogs}
       <ConflictDialog />
       <TriggerSendDialog />
+      <TimedSendDialog broadcast={broadcast} request={timedSendRequest} candidates={timedSendCandidates}
+        onClose={() => timedSendRequests.setState({ request: null })} />
       <SshLinkConfirmation onConnect={(target, host) => {
         if (host) openRemoteTerminal(host, undefined, target);
         else void openQuickConnect(target, target);

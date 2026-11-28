@@ -1251,6 +1251,30 @@
       "untitled": "未命名",
       "allow": "允許並輸入",
       "deny": "不輸入"
+    },
+    "timedSend": {
+      "menu": "定時逐行傳送…",
+      "title": "定時逐行傳送",
+      "body": "逐行輸入文字，每行後按 Enter，行與行之間等待設定的間隔。",
+      "text": "要傳送的文字",
+      "lines_one": "{{count}} 行",
+      "lines_other": "{{count}} 行",
+      "interval": "間隔（毫秒）",
+      "intervalRange": "請輸入 {{min}} 到 {{max}} 之間的整數。",
+      "targets": "Terminal",
+      "noTargets": "此視窗中沒有可以接收輸入的 Terminal。",
+      "cancel": "取消",
+      "send": "傳送",
+      "dangerTitle": "傳送危險命令？",
+      "dangerBody_one": "以下命令會刪除、格式化或關機：",
+      "dangerBody_other": "以下 {{count}} 處命令會刪除、格式化或關機：",
+      "dangerLine": "第 {{line}} 行",
+      "back": "返回",
+      "sendAnyway": "仍要傳送",
+      "unavailable": "選取的 Terminal 目前都無法接收輸入。",
+      "progress": "已傳送 {{sent}} / {{total}} 行",
+      "stop": "停止",
+      "stopped": "Terminal 已關閉或連線已中斷，共 {{total}} 行，只傳送了 {{sent}} 行，其餘未傳送。"
     }
   },
   "proxy": {

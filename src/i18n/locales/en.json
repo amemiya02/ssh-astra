@@ -1251,6 +1251,30 @@
       "untitled": "Untitled",
       "allow": "Allow and send",
       "deny": "Don't send"
+    },
+    "timedSend": {
+      "menu": "Send lines on a timer…",
+      "title": "Send lines on a timer",
+      "body": "Types the text one line at a time, each followed by Enter, and waits the interval between lines.",
+      "text": "Text to send",
+      "lines_one": "{{count}} line",
+      "lines_other": "{{count}} lines",
+      "interval": "Interval (ms)",
+      "intervalRange": "Use a whole number from {{min}} to {{max}}.",
+      "targets": "Terminals",
+      "noTargets": "No Terminal in this window takes input now.",
+      "cancel": "Cancel",
+      "send": "Send",
+      "dangerTitle": "Send dangerous commands?",
+      "dangerBody_one": "This command deletes, formats or powers off something:",
+      "dangerBody_other": "These {{count}} commands delete, format or power off something:",
+      "dangerLine": "Line {{line}}",
+      "back": "Back",
+      "sendAnyway": "Send anyway",
+      "unavailable": "None of the chosen Terminals takes input now.",
+      "progress": "Sent {{sent}} of {{total}} lines",
+      "stop": "Stop",
+      "stopped": "The Terminals closed or lost their Connection after {{sent}} of {{total}} lines. The rest was not sent."
     }
   },
   "proxy": {

@@ -472,8 +472,10 @@ export function TerminalSurface({
     };
     const registerWriter = (opened: TerminalId) => {
       if (broadcast && tabId !== undefined && !unregisterWriter) {
+        // Bound to this shell: a write still on its way when the Connection drops never reaches the next one.
+        const shell = generation;
         unregisterWriter = broadcast.register(
-          tabId, paneId, (data) => sendInput(opened, data),
+          tabId, paneId, (data) => sendInput(opened, data, shell),
           () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
           () => xterm.buffer.active.type === "alternate",
         );

@@ -946,7 +946,7 @@ it("offers only the clicked Host's Snippets and runs one in that Terminal after 
   expect(writes()).toEqual([]);
   expect(document.activeElement).toBe(dialog()?.querySelector("input"));
   await clickButton("Run", dialog()!);
-  expect(writes()).toEqual([["terminal_write", { id: remoteId, data: "cd /srv\r" }]]);
+  expect(writes()).toEqual([["terminal_write", { id: remoteId, data: "cd /srv\r", generation: 0 }]]);
   await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector("#pane-clicked textarea")));
 });
 
@@ -1866,7 +1866,37 @@ it("searches eligible Snippets in the command palette and prompts before sending
   expect(input.value).toBe("/var/log");
   await search(input, "/tmp/logs");
   await act(async () => dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
-  expect(invoke).toHaveBeenCalledWith("terminal_write", { id: expect.any(Number), data: "ls /tmp/logs\r" });
+  expect(invoke).toHaveBeenCalledWith("terminal_write", { id: expect.any(Number), data: "ls /tmp/logs\r", generation: 0 });
+});
+
+it("sends lines on a timer from the Terminal menu and the palette, asking first about a dangerous command", async () => {
+  renderTerminalMenu = true;
+  await render(workspace({ type: "open", tabId: "work", pane: remote("shell") }));
+  const id = await openedTerminalId("remote_terminal_open");
+  const writes = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write").map(([, args]) => args);
+  const setText = (value: string) => act(() => {
+    const text = dialog()!.querySelector("textarea")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(text, value);
+    text.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  await openTerminalMenu("shell");
+  await act(async () => contextMenuItem("Send lines on a timer…").click());
+  expect(dialog()?.querySelector("h2")?.textContent).toBe("Send lines on a timer");
+  await setText("uptime\nreboot");
+  await clickButton("Send", dialog()!);
+  expect(dialog()?.querySelector("mark")?.textContent).toBe("reboot");
+  expect(writes()).toEqual([]);
+  await clickButton("Back", dialog()!);
+  await setText("uptime");
+  await clickButton("Send", dialog()!);
+  expect(dialog()).toBeNull();
+  await vi.waitFor(() => expect(writes()).toEqual([{ id, data: "uptime\r", generation: 0 }]));
+
+  await paletteAction("Send lines on a timer");
+  expect(dialog()?.querySelector("h2")?.textContent).toBe("Send lines on a timer");
+  await clickButton("Cancel", dialog()!);
+  expect(dialog()).toBeNull();
 });
 
 it("masks Host details and tab titles while raw address searches still find the Host", async () => {

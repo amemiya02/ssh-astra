@@ -24,6 +24,7 @@ import { OUTPUT_MERGE_MS } from "./output-merge";
 import { TriggerSendDialog } from "./TriggerSendDialog";
 import { triggerApprovalSetting } from "./trigger-send";
 import { triggerSetting } from "./triggers";
+import { timedSends } from "./timed-send-runs";
 
 /** Browse mode as a backend sees it, never on. */
 const notBrowsing = { active: false, onChange: () => ({ dispose() {} }) };
@@ -285,6 +286,42 @@ it("pastes an uploaded image only into the initiating Host and exact shell", asy
       root.unmount();
     });
     ipc.mockImplementation(async (command) => command === "remote_terminal_open" ? { id: 7, savedHost: true } : undefined);
+  }
+});
+
+it("stops a timed send when its Connection drops, rather than resuming it in the reconnected shell", async () => {
+  const paneId = "timed-pane";
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  const broadcast = createBroadcast();
+  broadcast.updateWorkspace(paneId, ["tab"], [paneId]);
+  const ipc = vi.mocked(invoke);
+  const writes = () => ipc.mock.calls.filter(([command]) => command === "terminal_write").map(([, args]) => args);
+
+  act(() => root.render(
+    <BroadcastPaneContext.Provider value={{ broadcast, tabId: "tab", paneId }}>
+      <RemoteTerminalView paneId={paneId} host={host} onEditHost={() => {}} onClose={() => {}} />
+    </BroadcastPaneContext.Provider>,
+  ));
+  const view = vi.mocked(XtermView).mock.lastCall![0];
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = view.attach(terminal, { hover() {} }, notBrowsing); });
+    const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+      onEvent: { onmessage: (message: TerminalMessage) => void };
+    };
+    const run = timedSends.start({ broadcast, paneIds: [paneId], text: "one\ntwo\nthree", intervalMs: 300 })!;
+    await vi.waitFor(() => expect(writes()).toEqual([{ id: 7, data: "one\r", generation: 0 }]), { interval: 5 });
+    act(() => onEvent.onmessage({ connection: { state: "reconnecting", attempt: 1, attempts: 3 } }));
+    act(() => onEvent.onmessage({ connection: { state: "connected" } }));
+    await expect(run.done).resolves.toMatchObject({ end: "targetsClosed", sent: 1 });
+    expect(writes()).toEqual([{ id: 7, data: "one\r", generation: 0 }]);
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
   }
 });
 
