@@ -5,7 +5,7 @@ import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
 import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
 import type { AnsiHue } from "@/theme/monogram-ink";
-import { paneInDirection, paneNeighbors, resizePaneLayout, type PaneDirection, type SplitResize } from "./pane-layout";
+import { paneInDirection, paneNeighbors, resizePaneInDirection, resizePaneLayout, type PaneDirection, type SplitResize } from "./pane-layout";
 import { workspaceHostName } from "./privacy-mode";
 import { evaluateTitleTemplate, type PaneTitleLive } from "./title-template";
 
@@ -141,6 +141,8 @@ export type TabsAction =
   | { type: "removeMovedTab"; id: string }
   | { type: "split"; orientation: SplitOrientation; pane: Pane; paneId?: string }
   | ({ type: "resizeSplit"; tabId: string } & SplitResize)
+  /** Moves the divider beside the active tab's focused pane one step that way (`resizePaneInDirection`). */
+  | { type: "resizePane"; direction: PaneDirection }
   | { type: "focusPane"; paneId: string }
   | { type: "cyclePane"; step: 1 | -1 }
   /** Focuses the active tab's pane next to the focused one (`paneInDirection`), ending a maximized view. */
@@ -461,6 +463,12 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
       const tab = state.tabs.find((tab) => tab.id === action.tabId);
       if (!tab || tab.paneMaximized) return state;
       const layout = resizePaneLayout(tab.layout, action);
+      return layout === tab.layout ? state : replaceTab(state, { ...tab, layout });
+    }
+    case "resizePane": {
+      const tab = activeTab(state);
+      if (!tab || tab.paneMaximized) return state;
+      const layout = resizePaneInDirection(tab.layout, tab.activePaneId, action.direction);
       return layout === tab.layout ? state : replaceTab(state, { ...tab, layout });
     }
     case "focusPane": {

@@ -506,6 +506,90 @@ describe("tabsReducer: pane swaps", () => {
   });
 });
 
+describe("tabsReducer: resizing the focused pane by keyboard", () => {
+  const ratios = (state: TabsState) => {
+    const layout = state.tabs[0]!.layout;
+    return layout.type === "split" ? layout.children.map((child) => child.ratio) : [];
+  };
+  const two = (): TabsState => ({ tabs: [tab("a", [local("a.1"), local("a.2")])], activeId: "a" });
+  const press = (state: TabsState, direction: PaneDirection, times = 1) => {
+    for (let i = 0; i < times; i++) state = tabsReducer(state, { type: "resizePane", direction });
+    return state;
+  };
+
+  const expectRatios = (state: TabsState, expected: number[]) => {
+    const actual = ratios(state);
+    expect(actual).toHaveLength(expected.length);
+    expected.forEach((ratio, index) => expect(actual[index]).toBeCloseTo(ratio, 9));
+  };
+
+  it("moves the divider on the focused pane's side by a twentieth of the tab", () => {
+    expectRatios(press(two(), "right"), [0.55, 0.45]);
+    expectRatios(press(two(), "left"), [0.45, 0.55]);
+  });
+
+  it("moves the divider on the other side when the pane is at the tab's edge that way", () => {
+    const right = tabsReducer(two(), { type: "focusPane", paneId: "a.2" });
+    expectRatios(press(right, "right"), [0.55, 0.45]);
+    expectRatios(press(right, "left"), [0.45, 0.55]);
+  });
+
+  it("steps by the same share of the tab whatever the split's size", () => {
+    const three: TabsState = { tabs: [tab("a", [local("a.1"), local("a.2"), local("a.3")])], activeId: "a" };
+    expectRatios(press(three, "right"), [1 / 3 + 0.05, 1 / 3 - 0.05, 1 / 3]);
+  });
+
+  it("picks the split running that way in a nested layout", () => {
+    // a.1 | (a.2 over a.3), a.2 a quarter of the height.
+    let state = withTabs(["a"], "a");
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.2") });
+    state = tabsReducer(state, { type: "split", orientation: "vertical", pane: local("a.3") });
+    state = tabsReducer(state, { type: "resizeSplit", tabId: "a", path: [1], after: 0, fraction: 0.25 });
+    state = tabsReducer(state, { type: "focusPane", paneId: "a.2" });
+    const nested = (state: TabsState) => {
+      const layout = state.tabs[0]!.layout;
+      const right = layout.type === "split" ? layout.children[1]!.layout : layout;
+      return right.type === "split" ? right.children.map((child) => child.ratio) : [];
+    };
+
+    const down = press(state, "down");
+    expect(ratios(down)).toEqual([0.5, 0.5]);
+    expect(nested(down)[0]).toBeCloseTo(0.3, 9);
+    const right = press(state, "right");
+    expectRatios(right, [0.55, 0.45]);
+    expect(nested(right)).toEqual([0.25, 0.75]);
+  });
+
+  it("stops before a pane gets narrower than a tenth of the tab", () => {
+    const grown = press(two(), "right", 20);
+    expectRatios(grown, [0.9, 0.1]);
+    expect(press(grown, "right")).toBe(grown);
+    expectRatios(press(grown, "left"), [0.85, 0.15]);
+  });
+
+  it("never pushes back a divider already past the limit, only lets it move away from it", () => {
+    const narrow = tabsReducer(two(), { type: "resizeSplit", tabId: "a", path: [], after: 0, fraction: 0.05 });
+    expect(press(narrow, "left")).toBe(narrow);
+    expectRatios(press(narrow, "right"), [0.1, 0.9]);
+  });
+
+  it("does nothing with no divider that way, a single pane, or a maximized pane", () => {
+    const sideBySide = two();
+    expect(press(sideBySide, "up")).toBe(sideBySide);
+    const single = withTabs(["a"], "a");
+    expect(press(single, "right")).toBe(single);
+    const maximized = tabsReducer(two(), { type: "toggleMaximizePane" });
+    expect(press(maximized, "right")).toBe(maximized);
+  });
+
+  it("resizes only the active tab", () => {
+    const state: TabsState = { tabs: [tab("a", [local("a.1"), local("a.2")]), tab("b", [local("b.1"), local("b.2")])], activeId: "b" };
+    const resized = press(state, "right");
+    expect(resized.tabs[0]).toBe(state.tabs[0]);
+    expect(resized.tabs[1]!.layout).toMatchObject({ children: [{ ratio: 0.55 }, { ratio: expect.closeTo(0.45, 9) }] });
+  });
+});
+
 describe("tabsReducer: dragging a pane onto another", () => {
   // a.1 | a.2 | a.3, a.1 focused.
   const three = (): TabsState => ({ tabs: [tab("a", [local("a.1"), local("a.2"), local("a.3")])], activeId: "a" });

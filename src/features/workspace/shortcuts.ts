@@ -20,6 +20,7 @@ export type WorkspaceCommand =
   /** 0-based, in layout order (`layoutPanes`). */
   | { type: "focusPaneNumber"; index: number }
   | { type: "swapPane"; direction: PaneDirection }
+  | { type: "resizePane"; direction: PaneDirection }
   | { type: "moveTab"; step: 1 | -1 }
   /** 0-based; -1 is the last tab. */
   | { type: "goToTab"; index: number }
@@ -60,6 +61,13 @@ export const paneFocusShortcuts = [
   { name: "focusPaneDown", code: "ArrowDown", direction: "down" },
 ] as const;
 
+export const paneResizeShortcuts = [
+  { name: "resizePaneLeft", code: "ArrowLeft", direction: "left" },
+  { name: "resizePaneRight", code: "ArrowRight", direction: "right" },
+  { name: "resizePaneUp", code: "ArrowUp", direction: "up" },
+  { name: "resizePaneDown", code: "ArrowDown", direction: "down" },
+] as const;
+
 /** Pane numbers (`pane-number-hold.ts`): holding these chords' modifiers shows each pane's number. */
 const numberedPaneShortcuts = ["pane1", "pane2", "pane3", "pane4", "pane5", "pane6", "pane7", "pane8"] as const;
 
@@ -78,6 +86,7 @@ export const shortcutNames = [
   "newTab", "newWindow", "closePane", "splitRight", "splitDown", "toggleMaximizePane",
   ...paneFocusShortcuts.map(({ name }) => name),
   ...paneSwapShortcuts.map(({ name }) => name),
+  ...paneResizeShortcuts.map(({ name }) => name),
   ...numberedPaneShortcuts,
   "nextTab", "previousTab", "nextPane", "previousPane", "moveTabRight", "moveTabLeft",
   ...numberedTabShortcuts,
@@ -137,6 +146,10 @@ const paneNumberBindings = (mods: Modifier[]): Binding[] =>
 const paneSwapBindings = (mods: Modifier[]): Binding[] =>
   paneSwapShortcuts.map(({ name, code, direction }) => ({ name, code, mods, command: { type: "swapPane", direction } }));
 
+// Held down, each repeat moves the divider again; the Terminals' sizes reach their shells coalesced.
+const paneResizeBindings = (mods: Modifier[]): Binding[] =>
+  paneResizeShortcuts.map(({ name, code, direction }) => ({ name, code, mods, command: { type: "resizePane", direction } }));
+
 function zoomBindings(mod: Modifier): Binding[] {
   const increase: WorkspaceCommand = { type: "zoomTerminalFont", step: 1 };
   const decrease: WorkspaceCommand = { type: "zoomTerminalFont", step: -1 };
@@ -169,6 +182,8 @@ const bindings: Record<Platform, Binding[]> = {
     ...paneFocusBindings(["ctrl", "meta"]),
     ...paneNumberBindings(["ctrl", "meta"]),
     ...paneSwapBindings(["meta", "alt"]),
+    // Focus by direction plus Shift.
+    ...paneResizeBindings(["ctrl", "meta", "shift"]),
     { name: "nextTab", code: "BracketRight", mods: ["meta", "shift"], command: { type: "cycleTab", step: 1 } },
     { name: "previousTab", code: "BracketLeft", mods: ["meta", "shift"], command: { type: "cycleTab", step: -1 } },
     { name: "nextPane", code: "BracketRight", mods: ["meta"], command: { type: "cyclePane", step: 1 } },
@@ -192,6 +207,8 @@ const bindings: Record<Platform, Binding[]> = {
     ...paneFocusBindings(["alt", "shift"]),
     ...paneNumberBindings(["alt", "shift"]),
     ...paneSwapBindings(["ctrl", "alt", "shift"]),
+    // Focus by direction plus Win: Ctrl+Shift+Up/Down select between commands.
+    ...paneResizeBindings(["alt", "shift", "meta"]),
     { name: "nextTab", code: "PageDown", mods: ["ctrl"], command: { type: "cycleTab", step: 1 } },
     { name: "previousTab", code: "PageUp", mods: ["ctrl"], command: { type: "cycleTab", step: -1 } },
     { name: "nextPane", code: "KeyN", mods: ["ctrl", "shift"], command: { type: "cyclePane", step: 1 } },
