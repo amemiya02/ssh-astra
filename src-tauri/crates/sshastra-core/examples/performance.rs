@@ -22,8 +22,8 @@ use russh_sftp::client::{Config as SftpConfig, SftpSession};
 use serde_json::json;
 use sshastra_core::files::{
     DiskFs, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities, FsResult,
-    LocalFs, NameSearchMode, NameSearchResult, OpenRemote, PackedRead, PackedWrite, RemoteFs,
-    SftpFs, TransferQueue, TransferState,
+    KeptMetadata, LocalFs, NameSearchMode, NameSearchResult, OpenRemote, PackedKeep, PackedRead,
+    PackedWrite, RemoteFs, SftpFs, TransferQueue, TransferState,
 };
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::{HostKey, KnownHosts};
@@ -480,9 +480,12 @@ impl RemoteFs for CountedRemote {
         &'a self,
         base: &'a str,
         roots: &'a [String],
+        keep: PackedKeep,
     ) -> BoxFuture<'a, FsResult<PackedWrite>> {
-        self.ledger
-            .time("remote write_packed", self.inner.write_packed(base, roots))
+        self.ledger.time(
+            "remote write_packed",
+            self.inner.write_packed(base, roots, keep),
+        )
     }
 
     fn remove_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {
@@ -495,6 +498,15 @@ impl RemoteFs for CountedRemote {
             "remote set_permissions",
             self.inner.set_permissions(path, mode),
         )
+    }
+
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a str,
+        change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        self.ledger
+            .time("remote set_metadata", self.inner.set_metadata(path, change))
     }
 
     fn set_ownership<'a>(
@@ -657,6 +669,15 @@ impl LocalFs for CountedLocal {
     fn set_permissions<'a>(&'a self, path: &'a Path, mode: u32) -> BoxFuture<'a, FsResult<()>> {
         self.ledger
             .time("local set_permissions", DiskFs.set_permissions(path, mode))
+    }
+
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a Path,
+        change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        self.ledger
+            .time("local set_metadata", DiskFs.set_metadata(path, change))
     }
 
     fn create_dir<'a>(&'a self, path: &'a Path) -> BoxFuture<'a, FsResult<()>> {

@@ -42,6 +42,16 @@ pub struct PackedWrite {
     pub published: BoxFuture<'static, PackedPublished>,
 }
 
+/// What an upload's extraction takes from the archive's headers besides
+/// the contents. Folders always get the Host's default mode, as SFTP makes them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PackedKeep {
+    /// Each entry's modification time; otherwise the time it is extracted.
+    pub times: bool,
+    /// Each file's exact permission bits; otherwise the Host's umask applies.
+    pub permissions: bool,
+}
+
 /// How far an upload's publication got: the first `roots` of the roots
 /// handed to [`RemoteFs::write_packed`](super::RemoteFs::write_packed) are in
 /// place, even when `result` is an error.
@@ -52,11 +62,11 @@ pub struct PackedPublished {
 }
 
 /// Whether the Host can run the commands a packed transfer uses: GNU `tar`
-/// (for `--null`, `--hard-dereference` and the GNU format), `mktemp` and `mv`.
-/// A Connection that refuses commands answers no.
+/// (for `--null`, `--hard-dereference` and the GNU format), `mktemp`, `mv`,
+/// `find` and `chmod`. A Connection that refuses commands answers no.
 pub(super) async fn available(connection: &Connection) -> bool {
-    let script = "unset TAR_OPTIONS; command -v mktemp >/dev/null 2>&1 \
-                  && command -v mv >/dev/null 2>&1 && command tar --version";
+    let script = "unset TAR_OPTIONS; for tool in mktemp mv find chmod; do \
+                  command -v $tool >/dev/null 2>&1 || exit 1; done; command tar --version";
     match connection
         .exec(&format!("sh -c {}", shell_quote(script)), PROBE_LIMITS)
         .await
@@ -147,12 +157,14 @@ impl AsyncRead for Reading {
 }
 
 /// Extracts an archive into a private folder next to `base` (an absolute
-/// folder), then moves each of `roots` (paths relative to `base` whose parent
-/// exists and which do not) into place, in order. Nothing is replaced.
+/// folder), taking what `keep` says from its headers, then moves each of
+/// `roots` (paths relative to `base` whose parent exists and which do not)
+/// into place, in order. Nothing is replaced.
 pub(super) async fn write(
     connection: &Connection,
     base: &str,
     roots: &[String],
+    keep: PackedKeep,
 ) -> FsResult<PackedWrite> {
     if !base.starts_with('/')
         || base.contains('\0')
@@ -164,11 +176,19 @@ pub(super) async fn write(
     let script = r#"
 unset CDPATH TAR_OPTIONS
 cd -P "$1" || exit 1
-shift
+keep=$2
+shift 2
 stage=$(command mktemp -d ./.sshastra-pack-XXXXXXXX) || exit 1
 trap 'command rm -rf "$stage"' 0
 trap 'exit 1' HUP INT TERM
-(cd "$stage" && command tar -x -m --no-same-owner --no-same-permissions -f -) || exit 1
+case $keep in *t*) times= ;; *) times=-m ;; esac
+case $keep in *p*) modes=-p ;; *) modes=--no-same-permissions ;; esac
+(cd "$stage" && command tar -x $times $modes --no-same-owner -f -) || exit 1
+case $keep in *p*)
+    # Exact modes are for files: folders get the umask, as SFTP makes them.
+    folders=$(printf '%o' $((0777 & ~0$(umask))))
+    command find "$stage/." ! -name . -type d -exec chmod "$folders" {} + || exit 1
+esac
 moved=0
 for root do
     if [ -e "$root" ] || [ -L "$root" ]; then
@@ -183,8 +203,14 @@ for root do
 done
 echo "$moved"
 "#;
+    let flags = match (keep.times, keep.permissions) {
+        (true, true) => "tp",
+        (true, false) => "t",
+        (false, true) => "p",
+        (false, false) => "-",
+    };
     let mut command = format!(
-        "sh -c {} sshastra-pack {}",
+        "sh -c {} sshastra-pack {} {flags}",
         shell_quote(script),
         shell_quote(base)
     );

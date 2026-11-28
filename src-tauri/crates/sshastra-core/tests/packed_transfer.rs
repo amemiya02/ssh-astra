@@ -454,3 +454,82 @@ async fn turning_packing_off_copies_file_by_file() {
     assert_eq!(h.host.packed_reads.load(Ordering::SeqCst), 0);
     assert_eq!(h.host.file_reads.load(Ordering::SeqCst), FILES);
 }
+
+/// Gives `path` the modification time `seconds`.
+fn touch(path: &Path, seconds: u64) {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+        .unwrap();
+}
+
+/// Each file's modification time (seconds) and, on Unix, permissions.
+fn metadata(root: &Path) -> BTreeMap<String, (u64, Option<u32>)> {
+    tree(root)
+        .into_iter()
+        .filter(|(_, contents)| contents.is_some())
+        .map(|(rel, _)| {
+            let meta = std::fs::metadata(root.join(&rel)).unwrap();
+            let modified = meta
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            #[cfg(unix)]
+            let mode = {
+                use std::os::unix::fs::PermissionsExt;
+                Some(meta.permissions().mode() & 0o7777)
+            };
+            #[cfg(not(unix))]
+            let mode = None;
+            (rel, (modified, mode))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_packed_download_keeps_times_and_permissions() {
+    let h = Harness::new();
+    let project = h.remote.join("project");
+    for (i, rel) in metadata(&project).keys().enumerate() {
+        touch(&project.join(rel), 1_500_000_000 + i as u64);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if i % 2 == 0 { 0o640 } else { 0o755 };
+            std::fs::set_permissions(project.join(rel), std::fs::Permissions::from_mode(mode))
+                .unwrap();
+        }
+    }
+
+    let done = h.finished(h.download()).await;
+    assert_eq!(done.state, TransferState::Done);
+    assert_eq!(h.host.packed_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(h.host.file_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(metadata(&h.local.join("project")), metadata(&project));
+}
+
+#[tokio::test]
+async fn files_the_same_as_their_source_are_skipped_before_packing() {
+    let h = Harness::new();
+    let source = h.remote.join("project/f03.txt");
+    let size = std::fs::metadata(&source).unwrap().len() as usize;
+    touch(&source, 1_500_000_000);
+    std::fs::create_dir_all(h.local.join("project")).unwrap();
+    let mine = h.local.join("project/f03.txt");
+    // Other bytes of the same size, at the same time.
+    std::fs::write(&mine, vec![b'x'; size]).unwrap();
+    touch(&mine, 1_500_000_000);
+
+    // Asking about the file would never finish.
+    let done = h.finished(h.download()).await;
+    assert_eq!(done.state, TransferState::Done);
+    assert_eq!(done.files_done, FILES as u64);
+    assert_eq!(done.bytes_done, done.bytes_total);
+    assert_eq!(std::fs::read(&mine).unwrap(), vec![b'x'; size]);
+    assert_eq!(h.host.packed_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(h.host.file_reads.load(Ordering::SeqCst), 0);
+}

@@ -88,6 +88,8 @@ impl TransfersState {
         self.activity.set_prevent_sleep(settings.prevent_sleep);
         self.queue.set_concurrency(settings.concurrency());
         self.queue.set_pack_folders(settings.pack_folders);
+        self.queue.set_keep_metadata(settings.keep_metadata);
+        self.queue.set_skip_identical(settings.skip_identical);
     }
 }
 

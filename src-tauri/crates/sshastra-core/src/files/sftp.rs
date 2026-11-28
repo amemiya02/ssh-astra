@@ -15,8 +15,8 @@ use tokio::task::JoinSet;
 
 use super::{
     cancellable_scan, join, publish_by_plain_rename, sum_folder, FileEntry, FileKind, FileReader,
-    FileStat, FileWriter, FsCapabilities, FsError, FsResult, NameMatch, NameSearchMode,
-    NameSearchResult, PackedRead, PackedWrite, RemoteFs,
+    FileStat, FileWriter, FsCapabilities, FsError, FsResult, KeptMetadata, NameMatch,
+    NameSearchMode, NameSearchResult, PackedKeep, PackedRead, PackedWrite, RemoteFs,
 };
 use crate::agent::{DirectoryRead, FILE_BYTE_LIMIT};
 use crate::ssh::{BoxFuture, Connection};
@@ -742,8 +742,9 @@ impl RemoteFs for SftpFs {
         &'a self,
         base: &'a str,
         roots: &'a [String],
+        keep: PackedKeep,
     ) -> BoxFuture<'a, FsResult<PackedWrite>> {
-        Box::pin(super::packed::write(&self.connection, base, roots))
+        Box::pin(super::packed::write(&self.connection, base, roots, keep))
     }
 
     fn remove_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {
@@ -768,6 +769,37 @@ impl RemoteFs for SftpFs {
         Box::pin(async move {
             let attrs = Metadata {
                 permissions: Some(mode & 0o7777),
+                ..Metadata::empty()
+            };
+            self.session
+                .set_metadata(path, attrs)
+                .await
+                .map_err(|e| self.error(path, e))
+        })
+    }
+
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a str,
+        change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            // SFTP sets both times at once.
+            let times = change
+                .modified
+                .and_then(|t| u32::try_from(t).ok())
+                .map(|mtime| {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .and_then(|d| u32::try_from(d.as_secs()).ok())
+                        .unwrap_or(mtime);
+                    (now, mtime)
+                });
+            let attrs = Metadata {
+                permissions: change.permissions.map(|mode| mode & 0o7777),
+                atime: times.map(|(atime, _)| atime),
+                mtime: times.map(|(_, mtime)| mtime),
                 ..Metadata::empty()
             };
             self.session

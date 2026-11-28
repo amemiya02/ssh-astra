@@ -15,6 +15,12 @@ export function TransfersSection() {
     : [...concurrencyChoices, settings.concurrency].sort((a, b) => a - b);
   const sleep = settingRows.preventTransferSleep;
   const pack = settingRows.packFolders;
+  const keep = settingRows.keepTransferMetadata;
+  const skip = settingRows.skipIdenticalTransfers;
+  const onOff = [
+    { value: "on", label: t("settings.on") },
+    { value: "off", label: t("settings.off") },
+  ];
   return (
     <>
       <SettingRow setting={settingRows.concurrency}>
@@ -45,6 +51,22 @@ export function TransfersSection() {
             { value: "off", label: t("settings.off") },
           ]}
           onChange={(value) => setSettings({ ...settings, packFolders: value === "on" })}
+        />
+      </SettingRow>
+      <SettingRow setting={keep}>
+        <SegmentedControl
+          label={t(keep.title)}
+          value={settings.keepMetadata ? "on" : "off"}
+          options={onOff}
+          onChange={(value) => setSettings({ ...settings, keepMetadata: value === "on" })}
+        />
+      </SettingRow>
+      <SettingRow setting={skip}>
+        <SegmentedControl
+          label={t(skip.title)}
+          value={settings.skipIdentical ? "on" : "off"}
+          options={onOff}
+          onChange={(value) => setSettings({ ...settings, skipIdentical: value === "on" })}
         />
       </SettingRow>
     </>
