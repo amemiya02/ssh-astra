@@ -3,6 +3,7 @@
 mod support;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use sshastra_core::credentials::{CredentialKind, CredentialVault, MemoryVault};
 use sshastra_core::hosts::{Host, HostDraft, HostStore};
@@ -10,10 +11,12 @@ use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::proxy::{HostProxy, ProxyConfig, ProxyKind};
 use sshastra_core::settings::SettingsStore;
 use sshastra_core::ssh::{
-    BoxFuture, ConnectError, ConnectionManager, ConnectionSettings, HostKeyDecision, HostKeyPrompt,
-    PasswordPrompt, Prompter, ProxyError, Secret,
+    BoxFuture, ConnectError, ConnectionManager, ConnectionSettings, ExecLimits, HostKeyDecision,
+    HostKeyPrompt, PasswordPrompt, Prompter, ProxyError, Secret,
 };
 use support::{Service, PROXY_PASSWORD, PROXY_TARGET, PROXY_USER};
+
+const EXEC: ExecLimits = ExecLimits::within(Duration::from_secs(20));
 
 #[derive(Default)]
 struct Prompts {
@@ -87,7 +90,7 @@ async fn a_proxy_applies_only_to_the_first_tcp_hop() {
     for kind in [ProxyKind::Socks5, ProxyKind::HttpConnect] {
         configure(&manager, &mut settings, Some(&proxy.config(kind, false)));
         let connection = manager.connect(&target, prompts.clone()).await.unwrap();
-        let output = connection.exec("hostname").await.unwrap();
+        let output = connection.exec("hostname", EXEC).await.unwrap();
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             "proxy-target"
@@ -160,7 +163,7 @@ async fn a_proxy_applies_only_to_the_first_tcp_hop() {
         .connect_through(&[jump], &internal, prompts.clone())
         .await
         .unwrap();
-    let output = connection.exec("hostname").await.unwrap();
+    let output = connection.exec("hostname", EXEC).await.unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "internal");
     assert!(prompts.questions.lock().unwrap().is_empty());
 }

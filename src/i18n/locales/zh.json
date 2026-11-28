@@ -723,6 +723,7 @@
       "archiveUnavailable": "压缩和解压需要 SSH 连接。",
       "archiveIncomplete": "解压已中止。「{{path}}」中可能留有部分内容。{{message}}",
       "archiveFailed": "压缩包操作失败。{{message}}",
+      "commandTimedOut": "主机上的命令没有在时限内完成。",
       "moveIntoSelf": "不能将文件夹移入自身。",
       "notOpen": "File panel 未连接。",
       "other": "服务器拒绝了操作：{{message}}",

@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, HashSet};
 use std::str;
 use std::time::Duration;
 
-use russh::{Channel, ChannelMsg, Sig};
+use russh::{ChannelMsg, Sig};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use tokio::time::{sleep_until, timeout, Instant};
 
-use crate::ssh::{shell_quote, Connection};
+use crate::ssh::{shell_quote, Connection, ExecChannel};
 
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(6);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -18,7 +18,7 @@ const MAX_INTERFACES: usize = 512;
 const MAX_MOUNTS: usize = 5;
 const SAMPLER: &str = include_str!("sampler.sh");
 
-type Session = Channel<russh::client::Msg>;
+type Session = ExecChannel;
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(try_from = "u8")]
@@ -102,9 +102,13 @@ pub async fn watch_resources(
     if stopped.try_recv() != Err(oneshot::error::TryRecvError::Empty) {
         return;
     }
-    // An open request cannot be recalled. Wait for confirmation so a late
-    // channel can be closed without ever sending an exec request.
-    let mut channel = match connection.open_session_channel().await {
+    // A start cannot be recalled once asked for, so it is not raced against
+    // `stopped`; the exec entry bounds how long it may take.
+    let command = format!(
+        "exec /bin/sh -c {} sshastra-resource-sampler",
+        shell_quote(SAMPLER)
+    );
+    let mut channel = match connection.open_exec(&command, SAMPLE_TIMEOUT).await {
         Ok(channel) => channel,
         Err(_) => {
             if stopped.try_recv() == Err(oneshot::error::TryRecvError::Empty) {
@@ -129,14 +133,6 @@ async fn stream_samples(
     interval: &mut watch::Receiver<ResourceInterval>,
     emit: &mut impl FnMut(ResourceEvent) -> bool,
 ) -> Result<(), ()> {
-    let command = format!(
-        "exec /bin/sh -c {} sshastra-resource-sampler",
-        shell_quote(SAMPLER)
-    );
-    timeout(SAMPLE_TIMEOUT, channel.exec(true, command))
-        .await
-        .map_err(|_| ())?
-        .map_err(|_| ())?;
     let mut previous = None;
     let mut buffer = Vec::new();
     loop {

@@ -723,6 +723,7 @@
       "archiveUnavailable": "Archive operations require an SSH Connection.",
       "archiveIncomplete": "Extraction stopped. Partial contents may remain in “{{path}}”. {{message}}",
       "archiveFailed": "The archive operation failed. {{message}}",
+      "commandTimedOut": "The command on the Host did not finish in time.",
       "moveIntoSelf": "A folder cannot be moved into itself.",
       "notOpen": "The File panel is not connected.",
       "other": "The server refused: {{message}}",

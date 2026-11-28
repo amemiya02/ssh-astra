@@ -16,9 +16,9 @@ use sshastra_core::files::{
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::ssh::{
-    BoxFuture, ConnectError, ConnectProgress, ConnectStage, ConnectionManager, HeldConnections,
-    HostKeyDecision, HostKeyPrompt, PasswordPrompt, ProgressStatus, Prompter, ReconnectPolicy,
-    RemoteTerminal, RemoteTerminalOptions, Secret,
+    BoxFuture, ConnectError, ConnectProgress, ConnectStage, ConnectionManager, ExecError,
+    ExecLimits, HeldConnections, HostKeyDecision, HostKeyPrompt, PasswordPrompt, ProgressStatus,
+    Prompter, ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{
     ConnectionState, ShellIntegrationEvent, Terminal, TerminalEvent, TerminalRegistry, TerminalSize,
@@ -648,6 +648,34 @@ async fn shell_integration_goes_into_the_new_shell_after_a_reconnect() {
     };
     terminal.follow_file_directory(prompt_id, "/tmp").unwrap();
     assert_eq!(events.cwd(EVENT_WAIT).await, "/tmp");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_on_a_frozen_server_fails_at_its_deadline() {
+    let Some(sshd) = support::sshd(Service::Flaky) else {
+        return;
+    };
+    let _turn = SERVER.lock().await;
+    let fx = Fixture::new(sshd);
+    let connection = fx
+        .manager
+        .connect(&fx.host, Arc::new(TrustingPrompter::default()))
+        .await
+        .unwrap();
+
+    fx.sshd.pause();
+    let started = Instant::now();
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        connection.exec("hostname", ExecLimits::within(Duration::from_secs(2))),
+    )
+    .await;
+    let waited = started.elapsed();
+    fx.sshd.unpause();
+
+    let result = result.expect("the command must not hang past its deadline");
+    assert!(matches!(result, Err(ExecError::TimedOut)), "{result:?}");
+    assert!(waited < Duration::from_secs(4), "failed after {waited:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

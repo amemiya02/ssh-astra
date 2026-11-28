@@ -195,6 +195,9 @@ pub enum FsError {
     TooLarge { path: String, limit: u64 },
     #[error("the server did not answer in time")]
     TimedOut,
+    /// A command run on the Host (e.g. an archive tool) passed its deadline.
+    #[error("the command on the Host did not finish in time")]
+    CommandTimedOut,
     /// The SFTP session or its Connection failed, or the server refused
     /// for another reason.
     #[error("SFTP error: {0}")]
@@ -224,6 +227,7 @@ impl FsError {
             Self::ArchiveIncomplete { .. } => "archiveIncomplete",
             Self::TooLarge { .. } => "tooLarge",
             Self::TimedOut => "timedOut",
+            Self::CommandTimedOut => "commandTimedOut",
             Self::Protocol(_) => "protocol",
             Self::Io(_) => "io",
         }
