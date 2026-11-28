@@ -219,6 +219,6 @@ Measured with one round of `pnpm performance:transfers both 1 --queue-only` each
 | OpenSSH `tar` through `ssh`, upload / download | 0.3 / 0.4 | 0.1 / 0.2 | | 1.2 / 0.8 | 1.1 / 1.0 | |
 
 - At 100 ms the packed upload is 160 times faster than file by file and as fast as OpenSSH's `tar` through `ssh`; the packed download is 32 times faster. The download pays about four more round trips than the bare `tar` pipe: the capability check, resolving the source folder, listing the destination and starting the command.
-- On loopback packing also helps, by 8 times up and 2 times down, unlike the bare `tar` pipe in the #244 round. Both are well within the 10 s target either way.
+- On loopback packing is 8 times faster up and 2 times faster down than file by file in the same round. Both paths stay well within the 10 s target.
 - The 32 MiB file is one file and copies as before (9.8 MiB/s up and 7.6 MiB/s down at 100 ms after, 10.2 and 7.5 before).
 - The stream holds at most 256 KiB of the server's output waiting for the copy loop and one 256 KiB copy chunk, only while a folder transfers. Idle memory is unchanged.
