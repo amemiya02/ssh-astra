@@ -299,7 +299,7 @@ describe("a remote pane's Durable Terminal", () => {
 
     const saved = workspaceLayoutSetting.parse(JSON.parse(JSON.stringify(serializeWorkspaceLayout(state))));
     expect(saved.tabs[0]?.layout).toEqual({ type: "pane", pane: { id: "a", kind: "remote-terminal", hostId: "kept", durable } });
-    const restored = restoreWorkspaceLayout(saved, [host], "manual");
+    const restored = restoreWorkspaceLayout(saved, [host], "layout");
     expect(tabPanes(restored.tabs[0]!)[0]).toMatchObject({ id: "a", kind: "remote-terminal", durable, restoreConnection: "manual" });
 
     const ended = tabsReducer(restored, { type: "durableTerminal", paneId: "a", durable: undefined });
