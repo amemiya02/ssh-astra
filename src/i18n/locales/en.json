@@ -1666,6 +1666,10 @@
         "add": "Add rule",
         "invalidRegex": "Enter a valid regular expression."
       },
+      "optionAsMeta": {
+        "label": "Option as Meta key",
+        "description": "Option with a key sends Esc and the key, for shell and Emacs shortcuts such as Option+B. Option then no longer types characters such as ∫ or é in a Terminal."
+      },
       "copyOnSelect": {
         "label": "Copy on select",
         "description": "Selecting text in a Terminal copies it to the clipboard."

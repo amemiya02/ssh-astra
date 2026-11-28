@@ -28,7 +28,7 @@ import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
 import { TerminalSchemeSettings } from "./terminal-scheme-settings";
 import { TitleTemplateSetting } from "./title-template-setting";
 
-type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex";
+type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "optionAsMeta" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex";
 
 export function TerminalSection() {
   const { t } = useTranslation();
@@ -173,6 +173,7 @@ export function TerminalSection() {
           onChange={(exitBehavior) => updatePrefs({ exitBehavior })}
         />
       </SettingRow>
+      {currentPlatform() === "mac" && toggle("optionAsMeta")}
       {toggle("copyOnSelect")}
       <SettingRow setting={settingRows.clipboardWrites}>
         <SegmentedControl
