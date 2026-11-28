@@ -1194,11 +1194,18 @@
       "invalidRegex": "Invalid regular expression"
     },
     "paste": {
-      "title": "Paste {{count}} lines?",
+      "title_one": "Paste {{count}} line?",
+      "title_other": "Paste {{count}} lines?",
       "body": "The shell may run each line as soon as it arrives. Check the text before pasting.",
       "invisibleTitle": "Paste text with invisible characters?",
       "invisibleBody": "Invisible characters can change how text appears or how the shell handles it. Check their Unicode codes in the preview before pasting.",
       "invisiblePosition": "Line {{line}}, column {{column}}",
+      "text": "Text to paste",
+      "joined": "Join into one line",
+      "lineByLine": "Send line by line",
+      "dangerBody_one": "This command deletes, formats or powers off something:",
+      "dangerBody_other": "These {{count}} commands delete, format or power off something:",
+      "dangerLine": "Line {{line}}",
       "confirm": "Paste",
       "cancel": "Cancel"
     },
@@ -1252,6 +1259,30 @@
       "untitled": "Untitled",
       "allow": "Allow and send",
       "deny": "Don't send"
+    },
+    "timedSend": {
+      "menu": "Send lines on a timer…",
+      "title": "Send lines on a timer",
+      "body": "Types the text one line at a time, each followed by Enter, and waits the interval between lines.",
+      "text": "Text to send",
+      "lines_one": "{{count}} line",
+      "lines_other": "{{count}} lines",
+      "interval": "Interval (ms)",
+      "intervalRange": "Use a whole number from {{min}} to {{max}}.",
+      "targets": "Terminals",
+      "noTargets": "No Terminal in this window takes input now.",
+      "cancel": "Cancel",
+      "send": "Send",
+      "dangerTitle": "Send dangerous commands?",
+      "dangerBody_one": "This command deletes, formats or powers off something:",
+      "dangerBody_other": "These {{count}} commands delete, format or power off something:",
+      "dangerLine": "Line {{line}}",
+      "back": "Back",
+      "sendAnyway": "Send anyway",
+      "unavailable": "None of the chosen Terminals takes input now.",
+      "progress": "Sent {{sent}} of {{total}} lines",
+      "stop": "Stop",
+      "stopped": "The Terminals closed or lost their Connection after {{sent}} of {{total}} lines. The rest was not sent."
     }
   },
   "proxy": {
@@ -1716,6 +1747,15 @@
       "sizeOverlay": {
         "label": "Show size while resizing",
         "description": "Briefly show a Terminal’s columns and rows when its size changes."
+      },
+      "localEcho": {
+        "label": "Local echo",
+        "description": "Show characters typed at a remote shell prompt, faded, before the Host echoes them back. Auto does so only while the echo takes 50 ms or more.",
+        "options": {
+          "off": "Off",
+          "auto": "Auto",
+          "on": "On"
+        }
       },
       "hidePointerWhileTyping": {
         "label": "Hide pointer while typing",

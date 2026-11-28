@@ -1194,11 +1194,18 @@
       "invalidRegex": "規則運算式無效"
     },
     "paste": {
-      "title": "貼上 {{count}} 行？",
+      "title_one": "貼上 {{count}} 行？",
+      "title_other": "貼上 {{count}} 行？",
       "body": "Shell 可能會立即執行貼上的每一行。貼上前請檢查內容。",
       "invisibleTitle": "貼上含不可見字元的內容？",
       "invisibleBody": "不可見字元可能會改變文字的顯示方式或 shell 的處理方式。貼上前，請先確認預覽中標示的 Unicode 字碼。",
       "invisiblePosition": "第 {{line}} 行，第 {{column}} 列",
+      "text": "要貼上的文字",
+      "joined": "合併成一行",
+      "lineByLine": "逐行傳送",
+      "dangerBody_one": "以下命令會刪除、格式化或關機：",
+      "dangerBody_other": "以下 {{count}} 處命令會刪除、格式化或關機：",
+      "dangerLine": "第 {{line}} 行",
       "confirm": "貼上",
       "cancel": "取消"
     },
@@ -1252,6 +1259,30 @@
       "untitled": "未命名",
       "allow": "允許並輸入",
       "deny": "不輸入"
+    },
+    "timedSend": {
+      "menu": "定時逐行傳送…",
+      "title": "定時逐行傳送",
+      "body": "逐行輸入文字，每行後按 Enter，行與行之間等待設定的間隔。",
+      "text": "要傳送的文字",
+      "lines_one": "{{count}} 行",
+      "lines_other": "{{count}} 行",
+      "interval": "間隔（毫秒）",
+      "intervalRange": "請輸入 {{min}} 到 {{max}} 之間的整數。",
+      "targets": "Terminal",
+      "noTargets": "此視窗中沒有可以接收輸入的 Terminal。",
+      "cancel": "取消",
+      "send": "傳送",
+      "dangerTitle": "傳送危險命令？",
+      "dangerBody_one": "以下命令會刪除、格式化或關機：",
+      "dangerBody_other": "以下 {{count}} 處命令會刪除、格式化或關機：",
+      "dangerLine": "第 {{line}} 行",
+      "back": "返回",
+      "sendAnyway": "仍要傳送",
+      "unavailable": "選取的 Terminal 目前都無法接收輸入。",
+      "progress": "已傳送 {{sent}} / {{total}} 行",
+      "stop": "停止",
+      "stopped": "Terminal 已關閉或連線已中斷，共 {{total}} 行，只傳送了 {{sent}} 行，其餘未傳送。"
     }
   },
   "proxy": {
@@ -1716,6 +1747,15 @@
       "sizeOverlay": {
         "label": "調整大小時顯示尺寸",
         "description": "終端機尺寸變化時短暫顯示目前的欄數和列數。"
+      },
+      "localEcho": {
+        "label": "本地回顯",
+        "description": "在遠端 shell 提示字元處輸入時，先以淡色顯示輸入的字元，等主機回顯後再轉為正常。「自動」只在回顯需要 50 毫秒或更久時這樣做。",
+        "options": {
+          "off": "關",
+          "auto": "自動",
+          "on": "開"
+        }
       },
       "hidePointerWhileTyping": {
         "label": "打字時隱藏指標",

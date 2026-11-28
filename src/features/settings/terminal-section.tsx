@@ -18,6 +18,7 @@ import {
 } from "@/features/terminal/terminal-prefs";
 import { TerminalSchemeSelect } from "@/features/terminal/TerminalSchemeSelect";
 import { linkModifier } from "@/features/terminal/link-click";
+import { localEchoModes } from "@/features/terminal/local-echo";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import { showToast } from "@/features/toasts/toastStore";
 import { readCommandError } from "@/lib/ipc/connect";
@@ -180,6 +181,14 @@ export function TerminalSection() {
       {currentPlatform() === "mac" ? toggle("optionAsMeta") : toggle("ctrlCCopies")}
       {toggle("copyOnSelect")}
       {toggle("hidePointerWhileTyping")}
+      <SettingRow setting={settingRows.localEcho}>
+        <SegmentedControl
+          label={t(settingRows.localEcho.title)}
+          value={prefs.localEcho}
+          options={localEchoModes.map((value) => ({ value, label: t(`settings.terminal.localEcho.options.${value}`) }))}
+          onChange={(localEcho) => updatePrefs({ localEcho })}
+        />
+      </SettingRow>
       <ScreenSelectSettings prefs={prefs} updatePrefs={updatePrefs} />
       {/* Its keys are fixed, so the row only explains them. */}
       <SettingRow setting={settingRows.browseMode} />

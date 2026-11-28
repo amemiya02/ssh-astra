@@ -75,7 +75,9 @@ import { trackTerminalCompletion, type CompletionView } from "./terminal-complet
 import { terminalSetting } from "./terminal-prefs";
 import { looksLikeSecretPrompt, triggerSendApprovals, triggerSendInput } from "./trigger-send";
 import { triggerSetting, type Trigger, type TriggerAction } from "./triggers";
+import { echoLatencies } from "./echo-latency";
 import { attachHistorySuggestions } from "./xterm-history-suggestions";
+import { attachLocalEcho } from "./xterm-local-echo";
 import { attachTriggers } from "./xterm-triggers";
 
 /** Runs a Command mark shortcut; false leaves the key to the program. */
@@ -264,6 +266,7 @@ export function TerminalSurface({
     let latestCwd = moved?.cwd;
     let unregisterMove: (() => void) | undefined;
     let unregisterWriter: (() => void) | undefined;
+    let localEcho: ReturnType<typeof attachLocalEcho> | undefined;
     /** What xterm sends: it drops the user's own input itself while browse mode is on. */
     const writeInput = (id: TerminalId, data: string, generation?: number) => {
       completion.close();
@@ -273,8 +276,11 @@ export function TerminalSurface({
       return e2eHooks ? write.then(() => e2eHooks?.trackInput(xterm, data.length)) : write;
     };
     /** What the app types (Broadcast, Triggers, suggestions, pastes it makes): nothing while browse mode is on. */
-    const sendInput = (id: TerminalId, data: string, generation?: number) =>
-      browse.active ? Promise.resolve() : writeInput(id, data, generation);
+    const sendInput = (id: TerminalId, data: string, generation?: number) => {
+      if (browse.active) return Promise.resolve();
+      localEcho?.appInput();
+      return writeInput(id, data, generation);
+    };
     const promptInput = trackShellPromptInput(xterm);
     const marks = attachCommandMarks(xterm, {
       integrated: () => ["available", "starting"].includes(shellIntegration.get(paneId).status),
@@ -410,7 +416,27 @@ export function TerminalSurface({
       },
     });
     completionRef.current = completion;
+    // Local echo, only while its setting is not off.
+    const syncLocalEcho = () => {
+      const on = getSetting(terminalSetting).localEcho !== "off";
+      if (on && !localEcho) {
+        localEcho = attachLocalEcho(xterm, promptInput, {
+          mode: () => getSetting(terminalSetting).localEcho,
+          latency: echoLatencies.get(paneId).latencyMs,
+          eligible: () => id !== undefined && connected && !exited && !lifetime.signal.aborted && !browse.active &&
+            !movingSourcePane(paneId) && shellIntegration.canPasteAtPrompt(paneId),
+          onSample: (latency) => echoLatencies.sample(paneId, latency),
+          onMiss: () => echoLatencies.miss(paneId),
+        });
+      } else if (!on && localEcho) {
+        localEcho.dispose();
+        localEcho = undefined;
+      }
+      localEcho?.update();
+    };
+    syncLocalEcho();
     const stopSuggestionSettings = watchSetting(terminalSetting, () => {
+      syncLocalEcho();
       decorations.update({ colors: markColorsRef.current, enabled: getSetting(terminalSetting).commandDecorations });
       sticky.update(stickyOptions());
       range.update({ colors: markColorsRef.current, enabled: getSetting(terminalSetting).commandRange });
@@ -420,11 +446,13 @@ export function TerminalSurface({
     });
     const resetSuggestions = () => {
       promptInput.reset();
+      localEcho?.reset();
       suggestions.reset();
       completion.close();
     };
     const afterOutput = () => {
       promptInput.afterWrite();
+      localEcho?.afterWrite();
       if (!lifetime.signal.aborted) {
         suggestions.refresh();
         completion.refresh();
@@ -459,8 +487,10 @@ export function TerminalSurface({
     };
     const registerWriter = (opened: TerminalId) => {
       if (broadcast && tabId !== undefined && !unregisterWriter) {
+        // Bound to this shell: a write still on its way when the Connection drops never reaches the next one.
+        const shell = generation;
         unregisterWriter = broadcast.register(
-          tabId, paneId, (data) => sendInput(opened, data),
+          tabId, paneId, (data) => sendInput(opened, data, shell),
           () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
           () => xterm.buffer.active.type === "alternate",
         );
@@ -718,15 +748,24 @@ export function TerminalSurface({
     const onData = xterm.onData((data) => {
       if (id === undefined) return;
       if (data === "\r") marks.enter();
+      // Only the user's own keystrokes, never what the app types (`sendInput`).
+      localEcho?.input(data);
       void writeInput(id, data);
     });
     // A command the agent asked to run waits for no browsing Terminal.
-    const onBrowse = browse.onChange(() => invalidateAgentReview(paneId));
+    const onBrowse = browse.onChange(() => {
+      invalidateAgentReview(paneId);
+      localEcho?.reset();
+    });
     const onBufferChange = xterm.buffer.onBufferChange((buffer) => {
+      localEcho?.reset();
       if (buffer.type === "alternate") shellIntegration.invalidatePrompt(paneId);
       paneSignals.alternateScreen(paneId, buffer.type === "alternate");
     });
-    const onResize = xterm.onResize(({ cols, rows }) => resizes.request({ cols, rows }));
+    const onResize = xterm.onResize(({ cols, rows }) => {
+      localEcho?.reset();
+      resizes.request({ cols, rows });
+    });
     const stopBell = watchTerminalBell(xterm, () => {
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
@@ -756,6 +795,8 @@ export function TerminalSurface({
       marks.dispose();
       completion.dispose();
       stopSuggestionSettings();
+      localEcho?.dispose();
+      echoLatencies.remove(paneId);
       suggestions.dispose();
       promptInput.dispose();
       stopReview();

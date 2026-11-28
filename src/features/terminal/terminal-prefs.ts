@@ -6,6 +6,7 @@ import {
   type TerminalColorScheme,
 } from "@/theme/terminal-themes";
 import { defaultTerminalHighlighting, normalizeTerminalHighlighting, type TerminalHighlighting } from "./terminal-highlighting";
+import { localEchoModes, type LocalEchoMode } from "./local-echo";
 import { defaultScreenSelectKinds, normalizeScreenSelectPattern, screenSelectKinds, type ScreenSelectKind } from "./screen-select";
 
 /**
@@ -107,6 +108,11 @@ export interface TerminalPrefs {
   sizeOverlay: boolean;
   /** Hide the mouse pointer over a Terminal once a key is typed, until the mouse moves (`xterm-pointer.ts`). */
   hidePointerWhileTyping: boolean;
+  /**
+   * Show characters typed at a remote shell prompt before the Host echoes them (`local-echo.ts`):
+   * never, while echo latency is high, or always. Remote Terminals only.
+   */
+  localEcho: LocalEchoMode;
 }
 
 export const minFontSize = 8;
@@ -215,6 +221,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   screenSelectPattern: "",
   sizeOverlay: true,
   hidePointerWhileTyping: true,
+  localEcho: "off",
 };
 
 /** The `terminal` section of the settings file. */
@@ -302,5 +309,6 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs |
     screenSelectPattern: normalizeScreenSelectPattern(raw.screenSelectPattern),
     sizeOverlay: bool(raw.sizeOverlay, d.sizeOverlay),
     hidePointerWhileTyping: bool(raw.hidePointerWhileTyping, d.hidePointerWhileTyping),
+    localEcho: localEchoModes.find((mode) => mode === raw.localEcho) ?? d.localEcho,
   };
 }

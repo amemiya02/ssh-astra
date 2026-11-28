@@ -55,17 +55,51 @@ export interface PasteContext {
  * - a single line loses its one trailing line break, so a pasted command waits for Enter;
  * - invisible characters always ask first;
  * - several lines ask first while confirmation is on, except in a full-screen program.
+ * The confirmation's answers are `answerPaste`.
  */
 export function planPaste(
   text: string,
   { confirm, alternateScreen }: PasteContext,
 ): { paste: string } | { ask: PendingPaste } | null {
+  text = singleLineWithoutEnter(text);
+  if (text === "") return null;
+  const review = reviewPaste(text);
+  if (review.invisibleCharacters) return { ask: review };
+  return confirm && review.lines > 1 && !alternateScreen ? { ask: review } : { paste: text };
+}
+
+/** A single line loses its one trailing line break, so a pasted command waits for Enter. */
+function singleLineWithoutEnter(text: string): string {
+  return pasteLines(text) === 1 ? text.replace(/(\r\n|\r|\n)$/, "") : text;
+}
+
+/** What the confirmation shows for a text, checked again whenever it is edited there. */
+export function reviewPaste(text: string): PendingPaste {
   const lines = pasteLines(text);
-  if (lines === 1) text = text.replace(/(\r\n|\r|\n)$/, "");
-  if (lines === 0 || text === "") return null;
   const invisibleCharacters = findInvisibleCharacters(text);
-  if (invisibleCharacters.length > 0) return { ask: { text, lines, invisibleCharacters } };
-  return confirm && lines > 1 && !alternateScreen ? { ask: { text, lines } } : { paste: text };
+  return invisibleCharacters.length > 0 ? { text, lines, invisibleCharacters } : { text, lines };
+}
+
+/** One command from several lines: trimmed, blank lines and `\` line continuations dropped, joined by a space. */
+export function joinPasteLines(text: string): string {
+  return text
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.trim().replace(/\s*\\$/, ""))
+    .filter((line) => line !== "")
+    .join(" ");
+}
+
+/** The confirmation's answers: the (edited) text as it is, joined into one line, or sent line by line. */
+export type PasteChoice = "asIs" | "joined" | "lineByLine";
+
+/**
+ * What to do with the text the confirmation was answered with: paste it, or send it line by line
+ * (each line with Enter, through the timed send). Null when nothing is left to send.
+ */
+export function answerPaste(text: string, choice: PasteChoice): { paste: string } | { sendLines: string } | null {
+  if (choice === "lineByLine") return text === "" ? null : { sendLines: text };
+  const paste = choice === "joined" ? joinPasteLines(text) : singleLineWithoutEnter(text);
+  return paste === "" ? null : { paste };
 }
 
 /** Snippets use terminal paste encoding, with an optional Enter after the paste. */

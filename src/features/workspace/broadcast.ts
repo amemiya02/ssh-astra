@@ -42,12 +42,14 @@ export function createBroadcast() {
       source,
       broadcasts: isBroadcastRecipient(state, paneId),
       stillFocused: () => activePaneId === paneId && store.getState().writers.get(paneId) === source,
-      livePeers() {
+      /** The captured peers that are still open with the same shell, by pane id. */
+      livePeerEntries() {
         const current = store.getState();
         if (current.mode !== mode) return [];
-        return peers.flatMap(([id, writer]) =>
-          openPanes.has(id) && current.writers.get(id) === writer ? [writer] : [],
-        );
+        return peers.filter(([id, writer]) => openPanes.has(id) && current.writers.get(id) === writer);
+      },
+      livePeers() {
+        return this.livePeerEntries().map(([, writer]) => writer);
       },
     };
   }
@@ -85,12 +87,31 @@ export function createBroadcast() {
         canPaste: route.stillFocused,
         /** Every live peer shows the alternate screen. */
         alternateScreen: () => route.livePeers().every((writer) => writer.alternateScreen()),
+        /** The live peers' panes, for a timed send to the same audience. */
+        peerIds: () => route.livePeerEntries().map(([id]) => id),
         send(data: string) {
           if (!route.stillFocused()) return;
           for (const writer of route.livePeers()) {
             void Promise.resolve(writer.write(data)).catch(() => undefined);
           }
         },
+      };
+    },
+    /** The open panes whose shell takes input now. */
+    inputPanes(): string[] {
+      return [...store.getState().writers.keys()].filter((id) => openPanes.has(id));
+    },
+    /**
+     * One pane's live shell, typed into directly (no Broadcast relay). `live()` turns false for
+     * good once the pane closes or its shell goes; a reconnected shell is a new writer.
+     */
+    inputTarget(paneId: string) {
+      const writer = store.getState().writers.get(paneId);
+      if (!writer || !openPanes.has(paneId)) return;
+      return {
+        live: () => openPanes.has(paneId) && store.getState().writers.get(paneId) === writer,
+        bracketedPaste: () => writer.bracketedPaste(),
+        write: (data: string) => Promise.resolve(writer.write(data)),
       };
     },
     /** Capture the focused shell and Broadcast audience before a Snippet can prompt for variables. */

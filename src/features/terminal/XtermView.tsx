@@ -13,6 +13,7 @@ import { quickConnectLabel } from "@/features/connect/quick-connect";
 import { SnippetMenu } from "@/features/snippets/SnippetMenu";
 import { useSnippetRunner } from "@/features/snippets/use-snippet-runner";
 import { showToast } from "@/features/toasts/toastStore";
+import { getSetting } from "@/lib/storage";
 import { copyTextWithToast, notifyCopied } from "@/features/toasts/copyFeedback";
 import { externalLinkDestination } from "@/lib/external-link";
 import { openExternalUrl, readClipboardText, writeClipboardText } from "@/lib/ipc/system";
@@ -25,13 +26,15 @@ import { CommandFoldMenuItems } from "./CommandFoldMenuItems";
 import { CommandHistoryDialog } from "./CommandHistoryDialog";
 import { PasteConfirmDialog } from "./PasteConfirmDialog";
 import { TerminalOutputMenuItems } from "./TerminalOutputMenuItems";
+import { TimedSendMenuItem, TimedSendProgress } from "./TimedSendControls";
+import { startTimedSendRun, timedSendSetting } from "./timed-send-runs";
 import { TerminalSearchBar, type SearchDirection, type SearchResults } from "./TerminalSearchBar";
 import { BroadcastPaneContext, type Broadcast } from "@/features/workspace/broadcast";
 import { movingSourcePane } from "@/features/workspace/tab-window-move";
 import { getResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { currentPlatform, matchTerminalShortcut, operatingSystem, type TerminalCommand } from "@/features/workspace/shortcuts";
 import { linkClick, linkModifier, type HoveredLink, type TerminalLinks } from "./link-click";
-import { planPaste, type PendingPaste } from "./terminal-input";
+import { answerPaste, planPaste, type PasteChoice, type PendingPaste } from "./terminal-input";
 import { TerminalPaneMenuContext } from "./terminal-pane-menu";
 import { selectAllEvent } from "./terminal-selection";
 import { ensureOverviewRuler } from "./command-decorations";
@@ -224,6 +227,26 @@ export function XtermView({
     if ("ask" in plan) setPendingPaste({ preview: plan.ask, recipients });
     else applyPaste(plan.paste, recipients);
   }, [applyPaste]);
+
+  /** The confirmation's answer: paste the edited text, or send it line by line to the paste's audience. */
+  const confirmPaste = (choice: PasteChoice, text: string, recipients: BroadcastRecipients) => {
+    const answer = answerPaste(text, choice);
+    if (!answer) return;
+    if ("paste" in answer) {
+      applyPaste(answer.paste, recipients);
+      return;
+    }
+    if (browseRef.current?.active) {
+      refuseBrowseInput();
+      return;
+    }
+    if (!broadcast || paneId === undefined || (recipients && !recipients.canPaste())) return;
+    const paneIds = [paneId, ...(recipients?.peerIds() ?? [])];
+    const { intervalMs } = getSetting(timedSendSetting);
+    if (!startTimedSendRun({ broadcast, paneIds, text: answer.sendLines, intervalMs })) {
+      showToast((t) => t("terminal.timedSend.unavailable"), "error");
+    }
+  };
 
   const captureRecipients = useCallback(() => paneId === undefined ? undefined : broadcast?.capture(paneId), [broadcast, paneId]);
   const pasteImage = useCallback((paste: (() => Promise<void>) | null | undefined) => {
@@ -823,6 +846,9 @@ export function XtermView({
                     {broadcast && <SnippetMenu broadcast={broadcast} paneId={paneId} hostId={paneMenu?.hostId} onRun={(snippet) => {
                       if (snippetRunner.run(snippet)) menuFocus.current = "managed";
                     }} />}
+                    {broadcast && <TimedSendMenuItem broadcast={broadcast} paneId={paneId} browsing={browsing}
+                      selection={() => xtermRef.current?.getSelection() ?? ""}
+                      onOpen={() => { menuFocus.current = "managed"; }} />}
                     <TerminalOutputMenuItems paneId={paneId} />
                   </>
                 )}
@@ -905,6 +931,7 @@ export function XtermView({
           <TooltipContent side="top" sideOffset={4}>{t("terminal.scrollToBottom.label")}</TooltipContent>
         </Tooltip>
       )}
+      <TimedSendProgress paneId={paneId} />
       {searching && (
         <TerminalSearchBar inputRef={searchInputRef} query={query} onQueryChange={setQuery} options={prefs}
           onToggleOption={toggleSearchOption} results={results} onFind={find} onClose={closeSearch} />
@@ -928,8 +955,9 @@ export function XtermView({
       <PasteConfirmDialog
         paste={pendingPaste?.preview ?? null}
         onCloseAutoFocus={restoreTerminalFocus}
-        onConfirm={() => {
-          if (pendingPaste) applyPaste(pendingPaste.preview.text, pendingPaste.recipients);
+        lineByLine={!!broadcast && paneId !== undefined}
+        onConfirm={({ choice, text }) => {
+          if (pendingPaste) confirmPaste(choice, text, pendingPaste.recipients);
           setPendingPaste(null);
         }}
         onCancel={() => setPendingPaste(null)}

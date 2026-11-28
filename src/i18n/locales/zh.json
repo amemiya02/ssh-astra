@@ -1194,11 +1194,18 @@
       "invalidRegex": "正则表达式无效"
     },
     "paste": {
-      "title": "粘贴 {{count}} 行？",
+      "title_one": "粘贴 {{count}} 行？",
+      "title_other": "粘贴 {{count}} 行？",
       "body": "shell 可能会在每一行到达时立即执行。粘贴前请检查内容。",
       "invisibleTitle": "粘贴含不可见字符的内容？",
       "invisibleBody": "不可见字符可能改变文本的显示方式或 shell 的处理方式。粘贴前请查看预览中标出的 Unicode 码位。",
       "invisiblePosition": "第 {{line}} 行，第 {{column}} 列",
+      "text": "要粘贴的文本",
+      "joined": "合并成一行",
+      "lineByLine": "逐行发送",
+      "dangerBody_one": "以下命令会删除、格式化或关机：",
+      "dangerBody_other": "以下 {{count}} 处命令会删除、格式化或关机：",
+      "dangerLine": "第 {{line}} 行",
       "confirm": "粘贴",
       "cancel": "取消"
     },
@@ -1252,6 +1259,30 @@
       "untitled": "未命名",
       "allow": "允许并输入",
       "deny": "不输入"
+    },
+    "timedSend": {
+      "menu": "定时逐行发送…",
+      "title": "定时逐行发送",
+      "body": "逐行输入文字，每行后按回车，行与行之间等待设定的间隔。",
+      "text": "要发送的文字",
+      "lines_one": "{{count}} 行",
+      "lines_other": "{{count}} 行",
+      "interval": "间隔（毫秒）",
+      "intervalRange": "请输入 {{min}} 到 {{max}} 之间的整数。",
+      "targets": "Terminal",
+      "noTargets": "此窗口中没有可以接收输入的 Terminal。",
+      "cancel": "取消",
+      "send": "发送",
+      "dangerTitle": "发送危险命令？",
+      "dangerBody_one": "以下命令会删除、格式化或关机：",
+      "dangerBody_other": "以下 {{count}} 处命令会删除、格式化或关机：",
+      "dangerLine": "第 {{line}} 行",
+      "back": "返回",
+      "sendAnyway": "仍然发送",
+      "unavailable": "选中的 Terminal 现在都不能接收输入。",
+      "progress": "已发送 {{sent}} / {{total}} 行",
+      "stop": "停止",
+      "stopped": "Terminal 已关闭或连接已断开，共 {{total}} 行，只发送了 {{sent}} 行，其余未发送。"
     }
   },
   "proxy": {
@@ -1716,6 +1747,15 @@
       "sizeOverlay": {
         "label": "调整大小时显示尺寸",
         "description": "终端尺寸变化时短暂显示当前的列数和行数。"
+      },
+      "localEcho": {
+        "label": "本地回显",
+        "description": "在远程 shell 提示符处输入时，先以淡色显示输入的字符，等主机回显后再转为正常。“自动”只在回显需要 50 毫秒或更久时这样做。",
+        "options": {
+          "off": "关",
+          "auto": "自动",
+          "on": "开"
+        }
       },
       "hidePointerWhileTyping": {
         "label": "打字时隐藏指针",

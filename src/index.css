@@ -352,6 +352,38 @@
   user-select: none;
 }
 
+/* Local echo: a typed character the Host has not echoed yet, on an opaque cell (`xterm-local-echo.ts`). */
+.xterm .terminal-local-echo,
+.xterm .terminal-local-echo-cursor {
+  direction: ltr;
+  unicode-bidi: isolate-override;
+  white-space: pre;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.xterm .terminal-local-echo > span {
+  opacity: 0.5;
+}
+
+.xterm .terminal-local-echo-cursor::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--local-echo-cursor);
+}
+
+.xterm .terminal-local-echo-cursor[data-cursor-style="bar"]::after {
+  right: auto;
+  width: 2px;
+}
+
+.xterm .terminal-local-echo-cursor[data-cursor-style="underline"]::after {
+  top: auto;
+  height: 2px;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   [data-terminal-bell] {
     animation: terminal-bell 600ms ease-out both;
