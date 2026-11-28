@@ -64,6 +64,21 @@ impl CommandError {
         Self::new("readReviewChanged", "the OpenSSH import review has changed")
     }
 
+    /// The system or another app owns the global hotkey's keys.
+    pub fn global_hotkey_taken() -> Self {
+        Self::new("hotkeyTaken", "the system or another app uses these keys")
+    }
+
+    /// This session has no system-wide key grabs (Wayland, the E2E build).
+    pub fn global_hotkey_unavailable() -> Self {
+        Self::new("hotkeyUnavailable", "global hotkeys are unavailable here")
+    }
+
+    /// Keys a global hotkey can't use (no Ctrl, Alt or system key).
+    pub fn global_hotkey_invalid() -> Self {
+        Self::new("hotkeyInvalid", "these keys can't be a global hotkey")
+    }
+
     fn with_details(mut self, details: Value) -> Self {
         self.details = Some(details);
         self
