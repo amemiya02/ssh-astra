@@ -6,6 +6,7 @@ import { notifySystem } from "@/features/notifications/system-notifications";
 import { copyTextWithToast } from "@/features/toasts/copyFeedback";
 import { BroadcastPaneContext } from "@/features/workspace/broadcast";
 import type { TerminalCommand } from "@/features/workspace/shortcuts";
+import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import { incomingPane, movedTerminalReady, movingSourcePane, receiveMoveFence, registerMovableTerminal, restoreTerminalScreen } from "@/features/workspace/tab-window-move";
 import { terminalCwds } from "@/features/files/terminalCwds";
@@ -38,6 +39,7 @@ import { shellIntegration, useShellIntegration } from "./shellIntegration";
 import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
 import { notifyCommandFinished, watchTerminalNotifications } from "./terminal-notifications";
+import { watchTerminalProgress } from "./terminal-progress";
 import { TerminalCompletionList } from "./TerminalCompletionList";
 import { trackTerminalCompletion, type CompletionView } from "./terminal-completion";
 import { terminalSetting } from "./terminal-prefs";
@@ -171,6 +173,7 @@ export function TerminalSurface({
         body,
       }));
     });
+    const stopProgress = watchTerminalProgress(xterm, (progress) => paneSignals.progress(paneId, progress));
     let exited = false;
     let connected = true;
     const moved = incomingPane(paneId);
@@ -423,6 +426,7 @@ export function TerminalSurface({
       imagePasteRef.current = null;
       removeWriter();
       output.close();
+      paneSignals.progress(paneId, null);
       unregisterMove?.();
       if (id !== undefined) void closeTerminal(id).catch(() => undefined);
       id = undefined;
@@ -513,6 +517,8 @@ export function TerminalSurface({
       imagePasteRef.current = null;
       output.close();
       stopNotifications();
+      stopProgress();
+      paneSignals.progress(paneId, null);
       removeWriter();
       unregisterMove?.();
       onData.dispose();

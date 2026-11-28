@@ -29,6 +29,7 @@ import type { TerminalMessage } from "@/lib/ipc/terminal";
 import type { Transfer } from "@/lib/ipc/transfers";
 import { getSetting, startSettings, type SettingsBackend } from "@/lib/storage";
 import { ThemeProvider } from "@/theme/ThemeProvider";
+import { statusClearDelay } from "@/features/workspace/tab-activity";
 import { App } from "./App";
 
 vi.hoisted(() => {
@@ -573,7 +574,7 @@ async function ringTerminal(openCommand = "remote_terminal_open") {
   await flushTerminalOutput();
 }
 
-it("marks background Terminal output until the tab is visited, including when the active tab is split", async () => {
+it("marks background Terminal output until the tab has been visited for a moment, including when the active tab is split", async () => {
   await render(workspace(
     { type: "open", tabId: "background", pane: remote("background") },
     { type: "open", tabId: "work", pane: remote("visible") },
@@ -592,7 +593,14 @@ it("marks background Terminal output until the tab is visited, including when th
   await sendTerminalMessage([66]);
   expect(background.querySelector("[data-unread-output]")).toBe(dot);
 
-  await act(async () => background.click());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => background.click());
+    expect(background.querySelector("[data-unread-output]")).not.toBeNull();
+    act(() => vi.advanceTimersByTime(statusClearDelay));
+  } finally {
+    vi.useRealTimers();
+  }
   expect(background.querySelector("[data-unread-output]")).toBeNull();
   expect(background.getAttribute("aria-label")).not.toContain("Unread Terminal output");
   await sendTerminalMessage([67]);

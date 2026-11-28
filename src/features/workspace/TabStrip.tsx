@@ -28,7 +28,10 @@ import { cn } from "@/lib/utils";
 import { TabMenu } from "./TabMenu";
 import { useResolvedShortcuts } from "./shortcut-settings";
 import { shortcutLabel, type Platform } from "./shortcuts";
-import type { TabActivity } from "./tab-activity";
+import { tabSeen, type TabActivity } from "./tab-activity";
+import { strongestTabStatus, tabCommandStatus, tabStatusLabels } from "./tab-status";
+import { TabStatusIndicator } from "./TabStatusIndicator";
+import { usePaneStatuses } from "./use-pane-statuses";
 import { privacyModeSetting, workspaceHostName } from "./privacy-mode";
 import { groupTabsByHost, type TabGroup } from "./tab-groups";
 import { workspaceSetting } from "./workspace-prefs";
@@ -111,7 +114,13 @@ export function TabStrip({
 }: TabStripProps) {
   const { t } = useTranslation();
   const shortcuts = useResolvedShortcuts(platform);
-  const { unread, flashing } = useStore(activity.store);
+  const activityState = useStore(activity.store);
+  const { flashing } = activityState;
+  const paneStatuses = usePaneStatuses(tabs.flatMap((tab) => tabPanes(tab).map(({ id }) => id)));
+  const statusOf = (tab: Tab) => tabCommandStatus(
+    tabPanes(tab).map(({ id }) => paneStatuses.get(id) ?? {}),
+    tabSeen(activityState, tab.id),
+  );
   const savedById = useMemo(() => new Map(hosts.map((host) => [host.id, host])), [hosts]);
   const outputs = useStore(terminalOutputs.store);
   const [{ enabled: agentEnabled }] = useSetting(agentAccessSetting);
@@ -221,7 +230,7 @@ export function TabStrip({
     const host = "host" in pane ? savedById.get(pane.host.id) ?? pane.host : undefined;
     const title = tabTitle(tab, t, ordinals.get(tab.id)!, titleSource, privacyMode);
     const status = tabStatus(tab);
-    const hasUnreadOutput = !active && unread.has(tab.id);
+    const commandStatus = statusOf(tab);
     const bellRang = flashing.has(tab.id);
     const panes = tabPanes(tab);
     const logging = panes.some(({ id }) => outputs.get(id)?.log);
@@ -230,7 +239,7 @@ export function TabStrip({
     const details = [
       status && t(`tabs.status.${status}`),
       tab.locked && t("tabs.locked"),
-      hasUnreadOutput && t("tabs.unreadOutput"),
+      ...tabStatusLabels(commandStatus, t),
       bellRang && t("tabs.terminalBell"),
       logging && t("terminal.log.active"),
       recording && t("terminal.recording.active"),
@@ -313,10 +322,7 @@ export function TabStrip({
             <TabIcon className="size-3.5 shrink-0 opacity-70" aria-hidden />
           )}
           {!compact && <span className="truncate">{title}</span>}
-          {hasUnreadOutput && <span aria-hidden data-unread-output className={cn(
-            "bg-primary size-1.5 shrink-0 rounded-full",
-            compact && "absolute top-1 right-1",
-          )} />}
+          <TabStatusIndicator status={commandStatus} compact={compact} />
           {logging && <FileText aria-hidden className={cn(
             "text-warning size-3 shrink-0",
             compact && "absolute bottom-0.5 left-1 size-2.5",
@@ -396,7 +402,7 @@ export function TabStrip({
           {groups.flatMap((group) => {
             if (group.type === "tab") return [renderTab(group.tab)];
             const closed = collapsed.has(group.host.id);
-            const hasUnread = closed && group.tabs.some(({ id }) => id !== activeId && unread.has(id));
+            const commandStatus = closed ? strongestTabStatus(group.tabs.map(statusOf)) : null;
             const bellRang = closed && group.tabs.some(({ id }) => flashing.has(id));
             const agentShared = closed && group.tabs.some(sharesTerminal);
             const current = closed && group.tabs.some(({ id }) => id === activeId);
@@ -411,7 +417,7 @@ export function TabStrip({
             const label = [
               title,
               status && t(`tabs.status.${status}`),
-              hasUnread && t("tabs.unreadOutput"),
+              ...tabStatusLabels(commandStatus, t),
               bellRang && t("tabs.terminalBell"),
               agentShared && t("agentAccess.sharedTerminal"),
             ].filter(Boolean).join(", ");
@@ -445,10 +451,7 @@ export function TabStrip({
                   />}
                 </HostMonogram>
                 {!compact && <span className="truncate">{name}</span>}
-                {hasUnread && <span aria-hidden data-unread-output className={cn(
-                  "bg-primary size-1.5 shrink-0 rounded-full",
-                  compact && "absolute top-1 right-1",
-                )} />}
+                <TabStatusIndicator status={commandStatus} compact={compact} />
                 {agentShared && <Cable aria-hidden className={cn(
                   "text-primary size-3 shrink-0",
                   compact && "absolute bottom-0.5 right-1 size-2.5",

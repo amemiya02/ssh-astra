@@ -445,6 +445,16 @@
     "locked": "Locked",
     "unreadOutput": "Unread Terminal output",
     "terminalBell": "Terminal bell",
+    "commandStatus": {
+      "needsInput": "Waiting for your answer",
+      "running": "Command running",
+      "succeeded": "Command succeeded",
+      "failed": "Command failed, exit code {{code}}",
+      "progress": "Progress {{percent}}%",
+      "progressIndeterminate": "In progress",
+      "progressError": "Progress stopped with an error",
+      "progressPaused": "Progress paused"
+    },
     "color": {
       "label": "Tab colour",
       "automatic": "Automatic",
