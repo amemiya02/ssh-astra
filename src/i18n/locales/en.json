@@ -1307,7 +1307,9 @@
       "inTerminalNotAtPrompt": "Upload in Terminal needs the shell waiting at an empty prompt.",
       "inTerminalFailed": "Could not start the upload in this Terminal.",
       "actionBodyInTerminal": "Upload the dropped files to {{host}}, upload them in this Terminal with trz into the shell’s current folder, or type their paths on this computer into the shell.",
-      "inTerminalBroadcasting": "Upload in Terminal is off while Broadcast types into this Terminal."
+      "inTerminalBroadcasting": "Upload in Terminal is off while Broadcast types into this Terminal.",
+      "tmuxTitle": "Upload the files?",
+      "tmuxBody": "tmux runs in control mode in this Terminal, so the app cannot type paths into the shell or upload in the Terminal here. Upload the dropped files to {{host}} instead?"
     },
     "commandHistory": {
       "title": "Command history",
@@ -1534,7 +1536,9 @@
     "tmuxView": {
       "active": "tmux view: tmux runs in control mode in this Terminal, so typing here does not reach the shell. Its windows are the tmux tabs beside this one.",
       "detach": "Detach",
-      "paneLabel": "tmux pane %{{pane}}"
+      "paneLabel": "tmux pane %{{pane}}",
+      "unavailable": "In tmux panes, Broadcast does not type, Shell integration is not set up, and files dropped are not uploaded in the Terminal.",
+      "refused": "tmux did not do that: {{message}}"
     }
   },
   "proxy": {

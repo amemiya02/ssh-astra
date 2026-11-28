@@ -5,7 +5,7 @@ import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/launches";
 import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
 import type { AnsiHue } from "@/theme/monogram-ink";
-import type { TmuxLayout } from "@/features/tmux/tmux-layout";
+import { paneCounts, type TmuxLayout } from "@/features/tmux/tmux-layout";
 import { paneInDirection, paneNeighbors, resizePaneInDirection, resizePaneLayout, type PaneDirection, type SplitResize } from "./pane-layout";
 import { workspaceHostName } from "./privacy-mode";
 import { evaluateTitleTemplate, type PaneTitleLive } from "./title-template";
@@ -136,6 +136,15 @@ export interface TmuxTab {
   activePane?: number;
 }
 
+/**
+ * What each tmux pane needs besides its cells (padding, scrollbar), in cells: added to each pane's
+ * share of a tmux window's tab, so every pane has room for the cells tmux gives it.
+ */
+export interface TmuxPaneChrome {
+  cols: number;
+  rows: number;
+}
+
 /** A tmux window as tmux view reports it (`tmuxWindows`). */
 export interface TmuxWindow {
   id: number;
@@ -206,7 +215,7 @@ export type TabsAction =
    * pane's tab, its panes laid out as tmux lays them out; tabs of windows not listed close.
    * `current`: tmux's current window, shown if the user is looking at this tmux view.
    */
-  | { type: "tmuxWindows"; paneId: string; windows: readonly TmuxWindow[]; current?: number }
+  | { type: "tmuxWindows"; paneId: string; windows: readonly TmuxWindow[]; current?: number; chrome?: TmuxPaneChrome }
   | { type: "status"; paneId: string; status: ConnectionStatus; reconnecting?: ReconnectProgress }
   /** Closes the pane when `behavior` says so; sent before the pane's status leaves `connected`. */
   | { type: "terminalEnded"; paneId: string; end: TerminalEnd; behavior: TerminalExitBehavior };
@@ -222,11 +231,14 @@ export function startupTabs(): TabsState {
   return tabsReducer(emptyTabs, { type: "open", tabId: crypto.randomUUID(), pane: newPane({ kind: "home" }) });
 }
 
-/** Terminals and panes that can open a Local terminal next to them, up to the tab's limit. */
+/**
+ * Terminals and panes that can open a Local terminal next to them, up to the tab's limit; any
+ * pane of a tmux window, which tmux splits (`tmuxRequestFor`).
+ */
 export function canSplit(tab: Tab, paneId = tab.activePaneId): boolean {
-  if (tab.tmux) return false;
   const panes = tabPanes(tab);
   const pane = panes.find((candidate) => candidate.id === paneId);
+  if (tab.tmux) return pane?.kind === "tmux-pane";
   return panes.length < maxPanesPerTab && pane !== undefined && sharesTab(pane);
 }
 
@@ -239,17 +251,27 @@ function sharesTab(pane: Pane): boolean {
 export const tmuxTabId = (view: string, window: number) => `tmux-${view}-w${window}`;
 export const tmuxPaneId = (view: string, pane: number) => `tmux-${view}-p${pane}`;
 
-/** The pane tree of a tmux window's layout: tmux's cell sizes become each split's ratios. */
-export function tmuxPaneLayout(layout: TmuxLayout, pane: (leaf: Extract<TmuxLayout, { type: "pane" }>) => Pane): PaneLayout {
+/**
+ * The pane tree of a tmux window's layout: tmux's cell sizes, plus `chrome` for each pane along
+ * the split, become each split's ratios.
+ */
+export function tmuxPaneLayout(
+  layout: TmuxLayout,
+  pane: (leaf: Extract<TmuxLayout, { type: "pane" }>) => Pane,
+  chrome: TmuxPaneChrome = { cols: 0, rows: 0 },
+): PaneLayout {
   if (layout.type === "pane") return { type: "pane", pane: pane(layout) };
-  const size = (child: TmuxLayout) => layout.orientation === "horizontal" ? child.cols : child.rows;
+  const horizontal = layout.orientation === "horizontal";
+  const size = (child: TmuxLayout) => horizontal
+    ? child.cols + chrome.cols * paneCounts(child).across
+    : child.rows + chrome.rows * paneCounts(child).down;
   const total = layout.children.reduce((sum, child) => sum + size(child), 0);
   return {
     type: "split",
     orientation: layout.orientation,
     children: layout.children.map((child) => ({
       ratio: total > 0 ? size(child) / total : 1 / layout.children.length,
-      layout: tmuxPaneLayout(child, pane),
+      layout: tmuxPaneLayout(child, pane, chrome),
     })),
   };
 }
@@ -270,6 +292,11 @@ export function paneDropAction(
   const action: PaneDropAction | undefined = source.type === "pane"
     ? { type: "movePane", paneId: source.paneId, targetPaneId, zone }
     : zone === "center" ? undefined : { type: "moveTabToPane", tabId: source.tabId, targetPaneId, side: zone };
+  if (action?.type === "movePane") {
+    // tmux moves a tmux window's panes (`tmuxRequestFor`).
+    const tab = tabOfPane(state, action.paneId);
+    if (tab?.tmux) return action.paneId !== targetPaneId && tabOfPane(state, targetPaneId) === tab ? action : undefined;
+  }
   return action && reduceTabs(state, action) !== state ? action : undefined;
 }
 
@@ -477,7 +504,7 @@ function withoutStrayTmuxTabs(state: TabsState): TabsState {
   return { ...state, tabs, activeId: back };
 }
 
-function tmuxWindows(state: TabsState, { paneId, windows, current }: Extract<TabsAction, { type: "tmuxWindows" }>): TabsState {
+function tmuxWindows(state: TabsState, { paneId, windows, current, chrome }: Extract<TabsAction, { type: "tmuxWindows" }>): TabsState {
   const home = tabOfPane(state, paneId);
   const gateway = home && tabPanes(home).find((pane) => pane.id === paneId);
   if (!home || gateway?.kind !== "remote-terminal" || !gateway.tmuxView) return state;
@@ -486,7 +513,7 @@ function tmuxWindows(state: TabsState, { paneId, windows, current }: Extract<Tab
     const old = before.get(window.id);
     const layout = tmuxPaneLayout(window.layout, ({ pane, cols, rows }) => ({
       id: tmuxPaneId(paneId, pane), kind: "tmux-pane", host: gateway.host, view: paneId, tmuxPane: pane, cols, rows,
-    }));
+    }), chrome);
     const ids = layoutPanes(layout).map((pane) => pane.id);
     const moved = window.activePane !== undefined && window.activePane !== old?.tmux?.activePane;
     const activePaneId = moved && ids.includes(tmuxPaneId(paneId, window.activePane!)) ? tmuxPaneId(paneId, window.activePane!)
@@ -599,7 +626,8 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
     }
     case "split": {
       const tab = action.paneId === undefined ? activeTab(state) : tabOfPane(state, action.paneId);
-      if (!tab || !canSplit(tab, action.paneId) || tabOfPane(state, action.pane.id) || action.pane.kind === "transfers") return state;
+      // tmux splits a tmux window's panes.
+      if (!tab || tab.tmux || !canSplit(tab, action.paneId) || tabOfPane(state, action.pane.id) || action.pane.kind === "transfers") return state;
       const layout = replaceLeaf(tab.layout, action.paneId ?? tab.activePaneId, (pane) => ({
         type: "split",
         orientation: action.orientation,
@@ -858,9 +886,20 @@ export function countTerminalsClosing(
   action: CloseAction,
   activity: (paneId: string) => TerminalActivity | undefined,
 ): number {
-  return panesClosing(state, action)
+  const busy = panesClosing(state, action)
     .filter((pane) => !(pane.kind === "remote-terminal" && pane.durable) && busyTerminal(pane, activity(pane.id)))
     .length;
+  return busy + tmuxPanesClosing(state, action).length;
+}
+
+/** The tmux panes tmux would close for `action` (whatever runs in them ends). */
+function tmuxPanesClosing(state: TabsState, action: CloseAction): Pane[] {
+  if (action.type === "closePane") {
+    const tab = tabOfPane(state, action.paneId);
+    return tab?.tmux ? tabPanes(tab).filter(({ id }) => id === action.paneId) : [];
+  }
+  const tab = action.type === "close" ? state.tabs.find(({ id }) => id === action.id) : undefined;
+  return tab?.tmux && !tab.locked ? tabPanes(tab) : [];
 }
 
 /** The panes showing a Durable Terminal that the close would remove. */
@@ -940,7 +979,7 @@ function nextHistory(
   return history && kept.length === history.length && kept.every((id, at) => id === history[at]) ? history : kept;
 }
 
-function tabOfPane(state: TabsState, paneId: string): Tab | undefined {
+export function tabOfPane(state: TabsState, paneId: string): Tab | undefined {
   return state.tabs.find((tab) => tabPanes(tab).some((pane) => pane.id === paneId));
 }
 

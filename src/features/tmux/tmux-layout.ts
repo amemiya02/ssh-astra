@@ -63,3 +63,14 @@ export function parseTmuxLayout(description: string): TmuxLayout | undefined {
 export function tmuxLayoutPanes(layout: TmuxLayout): Extract<TmuxLayout, { type: "pane" }>[] {
   return layout.type === "pane" ? [layout] : layout.children.flatMap(tmuxLayoutPanes);
 }
+
+/** The most panes side by side, and stacked, in a layout. */
+export function paneCounts(layout: TmuxLayout): { across: number; down: number } {
+  if (layout.type === "pane") return { across: 1, down: 1 };
+  const counts = layout.children.map(paneCounts);
+  const sum = (key: "across" | "down") => counts.reduce((total, count) => total + count[key], 0);
+  const most = (key: "across" | "down") => Math.max(...counts.map((count) => count[key]));
+  return layout.orientation === "horizontal"
+    ? { across: sum("across"), down: most("down") }
+    : { across: most("across"), down: sum("down") };
+}

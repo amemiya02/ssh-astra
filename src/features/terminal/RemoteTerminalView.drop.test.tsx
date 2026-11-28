@@ -35,6 +35,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (command === "remote_terminal_open") return { id: 7, savedHost: true };
     if (command === "transfers_upload") return [];
     if (command === "terminal_in_terminal_upload_available") return host_.trz;
+    if (command === "terminal_tmux_command") return { ok: true, lines: [] };
   }),
   isTauri: () => true,
 }));
@@ -87,6 +88,11 @@ async function view(remoteFileDrop: TerminalRemoteFileDrop, browse = notBrowsing
     writes: () => calls("terminal_write").map((args) => (args as { data: string }).data),
     uploads: () => calls("transfers_upload"),
     inTerminal: () => calls("terminal_upload_at_prompt"),
+    /** `tmux -CC` started in the Terminal. */
+    enterTmux: async () => {
+      const { onEvent } = calls("remote_terminal_open").at(-1) as { onEvent: { onmessage(message: TerminalMessage): void } };
+      await act(async () => { onEvent.onmessage({ tmux: { type: "entered" } }); });
+    },
     /** The shell shows an empty prompt, as Shell integration reports it. */
     prompt: async (promptId: number) => {
       const { onEvent } = calls("remote_terminal_open").at(-1) as { onEvent: { onmessage(message: TerminalMessage): void } };
@@ -250,5 +256,39 @@ it("uploads in the Terminal only at an empty prompt, and never in browse mode", 
     );
   } finally {
     browsing.cleanUp();
+  }
+});
+
+it("in tmux view, offers only the upload over SFTP and says why", async () => {
+  host_.trz = true;
+  for (const remembered of ["path", "inTerminal", "ask"] satisfies TerminalRemoteFileDrop[]) {
+    const screen = await view(remembered);
+    try {
+      await screen.enterTmux();
+      await screen.drop(paths);
+      expect(screen.dialog()?.textContent).toContain("tmux runs in control mode in this Terminal");
+      expect(screen.buttons()).toEqual(["Cancel", "Upload"]);
+      expect(screen.dialog()?.querySelector('[role="checkbox"]')).toBeNull();
+      await screen.click("Upload");
+      expect(screen.uploads()).toEqual([{ host: { id: "prod", name: "Production" }, paths, remoteDir: "/srv/app" }]);
+      expect(screen.writes()).toEqual([]);
+      expect(screen.inTerminal()).toEqual([]);
+      expect(getSetting(terminalSetting).remoteFileDrop).toBe(remembered);
+    } finally {
+      screen.cleanUp();
+    }
+    vi.mocked(invoke).mockClear();
+  }
+});
+
+it("in tmux view, uploads at once when uploading is the remembered choice", async () => {
+  const screen = await view("upload");
+  try {
+    await screen.enterTmux();
+    await screen.drop(paths);
+    expect(screen.dialog()).toBeNull();
+    expect(screen.uploads()).toHaveLength(1);
+  } finally {
+    screen.cleanUp();
   }
 });

@@ -1,20 +1,27 @@
 import { OUTPUT_ACK_BATCH } from "@/features/terminal/output-acks";
-import type { TmuxWindow } from "@/features/workspace/tabs";
-import type { TmuxNotification, TmuxReply } from "@/lib/ipc/terminal";
-import { parseTmuxLayout, tmuxLayoutPanes, type TmuxLayout } from "./tmux-layout";
+import { coalesceResizes } from "@/features/terminal/terminal-resize";
+import type { TmuxPaneChrome, TmuxWindow } from "@/features/workspace/tabs";
+import type { TerminalSize, TmuxAction, TmuxNotification, TmuxReply } from "@/lib/ipc/terminal";
+import { paneCounts, parseTmuxLayout, tmuxLayoutPanes, type TmuxLayout } from "./tmux-layout";
 
 /** What tmux view asks of the Terminal tmux runs in. */
 export interface TmuxViewApi {
   /** Sends one tmux command line; resolves with tmux's reply. */
   command(command: string): Promise<TmuxReply>;
+  /** Does one of the app's actions in tmux (`terminal_tmux_action`); resolves with tmux's reply. */
+  act(action: TmuxAction): Promise<TmuxReply>;
   /** Acknowledges written pane output (`terminal_output_ack`), as a Terminal's screen does. */
   acknowledge(bytes: number): void;
 }
 
-/** What tmux view tells the workspace: its windows (`tmuxWindows`), and tmux's current window when it changed. */
+/**
+ * What tmux view tells the workspace: its windows (`tmuxWindows`), tmux's current window when it
+ * changed, and what each pane needs besides its cells once a pane screen could be measured.
+ */
 export interface TmuxWindowsChange {
   windows: TmuxWindow[];
   current?: number;
+  chrome?: TmuxPaneChrome;
 }
 
 /** A Terminal's tmux view as the workspace sees it: entered or left, or its windows changed. */
@@ -23,6 +30,34 @@ export type TmuxWorkspaceChange = { type: "view"; active: boolean } | ({ type: "
 /** Where a tmux pane's output is drawn: its xterm. `done` runs once `data` is written. */
 export interface TmuxPaneScreen {
   write(data: Uint8Array, done: () => void): void;
+  /** Its cell size and what its pane spends besides cells (padding, scrollbar), in px; `undefined` before it is drawn. */
+  metrics?(): TmuxPaneMetrics | undefined;
+}
+
+export interface TmuxPaneMetrics {
+  cellWidth: number;
+  cellHeight: number;
+  chromeWidth: number;
+  chromeHeight: number;
+}
+
+/** A tab's size in px. */
+export interface TmuxArea {
+  width: number;
+  height: number;
+}
+
+/**
+ * The size of tmux's client for a tab of `area` showing `layout`: what fits once each pane's
+ * chrome is taken out, plus the borders tmux draws between panes (the app draws none). It depends
+ * on the panes across and down, never on their sizes, so tmux's answer cannot make it change again.
+ */
+export function tmuxClientSize(area: TmuxArea, metrics: TmuxPaneMetrics, layout: TmuxLayout): TerminalSize {
+  const { across, down } = paneCounts(layout);
+  return {
+    cols: Math.max(across, Math.floor((area.width - across * metrics.chromeWidth) / metrics.cellWidth) + across - 1),
+    rows: Math.max(down, Math.floor((area.height - down * metrics.chromeHeight) / metrics.cellHeight) + down - 1),
+  };
 }
 
 /** A pane's output kept while no screen shows it yet; older output beyond this is dropped. */
@@ -59,6 +94,23 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
   const panes = new Map<number, PaneOutput>();
   let closed = false;
   let unacknowledged = 0;
+  /** The shown tmux window and its tab's size, from `area`. */
+  let shown: { window: number; area: TmuxArea } | undefined;
+  let metrics: TmuxPaneMetrics | undefined;
+  let sizing = false;
+  const resizes = coalesceResizes((_, size) => api.act({ type: "refreshClient", ...size }));
+
+  /** The client size for the shown window, sent once a pane has been measured. */
+  const resize = () => {
+    const layout = shown && windows.get(shown.window)?.layout;
+    if (closed || !shown || !metrics || !layout) return;
+    const size = tmuxClientSize(shown.area, metrics, layout);
+    if (sizing) resizes.request(size);
+    else {
+      sizing = true;
+      resizes.attach(0, size);
+    }
+  };
 
   const acknowledge = (bytes: number, all = false) => {
     unacknowledged += bytes;
@@ -73,7 +125,19 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
     update({
       windows: [...windows].map(([id, { name, layout, activePane }]) => ({ id, name, layout, activePane })),
       ...(current === undefined ? {} : { current }),
+      ...(metrics ? { chrome: { cols: metrics.chromeWidth / metrics.cellWidth, rows: metrics.chromeHeight / metrics.cellHeight } } : {}),
     });
+    // A split or a closed pane changes what the shown window's panes need.
+    resize();
+  };
+
+  /** Reads a drawn pane's metrics again; a change re-proportions the tabs and resizes tmux's client. */
+  const measure = () => {
+    if (closed) return;
+    const measured = [...panes.values()].map((output) => output.screen?.metrics?.()).find(Boolean);
+    if (!measured || (metrics && Object.entries(measured).every(([key, value]) => metrics![key as keyof TmuxPaneMetrics] === value))) return;
+    metrics = measured;
+    publish();
   };
 
   /** Lists every window again; `showCurrent`: tmux's current window becomes the one shown. */
@@ -124,7 +188,9 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
           return refresh(true);
         case "windowAdd":
           return refresh(false);
+        // A window killed leaves the session before it closes, so tmux reports it as unlinked.
         case "windowClose":
+        case "unlinkedWindowClose":
           if (windows.delete(notification.window)) {
             forgetPanes();
             publish();
@@ -184,6 +250,7 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
       for (const data of output.pending) screen.write(data, () => undefined);
       output.pending = [];
       output.pendingBytes = 0;
+      measure();
       return () => {
         if (panes.get(pane)?.screen === screen) panes.delete(pane);
       };
@@ -199,9 +266,31 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
       }
     },
 
+    /** A pane screen was drawn, or its font changed: measure it again. */
+    measure,
+
+    /** The tab of tmux window `window` is shown and `area` big: tmux's client gets that size. */
+    area(window: number, area: TmuxArea) {
+      if (area.width <= 0 || area.height <= 0) return;
+      shown = { window, area };
+      resize();
+    },
+
+    /**
+     * Does the app's actions in tmux, in order; resolves with what tmux said when it refused one
+     * (`undefined` when it did them all). tmux's notifications then bring the change to the tabs.
+     */
+    async run(actions: readonly TmuxAction[]): Promise<string | undefined> {
+      if (closed) return undefined;
+      const replies = await Promise.all(actions.map((action) => api.act(action)));
+      const refused = replies.find((reply) => !reply.ok);
+      return refused && (refused.lines.join(" ").trim() || "error");
+    },
+
     /** tmux view ended: nothing more is shown, listed or typed, and what was written is acknowledged. */
     close() {
       closed = true;
+      resizes.detach();
       windows.clear();
       panes.clear();
       acknowledge(0, true);

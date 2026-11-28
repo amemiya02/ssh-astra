@@ -406,6 +406,7 @@ pub fn run() {
             commands::terminal::terminal_report_cwd,
             commands::terminal::terminal_follow_file_directory,
             commands::terminal::terminal_tmux_command,
+            commands::terminal::terminal_tmux_action,
             commands::screens::screen_snapshot_save,
             commands::screens::screen_snapshot_load,
             commands::screens::screen_snapshots_delete,

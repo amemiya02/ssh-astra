@@ -13,8 +13,10 @@
 //! Terminal's backpressure ([`super::OutputFlow`]) like screen output: the
 //! views that write it acknowledge it.
 
+mod action;
 mod control;
 
+pub use action::{Direction, SplitOrientation, TmuxAction};
 pub(crate) use control::is_pane_output_line;
 pub use control::{ControlEvent, ControlParser, Fed, Notification, PaneId, SessionId, WindowId};
 

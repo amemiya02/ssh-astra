@@ -1307,7 +1307,9 @@
       "inTerminalNotAtPrompt": "在終端機內上傳需要 shell 停在空提示字元處。",
       "inTerminalFailed": "無法在這個終端機裡開始上傳。",
       "actionBodyInTerminal": "把拖入的檔案上傳到 {{host}}，或在這個終端機裡用 trz 上傳到 shell 的目前資料夾，或把它們在本機上的路徑輸入到 shell。",
-      "inTerminalBroadcasting": "廣播正在向這個終端機輸入時，無法在終端機內上傳。"
+      "inTerminalBroadcasting": "廣播正在向這個終端機輸入時，無法在終端機內上傳。",
+      "tmuxTitle": "上傳這些檔案嗎？",
+      "tmuxBody": "tmux 正以控制模式在此終端機中執行，應用程式無法在這裡向 shell 輸入路徑或在終端機中上傳。改為將拖入的檔案上傳到 {{host}} 嗎？"
     },
     "commandHistory": {
       "title": "命令歷史",
@@ -1534,7 +1536,9 @@
     "tmuxView": {
       "active": "tmux 檢視：tmux 正以控制模式在此終端機中執行，在這裡輸入不會送到 shell。它的視窗是旁邊的 tmux 分頁。",
       "detach": "分離",
-      "paneLabel": "tmux 窗格 %{{pane}}"
+      "paneLabel": "tmux 窗格 %{{pane}}",
+      "unavailable": "在 tmux 窗格中，廣播不會輸入，不設定 Shell 整合，拖入的檔案也不會在終端機中上傳。",
+      "refused": "tmux 沒有執行：{{message}}"
     }
   },
   "proxy": {

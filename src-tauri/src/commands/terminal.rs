@@ -46,7 +46,7 @@ use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::durable::DurableId;
 use sshastra_core::ssh::{ConnectError, QuickConnectTarget, RemoteTerminal, RemoteTerminalOptions};
 use sshastra_core::terminal::tmux::{
-    ControlEvent, Notification, PaneId, TmuxEvent, TmuxLeft, TmuxReply,
+    ControlEvent, Notification, PaneId, TmuxAction, TmuxEvent, TmuxLeft, TmuxReply,
 };
 use sshastra_core::terminal::{
     local_shell_command, local_shells, local_wsl_paths, ConnectionState, InTerminalTransfer,
@@ -597,6 +597,19 @@ pub async fn terminal_tmux_command(
     reply
         .await
         .map_err(|_| TerminalError::Io("the Terminal left tmux view".into()).into())
+}
+
+/// Does one thing to tmux's windows and panes (or the tmux client's size) in
+/// a Terminal in tmux view, as the command line the core builds for it, and
+/// resolves with tmux's reply.
+#[tauri::command]
+pub async fn terminal_tmux_action(
+    window: WebviewWindow,
+    registry: State<'_, TerminalRegistry>,
+    id: TerminalId,
+    action: TmuxAction,
+) -> CommandResult<TmuxReply> {
+    terminal_tmux_command(window, registry, id, action.command_line()).await
 }
 
 /// Answers a question sent on a `remote_terminal_open` prompt channel.
