@@ -37,6 +37,8 @@ export interface TerminalPrefs {
   inlineImages: boolean;
   /** Selecting text copies it to the clipboard. */
   copyOnSelect: boolean;
+  /** macOS: Option types Meta (Esc + the key, `terminal-key-rules.ts`) instead of its own characters. */
+  optionAsMeta: boolean;
   /** Right-click pastes instead of opening the Terminal menu. */
   rightClickPaste: boolean;
   /** When programs may write the local clipboard with OSC 52 (`xterm-clipboard.ts`); they can never read it. */
@@ -156,6 +158,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   highlighting: defaultTerminalHighlighting,
   inlineImages: true,
   copyOnSelect: true,
+  optionAsMeta: false,
   rightClickPaste: false,
   clipboardWrites: "focused",
   linkOpen: "click",
@@ -227,6 +230,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     highlighting: normalizeTerminalHighlighting(raw.highlighting),
     inlineImages: bool(raw.inlineImages, d.inlineImages),
     copyOnSelect: bool(raw.copyOnSelect, d.copyOnSelect),
+    optionAsMeta: bool(raw.optionAsMeta, d.optionAsMeta),
     rightClickPaste: bool(raw.rightClickPaste, d.rightClickPaste),
     clipboardWrites: terminalClipboardWriteModes.find((mode) => mode === raw.clipboardWrites) ?? d.clipboardWrites,
     linkOpen: terminalLinkOpenModes.find((mode) => mode === raw.linkOpen) ?? d.linkOpen,

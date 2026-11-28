@@ -1040,6 +1040,11 @@
       "label": "Unix 時間",
       "value": "{{local}}（UTC {{utc}}）"
     },
+    "scrollToBottom": {
+      "label": "回到底部",
+      "newOutput": "有新輸出",
+      "newOutputLabel": "有新輸出，回到底部"
+    },
     "commandFix": {
       "label": "修正建議",
       "use": "採用",
@@ -1661,6 +1666,10 @@
         "remove": "刪除規則",
         "add": "新增規則",
         "invalidRegex": "請輸入有效的規則運算式。"
+      },
+      "optionAsMeta": {
+        "label": "將 Option 用作 Meta 鍵",
+        "description": "按 Option 加某個鍵時傳送 Esc 和該鍵，用於 Option+B 等 shell 和 Emacs 快速鍵。開啟後在終端機中無法再用 Option 輸入 ∫、é 等字元。"
       },
       "copyOnSelect": {
         "label": "選取時複製",

@@ -4,15 +4,21 @@ import { useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { currentPlatform } from "@/features/workspace/shortcuts";
 import { cn } from "@/lib/utils";
 import { settingsPageSections } from "./sections";
 import { settingRows, shortcutRows, type SettingsCategory } from "./setting-rows";
 import { filterSettingsRows } from "./settings-search";
 import { SettingsViewContext } from "./settings-view";
 
-const availableRows = [...Object.values(settingRows), ...shortcutRows.values()].filter((row) =>
-  settingsPageSections.some(({ id }) => id === row.category) && (row !== settingRows.openSshSync || isTauri())
-);
+/** The rows this app shows; a row whose setting has no effect here is left out. */
+function availableRows() {
+  const mac = currentPlatform() === "mac";
+  return [...Object.values(settingRows), ...shortcutRows.values()].filter((row) =>
+    settingsPageSections.some(({ id }) => id === row.category) &&
+    (row !== settingRows.openSshSync || isTauri()) && (row !== settingRows.optionAsMeta || mac)
+  );
+}
 
 /** The Settings tab. Every change applies at once and is saved to the settings file. */
 export function SettingsPage() {
@@ -23,9 +29,10 @@ export function SettingsPage() {
   const [category, setCategory] = useState<SettingsCategory>("appearance");
   const [query, setQuery] = useState("");
   const searching = query.trim().length > 0;
+  const rows = useMemo(() => availableRows(), []);
   const visibleRows = useMemo(() => new Set(
-    searching ? filterSettingsRows(availableRows, query) : availableRows.filter((row) => row.category === category),
-  ), [category, query, searching]);
+    searching ? filterSettingsRows(rows, query) : rows.filter((row) => row.category === category),
+  ), [category, query, rows, searching]);
   const visibleCategories = new Set([...visibleRows].map((row) => row.category));
 
   function updateQuery(value: string) {

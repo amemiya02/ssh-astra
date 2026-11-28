@@ -1040,6 +1040,11 @@
       "label": "Unix time",
       "value": "{{local}} ({{utc}} UTC)"
     },
+    "scrollToBottom": {
+      "label": "Back to bottom",
+      "newOutput": "New output",
+      "newOutputLabel": "New output, back to bottom"
+    },
     "commandFix": {
       "label": "Suggested fix",
       "use": "Use",
@@ -1661,6 +1666,10 @@
         "remove": "Remove rule",
         "add": "Add rule",
         "invalidRegex": "Enter a valid regular expression."
+      },
+      "optionAsMeta": {
+        "label": "Option as Meta key",
+        "description": "Option with a key sends Esc and the key, for shell and Emacs shortcuts such as Option+B. Option then no longer types characters such as ∫ or é in a Terminal."
       },
       "copyOnSelect": {
         "label": "Copy on select",

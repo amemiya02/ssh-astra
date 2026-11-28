@@ -1,5 +1,7 @@
-import { Activity, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed } from "lucide-react";
+import { Activity, ArrowDown, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { FitAddon } from "@xterm/addon-fit";
 import { LigaturesAddon } from "@xterm/addon-ligatures";
@@ -28,7 +30,7 @@ import { TerminalSearchBar, type SearchDirection, type SearchResults } from "./T
 import { BroadcastPaneContext, type Broadcast } from "@/features/workspace/broadcast";
 import { movingSourcePane } from "@/features/workspace/tab-window-move";
 import { getResolvedShortcuts } from "@/features/workspace/shortcut-settings";
-import { currentPlatform, matchTerminalShortcut, type TerminalCommand } from "@/features/workspace/shortcuts";
+import { currentPlatform, matchTerminalShortcut, operatingSystem, type TerminalCommand } from "@/features/workspace/shortcuts";
 import { linkClick, linkModifier, type HoveredLink, type TerminalLinks } from "./link-click";
 import { planPaste, type PendingPaste } from "./terminal-input";
 import { TerminalPaneMenuContext } from "./terminal-pane-menu";
@@ -37,12 +39,15 @@ import { ensureOverviewRuler } from "./command-decorations";
 import { zoomTerminalFont, type TerminalPrefs } from "./terminal-prefs";
 import { useTerminalPrefs } from "./terminal-prefs-context";
 import { invalidSearchQuery, searchQueryFromSelection, type TerminalSearchOption, type TerminalSearchOptions } from "./terminal-search";
+import { createScreenResizer } from "./terminal-resize";
 import { pingCommand, timestampTexts, unixTimestamp, type UnixTimestamp } from "./terminal-addresses";
 import { attachAddressLinks } from "./xterm-address-links";
 import { attachClipboardWrites } from "./xterm-clipboard";
 import { attachTerminalHighlighting } from "./xterm-highlighting";
 import { attachTerminalImages } from "./xterm-images";
 import { attachManualHighlights, highlightableSelection } from "./xterm-manual-highlights";
+import { attachScrollPin, type ScrollPin, type ScrollPinView } from "./scroll-pin";
+import { attachKeyRules } from "./xterm-key-rules";
 import { attachWordHighlights } from "./xterm-word-highlights";
 
 type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
@@ -98,7 +103,7 @@ export function XtermView({
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const applyingPaste = useRef(false);
-  const fitRef = useRef<FitAddon | null>(null);
+  const resizerRef = useRef<ReturnType<typeof createScreenResizer> | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuFocus = useRef<"terminal" | "search" | "managed">("terminal");
   const searchRef = useRef<SearchAddon | null>(null);
@@ -109,6 +114,9 @@ export function XtermView({
   const rendererRef = useRef<Renderer | null>(null);
   const imagesRef = useRef<ReturnType<typeof attachTerminalImages> | null>(null);
   const manualHighlightsRef = useRef<ReturnType<typeof attachManualHighlights> | null>(null);
+  const scrollPinRef = useRef<ScrollPin | null>(null);
+  /** Whether the view is off the bottom (so the Back to bottom button shows), and output arrived meanwhile. */
+  const [scrollView, setScrollView] = useState<ScrollPinView>({ away: false, newOutput: false });
   const prefsRef = useRef(prefs);
   const palette = resolveTerminalTheme(prefs.colorScheme, colorScheme, theme, prefs.importedSchemes);
   // The scrollbar's overview ruler (Command marks, search matches) draws no edge of its own.
@@ -199,11 +207,7 @@ export function XtermView({
     });
   }, [captureRecipients, imagePasteRef, pasteImage, requestPaste]);
 
-  const fitIfVisible = useCallback(() => {
-    // A hidden pane has no size. Fitting it would shrink the shell to a sliver.
-    const container = containerRef.current;
-    if (container && container.clientWidth > 0 && container.clientHeight > 0) fitRef.current?.fit();
-  }, []);
+  const fitIfVisible = useCallback(() => resizerRef.current?.fit(), []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -253,18 +257,33 @@ export function XtermView({
     xterm.loadAddon(new WebLinksAddon(activateLink, { hover: hoverLink, leave: leaveLink }));
     xterm.open(container);
     xtermRef.current = xterm;
-    fitRef.current = fit;
+    const resizer = createScreenResizer(xterm, () => {
+      // A hidden pane has no size: measure nothing, rather than shrink the shell to a sliver.
+      if (container.clientWidth === 0 || container.clientHeight === 0) return;
+      const proposed = fit.proposeDimensions();
+      return proposed && Number.isFinite(proposed.cols) && Number.isFinite(proposed.rows) ? proposed : undefined;
+    });
+    resizerRef.current = resizer;
     searchRef.current = search;
     const renderer = loadRenderer(xterm, initial.ligatures);
     rendererRef.current = renderer;
     const images = attachTerminalImages(xterm, initial.inlineImages);
     imagesRef.current = images;
+    // Before anything else scrolls it, so those scrolls never count as the user's.
+    const scrollPin = attachScrollPin(xterm);
+    scrollPinRef.current = scrollPin;
+    const onScrollView = scrollPin.onChange(() => setScrollView(scrollPin.view()));
 
     fitIfVisible();
 
     const platform = currentPlatform();
+    const keyRules = attachKeyRules(xterm, operatingSystem(), { optionAsMeta: () => prefsRef.current.optionAsMeta });
     xterm.attachCustomKeyEventHandler((event) => {
-      if (event.type !== "keydown" || event.isComposing) return true;
+      if (event.type !== "keydown") return true;
+      // Input method keys belong to xterm's composition handling, never to a shortcut or feature.
+      const rule = keyRules.keydown(event);
+      if (rule === "inputMethod") return true;
+      if (rule === "inputMethodText") return false;
       const shortcut = matchTerminalShortcut(event, getResolvedShortcuts(platform));
       if (onTerminalKeyRef.current?.(event, shortcut)) {
         event.preventDefault();
@@ -279,6 +298,11 @@ export function XtermView({
       if (shortcut === "commandHistory" && historyHostRef.current !== undefined) {
         event.preventDefault();
         setHistoryHost(historyHostRef.current);
+        return false;
+      }
+      // Window shortcuts never get here; a Terminal shortcut on the same chord wins too.
+      if (rule && shortcut === null && keyRules.type(event, rule)) {
+        event.preventDefault();
         return false;
       }
       const menuKey = !event.altKey && !event.ctrlKey && !event.metaKey &&
@@ -372,6 +396,7 @@ export function XtermView({
 
     return () => {
       observer.disconnect();
+      resizer.dispose();
       clearTimeout(copyTimer);
       stopBroadcastInput?.();
       container.removeEventListener("copy", onCopy);
@@ -381,6 +406,11 @@ export function XtermView({
       container.removeEventListener("contextmenu", onContextMenu);
       container.removeEventListener("wheel", onZoomWheel, true);
       onResults.dispose();
+      onScrollView.dispose();
+      scrollPin.dispose();
+      keyRules.dispose();
+      scrollPinRef.current = null;
+      setScrollView({ away: false, newOutput: false });
       onSelection.dispose();
       onTitle.dispose();
       clipboardWrites.dispose();
@@ -394,7 +424,7 @@ export function XtermView({
       xtermRef.current = null;
       hoveredLinkRef.current = undefined;
       setSelectedTime(undefined);
-      fitRef.current = null;
+      resizerRef.current = null;
       searchRef.current = null;
       rendererRef.current = null;
       imagesRef.current = null;
@@ -640,6 +670,28 @@ export function XtermView({
           <span className="text-muted-foreground">{t("terminal.timestamp.label")} · </span>
           {t("terminal.timestamp.value", timestampTexts(selectedTime, i18n.language))}
         </div>
+      )}
+      {scrollView.away && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="outline"
+              size="xs"
+              aria-label={t(scrollView.newOutput ? "terminal.scrollToBottom.newOutputLabel" : "terminal.scrollToBottom.label")}
+              className="bg-popover text-popover-foreground shadow-overlay absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full"
+              // Keep focus in the Terminal.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                scrollPinRef.current?.toBottom();
+                xtermRef.current?.focus();
+              }}
+            >
+              <ArrowDown />
+              {scrollView.newOutput && t("terminal.scrollToBottom.newOutput")}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={4}>{t("terminal.scrollToBottom.label")}</TooltipContent>
+        </Tooltip>
       )}
       {searching && (
         <TerminalSearchBar inputRef={searchInputRef} query={query} onQueryChange={setQuery} options={prefs}

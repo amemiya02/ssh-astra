@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { BroadcastPaneContext, createBroadcast } from "@/features/workspace/broadcast";
 import { restoreTerminalScreen } from "@/features/workspace/tab-window-move";
 import { currentPlatform } from "@/features/workspace/shortcuts";
+import { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -44,6 +45,9 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 beforeAll(startI18n);
 
+/** The callbacks of every ResizeObserver the mounted views created. */
+const resizeObservers: (() => void)[] = [];
+
 /** The colours the scrollbar's overview ruler painted on its last draw. */
 const ruler: string[] = [];
 
@@ -51,6 +55,7 @@ interface MountOptions {
   atEmptyPrompt?: boolean;
   runAtPrompt?(commandLine: string): boolean;
   quickConnect?(target: QuickConnectTarget): void;
+  onTerminalKey?(event: KeyboardEvent): boolean;
 }
 
 function mountTerminal(
@@ -60,7 +65,10 @@ function mountTerminal(
   options: MountOptions = {},
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resizeObservers.push(callback); }
+    observe() {} unobserve() {} disconnect() {}
+  });
   Element.prototype.scrollIntoView = () => {};
   vi.stubGlobal("matchMedia", () => ({ addListener() {}, removeListener() {} }));
   // jsdom has no canvas; give the scrollbar's overview ruler a context that records what it fills.
@@ -83,7 +91,7 @@ function mountTerminal(
   let terminal!: Terminal;
   const input: string[] = [];
   const imagePasteRef = { current: pasteImage ?? null };
-  const render = ({ atEmptyPrompt, runAtPrompt, quickConnect }: MountOptions) => act(() => root.render(
+  const render = ({ atEmptyPrompt, runAtPrompt, quickConnect, onTerminalKey }: MountOptions) => act(() => root.render(
     <ThemeContext.Provider value={{
       theme: appThemes.light,
       settings: appearanceSetting.defaults,
@@ -98,7 +106,7 @@ function mountTerminal(
         <TerminalPaneMenuContext.Provider value={quickConnect && { quickConnect }}>
           <TooltipProvider>
             <XtermView active imagePasteRef={imagePasteRef} historyHostId={historyHostId} canPasteHistory={() => true}
-              atEmptyPrompt={atEmptyPrompt} runAtPrompt={runAtPrompt} attach={(xterm) => {
+              atEmptyPrompt={atEmptyPrompt} runAtPrompt={runAtPrompt} onTerminalKey={onTerminalKey} attach={(xterm) => {
                 terminal = xterm;
                 const subscription = xterm.onData((data) => input.push(data));
                 return () => subscription.dispose();
@@ -117,6 +125,7 @@ function mountTerminal(
     cleanup() {
       act(() => root.unmount());
       container.remove();
+      resizeObservers.length = 0;
       Reflect.deleteProperty(Element.prototype, "scrollIntoView");
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
@@ -702,6 +711,42 @@ it("shows the date and time of a selected Unix timestamp", async () => {
   }
 });
 
+it("offers Back to bottom once the user scrolls up, says when output arrives, and follows the output again from it", async () => {
+  const { container, terminal, cleanup } = mountTerminal();
+  const button = () => [...container.querySelectorAll("button")].find((element) => /back to bottom/i.test(element.getAttribute("aria-label") ?? ""));
+  const buffer = () => terminal.buffer.active;
+  const write = (text: string) => act(async () => new Promise<void>((resolve) => terminal.write(text, resolve)));
+  const lines = (count: number, from: number) => Array.from({ length: count }, (_, i) => `${from + i}\r\n`).join("");
+  try {
+    await write(lines(60, 1));
+    expect(button()).toBeUndefined();
+
+    const scrollable = terminal.element!.querySelector(".xterm-scrollable-element")!;
+    act(() => {
+      for (let notch = 0; notch < 5; notch++) {
+        scrollable.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, bubbles: true, cancelable: true }));
+      }
+    });
+    const top = buffer().viewportY;
+    expect(top).toBeLessThan(buffer().baseY);
+    expect(button()?.getAttribute("aria-label")).toBe("Back to bottom");
+
+    await write(lines(10, 61));
+    expect(buffer().viewportY).toBe(top);
+    expect(button()?.getAttribute("aria-label")).toBe("New output, back to bottom");
+    expect(button()?.textContent).toContain("New output");
+
+    act(() => button()!.click());
+    expect(buffer().viewportY).toBe(buffer().baseY);
+    expect(button()).toBeUndefined();
+    expect(document.activeElement).toBe(terminal.textarea);
+    await write(lines(10, 71));
+    expect(buffer().viewportY).toBe(buffer().baseY);
+  } finally {
+    cleanup();
+  }
+});
+
 it("applies appearance settings to an open Terminal without losing its output", async () => {
   const original = getSetting(terminalSetting);
   const { container, terminal, cleanup } = mountTerminal();
@@ -809,6 +854,213 @@ it("relays IME text committed by xterm as keyboard input", async () => {
   } finally {
     cleanup();
   }
+});
+
+describe("input method key fixes", () => {
+  const userAgents = {
+    mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0",
+    linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  };
+  const onPlatform = (platform: keyof typeof userAgents) =>
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgents[platform]);
+  const keyEvent = (type: string, init: KeyboardEventInit) => new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init });
+  const dispatch = (terminal: Terminal, event: Event) => {
+    act(() => { terminal.textarea!.dispatchEvent(event); });
+    return event;
+  };
+  /** What the web view inserts into xterm's textarea for a key or an input method's commit. */
+  const insertText = (terminal: Terminal, text: string) => {
+    terminal.textarea!.value += text;
+    return dispatch(terminal, new InputEvent("input", { bubbles: true, composed: true, data: text, inputType: "insertText" }));
+  };
+
+  it("keeps a key the input method confirms away from the app's key handling", () => {
+    onPlatform("mac");
+    const onTerminalKey = vi.fn(() => false);
+    const { terminal, input, cleanup } = mountTerminal(undefined, undefined, undefined, { onTerminalKey });
+    try {
+      // WebKit: the composition has already ended, but the Enter that confirmed it is still the IME's.
+      dispatch(terminal, keyEvent("keydown", { key: "Enter", code: "Enter", keyCode: 229 }));
+      expect(onTerminalKey).not.toHaveBeenCalled();
+      expect(input).toEqual([]);
+
+      dispatch(terminal, keyEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13 }));
+      expect(onTerminalKey).toHaveBeenCalledTimes(1);
+      expect(input).toEqual(["\r"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("types the Chinese punctuation an input method makes of a punctuation key on Linux, and relays it", () => {
+    onPlatform("linux");
+    const { terminal, input, inTab, cleanup } = broadcastFixture();
+    try {
+      const comma = dispatch(terminal, keyEvent("keydown", { key: ",", code: "Comma", keyCode: 188 }));
+      expect(comma.defaultPrevented).toBe(false);
+      expect(input).toEqual([]);
+      insertText(terminal, "，");
+      dispatch(terminal, keyEvent("keyup", { key: ",", code: "Comma", keyCode: 188 }));
+      expect(input).toEqual(["，"]);
+      expect(inTab.mock.calls).toEqual([["，"]]);
+
+      // Without an input method the key's keypress carries the character, typed once.
+      dispatch(terminal, keyEvent("keydown", { key: ".", code: "Period", keyCode: 190 }));
+      dispatch(terminal, keyEvent("keypress", { key: ".", code: "Period", charCode: 46, keyCode: 46 }));
+      insertText(terminal, ".");
+      dispatch(terminal, keyEvent("keyup", { key: ".", code: "Period", keyCode: 190 }));
+      expect(input).toEqual(["，", "."]);
+      expect(inTab.mock.calls).toEqual([["，"], ["."]]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("brings a scrolled-up Terminal back to the bottom for punctuation an input method types, like any typing", async () => {
+    onPlatform("linux");
+    const { terminal, input, cleanup } = mountTerminal();
+    const buffer = () => terminal.buffer.active;
+    try {
+      await act(async () => new Promise<void>((resolve) =>
+        terminal.write(Array.from({ length: 60 }, (_, i) => `${i}\r\n`).join(""), resolve)));
+      const scrollable = terminal.element!.querySelector(".xterm-scrollable-element")!;
+      act(() => { scrollable.dispatchEvent(new WheelEvent("wheel", { deltaY: -50, bubbles: true, cancelable: true })); });
+      expect(buffer().viewportY).toBeLessThan(buffer().baseY);
+
+      dispatch(terminal, keyEvent("keydown", { key: ",", code: "Comma", keyCode: 188 }));
+      insertText(terminal, "，");
+      expect(input).toEqual(["，"]);
+      expect(buffer().viewportY).toBe(buffer().baseY);
+      await act(async () => new Promise<void>((resolve) => terminal.write("more\r\n", resolve)));
+      expect(buffer().viewportY).toBe(buffer().baseY);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("types the punctuation key's own character on macOS and Windows without waiting", () => {
+    onPlatform("windows");
+    const { terminal, input, cleanup } = mountTerminal();
+    try {
+      const comma = dispatch(terminal, keyEvent("keydown", { key: ",", code: "Comma", keyCode: 188 }));
+      expect(comma.defaultPrevented).toBe(true);
+      expect(input).toEqual([","]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("types what an input method commits when Shift switches it to English on Windows, and relays it", () => {
+    onPlatform("windows");
+    const { terminal, input, inTab, cleanup } = broadcastFixture();
+    try {
+      dispatch(terminal, keyEvent("keydown", { key: "Shift", code: "ShiftLeft", keyCode: 16, shiftKey: true }));
+      insertText(terminal, "nihao");
+      dispatch(terminal, keyEvent("keyup", { key: "Shift", code: "ShiftLeft", keyCode: 16 }));
+      expect(input).toEqual(["nihao"]);
+      expect(inTab.mock.calls).toEqual([["nihao"]]);
+
+      // A typed key is still sent once, though the web view inserts it too.
+      dispatch(terminal, keyEvent("keydown", { key: "x", code: "KeyX", keyCode: 88 }));
+      insertText(terminal, "x");
+      expect(input).toEqual(["nihao", "x"]);
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+describe("line editing keys and Option as Meta", () => {
+  const userAgents = {
+    mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  };
+  const onPlatform = (platform: keyof typeof userAgents) =>
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgents[platform]);
+  const press = (terminal: Terminal, init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    act(() => { terminal.textarea!.dispatchEvent(event); });
+    return event;
+  };
+  const left = { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 };
+  const write = (terminal: Terminal, data: string) =>
+    act(async () => new Promise<void>((resolve) => terminal.write(data, resolve)));
+
+  it("moves by word and to the line's ends on macOS, and relays the keys to Broadcast", () => {
+    onPlatform("mac");
+    const { terminal, input, inTab, cleanup } = broadcastFixture();
+    try {
+      expect(press(terminal, { ...left, altKey: true }).defaultPrevented).toBe(true);
+      press(terminal, { key: "ArrowRight", code: "ArrowRight", keyCode: 39, altKey: true });
+      press(terminal, { key: "Backspace", code: "Backspace", keyCode: 8, altKey: true });
+      expect(press(terminal, { ...left, metaKey: true }).defaultPrevented).toBe(true);
+      press(terminal, { key: "ArrowRight", code: "ArrowRight", keyCode: 39, metaKey: true });
+      expect(input).toEqual(["\x1bb", "\x1bf", "\x1b\x7f", "\x01", "\x05"]);
+      expect(inTab.mock.calls).toEqual([["\x1bb"], ["\x1bf"], ["\x1b\x7f"], ["\x01"], ["\x05"]]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("sends Home for Cmd+Left to a full-screen program", async () => {
+    onPlatform("mac");
+    const { terminal, input, cleanup } = mountTerminal();
+    try {
+      await write(terminal, "\x1b[?1049h\x1b[?1h");
+      press(terminal, { ...left, metaKey: true });
+      expect(input).toEqual(["\x1bOH"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("moves by word with Ctrl+Left at a Linux shell and leaves it to a full-screen program", async () => {
+    onPlatform("linux");
+    const { terminal, input, cleanup } = mountTerminal();
+    try {
+      press(terminal, { ...left, ctrlKey: true });
+      await write(terminal, "\x1b[?1049h");
+      press(terminal, { ...left, ctrlKey: true });
+      expect(input).toEqual(["\x1bb", "\x1b[1;5D"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("types Meta for Option with a letter once Option as Meta is on", () => {
+    onPlatform("mac");
+    const previous = getSetting(terminalSetting);
+    const { terminal, input, cleanup } = mountTerminal();
+    try {
+      act(() => setSetting(terminalSetting, { ...previous, optionAsMeta: true }));
+      expect(press(terminal, { key: "∫", code: "KeyB", keyCode: 66, altKey: true }).defaultPrevented).toBe(true);
+      expect(input).toEqual(["\x1bb"]);
+    } finally {
+      setSetting(terminalSetting, previous);
+      cleanup();
+    }
+  });
+
+  it("lets a Terminal shortcut on an Option chord win over Option as Meta", () => {
+    onPlatform("mac");
+    const previousPrefs = getSetting(terminalSetting);
+    const previousShortcuts = getSetting(shortcutSetting);
+    const { container, terminal, input, cleanup } = mountTerminal();
+    try {
+      act(() => {
+        setSetting(terminalSetting, { ...previousPrefs, optionAsMeta: true });
+        setSetting(shortcutSetting, { find: { code: "KeyF", key: "ƒ", mods: ["alt"] } });
+      });
+      press(terminal, { key: "ƒ", code: "KeyF", keyCode: 70, altKey: true });
+      expect(container.querySelector('[aria-label="Find in Terminal"]')).not.toBeNull();
+      expect(input).toEqual([]);
+    } finally {
+      setSetting(shortcutSetting, previousShortcuts);
+      setSetting(terminalSetting, previousPrefs);
+      cleanup();
+    }
+  });
 });
 
 const pasteDialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
@@ -1188,4 +1440,22 @@ describe("programs writing the clipboard (OSC 52)", () => {
       cleanup();
     }
   });
+});
+
+it("measures a Terminal for its size only while it is shown", () => {
+  const propose = vi.spyOn(FitAddon.prototype, "proposeDimensions");
+  const { terminal, cleanup } = mountTerminal();
+  try {
+    // jsdom lays nothing out: every element measures 0×0, like a pane in a hidden tab.
+    propose.mockClear();
+    act(() => resizeObservers.forEach((observed) => observed()));
+    expect(propose).not.toHaveBeenCalled();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    propose.mockReturnValue({ cols: 100, rows: 40 });
+    act(() => resizeObservers.forEach((observed) => observed()));
+    expect(propose).toHaveBeenCalled();
+    // A short screen history takes both at once.
+    expect([terminal.cols, terminal.rows]).toEqual([100, 40]);
+  } finally { cleanup(); }
 });
