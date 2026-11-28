@@ -1,12 +1,8 @@
 import { ArrowDownUp, Cable, ChevronRight, CircleDot, Columns2, FileText, House, Infinity as DurableIcon, Lock, PanelLeftClose, PanelLeftOpen, Plus, Rows2, Settings, SquareTerminal, Waypoints, X } from "lucide-react";
 import {
-  DndContext,
-  PointerSensor,
-  pointerWithin,
+  useDndMonitor,
   useDraggable,
   useDroppable,
-  useSensor,
-  useSensors,
   type DragEndEvent,
   type DragMoveEvent,
   type DragStartEvent,
@@ -27,6 +23,7 @@ import { getSetting, setSetting, useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { TabMenu } from "./TabMenu";
 import { useResolvedShortcuts } from "./shortcut-settings";
+import { dragData, dragPointer, type WorkspaceDragData } from "./workspace-drag";
 import { shortcutLabel, type Platform } from "./shortcuts";
 import { tabSeen, type TabActivity } from "./tab-activity";
 import { strongestTabStatus, tabCommandStatus, tabStatusLabels } from "./tab-status";
@@ -189,18 +186,15 @@ export function TabStrip({
     document.getElementById(tabId(next.id))?.focus();
   };
 
-  // @dnd-kit (pointer events), not HTML5 drag and drop: Tauri's native file drop eats the latter on Windows.
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
-
   /** Which side of the tab under the pointer the dragged tab would land on. */
   const dropAt = (event: DragMoveEvent): DropTarget | null => {
-    const over = event.over;
-    if (!over || over.id === event.active.id) return null;
-    const start = event.activatorEvent as PointerEvent;
-    const before = vertical
-      ? start.clientY + event.delta.y < over.rect.top + over.rect.height / 2
-      : start.clientX + event.delta.x < over.rect.left + over.rect.width / 2;
-    return { id: String(over.id), side: before ? "before" : "after" };
+    const over = dragData(event.over);
+    const active = dragData(event.active);
+    if (active?.type !== "tab" || over?.type !== "tab" || over.tabId === active.tabId) return null;
+    const rect = event.over!.rect;
+    const pointer = dragPointer(event);
+    const before = vertical ? pointer.y < rect.top + rect.height / 2 : pointer.x < rect.left + rect.width / 2;
+    return { id: over.tabId, side: before ? "before" : "after" };
   };
 
   const showDrop = (event: DragMoveEvent) => {
@@ -219,6 +213,18 @@ export function TabStrip({
     if (from < to) to -= 1;
     if (to !== from) onMove(id, to);
   };
+
+  // The workspace's drag context: a tab also drops onto panes (`TabPanels`).
+  useDndMonitor({
+    onDragStart: (event: DragStartEvent) => {
+      const active = dragData(event.active);
+      if (active?.type === "tab") setDragging(active.tabId);
+    },
+    onDragMove: showDrop,
+    onDragOver: showDrop,
+    onDragEnd: endDrag,
+    onDragCancel: () => endDrag(null),
+  });
 
   const ordinals = new Map<string, number>();
   const kinds = new Map<PaneKind["kind"], number>();
@@ -401,90 +407,80 @@ export function TabStrip({
       "flex h-full min-w-0 flex-1 gap-1",
       vertical ? "min-h-0 flex-col" : "items-center",
     )}>
-      <DndContext
-        sensors={sensors}
-        collisionDetection={pointerWithin}
-        onDragStart={(event: DragStartEvent) => setDragging(String(event.active.id))}
-        onDragMove={showDrop}
-        onDragOver={showDrop}
-        onDragEnd={endDrag}
-        onDragCancel={() => endDrag(null)}
+      <div
+        id="workspace-tabs"
+        role="tablist"
+        aria-label={t("tabs.listLabel")}
+        aria-orientation={tabOrientation}
+        className={cn(
+          "flex min-w-0 gap-1 [scrollbar-width:none]",
+          vertical ? "min-h-0 flex-1 flex-col overflow-y-auto" : "items-center overflow-x-auto",
+        )}
+        onKeyDown={onKeyDown}
       >
-        <div
-          id="workspace-tabs"
-          role="tablist"
-          aria-label={t("tabs.listLabel")}
-          aria-orientation={tabOrientation}
-          className={cn(
-            "flex min-w-0 gap-1 [scrollbar-width:none]",
-            vertical ? "min-h-0 flex-1 flex-col overflow-y-auto" : "items-center overflow-x-auto",
-          )}
-          onKeyDown={onKeyDown}
-        >
-          {groups.flatMap((group) => {
-            if (group.type === "tab") return [renderTab(group.tab)];
-            const closed = collapsed.has(group.host.id);
-            const commandStatus = closed ? strongestTabStatus(group.tabs.map(statusOf)) : null;
-            const bellRang = closed && group.tabs.some(({ id }) => flashing.has(id));
-            const agentShared = closed && group.tabs.some(sharesTerminal);
-            const current = closed && group.tabs.some(({ id }) => id === activeId);
-            const host = savedById.get(group.host.id) ?? group.host;
-            const name = workspaceHostName(host, t, privacyMode);
-            const panes = closed ? group.tabs.flatMap(tabPanes) : [];
-            const status = panes.some((pane) => "reconnecting" in pane && pane.reconnecting)
-              ? "connecting"
-              : (["connected", "connecting", "disconnected"] as const)
-                .find((status) => panes.some((pane) => pane.status === status));
-            const title = t("tabs.hostGroup", { name });
-            const label = [
-              title,
-              status && t(`tabs.status.${status}`),
-              ...tabStatusLabels(commandStatus, t),
-              bellRang && t("tabs.terminalBell"),
-              agentShared && t("agentAccess.sharedTerminal"),
-            ].filter(Boolean).join(", ");
-            return [
-              <button
-                key={`host:${group.host.id}`}
-                type="button"
-                aria-expanded={!closed}
-                aria-current={current || undefined}
-                aria-controls={group.tabs.map(({ id }) => tabId(id)).join(" ")}
-                aria-label={label}
-                title={label}
-                className={cn(
-                  "hover:bg-accent focus-visible:ring-ring/50 relative flex h-7 w-full min-w-0 shrink-0 items-center gap-1 rounded-lg text-xs outline-none focus-visible:ring-[3px]",
-                  current ? "bg-surface text-foreground" : "text-muted-foreground",
-                  compact ? "justify-center gap-0.5" : "px-2",
-                )}
-                onClick={() => toggleHost(group.host.id)}
-              >
-                <ChevronRight aria-hidden className={cn("shrink-0", compact ? "size-3" : "size-3.5", !closed && "rotate-90")} />
-                <HostMonogram host={{ ...host, name }}>
-                  {status && <span
-                    aria-hidden
-                    data-status={status}
-                    className={cn(
-                      "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1",
-                      current ? "ring-surface" : "ring-background",
-                      statusDot[status],
-                      status === "connecting" && "motion-safe:animate-pulse",
-                    )}
-                  />}
-                </HostMonogram>
-                {!compact && <span className="truncate">{name}</span>}
-                <TabStatusIndicator status={commandStatus} compact={compact} />
-                {agentShared && <Cable aria-hidden className={cn(
-                  "text-primary size-3 shrink-0",
-                  compact && "absolute bottom-0.5 right-1 size-2.5",
-                )} />}
-                {bellRang && <span aria-hidden data-terminal-bell className="pointer-events-none absolute inset-0 rounded-lg" />}
-              </button>,
-              ...group.tabs.map((tab) => renderTab(tab, true, closed)),
-            ];
-          })}
-        </div>
-      </DndContext>
+        {groups.flatMap((group) => {
+          if (group.type === "tab") return [renderTab(group.tab)];
+          const closed = collapsed.has(group.host.id);
+          const commandStatus = closed ? strongestTabStatus(group.tabs.map(statusOf)) : null;
+          const bellRang = closed && group.tabs.some(({ id }) => flashing.has(id));
+          const agentShared = closed && group.tabs.some(sharesTerminal);
+          const current = closed && group.tabs.some(({ id }) => id === activeId);
+          const host = savedById.get(group.host.id) ?? group.host;
+          const name = workspaceHostName(host, t, privacyMode);
+          const panes = closed ? group.tabs.flatMap(tabPanes) : [];
+          const status = panes.some((pane) => "reconnecting" in pane && pane.reconnecting)
+            ? "connecting"
+            : (["connected", "connecting", "disconnected"] as const)
+              .find((status) => panes.some((pane) => pane.status === status));
+          const title = t("tabs.hostGroup", { name });
+          const label = [
+            title,
+            status && t(`tabs.status.${status}`),
+            ...tabStatusLabels(commandStatus, t),
+            bellRang && t("tabs.terminalBell"),
+            agentShared && t("agentAccess.sharedTerminal"),
+          ].filter(Boolean).join(", ");
+          return [
+            <button
+              key={`host:${group.host.id}`}
+              type="button"
+              aria-expanded={!closed}
+              aria-current={current || undefined}
+              aria-controls={group.tabs.map(({ id }) => tabId(id)).join(" ")}
+              aria-label={label}
+              title={label}
+              className={cn(
+                "hover:bg-accent focus-visible:ring-ring/50 relative flex h-7 w-full min-w-0 shrink-0 items-center gap-1 rounded-lg text-xs outline-none focus-visible:ring-[3px]",
+                current ? "bg-surface text-foreground" : "text-muted-foreground",
+                compact ? "justify-center gap-0.5" : "px-2",
+              )}
+              onClick={() => toggleHost(group.host.id)}
+            >
+              <ChevronRight aria-hidden className={cn("shrink-0", compact ? "size-3" : "size-3.5", !closed && "rotate-90")} />
+              <HostMonogram host={{ ...host, name }}>
+                {status && <span
+                  aria-hidden
+                  data-status={status}
+                  className={cn(
+                    "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1",
+                    current ? "ring-surface" : "ring-background",
+                    statusDot[status],
+                    status === "connecting" && "motion-safe:animate-pulse",
+                  )}
+                />}
+              </HostMonogram>
+              {!compact && <span className="truncate">{name}</span>}
+              <TabStatusIndicator status={commandStatus} compact={compact} />
+              {agentShared && <Cable aria-hidden className={cn(
+                "text-primary size-3 shrink-0",
+                compact && "absolute bottom-0.5 right-1 size-2.5",
+              )} />}
+              {bellRang && <span aria-hidden data-terminal-bell className="pointer-events-none absolute inset-0 rounded-lg" />}
+            </button>,
+            ...group.tabs.map((tab) => renderTab(tab, true, closed)),
+          ];
+        })}
+      </div>
       <div className={cn(
         vertical ? "flex shrink-0 items-center justify-center gap-1" : "contents",
         compact && "flex-col",
@@ -535,7 +531,7 @@ export function TabStrip({
   );
 }
 
-/** One tab: draggable by its body (after a 4px move, so clicks still activate) and a drop target. */
+/** One tab: draggable by its body (after a 4px move, so clicks still activate) onto tabs and panes, and a drop target. */
 function DraggableTab({
   id,
   className,
@@ -552,8 +548,9 @@ function DraggableTab({
   menu: ReactNode;
   children: ReactNode;
 }) {
-  const drag = useDraggable({ id });
-  const drop = useDroppable({ id });
+  const data = { type: "tab", tabId: id } satisfies WorkspaceDragData;
+  const drag = useDraggable({ id: `tab:${id}`, data });
+  const drop = useDroppable({ id: `tab:${id}`, data });
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>

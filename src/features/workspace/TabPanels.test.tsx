@@ -13,6 +13,7 @@ import { TabPanels } from "./TabPanels";
 import { TabStrip } from "./TabStrip";
 import { createTabActivity, statusClearDelay } from "./tab-activity";
 import { emptyTabs, newPane, tabNotifySettings, tabsReducer, type Pane, type TabsAction } from "./tabs";
+import { WorkspaceDragContext } from "./WorkspaceDragContext";
 import { workspaceSetting } from "./workspace-prefs";
 import type { TerminalBrowse } from "@/features/terminal/XtermView";
 
@@ -88,6 +89,7 @@ function renderWorkspace(initialPane: Pane = local("a"), titleTemplate?: string)
   function render() {
     root!.render(
       <TooltipProvider>
+        <WorkspaceDragContext>
         <TabStrip
           activity={activity}
           tabs={state.tabs}
@@ -118,7 +120,9 @@ function renderWorkspace(initialPane: Pane = local("a"), titleTemplate?: string)
           onLocalCwd={() => {}}
           onStatusChange={() => {}}
           onResizeSplit={(tabId, resize) => dispatch({ type: "resizeSplit", tabId, ...resize })}
+          onPaneDrop={dispatch}
         />
+        </WorkspaceDragContext>
       </TooltipProvider>,
     );
   }
@@ -344,6 +348,52 @@ describe("TabPanels", () => {
     expect(container.querySelector("#pane-b input")).toBe(second);
     expect(container.querySelector<HTMLElement>("#pane-a")?.style.left).toBe("50%");
     expect(container.querySelector<HTMLElement>("#pane-b")?.style.left).toBe("0%");
+  });
+
+  it("keeps a pane's Terminal when it is dragged beside another pane", () => {
+    const { container, send } = renderWorkspace();
+    send({ type: "split", orientation: "horizontal", pane: local("b") });
+    send({ type: "split", orientation: "horizontal", pane: local("c") });
+    const input = container.querySelector<HTMLInputElement>("#pane-c input")!;
+    input.value = "unfinished command";
+
+    send({ type: "movePane", paneId: "c", targetPaneId: "a", zone: "up" });
+
+    expect(container.querySelector("#pane-c input")).toBe(input);
+    expect(input.value).toBe("unfinished command");
+    expect(container.querySelector<HTMLElement>("#pane-c")?.style.height).toBe("50%");
+    expect(container.querySelector<HTMLElement>("#pane-a")?.style.top).toBe("50%");
+  });
+
+  it("keeps a tab's Terminals and their Connections when the tab is dropped onto another tab's pane", async () => {
+    const host: Host = {
+      id: "drop-host", name: "Drop Host", address: "example.com", port: 22, user: "deploy",
+      auth: { type: "password" }, jumpHost: null, groupId: null, forwards: [],
+    };
+    const { container, send } = renderWorkspace();
+    send({ type: "open", tabId: "remote", pane: newPane({ kind: "remote-terminal", host }, "r") });
+    send({ type: "split", orientation: "vertical", pane: local("rl") });
+    await act(async () => {});
+    const input = container.querySelector<HTMLInputElement>("#pane-rl input")!;
+    input.value = "unfinished command";
+    const terminals = new Set(testTerminals);
+    vi.mocked(invoke).mockClear();
+
+    send({ type: "activate", id: "work" });
+    send({ type: "moveTabToPane", tabId: "remote", targetPaneId: "a", side: "right" });
+    await act(async () => {});
+
+    expect(container.querySelector("#tabpanel-remote")).toBeNull();
+    const panel = container.querySelector<HTMLElement>("#tabpanel-work")!;
+    expect(panel.querySelector("#pane-rl input")).toBe(input);
+    expect(input.value).toBe("unfinished command");
+    expect(panel.querySelector("#pane-r")).not.toBeNull();
+    // The remote pane's xterm is the same object: nothing unmounted or opened anew.
+    expect(testTerminals.size).toBe(terminals.size);
+    expect([...testTerminals].every((terminal) => terminals.has(terminal))).toBe(true);
+    const calls = vi.mocked(invoke).mock.calls.map(([command]) => command);
+    expect(calls).not.toContain("remote_terminal_open");
+    expect(calls).not.toContain("terminal_close");
   });
 
   it("changes the proportion of a nested split while dragging and keeps it after release", () => {

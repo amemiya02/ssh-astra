@@ -597,6 +597,7 @@
     "splitRight": "Split right",
     "splitDown": "Split down",
     "maximizePane": "Maximize pane",
+    "movePane": "Drag to move pane",
     "restorePaneLayout": "Restore pane layout",
     "focusPaneLeft": "Focus the pane to the left",
     "focusPaneRight": "Focus the pane to the right",
