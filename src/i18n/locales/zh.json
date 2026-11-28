@@ -1670,7 +1670,6 @@
       "copy": "复制",
       "heading": "连接详情：{{host}}",
       "target": "目标：{{target}}",
-      "hiddenAddress": "[地址已隐藏]",
       "prompt": {
         "hostKey": "询问是否信任 {{host}} 的主机密钥（{{algorithm}} {{fingerprint}}）",
         "password": "询问 {{target}} 的密码",
@@ -2521,9 +2520,7 @@
     "connect": "连接"
   },
   "quickConnect": {
-    "action": "快速连接",
     "connectTo": "连接到 {{target}}",
-    "temporaryHost": "临时主机",
     "saveAsHost": "保存为主机",
     "saveAsHostDescription": "为这台主机命名并添加到主机列表。已打开的终端和文件面板会保持连接。",
     "noLongerAvailable": "这台临时主机已不可用。",

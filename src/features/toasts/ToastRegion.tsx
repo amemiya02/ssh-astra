@@ -2,12 +2,14 @@ import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { IconButton } from "@/components/IconButton";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { toastStore } from "./toastStore";
 
 export function ToastRegion() {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   const visible = useStore(toastStore, (state) => state.visible);
-  const messages = visible.map(({ id, kind, message }) => ({ id, kind, text: message(t) }));
+  const messages = visible.map(({ id, kind, message }) => ({ id, kind, text: privacy.text(message(t)) }));
 
   return (
     <>

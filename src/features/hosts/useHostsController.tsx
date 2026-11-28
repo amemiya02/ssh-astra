@@ -5,6 +5,7 @@ import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
 import { connectionsStore, useConnections } from "@/features/connect/connectionsStore";
 import { usePaletteActions } from "@/features/palette/palette-actions";
 import { showToast } from "@/features/toasts/toastStore";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { testHostConnection } from "@/lib/ipc/connections";
 import { clearHostAppFiles, endDurableTerminal, hostAppFiles, listDurableTerminals } from "@/lib/ipc/durable";
@@ -60,6 +61,7 @@ export interface HostsController {
 
 export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (host: Host) => void): HostsController {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   const tree = useHosts((s) => s.tree);
   const [selection, setSelection] = useState<HostSelection | { groupId: GroupId }>(emptyHostSelection);
   const selectedGroupId = "groupId" in selection ? selection.groupId : null;
@@ -266,12 +268,12 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
     <>
       {actionError && (
         <p role="alert" className="text-destructive px-1 text-xs">
-          {actionError}
+          {privacy.text(actionError)}
         </p>
       )}
       {notice && (
         <p role="status" className="text-muted-foreground px-1 text-xs">
-          {notice}
+          {privacy.text(notice)}
         </p>
       )}
     </>

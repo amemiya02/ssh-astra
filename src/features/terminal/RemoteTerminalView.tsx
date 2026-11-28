@@ -433,11 +433,11 @@ export function RemoteTerminalView({
       )}
       {!opened && (
         <ConnectionView host={displayHost} steps={steps} error={error} onRetry={retry} onEditHost={temporary ? undefined : onEditHost} onClose={onClose}
-          details={connectionDetails} />
+          details={connectionDetails} addresses={[host.address]} />
       )}
       {opened && recovery && (
         <DisconnectedOverlay host={displayHost} state={recovery.state} steps={recovery.steps} onReconnect={reconnect}
-          details={connectionDetails} />
+          details={connectionDetails} addresses={[host.address]} />
       )}
       {drop.over && <span aria-hidden className="ring-primary pointer-events-none absolute inset-1 z-10 rounded-md ring-2 ring-inset" />}
       <Dialog open={visible && connected && dropQuestion !== null} onOpenChange={(open) => !open && setDropQuestion(null)}>

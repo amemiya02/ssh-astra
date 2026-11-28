@@ -11,7 +11,7 @@ import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
 import { transfersStore } from "@/features/transfers/transfersStore";
 import { useOsFileDrop } from "@/features/transfers/use-os-file-drop";
-import { privacyModeSetting, workspaceHostName } from "@/features/workspace/privacy-mode";
+import { privacyModeSetting, privateText, workspaceHostName } from "@/features/workspace/privacy-mode";
 import type { ConnectionStatus } from "@/features/workspace/tabs";
 import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import * as edit from "@/lib/ipc/edit";
@@ -183,7 +183,7 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, onStatus
           </ResizablePanelGroup>
         </div>
       </DndContext>
-      {transferError && <p role="alert" className="text-destructive border-t px-3 py-2 text-xs">{transferError}</p>}
+      {transferError && <p role="alert" className="text-destructive border-t px-3 py-2 text-xs">{privateText(transferError, privacyMode)}</p>}
       <TransfersPanel dock="right" visible={active} />
       {active && <EditQuestionDialog store={remote} onDownload={(path) => {
         if (localReady) download([path]);

@@ -14,6 +14,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { shortcutSetting } from "@/features/workspace/shortcut-settings";
 import i18n, { startI18n } from "@/i18n";
 import { toastStore } from "@/features/toasts/toastStore";
+import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeContext } from "@/theme/theme-context";
 import { appearanceSetting } from "@/theme/theme";
@@ -802,6 +803,38 @@ it("offers the link menu on a link even when right-click pastes", async () => {
     vi.mocked(writeText).mockReset();
     vi.mocked(readText).mockReset();
     setSetting(terminalSetting, original);
+  }
+});
+
+it("names an IP address by its stand-in in the right-click menu in privacy mode, but pings, connects to and copies the real one", async () => {
+  const runAtPrompt = vi.fn(() => true);
+  const quickConnect = vi.fn();
+  const mounted = mountTerminal(undefined, undefined, undefined, { atEmptyPrompt: true, runAtPrompt, quickConnect });
+  const { write, hover, rightClick } = linkScreen(mounted);
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  const labels = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((entry) => entry.textContent!);
+  try {
+    setSetting(privacyModeSetting, true);
+    await write("10.9.8.7 is up\r\n");
+    hover(0);
+    await rightClick(0);
+    const [ping, connect] = labels();
+    const [ip] = /(192\.0\.2|198\.51\.100|203\.0\.113)\.\d+/.exec(ping ?? "") ?? [];
+    expect(ping).toBe(`Ping ${ip}`);
+    expect(connect).toBe(`Connect to ${ip}`);
+    expect(document.querySelector('[role="menu"]')!.innerHTML).not.toContain("10.9.8.7");
+    await chooseMenuItem(`Ping ${ip}`);
+    expect(runAtPrompt).toHaveBeenCalledExactlyOnceWith("ping 10.9.8.7");
+    await rightClick(0);
+    await chooseMenuItem(`Connect to ${ip}`);
+    expect(quickConnect).toHaveBeenCalledExactlyOnceWith({ address: "10.9.8.7", port: 22 });
+    await rightClick(0);
+    await chooseMenuItem("Copy address");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("10.9.8.7");
+  } finally {
+    setSetting(privacyModeSetting, false);
+    mounted.cleanup();
+    vi.mocked(writeText).mockReset();
   }
 });
 
