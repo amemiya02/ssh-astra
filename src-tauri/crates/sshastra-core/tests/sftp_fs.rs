@@ -70,6 +70,16 @@ async fn sftp(sshd: &Sshd) -> (SftpFs, tempfile::TempDir) {
     (connection.open_sftp().await.unwrap(), dir)
 }
 
+/// 2 MiB of writes in flight is what an upload over a 100 ms link needed to
+/// keep pace with `scp` (docs/baseline.md, Transfer speed).
+#[test]
+fn uploads_keep_at_least_two_mib_of_writes_in_flight() {
+    let config = SftpFs::session_config();
+    let in_flight = config.max_concurrent_writes as u64 * u64::from(config.max_write_packet_len);
+
+    assert!(in_flight >= 2 * 1024 * 1024, "{in_flight} bytes in flight");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn home_is_the_users_home_directory() {
     let Some(sshd) = support::sshd(Service::Ssh) else {

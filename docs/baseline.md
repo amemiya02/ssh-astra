@@ -112,7 +112,7 @@ The debug E2E build opened one and then two idle Home Windows in the same app pr
 The same 32 MiB file and 1,000 1 KiB files go through each layer in turn, so the layer where time goes shows up as the first one that is much slower than the one below it:
 
 - **SSH channel:** an exec channel running `cat > /dev/null` (upload) or `head -c` (download), with the app's SSH settings and one cipher forced: ChaCha20-Poly1305 (the first choice of both clients) or AES-256-GCM, and once with a 16 MiB receive window instead of the 2 MiB default. This is the encryption and channel window ceiling.
-- **SFTP library:** `russh-sftp` on its own channel, one handle per file, no staging or rename. With the app's settings (16 requests in flight, 32 KiB writes), and for the 32 MiB file also with 64 requests in flight, 256 KiB writes, and a 16 MiB window. Small files go one at a time and 16 at a time on one session.
+- **SFTP library:** `russh-sftp` on its own channel, one handle per file, no staging or rename. With the app's settings (`SftpFs::session_config`: 16 requests in flight and 32 KiB writes until #245, 128 writes in flight since), and for the 32 MiB file also with 64 requests in flight, 256 KiB writes, and a 16 MiB window. Small files go one at a time and 16 at a time on one session.
 - **TransferQueue:** the app's path, including the copy loop, staging, and publication. Every `RemoteFs` and `LocalFs` call it makes is counted and timed (the `calls` field), as is the time its reader and writer wait. Small-file rows divide the time per file by the round trip of an SFTP `stat` measured just before, giving round trips per file.
 - **OpenSSH:** `ssh` channels with each cipher, `scp` (SFTP protocol), `scp -O` (the legacy protocol), `sftp -b`, and `tar` piped through `ssh` for the small files. All commands on a link share one multiplexed Connection per cipher, so none pays for a handshake; the app's transfers likewise reuse a Connection. Downloads are compared byte for byte with the source.
 
@@ -187,3 +187,21 @@ Measured with one round of `pnpm performance:transfers` on the Apple M2 before a
 - On loopback both directions stay within the 10 s target, also under the heavy load of the after round. There the server, not round trips, set the pace: each request took 3 to 5 ms against a 1.2 ms `stat`, and the library with one file at a time took about as long as the queue (3.7 s up, 3.4 s down).
 - The 32 MiB file copies as one file, as before. Its plain numbers fell with the load in the after round as much as the bare library's (26 MiB/s against 125 MiB/s before); at 100 ms it measured 3.6 MiB/s, as in #244.
 - The write's reply still arrives before the close is sent: `russh-sftp` waits for every write before closing a file.
+
+### Large files
+
+Every `SftpFs` session (`SftpFs::session_config`) keeps 128 write requests in flight per upload instead of `russh-sftp`'s 16. Writes stay at 32 KiB, the size every SFTP server accepts, so about 4 MiB is in flight: more than the 2 MiB channel window of an OpenSSH server, which then sets the pace. Reads, the SSH window and the copy loop are unchanged.
+
+Measured with one round of `pnpm performance:transfers both 1 --large-only` each, on the Apple M2, one directly after the other at a load average of 5 to 12. Before is `ae0f9fc`, after is `d307181`. The plain link's SFTP `stat` round trip was 0.6 ms before and 0.3 ms after; the 100 ms link's was 105.2 ms and 108.0 ms.
+
+| 32 MiB, TransferQueue | Plain before | Plain after | 100 ms before | 100 ms after |
+| --- | --- | --- | --- | --- |
+| Upload, MiB/s | 91.3 | 143.9 | 3.6 | 9.4 |
+| Upload vs `scp`, same round | 250% | 276% | 39% | 104% |
+| Download, MiB/s | 84.9 | 119.5 | 7.8 | 6.8 |
+| Download vs `scp`, same round | 213% | 227% | 83% | 77% |
+
+- The 100 ms upload now runs at the speed of OpenSSH's `sftp` (11.0 MiB/s) and of SSH Astra's bare SSH channel (11.6 MiB/s) in the same round, the ceiling of that link. The SFTP library with the app's settings rose from 4.2 to 10.8 MiB/s.
+- Downloads took the same code path in both rounds. Their 100 ms speed follows the 2 MiB receive window each Connection offers the server: the bare SSH channel with that window ran at 80% and 54% of `scp` in the two rounds, and with a 16 MiB window at 175% and 181%. Across the #244 round and these two, TransferQueue downloads at 100 ms measured 77% to 97% of `scp`. A larger window would raise them, but it is a Connection setting that also lets the server send more Terminal output ahead of the Terminal's output backpressure, so it is left for a separate change.
+- Write buffers exist only while a file uploads, at most about 4 MiB per running upload (the default concurrency of 3 gives 12 MiB). An open SFTP file also reserves room for 128 pending replies, a few KiB. Nothing is held while idle, so the idle memory in [Results](#results) is unchanged.
+- The change stays outside `russh-sftp`: it uses the library's `Config.max_concurrent_writes`. Sending close before the last write's reply would still need a change inside the library.

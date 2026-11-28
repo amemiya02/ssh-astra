@@ -22,7 +22,8 @@ use russh_sftp::client::{Config as SftpConfig, SftpSession};
 use serde_json::json;
 use sshastra_core::files::{
     DiskFs, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities, FsResult,
-    LocalFs, NameSearchMode, NameSearchResult, OpenRemote, RemoteFs, TransferQueue, TransferState,
+    LocalFs, NameSearchMode, NameSearchResult, OpenRemote, RemoteFs, SftpFs, TransferQueue,
+    TransferState,
 };
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::{HostKey, KnownHosts};
@@ -973,7 +974,7 @@ async fn layers(port: &str, link: &str, large: &[u8]) {
     }
     let app = (
         raw_config(cipher::CHACHA20_POLY1305, None),
-        SftpConfig::default(),
+        SftpFs::session_config(),
     );
     let small = !large_only();
     sftp_layer(port, link, "SFTP library, app settings", app, large, small).await;
