@@ -50,3 +50,8 @@ export function shouldNotifyOutput({ tab, attention, notifiedSinceSeen }: {
 }): boolean {
   return Boolean(tab.output) && !watched(attention) && !notifiedSinceSeen;
 }
+
+/** A Trigger that notifies does so unless the user is looking at its tab, where the output is in plain sight. */
+export function shouldNotifyTrigger(attention: TabAttention): boolean {
+  return !watched(attention);
+}

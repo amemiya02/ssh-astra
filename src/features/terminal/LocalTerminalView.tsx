@@ -33,6 +33,9 @@ import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
 import { mergeOutput, type OutputMerger } from "./output-merge";
 import { terminalSetting } from "./terminal-prefs";
+import { notifyTrigger } from "./terminal-notifications";
+import { triggerSetting } from "./triggers";
+import { attachTriggers } from "./xterm-triggers";
 
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
 
@@ -109,6 +112,16 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       links,
       linkOpen: () => getSetting(terminalSetting).linkOpen,
       mac: currentPlatform() === "mac",
+    });
+
+    // Only Triggers for every Terminal apply: a Local terminal has no Host or Tags.
+    const triggers = attachTriggers(xterm, {
+      triggers: () => getSetting(triggerSetting).rules,
+      target: () => ({}),
+      onFire: (trigger, line) => {
+        if (trigger.action.type !== "notify" || !activity || activityTabId === undefined) return;
+        notifyTrigger(tRef.current("tabs.localTerminal"), trigger.name, line, { id: activityTabId, ...activity.notification(activityTabId) });
+      },
     });
 
     const offerRestart = () => {
@@ -191,7 +204,13 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         if (!moved?.local) return openLocalTerminal(size(), onEvent, cwd, shellId ?? getSetting(terminalSetting).localShell ?? undefined);
         await Promise.resolve();
         lifetime.signal.throwIfAborted();
-        await restoreTerminalScreen(xterm, moved, lifetime.signal);
+        // The moved screen already ran its Triggers in the other Window.
+        triggers.suspend();
+        try {
+          await restoreTerminalScreen(xterm, moved, lifetime.signal);
+        } finally {
+          triggers.resume();
+        }
         await stageMovedTerminal(moved.id, moved.offset, onEvent);
         fallback = moved.local.shellFallback;
         setShellFallback(fallback);
@@ -296,6 +315,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     return () => {
       disposed = true;
       pathLinks.dispose();
+      triggers.dispose();
       setPathLink(undefined);
       stopProgress?.();
       if (paneId !== undefined) {

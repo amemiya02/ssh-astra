@@ -724,3 +724,59 @@ it("notifies for its tab's own settings and points the notification at the tab",
     });
   }
 });
+
+it("notifies when a Trigger for its Host fires, unless the tab is in view", async () => {
+  await startSettings({
+    load: async () => ({
+      triggers: {
+        rules: [
+          { id: "deploy", name: "Deploy failed", pattern: "deploy failed", kind: "text", enabled: true,
+            scope: { type: "hosts", hostIds: [host.id] }, action: { type: "notify" }, cooldownSeconds: 0 },
+          { id: "elsewhere", name: "Elsewhere", pattern: "deploy", kind: "text", enabled: true,
+            scope: { type: "hosts", hostIds: ["another-host"] }, action: { type: "notify" }, cooldownSeconds: 0 },
+        ],
+      },
+    }),
+    save: async () => undefined,
+  });
+  const activity = createTabActivity({ windowFocused: () => true });
+  activity.updateWorkspace("other", ["other", "work"], new Map());
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  act(() => root.render(
+    <TabActivityContext.Provider value={{ activity, tabId: "work" }}>
+      <RemoteTerminalView paneId="triggered" host={host} active={false} onEditHost={() => {}} onClose={() => {}} />
+    </TabActivityContext.Provider>,
+  ));
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal, { hover() {} }); });
+    const [, args] = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")!;
+    const { onEvent } = args as { onEvent: { onmessage: (message: TerminalMessage) => void } };
+    const notifications = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "notification_show");
+    const output = async (text: string) => {
+      act(() => onEvent.onmessage(Array.from(new TextEncoder().encode(text))));
+      await act(() => new Promise<void>((resolve) => terminal.write("", resolve)));
+    };
+
+    await output("step 1 ok\r\nstep 2: \x1b[31mdeploy failed\x1b[0m (exit 1)\r\n");
+    expect(notifications()).toEqual([["notification_show", {
+      title: "Deploy failed on Production",
+      body: "step 2: deploy failed (exit 1)",
+      tab: "work",
+      whileFocused: true,
+    }]]);
+
+    activity.updateWorkspace("work", ["other", "work"], new Map());
+    await output("deploy failed again\r\n");
+    expect(notifications()).toHaveLength(1);
+  } finally {
+    focus.mockRestore();
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+  }
+});
