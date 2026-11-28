@@ -836,7 +836,10 @@ mod tests {
     fn tmux_view_changes_keep_their_wire_shape() {
         let json = |tmux| serde_json::to_string(&TmuxMessage { tmux }).unwrap();
 
-        assert_eq!(json(TmuxViewMessage::Entered), r#"{"tmux":{"type":"entered"}}"#);
+        assert_eq!(
+            json(TmuxViewMessage::Entered),
+            r#"{"tmux":{"type":"entered"}}"#
+        );
         assert_eq!(
             json(TmuxViewMessage::Left(TmuxLeft::Exited {
                 message: Some("server exited".into())
