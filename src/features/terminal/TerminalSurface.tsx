@@ -56,7 +56,7 @@ import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
 import { mergeOutput } from "./output-merge";
-import { notifyCommandFinished, notifyNewOutput, notifyTrigger, watchTerminalNotifications } from "./terminal-notifications";
+import { notifyCommandFinished, notifyNewOutput, notifyTrigger, watchTerminalBell, watchTerminalNotifications } from "./terminal-notifications";
 import { watchTerminalProgress } from "./terminal-progress";
 import { TerminalCompletionList } from "./TerminalCompletionList";
 import { trackTerminalCompletion, type CompletionView } from "./terminal-completion";
@@ -639,7 +639,7 @@ export function TerminalSurface({
     const onResize = xterm.onResize((next) => {
       if (id !== undefined && canResize) void resizeTerminal(id, next);
     });
-    const onBell = xterm.onBell(() => {
+    const stopBell = watchTerminalBell(xterm, () => {
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
 
@@ -685,7 +685,7 @@ export function TerminalSurface({
       onData.dispose();
       onResize.dispose();
       onBufferChange.dispose();
-      onBell.dispose();
+      stopBell();
       shellIntegration.close(paneId);
       if (id !== undefined) void closeTerminal(id);
     };

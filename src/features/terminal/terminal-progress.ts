@@ -1,4 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
+import { restoringScreen } from "@/features/workspace/tab-window-move";
 
 /** Progress a program reported with `OSC 9;4`; `value` is a percentage. */
 export type TerminalProgress =
@@ -28,12 +29,12 @@ export function parseTerminalProgress(data: string): TerminalProgress | null | u
   }
 }
 
-/** Follows the progress sequences in a Terminal's output; returns the stop call. */
+/** Follows the progress sequences in a Terminal's output, except in a restored screen (`restoringScreen`); returns the stop call. */
 export function watchTerminalProgress(terminal: Terminal, onProgress: (progress: TerminalProgress | null) => void): () => void {
   const handler = terminal.parser.registerOscHandler(9, (data) => {
     const progress = parseTerminalProgress(data);
     if (progress === undefined) return false;
-    onProgress(progress);
+    if (!restoringScreen(terminal)) onProgress(progress);
     return true;
   });
   return () => handler.dispose();
