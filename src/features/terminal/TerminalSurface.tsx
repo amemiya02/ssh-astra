@@ -329,7 +329,7 @@ export function TerminalSurface({
     shellIntegration.open(paneId);
     const stopReview = shellIntegration.store.subscribe(() => invalidateAgentReview(paneId));
     const output = terminalOutputs.track(paneId);
-    const acks = trackOutputAcks();
+    const acks = trackOutputAcks(moved?.offset);
     const screenOutput = mergeOutput((data, messages) => {
       promptInput.beforeWrite();
       suggestions.hide();
@@ -492,6 +492,7 @@ export function TerminalSurface({
         unregisterMove = registerMovableTerminal(paneId, opened, xterm, () => {
           const shell = shellIntegration.store.getState().get(paneId);
           return {
+            offset: acks.offset(),
             cwd: terminalCwds.lastReported(paneId),
             generation,
             marks: marks.snapshot(),

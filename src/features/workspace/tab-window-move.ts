@@ -10,6 +10,8 @@ import { cancelTabMove, completeTabMove, openTabMove, prepareTabMove, readIncomi
 import { movedTabLayout, tabPanes, type Tab } from "./tabs";
 
 type TerminalState = {
+  /** The Terminal's output offset the screen has reached. */
+  offset: number;
   cwd?: string;
   local?: { shellProgram: string; wslDistribution: string | null; shellFallback: boolean };
   generation?: number;

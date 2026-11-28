@@ -224,7 +224,7 @@ export function RemoteTerminalView({
       };
       const moved = incomingPane(paneId);
       if (moved) {
-        await stageMovedTerminal(moved.id, handleEvent, connectPromptChannel(ask, updates));
+        await stageMovedTerminal(moved.id, moved.offset, handleEvent, connectPromptChannel(ask, updates));
         opening = false;
         onSavedHost.current = savedHostTerminal === true;
         return moved.id;

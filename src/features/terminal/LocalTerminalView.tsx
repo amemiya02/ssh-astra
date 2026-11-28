@@ -112,7 +112,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       xterm.options.cursorBlink = true;
       // The exit message can arrive before the open call resolves; this shell must not be adopted then.
       let exited = false;
-      const acks = trackOutputAcks();
+      const acks = trackOutputAcks(moved?.offset);
       const merged = mergeOutput((data) => {
         const bytes = data.byteLength;
         xterm.write(data, () => acks.written(bytes));
@@ -166,7 +166,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         await Promise.resolve();
         lifetime.signal.throwIfAborted();
         await restoreTerminalScreen(xterm, moved, lifetime.signal);
-        await stageMovedTerminal(moved.id, onEvent);
+        await stageMovedTerminal(moved.id, moved.offset, onEvent);
         fallback = moved.local.shellFallback;
         setShellFallback(fallback);
         lastCwd = moved.cwd;
@@ -217,6 +217,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
           }
           if (paneId !== undefined) {
             unregisterMove = registerMovableTerminal(paneId, opened, xterm, () => ({
+              offset: acks.offset(),
               cwd: lastCwd,
               local: { shellProgram, wslDistribution, shellFallback: fallback },
             }));
