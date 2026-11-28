@@ -102,8 +102,8 @@ interface RemoteTerminalViewProps {
   onTerminal?(id: TerminalId | null, savedHost: boolean): void;
   /** Its shell exited, or its dropped Connection could not be reopened; sent before `onStatusChange`. */
   onEnded?(end: TerminalEnd): void;
-  /** Its shell is this Durable Terminal (`undefined`: no longer one, it ended). */
-  onDurable?(durable: DurableTerminalRef | undefined): void;
+  /** Its shell is this Durable Terminal (`undefined` with `ended`: its shell ended). */
+  onDurable?(durable: DurableTerminalRef | undefined, ended?: boolean): void;
 }
 
 /**
@@ -231,7 +231,7 @@ export function RemoteTerminalView({
         if (event.type === "exit") {
           exited = true;
           // Its shell is gone: the pane starts a new one next time.
-          onDurableRef.current?.(undefined);
+          onDurableRef.current?.(undefined, true);
         }
         onEvent(event);
         if (event.type !== "connection") return;

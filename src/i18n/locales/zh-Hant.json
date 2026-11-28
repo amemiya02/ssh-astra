@@ -406,6 +406,37 @@
       "skipped": "已存在同名 Host，已略過：{{names}}。",
       "exportFailed": "無法匯出 Host 清單：{{message}}",
       "importFailed": "無法匯入該檔案：{{message}}"
+    },
+    "durableTerminals": {
+      "action": "Durable Terminal…",
+      "title": "{{host}} 上的 Durable Terminal",
+      "description": "SSH Astra 在這台 Host 上保持執行的 shell。可以在分頁中接入，或結束它。接入一個已在別處接入的終端機會把它移到這裡。",
+      "loading": "正在 Host 上查看…",
+      "empty": "這台 Host 上沒有正在執行的 Durable Terminal。",
+      "started": "啟動於 {{time}}",
+      "pid": "程序 {{pid}}",
+      "attached": "已接入",
+      "detached": "已分離",
+      "attach": "接入",
+      "end": "結束",
+      "refresh": "重新整理",
+      "close": "關閉",
+      "failed": "無法在 Host 上查看：{{message}}",
+      "endFailed": "無法結束 Durable Terminal：{{message}}"
+    },
+    "appFiles": {
+      "action": "清除此 Host 上的應用程式檔案…",
+      "title": "{{host}} 上的應用程式檔案",
+      "description": "SSH Astra 把 Durable Terminal 的輔助程式和它的通訊端放在 Host 上的這個資料夾裡。清除會結束其中所有 Durable Terminal 並刪除這個資料夾。下次啟動 Durable Terminal 時會重新放置。",
+      "loading": "正在 Host 上查看…",
+      "empty": "SSH Astra 沒有在這台 Host 上放置檔案。",
+      "running_one": "其中有 {{count}} 個 Durable Terminal 正在執行，將被結束。",
+      "running_other": "其中有 {{count}} 個 Durable Terminal 正在執行，將被結束。",
+      "clear": "清除",
+      "cancel": "取消",
+      "cleared": "已從 {{host}} 刪除 {{dir}}。",
+      "failed": "無法在 Host 上查看：{{message}}",
+      "clearFailed": "無法清除應用程式檔案：{{message}}"
     }
   },
   "sftp": {
@@ -494,7 +525,23 @@
     },
     "settings": "設定",
     "portForwards": "連接埠轉送",
-    "home": "首頁"
+    "home": "首頁",
+    "closeDurable": {
+      "title_one": "讓 Durable Terminal 繼續執行？",
+      "title_other": "讓 {{count}} 個 Durable Terminal 繼續執行？",
+      "description_one": "它的 shell 和程式會在 Host 上繼續執行，之後可以在 Host 選單的「Durable Terminal」裡重新接入。選擇「結束」會停止它們。",
+      "description_other": "它們的 shell 和程式會在各自的 Host 上繼續執行，之後可以在各 Host 選單的「Durable Terminal」裡重新接入。選擇「結束」會停止它們。",
+      "busy_one": "關閉還會結束另外 {{count}} 個仍在執行的終端機。",
+      "busy_other": "關閉還會結束另外 {{count}} 個仍在執行的終端機。",
+      "keep": "繼續執行",
+      "end": "結束"
+    },
+    "durable": {
+      "attached": "Durable Terminal 已接入",
+      "detached": "Durable Terminal 已分離",
+      "ended": "Durable Terminal 已結束"
+    },
+    "durableEndFailed": "無法結束 {{host}} 上的 Durable Terminal，它仍在執行：{{message}}。請在 Host 選單的「Durable Terminal」裡結束它。"
   },
   "palette": {
     "title": "指令面板",

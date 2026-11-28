@@ -75,6 +75,8 @@ export type Pane = {
   restoreConnection?: "manual" | { order: number };
   /** While a dropped Connection is retried: which try this is, of how many. */
   reconnecting?: ReconnectProgress;
+  /** Its Durable Terminal ended (not saved: a restored pane starts a new one). */
+  durableEnded?: boolean;
 } & PaneKind;
 
 /** How a Terminal ended: its shell exited (`code` is `null` when unknown), or its Connection was lost for good. */
@@ -143,7 +145,7 @@ export type TabsAction =
   | { type: "connectRestoredPane"; paneId: string }
   | { type: "retitle"; paneId: string; title: string }
   | { type: "attachRemoteTerminal"; paneId: string; id: TerminalId | null; savedHost: boolean }
-  | { type: "durableTerminal"; paneId: string; durable: DurableTerminalRef | undefined }
+  | { type: "durableTerminal"; paneId: string; durable: DurableTerminalRef | undefined; ended?: boolean }
   | { type: "showDockView"; paneId: string; view: TerminalDockView }
   | { type: "localCwd"; paneId: string; cwd: string }
   | { type: "status"; paneId: string; status: ConnectionStatus; reconnecting?: ReconnectProgress }
@@ -213,6 +215,23 @@ export function activeTab(state: TabsState): Tab | undefined {
 /** The Connection status the tab shows: its focused pane's, if that is a remote Terminal. */
 export function tabStatus(tab: Tab): ConnectionStatus | undefined {
   return activePane(tab).status;
+}
+
+/**
+ * A Durable Terminal's state as its tab shows it: `attached` while its pane is connected,
+ * `detached` while the Connection is away (the shell runs on), `ended` once its shell ended.
+ * Reads the active pane, then the tab's other panes.
+ */
+export type DurableState = "attached" | "detached" | "ended";
+
+export function tabDurableState(tab: Tab): DurableState | undefined {
+  const panes = [activePane(tab), ...tabPanes(tab)];
+  for (const pane of panes) {
+    if (pane.kind !== "remote-terminal") continue;
+    if (pane.durable) return pane.status === "connected" ? "attached" : "detached";
+    if (pane.durableEnded) return "ended";
+  }
+  return undefined;
 }
 
 export function tabHue(tab: Tab, savedHost?: Host): AnsiHue | undefined {
@@ -328,8 +347,11 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
     }
     case "open": {
       const key = singletonKey(action.pane);
-      if (key) {
-        const open = state.tabs.flatMap(tabPanes).find((pane) => singletonKey(pane) === key);
+      const durableId = action.pane.kind === "remote-terminal" ? action.pane.durable?.id : undefined;
+      if (key || durableId) {
+        const open = state.tabs.flatMap(tabPanes).find((pane) => key
+          ? singletonKey(pane) === key
+          : pane.kind === "remote-terminal" && pane.durable?.id === durableId);
         if (open) return tabsReducer(state, { type: "focusPane", paneId: open.id });
       }
       const tab: Tab = {
@@ -454,8 +476,12 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
     case "durableTerminal": {
       const tab = tabOfPane(state, action.paneId);
       const pane = tab && tabPanes(tab).find((pane) => pane.id === action.paneId);
-      if (pane?.kind !== "remote-terminal" || sameDurable(pane.durable, action.durable)) return state;
-      return updatePane(state, action.paneId, (pane) => ({ ...pane, durable: action.durable }));
+      if (pane?.kind !== "remote-terminal") return state;
+      // Only a pane that showed a Durable Terminal shows it ended.
+      const ended = action.durable === undefined && action.ended === true && (pane.durable !== undefined || pane.durableEnded)
+        ? true : undefined;
+      if (sameDurable(pane.durable, action.durable) && pane.durableEnded === ended) return state;
+      return updatePane(state, action.paneId, (pane) => ({ ...pane, durable: action.durable, durableEnded: ended }));
     }
     case "showDockView":
       return updatePane(state, action.paneId, (pane) => pane.kind === "remote-terminal"
@@ -564,16 +590,32 @@ function busyTerminal(pane: Pane, activity: TerminalActivity | undefined): boole
   return activity !== undefined && (activity.alternateScreen || (activity.shellIntegration && activity.commandRunning));
 }
 
-/** Busy Terminals the close would remove, previewing the same close including its locked-tab guards. */
+/** The panes a close would remove, previewing the same close including its locked-tab guards. */
+function panesClosing(state: TabsState, action: CloseAction): Pane[] {
+  const next = tabsReducer(state, action);
+  if (next === state) return [];
+  const remaining = new Set(next.tabs.flatMap(tabPanes).map((pane) => pane.id));
+  return state.tabs.flatMap(tabPanes).filter((pane) => !remaining.has(pane.id));
+}
+
+/**
+ * Busy Terminals the close would end. Durable Terminals are left out: closing one asks whether
+ * to keep it running or end it (`durableTerminalsClosing`).
+ */
 export function countTerminalsClosing(
   state: TabsState,
   action: CloseAction,
   activity: (paneId: string) => TerminalActivity | undefined,
 ): number {
-  const next = tabsReducer(state, action);
-  if (next === state) return 0;
-  const remaining = new Set(next.tabs.flatMap(tabPanes).map((pane) => pane.id));
-  return state.tabs.flatMap(tabPanes).filter((pane) => !remaining.has(pane.id) && busyTerminal(pane, activity(pane.id))).length;
+  return panesClosing(state, action)
+    .filter((pane) => !(pane.kind === "remote-terminal" && pane.durable) && busyTerminal(pane, activity(pane.id)))
+    .length;
+}
+
+/** The panes showing a Durable Terminal that the close would remove. */
+export function durableTerminalsClosing(state: TabsState, action: CloseAction): Extract<Pane, { kind: "remote-terminal" }>[] {
+  return panesClosing(state, action).filter((pane): pane is Extract<Pane, { kind: "remote-terminal" }> =>
+    pane.kind === "remote-terminal" && pane.durable !== undefined);
 }
 
 function closeTabs(

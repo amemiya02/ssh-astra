@@ -79,6 +79,7 @@ import { echoLatencies } from "./echo-latency";
 import { attachHistorySuggestions } from "./xterm-history-suggestions";
 import { attachLocalEcho } from "./xterm-local-echo";
 import { attachTriggers } from "./xterm-triggers";
+import { durableClose } from "./durable-close";
 
 /** Runs a Command mark shortcut; false leaves the key to the program. */
 function runCommandMarkShortcut(marks: CommandMarks, shortcut: TerminalCommand): boolean {
@@ -541,6 +542,8 @@ export function TerminalSurface({
       return openRef.current(size(), onEvent, lifetime.signal);
     }
 
+    /** The pane closed with End: its Durable Terminal ends instead of detaching. */
+    let endedOnClose = false;
     void openSurface((event) => {
       if (lifetime.signal.aborted || exited) return;
       if (event.type === "output") {
@@ -700,7 +703,8 @@ export function TerminalSurface({
     }).then(
       (opened) => {
         if (lifetime.signal.aborted || exited) {
-          void closeTerminal(opened);
+          // Closed while opening: a Durable Terminal stays unless the pane closed with End.
+          void closeTerminal(opened, !exited && !endedOnClose);
           return;
         }
         id = opened;
@@ -818,7 +822,8 @@ export function TerminalSurface({
       onBufferChange.dispose();
       stopBell();
       shellIntegration.close(paneId);
-      if (id !== undefined) void closeTerminal(id);
+      endedOnClose = durableClose.take(paneId);
+      if (id !== undefined) void closeTerminal(id, !endedOnClose);
     };
   }, [activity, activityTabId, broadcast, paneId, tabId, typeRef]);
 

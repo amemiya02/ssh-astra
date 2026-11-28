@@ -406,6 +406,37 @@
       "skipped": "Skipped because a Host with the same name exists: {{names}}.",
       "exportFailed": "Could not export the Host list: {{message}}",
       "importFailed": "Could not import the file: {{message}}"
+    },
+    "durableTerminals": {
+      "action": "Durable Terminals…",
+      "title": "Durable Terminals on {{host}}",
+      "description": "Shells SSH Astra keeps running on this Host. Attach to one in a tab, or end it. Attaching to one that is attached elsewhere moves it here.",
+      "loading": "Looking on the Host…",
+      "empty": "No Durable Terminal is running on this Host.",
+      "started": "Started {{time}}",
+      "pid": "Process {{pid}}",
+      "attached": "Attached",
+      "detached": "Detached",
+      "attach": "Attach",
+      "end": "End",
+      "refresh": "Refresh",
+      "close": "Close",
+      "failed": "Could not look on the Host: {{message}}",
+      "endFailed": "Could not end the Durable Terminal: {{message}}"
+    },
+    "appFiles": {
+      "action": "Clear app files on this Host…",
+      "title": "App files on {{host}}",
+      "description": "SSH Astra keeps the Durable Terminal helper and its sockets in this folder on the Host. Clearing ends every Durable Terminal there and removes the folder. It is placed there again the next time a Durable Terminal starts.",
+      "loading": "Looking on the Host…",
+      "empty": "SSH Astra keeps no files on this Host.",
+      "running_one": "{{count}} Durable Terminal is running there and will end.",
+      "running_other": "{{count}} Durable Terminals are running there and will end.",
+      "clear": "Clear",
+      "cancel": "Cancel",
+      "cleared": "Removed {{dir}} from {{host}}.",
+      "failed": "Could not look on the Host: {{message}}",
+      "clearFailed": "Could not clear the app files: {{message}}"
     }
   },
   "sftp": {
@@ -494,7 +525,23 @@
     },
     "settings": "Settings",
     "portForwards": "Port forwards",
-    "home": "Home"
+    "home": "Home",
+    "closeDurable": {
+      "title_one": "Keep the Durable Terminal running?",
+      "title_other": "Keep {{count}} Durable Terminals running?",
+      "description_one": "Its shell and programs go on running on the Host, and you can attach to it again from the Host's menu, under Durable Terminals. End stops them.",
+      "description_other": "Their shells and programs go on running on their Hosts, and you can attach to them again from each Host's menu, under Durable Terminals. End stops them.",
+      "busy_one": "Closing also ends {{count}} other busy Terminal.",
+      "busy_other": "Closing also ends {{count}} other busy Terminals.",
+      "keep": "Keep running",
+      "end": "End"
+    },
+    "durable": {
+      "attached": "Durable Terminal attached",
+      "detached": "Durable Terminal detached",
+      "ended": "Durable Terminal ended"
+    },
+    "durableEndFailed": "The Durable Terminal on {{host}} could not be ended and keeps running: {{message}}. End it from the Host's menu, under Durable Terminals."
   },
   "palette": {
     "title": "Command palette",
