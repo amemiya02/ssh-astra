@@ -64,6 +64,32 @@ async function transportEndpoint(): Promise<string> {
   return matched;
 }
 
+/**
+ * Drags tab `tabId` of the selected Window by its body and releases it at desktop point `to`.
+ * Dispatched as DOM pointer events: WebDriver's own pointer cannot leave the viewport.
+ */
+async function dragTabTo(tabId: string, to: { x: number; y: number }): Promise<void> {
+  // No window manager runs under xvfb, so the client area starts at the Window's position.
+  const { x, y } = await browser.getWindowRect();
+  await browser.execute(async (id, clientX, clientY) => {
+    const tab = document.getElementById(id)?.closest("[data-tab]");
+    if (!tab) throw new Error(`Tab ${id} is missing before dragging it.`);
+    const bounds = tab.getBoundingClientRect();
+    const start = { x: bounds.x + 20, y: bounds.y + bounds.height / 2 };
+    const pointer = (target: EventTarget, type: string, at: { x: number; y: number }) => target.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, button: 0, isPrimary: true, pointerId: 1, clientX: at.x, clientY: at.y,
+    }));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+    pointer(tab, "pointerdown", start);
+    await settle();
+    pointer(document, "pointermove", { x: start.x + 12, y: start.y });
+    await settle();
+    pointer(document, "pointermove", { x: clientX, y: clientY });
+    await settle();
+    pointer(document, "pointerup", { x: clientX, y: clientY });
+  }, tabId, to.x - x, to.y - y);
+}
+
 async function requestAppQuit(label: string): Promise<void> {
   await browser.execute((targetLabel) => {
     const tauri = (window as unknown as {
@@ -189,7 +215,53 @@ describe("SSH Astra Windows", function () {
       (await terminalText()).every((text, pane) => text.split("\n").includes(`after-${shells[pane]}`)));
     await selectWindow(second);
     await browser.waitUntil(async () => !(await tabIds()).includes(movedTab));
+
+    // Drag the split back into the second Window, then out of it onto the empty desktop.
+    // Every Window's place is fixed so the drop points land where intended (1440x900 screen).
+    await browser.setWindowRect(720, 0, 700, 450);
+    await selectWindow(main);
+    await browser.setWindowRect(0, 0, 700, 450);
     await selectWindow(destination);
+    await browser.setWindowRect(0, 460, 700, 430);
+    const showsMovedSplit = async (label: string, mark: string) => {
+      await selectWindow(label);
+      await browser.waitUntil(async () => await activeTab().getAttribute("id") === movedTab);
+      await expect(shownPanes()).toBeElementsArrayOfSize(2);
+      // The screens came along: the shells' earlier output is still there.
+      await browser.waitUntil(async () => (await identities()).join(",") === shells.join(","));
+      await browser.waitUntil(() => browser.execute(() =>
+        !document.querySelector('[role="tabpanel"][id^="tabpanel-"]:not([hidden])')?.closest("[inert]")));
+      await expect(activeTab().$('[data-status="connected"]')).toExist();
+      expect(await liveConnections()).toBe(1);
+      // The same shells answer in the new place.
+      for (const pane of [0, 1]) {
+        await typeCommand(`printf '${mark}-%s:%s\\n' "$ASTRA_PANE" "$$"`, pane);
+      }
+      await browser.waitUntil(async () =>
+        (await terminalText()).every((text, pane) => text.split("\n").includes(`${mark}-${shells[pane]}`)));
+    };
+    await dragTabTo(movedTab, { x: 1000, y: 200 });
+    await showsMovedSplit(second, "dropped");
+    expect(await browser.getWindowHandles()).toHaveLength(3);
+    await selectWindow(destination);
+    await browser.waitUntil(async () => !(await tabIds()).includes(movedTab));
+    await browser.closeWindow();
+    await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2);
+
+    await selectWindow(second);
+    const desktop = { x: 350, y: 700 };
+    await dragTabTo(movedTab, desktop);
+    await browser.waitUntil(async () => (handles = await browser.getWindowHandles()).length === 3);
+    const torn = handles.find((label) => label !== main && label !== second)!;
+    await showsMovedSplit(torn, "torn");
+    // The new Window opened under the pointer, the size of the one the tab left.
+    const tornRect = await browser.getWindowRect();
+    expect(tornRect.x <= desktop.x && desktop.x < tornRect.x + tornRect.width).toBe(true);
+    expect(tornRect.y <= desktop.y && desktop.y < tornRect.y + tornRect.height).toBe(true);
+    expect(tornRect.width).toBe(700);
+    await selectWindow(second);
+    await browser.waitUntil(async () => !(await tabIds()).includes(movedTab));
+    await selectWindow(torn);
     await browser.closeWindow();
     await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2);
     await selectWindow(second);

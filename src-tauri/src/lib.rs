@@ -282,6 +282,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             windows::window_new,
+            windows::tab_drop::window_tab_drop_target,
             windows::tab_move::window_prepare_tab_move,
             windows::tab_move::window_open_tab_move,
             windows::tab_move::window_incoming_tab_move,

@@ -6,7 +6,7 @@ import type { TrackedShell } from "@/features/terminal/shellIntegration";
 import { terminalOutputs } from "@/features/terminal/terminal-outputs";
 import { isTemporaryHost } from "@/lib/ipc/hosts";
 import { drainTerminalWrites, type TerminalId, type TerminalSize } from "@/lib/ipc/terminal";
-import { cancelTabMove, completeTabMove, openTabMove, prepareTabMove, readIncomingTabMove } from "@/lib/ipc/windows";
+import { cancelTabMove, completeTabMove, openTabMove, prepareTabMove, readIncomingTabMove, type TabDrop } from "@/lib/ipc/windows";
 import { movedTabLayout, tabPanes, type Tab } from "./tabs";
 
 type TerminalState = {
@@ -64,6 +64,39 @@ export function canMoveToWindow(tab: Tab, live: ReadonlyMap<string, unknown>): b
   });
 }
 
+/** A tmux view's tab, or a tab with the Terminal tmux runs in: neither can move yet. */
+export function tmuxViewIn(tab: Tab): boolean {
+  return tab.tmux !== undefined || tabPanes(tab).some((pane) => pane.tmuxView);
+}
+
+/** Why a tab dragged out of its Window stays: `null` when it moves. */
+export type DragOutRefusal = "home" | "notTerminal" | "tmuxView" | "notReady" | "onlyTab";
+
+/**
+ * Whether a tab dropped outside its Window moves: to a new Window on the desktop (`newWindow`) or
+ * into another open Window (`window`). Only Terminal tabs move (Home is each Window's own; the
+ * other pages open again in any Window). A locked tab moves and stays locked. A Window's only tab
+ * moves only into another Window: on the desktop it would just be the same Window again.
+ */
+export function dragOutRefusal(tab: Tab, { live, destination, onlyTab }: {
+  live: ReadonlyMap<string, unknown>;
+  destination: "newWindow" | "window";
+  onlyTab: boolean;
+}): DragOutRefusal | null {
+  const panes = tabPanes(tab);
+  if (panes.some((pane) => pane.kind === "home")) return "home";
+  if (tmuxViewIn(tab)) return "tmuxView";
+  if (panes.some((pane) => pane.kind !== "local-terminal" && pane.kind !== "remote-terminal")) return "notTerminal";
+  if (!canMoveToWindow(tab, live)) return "notReady";
+  if (onlyTab && destination === "newWindow") return "onlyTab";
+  return null;
+}
+
+/** `dragOutRefusal` with this Window's live Terminals. */
+export function dragOutRefusalNow(tab: Tab, destination: "newWindow" | "window", onlyTab: boolean): DragOutRefusal | null {
+  return dragOutRefusal(tab, { live: liveMoveTerminals.getState(), destination, onlyTab });
+}
+
 interface Fence {
   token: string;
   panes: Map<string, () => void>;
@@ -97,7 +130,17 @@ function renderComplete(xterm: XTerm): Promise<void> {
   return new Promise((resolve) => xterm.write("", resolve));
 }
 
-export async function moveTabToNewWindow(tab: Tab): Promise<void> {
+/** Moves `tab` to a new Window; one opened by a drop (`drop`) appears under the pointer. */
+export function moveTabToNewWindow(tab: Tab, drop?: TabDrop): Promise<void> {
+  return moveTab(tab, undefined, drop);
+}
+
+/** Moves `tab` into the open Window `label`, which shows it as its last tab. */
+export function moveTabIntoWindow(tab: Tab, label: string): Promise<void> {
+  return moveTab(tab, label);
+}
+
+async function moveTab(tab: Tab, into: string | undefined, drop?: TabDrop): Promise<void> {
   const live = liveMoveTerminals.getState();
   if (fence || !canMoveToWindow(tab, live)) throw new Error("The tab is not ready to move");
   const token = crypto.randomUUID();
@@ -117,7 +160,7 @@ export async function moveTabToNewWindow(tab: Tab): Promise<void> {
   }));
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
-    await prepareTabMove(token, ids, temporaryHosts);
+    await prepareTabMove(token, ids, temporaryHosts, into);
     await Promise.race([
       drained.then(() => drainTerminalWrites(ids)),
       new Promise<never>((_, reject) => {
@@ -141,7 +184,7 @@ export async function moveTabToNewWindow(tab: Tab): Promise<void> {
         recording: output?.recording ?? false,
       } satisfies MovedPane];
     })) };
-    await openTabMove(token, payload);
+    await openTabMove(token, payload, drop);
   } catch (error) {
     await cancelTabMove(token).catch(() => undefined);
     throw error;
@@ -151,29 +194,93 @@ export async function moveTabToNewWindow(tab: Tab): Promise<void> {
   }
 }
 
-let incoming: {
+interface Incoming {
   move: TabMove;
   waiting: Set<string>;
+  /** Settles once the move completes; it never settles if it fails. */
   ready: Promise<void>;
   finish(): void;
-} | undefined;
+  /** The move failed before this Window asked to complete it. */
+  fail(): void;
+}
+
+let incoming: Incoming | undefined;
+
+/**
+ * Settles `true` when the move completes, `false` when it fails; gives up after `giveUpAfter` ms.
+ * A failed move's panes stay readable (`incomingPane`, so they never open Terminals of their own)
+ * until `release`.
+ */
+function receive(move: TabMove, giveUpAfter?: number): {
+  tab: Tab; settled: Promise<boolean>; ready: Promise<void>; release(): void;
+} {
+  const waiting = new Set(Object.keys(move.panes));
+  let settle!: (completed: boolean) => void;
+  const settled = new Promise<boolean>((resolve) => { settle = resolve; });
+  const ready = settled.then((completed) => completed ? undefined : new Promise<never>(() => {}));
+  let finishing = false;
+  const entry: Incoming = {
+    move,
+    waiting,
+    ready,
+    finish() {
+      finishing = true;
+      void completeTabMove().then(() => settle(true), () => settle(false));
+    },
+    fail() {
+      if (!finishing) settle(false);
+    },
+  };
+  const timer = giveUpAfter === undefined ? undefined : setTimeout(() => entry.fail(), giveUpAfter);
+  incoming = entry;
+  if (waiting.size === 0) entry.finish();
+  const release = () => {
+    if (incoming === entry) incoming = undefined;
+  };
+  void settled.then((completed) => {
+    clearTimeout(timer);
+    if (completed) release();
+  });
+  return { tab: move.tab, settled, ready, release };
+}
 
 /** The payload is delivered only to the new Window, and exists only during the handoff. */
 export async function incomingTabMove(): Promise<{ tab: Tab; ready: Promise<void> } | null> {
   const move = await readIncomingTabMove<TabMove>();
   if (!move) return null;
-  const waiting = new Set(Object.keys(move.panes));
-  let finish!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    finish = () => {
-      // The native timeout closes a target that cannot adopt its tab.
-      void completeTabMove().then(resolve, () => undefined);
-    };
-  });
-  incoming = { move, waiting, ready, finish };
-  if (waiting.size === 0) finish();
-  void ready.then(() => { incoming = undefined; });
-  return { tab: move.tab, ready };
+  // The native timeout closes a target that cannot adopt its tab.
+  const { tab, ready } = receive(move);
+  return { tab, ready };
+}
+
+/** Longer than the native handoff's own timeout, in case its failure notice never arrives. */
+const adoptionTimeout = 20_000;
+
+let arriving: { failed: boolean } | undefined;
+
+/**
+ * Reads the tab another Window is moving into this open one (after `onTabMovesIn` said so).
+ * `settled` is `true` once it is this Window's, `false` if the move failed: the tab goes again,
+ * then `release` lets another move in.
+ */
+export async function adoptIncomingTabMove(): Promise<{ tab: Tab; settled: Promise<boolean>; release(): void } | null> {
+  if (incoming || arriving) return null;
+  const marker = { failed: false };
+  arriving = marker;
+  try {
+    const move = await readIncomingTabMove<TabMove>();
+    if (!move || marker.failed) return null;
+    const { tab, settled, release } = receive(move, adoptionTimeout);
+    return { tab, settled, release };
+  } finally {
+    arriving = undefined;
+  }
+}
+
+/** The Window moving a tab here gave up. */
+export function incomingTabMoveFailed() {
+  if (arriving) arriving.failed = true;
+  incoming?.fail();
 }
 
 export function incomingPane(paneId: string): MovedPane | undefined {

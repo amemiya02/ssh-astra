@@ -23,7 +23,7 @@ import { getSetting, setSetting, useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { TabMenu } from "./TabMenu";
 import { useResolvedShortcuts } from "./shortcut-settings";
-import { dragData, dragPointer, type WorkspaceDragData } from "./workspace-drag";
+import { dragData, dragPointer, dragStart, outsideViewport, type WorkspaceDragData } from "./workspace-drag";
 import { shortcutLabel, type Platform } from "./shortcuts";
 import { tabSeen, type TabActivity } from "./tab-activity";
 import { strongestTabStatus, tabCommandStatus, tabStatusLabels } from "./tab-status";
@@ -51,6 +51,17 @@ import {
   type TabMenuAction,
 } from "./tabs";
 
+/**
+ * A tab released outside the Window: the pointer (`x`, `y`) and where the drag started
+ * (`grabX`, `grabY`), in this Window's client coordinates.
+ */
+export interface TabDragOut {
+  x: number;
+  y: number;
+  grabX: number;
+  grabY: number;
+}
+
 interface TabStripProps {
   activity: TabActivity;
   tabs: Tab[];
@@ -69,6 +80,8 @@ interface TabStripProps {
   onSplit(orientation: SplitOrientation): void;
   onSaveTemporaryHost?(host: TemporaryHost): void;
   onMoveToWindow?(tab: Tab): void;
+  /** A tab dragged out of the Window and released there. */
+  onDragOut?(id: string, drop: TabDragOut): void;
   /** The tab whose title is being edited in place (F2, or Rename tab in its menu). */
   renamingId?: string | null;
   /** Starts editing a tab's title in place, or ends it (`null`). */
@@ -126,6 +139,7 @@ export function TabStrip({
   onSplit,
   onSaveTemporaryHost,
   onMoveToWindow,
+  onDragOut,
   renamingId = null,
   onRenamingChange,
 }: TabStripProps) {
@@ -218,6 +232,14 @@ export function TabStrip({
     const id = dragging;
     setDragging(null);
     setDrop(null);
+    if (id && event && onDragOut) {
+      const pointer = dragPointer(event);
+      if (outsideViewport(pointer, window.innerWidth, window.innerHeight)) {
+        const grab = dragStart(event);
+        onDragOut(id, { ...pointer, grabX: grab.x, grabY: grab.y });
+        return;
+      }
+    }
     if (!id || !target) return;
     const from = tabs.findIndex((tab) => tab.id === id);
     let to = tabs.findIndex((tab) => tab.id === target.id) + (target.side === "after" ? 1 : 0);

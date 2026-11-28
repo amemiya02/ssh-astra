@@ -15,6 +15,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { quickConnectLabel } from "@/features/connect/quick-connect";
 import { hostsStore } from "@/features/hosts/hostsStore";
+import { toastStore } from "@/features/toasts/toastStore";
 import { updatesStore } from "@/features/updates/updatesStore";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import { emptyTabs, newPane, tabsReducer, type TabsAction, type TabsState } from "@/features/workspace/tabs";
@@ -108,6 +109,9 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
       if (command === "forwards_watch") return initialForwards;
       if (command === "connections_watch") return initialHeld;
       if (command === "window_try_close") return true;
+      if (command === "window_tab_drop_target") return tabDropAnswer;
+      if (command === "window_incoming_tab_move") return incomingTabMovePayload;
+      if (command === "window_complete_tab_move" && completeTabMoveFails) throw new Error("The tab could not move");
       if (command === "quit_live_connection_count") return liveConnectionCount;
       if (command === "hosts_import_source" && args?.source?.kind === "csv") return {
         tree: { hosts: savedHosts, groups: [] },
@@ -198,12 +202,25 @@ vi.mock("@tauri-apps/api/webview", () => ({
 
 /** While set, moving a tab to a new Window waits for this instead of the native handoff. */
 let fakeTabMove: Promise<void> | undefined;
+/** Every tab move asked for: to a new Window (where it was dropped) or into an open one. */
+const tabMoves: { tabId: string; drop?: unknown; into?: string }[] = [];
+/** What `window_tab_drop_target` answers, and the tab another Window moves into this one. */
+let tabDropAnswer: unknown = { type: "desktop" };
+let incomingTabMovePayload: unknown = null;
+let completeTabMoveFails = false;
 vi.mock("@/features/workspace/tab-window-move", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/features/workspace/tab-window-move")>();
   return {
     ...actual,
     canMoveToWindow: (...args: Parameters<typeof actual.canMoveToWindow>) => fakeTabMove !== undefined || actual.canMoveToWindow(...args),
-    moveTabToNewWindow: (tab: Parameters<typeof actual.moveTabToNewWindow>[0]) => fakeTabMove ?? actual.moveTabToNewWindow(tab),
+    moveTabToNewWindow: (...args: Parameters<typeof actual.moveTabToNewWindow>) => {
+      tabMoves.push({ tabId: args[0].id, drop: args[1] });
+      return fakeTabMove ?? actual.moveTabToNewWindow(...args);
+    },
+    moveTabIntoWindow: (...args: Parameters<typeof actual.moveTabIntoWindow>) => {
+      tabMoves.push({ tabId: args[0].id, into: args[1] });
+      return fakeTabMove ?? actual.moveTabIntoWindow(...args);
+    },
   };
 });
 
@@ -298,6 +315,10 @@ afterEach(async () => {
   await unmount();
   renderTerminalMenu = false;
   fakeTabMove = undefined;
+  tabMoves.length = 0;
+  tabDropAnswer = { type: "desktop" };
+  incomingTabMovePayload = null;
+  completeTabMoveFails = false;
   snippetLibrary = [];
   if (savedHosts.length > 0) {
     savedHosts = [];
@@ -1801,6 +1822,119 @@ it("broadcasts to a named group across tabs, pauses it, and saves it with the la
   await closePaneShortcut();
   expect(groupTags()).toEqual([["pane-other", "Web"]]);
   expect(saved()).toEqual([{ id: expect.any(String), name: "Web", paneIds: ["other"] }]);
+});
+
+/** Drags tab `id` by its body and releases it `to` (client coordinates; outside the Window when past its edges). */
+async function dragTab(id: string, to: { x: number; y: number }) {
+  const element = document.querySelector<HTMLElement>(`[data-tab="${id}"]`)!;
+  const pointer = (target: EventTarget, type: string, clientX: number, clientY: number) => target.dispatchEvent(new PointerEvent(type, {
+    bubbles: true, cancelable: true, button: 0, isPrimary: true, pointerId: 1, clientX, clientY,
+  }));
+  act(() => pointer(element, "pointerdown", 60, 14));
+  act(() => pointer(document, "pointermove", 70, 14));
+  act(() => pointer(document, "pointermove", to.x, to.y));
+  await act(async () => pointer(document, "pointerup", to.x, to.y));
+}
+
+const outside = () => ({ x: window.innerWidth + 300, y: 120 });
+
+it("opens a tab dragged out onto the desktop in a new Window under the pointer, or moves it into the Window it is dropped on", async () => {
+  enableDesktopWindow();
+  await render(workspace(
+    { type: "open", tabId: "work", pane: local("a") },
+    { type: "open", tabId: "other", pane: local("other") },
+    { type: "setTabLocked", id: "other", locked: true },
+  ));
+  fakeTabMove = Promise.resolve();
+
+  await dragTab("other", outside());
+  expect(tabMoves).toEqual([{ tabId: "other", drop: { ...outside(), grabX: 60, grabY: 14 } }]);
+  expect(tabIds()).toEqual(["tab-work"]);
+
+  // A Window's only tab can still go into another Window.
+  tabDropAnswer = { type: "window", label: "window-2" };
+  await dragTab("work", outside());
+  expect(tabMoves.at(-1)).toEqual({ tabId: "work", into: "window-2" });
+  expect(tabIds()).toEqual([]);
+});
+
+it("leaves a tab where it is when it is dropped on its own Window's frame or released inside", async () => {
+  enableDesktopWindow();
+  await render(workspace(
+    { type: "open", tabId: "work", pane: local("a") },
+    { type: "open", tabId: "other", pane: local("other") },
+  ));
+  fakeTabMove = Promise.resolve();
+  tabDropAnswer = { type: "inside" };
+  await dragTab("other", outside());
+  await dragTab("other", { x: 300, y: 300 });
+  expect(tabMoves).toEqual([]);
+  expect(tabIds()).toEqual(["tab-work", "tab-other"]);
+});
+
+it("says why Home, a page or a Window's only tab stays when dragged out onto the desktop", async () => {
+  enableDesktopWindow();
+  await render(workspace(
+    { type: "open", tabId: "home", pane: newPane({ kind: "home" }) },
+    { type: "open", tabId: "transfers", pane: newPane({ kind: "transfers" }) },
+  ));
+  fakeTabMove = Promise.resolve();
+  await dragTab("home", outside());
+  expect(document.body.textContent).toContain("Home stays in its Window: every Window has its own.");
+  await dragTab("transfers", outside());
+  expect(document.body.textContent).toContain("Only Terminal tabs can be dragged to another Window.");
+  expect(tabMoves).toEqual([]);
+  await unmount();
+
+  enableDesktopWindow();
+  await render(workspace({ type: "open", tabId: "work", pane: local("a") }));
+  fakeTabMove = Promise.resolve();
+  await dragTab("work", outside());
+  expect(document.body.textContent).toContain("This is the Window's only tab. Drop it onto another Window to move it there.");
+  expect(tabMoves).toEqual([]);
+  expect(tabIds()).toEqual(["tab-work"]);
+  // Leave no notifications for the next test.
+  act(() => {
+    for (let toast; (toast = toastStore.getState().visible[0]);) toastStore.getState().dismiss(toast.id);
+  });
+});
+
+it("shows a tab another Window drops here as its last tab, still locked", async () => {
+  enableDesktopWindow();
+  await render(workspace({ type: "open", tabId: "work", pane: local("a") }));
+  const arriving = newPane({ kind: "local-terminal" }, "arrived");
+  incomingTabMovePayload = {
+    tab: { id: "arrived", activePaneId: "arrived", layout: { type: "pane", pane: arriving }, locked: true },
+    panes: { arrived: {
+      id: 77, offset: 0, grid: { cols: 80, rows: 24 }, screen: "moved screen", scrollOffset: 0, log: false, recording: false,
+      local: { shellProgram: "zsh", wslDistribution: null, shellFallback: false },
+    } },
+  };
+  await act(async () => emit("tab-move-incoming"));
+  await act(async () => {});
+  expect(tabIds()).toEqual(["tab-work", "tab-arrived"]);
+  expect(document.getElementById("tab-arrived")?.getAttribute("aria-selected")).toBe("true");
+  expect(document.getElementById("tab-arrived")?.getAttribute("aria-label")).toContain("Locked");
+  await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain("window_complete_tab_move"));
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith("window_stage_moved_terminal", expect.objectContaining({ id: 77, offset: 0 }));
+});
+
+it("gives a tab another Window drops here back if the move fails", async () => {
+  enableDesktopWindow();
+  incomingTabMovePayload = {
+    tab: { id: "arrived", activePaneId: "arrived", layout: { type: "pane", pane: newPane({ kind: "local-terminal" }, "arrived") } },
+    panes: { arrived: {
+      id: 77, offset: 0, grid: { cols: 80, rows: 24 }, screen: "moved screen", scrollOffset: 0, log: false, recording: false,
+      local: { shellProgram: "zsh", wslDistribution: null, shellFallback: false },
+    } },
+  };
+  completeTabMoveFails = true;
+  await render(workspace({ type: "open", tabId: "work", pane: local("a") }));
+  await act(async () => emit("tab-move-incoming"));
+  await vi.waitFor(() => expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain("window_complete_tab_move"));
+  await act(async () => {});
+  expect(tabIds()).toEqual(["tab-work"]);
+  expect(document.getElementById("tab-work")?.getAttribute("aria-selected")).toBe("true");
 });
 
 it("takes the Terminals of a tab moved to another Window out of its groups, keeping them if the move fails", async () => {

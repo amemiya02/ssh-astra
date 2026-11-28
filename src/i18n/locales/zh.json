@@ -576,6 +576,14 @@
     "duplicate": "复制标签",
     "moveToNewWindow": "移到新窗口",
     "moveToNewWindowFailed": "无法将标签移到新窗口。",
+    "moveIntoWindowFailed": "无法将标签移到另一个窗口。",
+    "moveRefused": {
+      "home": "主页留在所在的窗口：每个窗口都有自己的主页。",
+      "notTerminal": "只有终端标签可以拖到另一个窗口。请在那个窗口里打开此页面。",
+      "tmuxView": "显示 tmux 视图的标签暂时不能移到另一个窗口。请先分离 tmux。",
+      "notReady": "标签里的终端打开后才能移动。",
+      "onlyTab": "这是窗口里唯一的标签。把它拖到另一个窗口上即可移过去。"
+    },
     "rename": "重命名标签",
     "renameHint": "回车保存，Esc 取消。清空标题即可恢复自动命名。",
     "title": "标签标题",

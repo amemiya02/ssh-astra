@@ -1276,3 +1276,23 @@ describe("startupTabs", () => {
     expect(state.activeId).toBe(state.tabs[0]!.id);
   });
 });
+
+describe("a tab moved in from another Window", () => {
+  const moved = { id: "moved", activePaneId: "m", layout: { type: "pane", pane: newPane({ kind: "local-terminal" }, "m") }, locked: true } as const;
+
+  it("joins at the end of the strip as the active tab, keeping its lock", () => {
+    const start = tabsReducer(emptyTabs, { type: "open", tabId: "home", pane: newPane({ kind: "home" }, "h") });
+    const next = tabsReducer(start, { type: "adoptMovedTab", tab: moved });
+    expect(next.tabs.map((tab) => tab.id)).toEqual(["home", "moved"]);
+    expect(next.activeId).toBe("moved");
+    expect(next.tabs[1]!.locked).toBe(true);
+  });
+
+  it("leaves again, lock and all, when the move fails", () => {
+    const start = tabsReducer(emptyTabs, { type: "open", tabId: "home", pane: newPane({ kind: "home" }, "h") });
+    const adopted = tabsReducer(start, { type: "adoptMovedTab", tab: moved });
+    const back = tabsReducer(adopted, { type: "removeMovedTab", id: "moved" });
+    expect(back.tabs.map((tab) => tab.id)).toEqual(["home"]);
+    expect(back.activeId).toBe("home");
+  });
+});
