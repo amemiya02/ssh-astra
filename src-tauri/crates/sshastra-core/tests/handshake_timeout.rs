@@ -67,6 +67,7 @@ fn host(sshd: &Sshd) -> Host {
         bookmarks: Vec::new(),
         open_ssh_source: None,
         durable_terminal: false,
+        in_terminal_downloads: Default::default(),
     }
 }
 

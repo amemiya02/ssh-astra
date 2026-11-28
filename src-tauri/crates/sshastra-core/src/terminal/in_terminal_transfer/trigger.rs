@@ -4,6 +4,11 @@
 //! on a line of its own (after a cursor save, which stays on the screen).
 //! The line itself never reaches the screen; output before it does, and
 //! output after it belongs to the transfer.
+//!
+//! Inside tmux a pane's output is drawn again by tmux, so the same trigger
+//! may arrive twice (its id tells); in tmux control mode (`tmux -CC`) it
+//! arrives escaped inside a `%output` line, and the program could only be
+//! answered through tmux commands, so such lines are left as they are.
 
 use std::collections::VecDeque;
 use std::sync::LazyLock;
@@ -19,6 +24,8 @@ const TAIL: usize = MARKER.len() - 1;
 /// Transfer ids remembered, so a trigger drawn again (by tmux redrawing a
 /// pane) does not start a second transfer.
 const REMEMBERED_IDS: usize = 100;
+/// How much of the start of a line is kept to tell a tmux control mode line.
+const LINE_START: usize = 24;
 
 static TRIGGER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^::TRZSZ:TRANSFER:([SRDF]):(\d+\.\d+\.\d+)(?::(\d+))?(?::(\d+))?").unwrap()
@@ -68,6 +75,8 @@ pub(crate) struct Detector {
     /// (they came in the chunk before the marker was complete).
     held: Vec<u8>,
     held_shown: usize,
+    /// The start of the line shown last (at most [`LINE_START`] bytes).
+    line: Vec<u8>,
     ids: VecDeque<String>,
 }
 
@@ -85,6 +94,10 @@ impl Detector {
         let unshown = |search: &[u8], at: usize| search[shown.min(at)..at].to_vec();
         let mut from = 0;
         while let Some(at) = find(&search[from..], MARKER).map(|i| i + from) {
+            if self.in_control_mode_line(&search[shown.min(at)..at]) {
+                from = at + MARKER.len();
+                continue;
+            }
             let Some(newline) = search[at..].iter().position(|&b| b == b'\n') else {
                 if search.len() - at > MAX_TRIGGER_LINE {
                     break;
@@ -98,6 +111,7 @@ impl Detector {
             let end = at + newline;
             if let Some(trigger) = self.parse(&search[at..end], &search[end + 1..]) {
                 self.tail.clear();
+                self.line.clear();
                 return Detected::Trigger {
                     before: unshown(&search, at),
                     trigger,
@@ -126,7 +140,29 @@ impl Detector {
         held
     }
 
+    /// Whether the marker after `unshown` (output on the same chunk not
+    /// shown yet) sits on a tmux control mode `%output` line.
+    fn in_control_mode_line(&self, unshown: &[u8]) -> bool {
+        let line = match unshown.iter().rposition(|&b| b == b'\n') {
+            Some(newline) => unshown[newline + 1..].to_vec(),
+            None => [&self.line[..], unshown].concat(),
+        };
+        line.starts_with(b"%output %") || line.starts_with(b"%extended-output %")
+    }
+
     fn remember_tail(&mut self, shown: &[u8]) {
+        match shown.iter().rposition(|&b| b == b'\n') {
+            Some(newline) => {
+                let start = &shown[newline + 1..];
+                self.line.clear();
+                self.line
+                    .extend_from_slice(&start[..start.len().min(LINE_START)]);
+            }
+            None => {
+                let room = LINE_START.saturating_sub(self.line.len());
+                self.line.extend_from_slice(&shown[..shown.len().min(room)]);
+            }
+        }
         if shown.len() >= TAIL {
             self.tail.clear();
             self.tail.extend_from_slice(&shown[shown.len() - TAIL..]);
@@ -272,6 +308,30 @@ mod tests {
             Detected::Trigger { .. }
         ));
         assert_eq!(detector.feed(line.clone()), Detected::Plain(line));
+    }
+
+    #[test]
+    fn a_trigger_in_tmux_control_mode_output_is_shown_as_it_is() {
+        // tmux -CC sends a pane's output as `%output` lines, control
+        // characters escaped; input would have to go back as tmux commands.
+        let lines: [&[u8]; 2] = [
+            b"%output %1 \\0337\\007::TRZSZ:TRANSFER:S:1.2.0:1764380000020:0\\015\\012\n",
+            b"%extended-output %1 25 : ::TRZSZ:TRANSFER:R:1.2.0:1764380000120:0\\015\\012\n",
+        ];
+        for line in lines {
+            for split in [0, 3, 12, line.len() - 1] {
+                let mut detector = Detector::default();
+                let start = b"%begin 1 2 0\n%end 1 2 0\n".to_vec();
+                let mut screen = Vec::new();
+                for chunk in [start, line[..split].to_vec(), line[split..].to_vec()] {
+                    match detector.feed(chunk) {
+                        Detected::Plain(bytes) => screen.extend(bytes),
+                        found => panic!("{found:?} at {split}"),
+                    }
+                }
+                assert!(screen.ends_with(line), "split at {split}");
+            }
+        }
     }
 
     #[test]

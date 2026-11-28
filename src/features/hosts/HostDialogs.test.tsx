@@ -289,6 +289,23 @@ describe("Host editor", () => {
     expect(document.getElementById("host-form-durable-terminal-unavailable")?.textContent).toContain(text);
   });
 
+  it("shows the kept answer for In-terminal downloads in Advanced and saves the one chosen there", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ host: { ...host, inTerminalDownloads: "accept" }, save });
+
+    act(() => button("Advanced").click());
+    const downloads = field("Downloads through the Terminal");
+    expect(downloads.textContent).toBe("Accept without asking");
+    expect(document.getElementById(downloads.getAttribute("aria-describedby")!)?.textContent)
+      .toContain("tsz");
+    await act(async () => { downloads.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    const ask = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent === "Ask each time")!;
+    await act(async () => { ask.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(downloads.textContent).toBe("Ask each time");
+    await act(async () => button("Save").click());
+    expect(save.mock.calls[0]?.[0]).not.toHaveProperty("inTerminalDownloads");
+  });
+
   it("does not offer Durable Terminal for a Temporary Host", async () => {
     await renderEditor({ host: { ...host, temporary: true } as Host, durableSupport: vi.fn(async () => ({ included: true, unavailable: null })) });
 

@@ -88,7 +88,8 @@ export interface AgentScreenSnapshot {
  */
 export interface TransferQuestion {
   requestId: number;
-  question: "downloadDirectory" | "uploadFiles" | "uploadFolders";
+  /** `acceptDownload`: whether to take files a program on the Host offers (`answerDownloadQuestion`). */
+  question: "acceptDownload" | "downloadDirectory" | "uploadFiles" | "uploadFolders";
 }
 
 export type TerminalOutputStatus =
@@ -112,6 +113,8 @@ export type TerminalEvent =
   | { type: "terminalLog" | "recording"; status: TerminalOutputStatus }
   | { type: "agentScreen"; request: AgentScreenRequest }
   | { type: "inTerminalTransfer"; question: TransferQuestion }
+  /** The core no longer waits for the answer to this question (its transfer ended). */
+  | { type: "inTerminalTransferWithdrawn"; requestId: number }
   /** An In-terminal transfer started or ended in this Terminal. */
   | { type: "inTerminalTransferRunning"; running: boolean }
   | { type: "agentReview"; request: AgentReviewRequest }
@@ -134,6 +137,7 @@ export type TerminalMessage =
   | { recording: TerminalOutputStatus }
   | { agentScreen: AgentScreenRequest }
   | { inTerminalTransfer: TransferQuestion }
+  | { inTerminalTransferWithdrawn: number }
   | { inTerminalTransferRunning: boolean }
   | { agentReview: AgentReviewRequest }
   | { agentReviewClosed: number }
@@ -156,6 +160,9 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if ("agentReviewClosed" in message) return { type: "agentReviewClosed", id: message.agentReviewClosed };
   if ("agentScreen" in message) return { type: "agentScreen", request: message.agentScreen };
   if ("inTerminalTransfer" in message) return { type: "inTerminalTransfer", question: message.inTerminalTransfer };
+  if ("inTerminalTransferWithdrawn" in message) {
+    return { type: "inTerminalTransferWithdrawn", requestId: message.inTerminalTransferWithdrawn };
+  }
   if ("inTerminalTransferRunning" in message) {
     return { type: "inTerminalTransferRunning", running: message.inTerminalTransferRunning };
   }
@@ -294,6 +301,11 @@ export function pickTerminalOutputDirectory(title: string): Promise<string | nul
 /** Answers an In-terminal transfer question: the download folder or the files to upload, or `null` to decline. */
 export function answerTransferQuestion(requestId: number, paths: string[] | null): Promise<void> {
   return invoke("terminal_transfer_answer", { requestId, paths });
+}
+
+/** Answers whether to take a download; `remember` keeps the answer on the saved Host. */
+export function answerDownloadQuestion(requestId: number, accept: boolean, remember: boolean): Promise<void> {
+  return invoke("terminal_transfer_accept", { requestId, accept, remember });
 }
 
 /** The native picker for what an In-terminal upload sends: files, or folders; `null` if cancelled. */

@@ -16,7 +16,8 @@
 //! reads and writes them through [`LocalFs`], and words what the Terminal
 //! shows ([`TransferText`]). An upload reads only the files and folders the
 //! user picked or dropped ([`TransferFilter::queue_upload`]), never ones the
-//! Host names. A download writes only into the folder it names,
+//! Host names. A download starts only once the user accepts it
+//! ([`LocalEnd::accept_download`]) and writes only into the folder it names,
 //! under names cleaned of path separators and control characters; a file
 //! already there is never replaced (the new one gets a free name). Each file
 //! is staged beside its destination and published once its checksum
@@ -45,10 +46,29 @@ pub use text::{TransferFailure, TransferText};
 use tokio::time::Instant;
 use trigger::{Detected, Detector, Mode};
 
+/// Whether to take the files a program on the Host offers to send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadAnswer {
+    Accept,
+    /// Not this time (the program prints that the transfer was cancelled).
+    Decline,
+    /// Never from this Host, as the user chose for it: the program prints
+    /// [`TransferText::DownloadsDeclined`].
+    Refuse,
+}
+
 /// The local side of In-terminal transfers, given by the app.
 pub trait LocalEnd: Send + Sync {
     /// The file system downloads are written to.
     fn fs(&self) -> Arc<dyn LocalFs>;
+    /// Whether to take the files a program on the Host offers (`tsz`),
+    /// asked before anything else of a download: nothing is written, and
+    /// no folder asked for, without [`DownloadAnswer::Accept`]. A trigger
+    /// line is only output, so it may come from a file being shown rather
+    /// than from a program. The default declines.
+    fn accept_download(&self) -> BoxFuture<'static, DownloadAnswer> {
+        Box::pin(async { DownloadAnswer::Decline })
+    }
     /// The folder to save one download's files in, asked for each download
     /// or a default; `None` when the user declines.
     fn download_directory(&self) -> BoxFuture<'static, Option<PathBuf>>;

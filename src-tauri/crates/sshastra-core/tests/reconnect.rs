@@ -111,6 +111,7 @@ impl Fixture {
             bookmarks: Vec::new(),
             open_ssh_source: None,
             durable_terminal: false,
+            in_terminal_downloads: Default::default(),
         };
         Self {
             manager: Arc::new(ConnectionManager::new(KnownHosts::new(

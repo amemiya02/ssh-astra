@@ -99,6 +99,7 @@ fn draft(name: &str) -> HostDraft {
         terminal_backspace: None,
         default_directory: None,
         durable_terminal: false,
+        in_terminal_downloads: Default::default(),
     }
 }
 
@@ -313,7 +314,7 @@ fn exporting_then_importing_into_an_empty_store_gives_the_same_host_list() {
         exported_web["tags"],
         serde_json::json!(["Production", "East Coast"])
     );
-    assert_eq!(exported["version"], 24);
+    assert_eq!(exported["version"], 25);
     assert_eq!(exported_web["icon"], "server");
     assert_eq!(exported_web["color"], "magenta");
     assert_eq!(renamed(&source.tree(), &imported), imported);
@@ -620,4 +621,51 @@ fn agent_access_is_local_to_the_host_store() {
 
     let duplicate = source.duplicate_host(&host.id, "Build copy").unwrap();
     assert_eq!(duplicate.agent_access, AgentPermission::Off);
+}
+
+#[test]
+fn accepting_in_terminal_downloads_is_local_to_the_host_store() {
+    use sshastra_core::hosts::InTerminalDownloads;
+
+    let (_dir, mut source) = store();
+    let accepting = source
+        .upsert(
+            None,
+            HostDraft {
+                in_terminal_downloads: InTerminalDownloads::Accept,
+                ..draft("accepting")
+            },
+        )
+        .unwrap();
+    source
+        .upsert(
+            None,
+            HostDraft {
+                in_terminal_downloads: InTerminalDownloads::Decline,
+                ..draft("declining")
+            },
+        )
+        .unwrap();
+
+    let export = source.export();
+    let exported: serde_json::Value = serde_json::from_str(&export).unwrap();
+    assert!(exported["hosts"][0].get("inTerminalDownloads").is_none());
+    assert_eq!(exported["hosts"][1]["inTerminalDownloads"], "decline");
+
+    let mut provided = exported.clone();
+    provided["hosts"][0]["inTerminalDownloads"] = "accept".into();
+    let (_dir, mut target) = store();
+    target.import(&provided.to_string()).unwrap();
+    let answers: Vec<_> = target
+        .list()
+        .iter()
+        .map(|host| host.in_terminal_downloads)
+        .collect();
+    assert_eq!(
+        answers,
+        [InTerminalDownloads::Ask, InTerminalDownloads::Decline]
+    );
+
+    let duplicate = source.duplicate_host(&accepting.id, "copy").unwrap();
+    assert_eq!(duplicate.in_terminal_downloads, InTerminalDownloads::Ask);
 }

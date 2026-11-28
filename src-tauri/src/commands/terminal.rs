@@ -19,7 +19,9 @@
 //! - Recording status is JSON `{ "recording": { "state": "active" } }`,
 //! - an In-terminal transfer asking for a download folder is JSON
 //!   `{ "inTerminalTransfer": { "requestId": 1, "question": "downloadDirectory" } }`,
-//!   answered with `terminal_transfer_answer` (`commands::in_terminal_transfer`),
+//!   answered with `terminal_transfer_answer` (`commands::in_terminal_transfer`;
+//!   `"acceptDownload"` with `terminal_transfer_accept`), and withdrawn with
+//!   `{ "inTerminalTransferWithdrawn": 1 }`,
 //! - the final message is JSON `{ "exitCode": number | null }`.
 //!
 //! The renderer acknowledges output bytes once xterm has written them
@@ -393,6 +395,7 @@ pub async fn remote_terminal_open(
     options.in_terminal_transfer = InTerminalTransfer::new(Arc::new(TerminalTransferEnd {
         app: app.clone(),
         route: channel_route.clone(),
+        host: saved_host.then(|| host_id.clone()),
     }));
     // Temporary Hosts never place files on the server.
     if saved_host && host.durable_terminal {

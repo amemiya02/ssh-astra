@@ -30,7 +30,9 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::trigger::{Mode, Trigger};
-use super::{Action, Backlog, Input, LocalEnd, Plan, TransferFailure, TransferText};
+use super::{
+    Action, Backlog, DownloadAnswer, Input, LocalEnd, Plan, TransferFailure, TransferText,
+};
 use crate::files::{FileKind, FileReader, FileWriter, FsError, LocalFs};
 
 const PROTOCOL: u32 = 1;
@@ -226,6 +228,14 @@ impl Session {
         fs: &dyn LocalFs,
         staged: &mut Option<Staged>,
     ) -> Outcome<Option<Vec<u8>>> {
+        match self.while_waiting(end.accept_download()).await? {
+            DownloadAnswer::Accept => {}
+            DownloadAnswer::Decline => return Ok(Some(action_line(false, false))),
+            DownloadAnswer::Refuse => {
+                let message = end.text(&TransferText::DownloadsDeclined);
+                return Ok(Some(line("fail", &encode(message.as_bytes()))));
+            }
+        }
         let chosen = end.download_directory();
         let Some(folder) = self.while_waiting(chosen).await? else {
             return Ok(Some(action_line(false, false)));

@@ -86,6 +86,7 @@ describe("hostFormFrom", () => {
       identitiesOnly: false,
       forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false, durableTerminal: false,
       agentAccess: "approval",
+      inTerminalDownloads: "ask",
       terminalCharset: "utf8",
       terminalBackspace: "del",
     });
@@ -111,6 +112,17 @@ describe("hostFormFrom", () => {
     const off = parseHostForm({ ...form, durableTerminal: false });
     expect(off.ok && "durableTerminal" in off.draft).toBe(false);
     expect(hostFormFrom({ ...host, durableTerminal: undefined }).durableTerminal).toBe(false);
+  });
+
+  it("round-trips the kept answer for In-terminal downloads and leaves asking out", () => {
+    const host = { id: "4", name: "web", address: "web.local", port: 22, user: "ci", auth: { type: "auto" as const }, inTerminalDownloads: "accept" as const, jumpHost: null, groupId: null, forwards: [] };
+    const form = hostFormFrom(host);
+    expect(form.inTerminalDownloads).toBe("accept");
+    const saved = parseHostForm(form);
+    expect(saved.ok && saved.draft.inTerminalDownloads).toBe("accept");
+    const asking = parseHostForm({ ...form, inTerminalDownloads: "ask" });
+    expect(asking.ok && "inTerminalDownloads" in asking.draft).toBe(false);
+    expect(hostFormFrom({ ...host, inTerminalDownloads: undefined }).inTerminalDownloads).toBe("ask");
   });
 
   it("round-trips a Host's own Terminal colour scheme", () => {

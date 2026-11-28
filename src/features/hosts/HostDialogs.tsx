@@ -20,7 +20,7 @@ import { ProxyFields } from "@/features/connect/ProxyFields";
 import { inheritedProxyForm, type ProxyField } from "@/features/connect/proxy-form";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import type { testHostConnection } from "@/lib/ipc/connections";
-import { agentPermissions, hostIcons, isTemporaryHost, type DetectedOs, type DurableSupport, type Group, type Host, type HostDraft, type HostId, type TerminalBackspace, type TerminalCharset } from "@/lib/ipc/hosts";
+import { agentPermissions, hostIcons, inTerminalDownloadAnswers, isTemporaryHost, type DetectedOs, type DurableSupport, type Group, type Host, type HostDraft, type HostId, type TerminalBackspace, type TerminalCharset } from "@/lib/ipc/hosts";
 import { cn } from "@/lib/utils";
 import { ansiHues } from "@/theme/monogram-ink";
 import { TerminalSchemeSelect } from "@/features/terminal/TerminalSchemeSelect";
@@ -567,6 +567,28 @@ export function HostFormDialogContent({
                   </p>
                 </div>
               </div>
+              {!temporary && (
+                <div className="grid gap-1.5">
+                  <Label htmlFor="host-form-in-terminal-downloads" className="text-xs">{t("hosts.fields.inTerminalDownloads")}</Label>
+                  <Select
+                    value={values.inTerminalDownloads}
+                    onValueChange={(value) => {
+                      const answer = inTerminalDownloadAnswers.find((option) => option === value);
+                      if (answer) setValues((previous) => ({ ...previous, inTerminalDownloads: answer }));
+                    }}
+                  >
+                    <SelectTrigger id="host-form-in-terminal-downloads" aria-describedby="host-form-in-terminal-downloads-hint" className="h-8">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {inTerminalDownloadAnswers.map((answer) => (
+                        <SelectItem key={answer} value={answer}>{t(`hosts.inTerminalDownloads.${answer}`)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p id="host-form-in-terminal-downloads-hint" className="text-muted-foreground text-xs">{t("hosts.inTerminalDownloadsHint")}</p>
+                </div>
+              )}
               {!temporary && (
                 <div className="flex items-start gap-2">
                   <Checkbox

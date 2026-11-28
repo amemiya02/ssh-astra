@@ -262,7 +262,8 @@
       "terminalCharset": "終端機字元集",
       "terminalBackspace": "Backspace 鍵傳送",
       "terminalScheme": "終端機配色",
-      "defaultDirectory": "檔案面板目錄"
+      "defaultDirectory": "檔案面板目錄",
+      "inTerminalDownloads": "經終端機下載"
     },
     "noJumpHost": "無（直接連線）",
     "icons": {
@@ -304,6 +305,12 @@
     "allowLegacyAlgorithmsHint": "較舊的 SSH 演算法提供的保護較弱。僅在此主機需要時開啟。變更後請重新連線。",
     "openOnStartupHint": "如果應用程式啟動時沒有為此 Host 還原分頁，則開啟終端機並連線。",
     "durableTerminalHint": "Connection 中斷或結束應用程式後，新開的終端機仍在 Host 上繼續執行。為此 SSH Astra 會在 Host 的 ~/.sshastra 中放置一個小型輔助程式。對之後開啟的終端機生效。",
+    "inTerminalDownloadsHint": "這個 Host 上的程式用 tsz 傳送檔案時的處理方式。用 cat 顯示的檔案也可能看起來一樣，所以每次詢問最安全。",
+    "inTerminalDownloads": {
+      "ask": "每次詢問",
+      "accept": "不詢問，直接接受",
+      "decline": "不詢問，直接拒絕"
+    },
     "durableTerminalUnavailable": {
       "notIncluded": "無法使用：此版本的 SSH Astra 未包含輔助程式。",
       "linuxOnly": "此 Host 無法使用：Durable Terminal 僅支援 x86-64 和 arm64 的 Linux。",
@@ -1477,6 +1484,12 @@
       "downloadTitle": "下載的檔案儲存到",
       "uploadFilesTitle": "選擇要上傳的檔案",
       "uploadFoldersTitle": "選擇要上傳的資料夾",
+      "acceptTitle": "儲存來自 {{host}} 的檔案？",
+      "acceptDescription": "{{host}} 上的程式要經終端機向這台電腦傳送檔案。只有在你自己啟動了它（例如執行了 tsz）時才接受。",
+      "acceptButton": "接受",
+      "declineButton": "拒絕",
+      "remember": "對這個 Host 記住",
+      "rememberHint": "之後可以在 Host 編輯器的「進階」中變更。",
       "progress": "{{name}}  {{percent}}%  {{done}} / {{total}}  {{speed}}/s",
       "saved_one": "已儲存 {{count}} 個檔案到 {{folder}}",
       "saved_other": "已儲存 {{count}} 個檔案到 {{folder}}",
@@ -1485,6 +1498,7 @@
       "stopped": "已停止",
       "interrupted": "已中斷：連線中斷",
       "duringBroadcast": "未傳輸：廣播正在向這個終端機輸入",
+      "downloadsDeclined": "未儲存：這個 Host 的設定拒絕了下載",
       "failed": "傳輸失敗：{{reason}}",
       "failures": {
         "notFound": "{{path}} 不存在",

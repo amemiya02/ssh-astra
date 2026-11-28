@@ -172,7 +172,7 @@ _Avoid_: Background connection, headless session
 ### Carrying data between computers
 
 **In-terminal transfer**:
-A file transfer started by a command on the Host (`tsz` downloads, `trz` uploads; later `rz`, `sz`) and carried through the Terminal's own byte stream, not over SFTP. While it runs, the Terminal shows progress text instead of its output, and Ctrl-C stops it.
+A file transfer started by a command on the Host (`tsz` downloads, `trz` uploads; later `rz`, `sz`) and carried through the Terminal's own byte stream, not over SFTP. While it runs, the Terminal shows progress text instead of its output, and Ctrl-C stops it. A download starts only once the user accepts it, each time or by the answer kept for the Host.
 _Avoid_: Zmodem transfer
 
 **Backup**:

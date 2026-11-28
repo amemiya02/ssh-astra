@@ -262,7 +262,8 @@
       "terminalCharset": "Terminal character set",
       "terminalBackspace": "Backspace sends",
       "terminalScheme": "Terminal colours",
-      "defaultDirectory": "File panel folder"
+      "defaultDirectory": "File panel folder",
+      "inTerminalDownloads": "Downloads through the Terminal"
     },
     "noJumpHost": "None (connect directly)",
     "icons": {
@@ -304,6 +305,12 @@
     "allowLegacyAlgorithmsHint": "Older SSH algorithms offer weaker protection. Enable only for this Host if it requires them. Reconnect to apply changes.",
     "openOnStartupHint": "Open a Terminal and connect when the app starts if this Host has no restored tab.",
     "durableTerminalHint": "New Terminals keep running on the Host when the Connection drops or the app quits. SSH Astra places a small helper program in ~/.sshastra on the Host for this. Applies to Terminals opened afterwards.",
+    "inTerminalDownloadsHint": "When a program on this Host offers files with tsz. A file shown with cat can look the same, so asking is safest.",
+    "inTerminalDownloads": {
+      "ask": "Ask each time",
+      "accept": "Accept without asking",
+      "decline": "Decline without asking"
+    },
     "durableTerminalUnavailable": {
       "notIncluded": "Not available: this build of SSH Astra does not include the helper.",
       "linuxOnly": "Not available on this Host: Durable Terminal runs only on Linux x86-64 and arm64.",
@@ -1477,6 +1484,12 @@
       "downloadTitle": "Save downloaded files in",
       "uploadFilesTitle": "Choose files to upload",
       "uploadFoldersTitle": "Choose folders to upload",
+      "acceptTitle": "Save files from {{host}}?",
+      "acceptDescription": "A program on {{host}} wants to send files to this computer through the Terminal. Accept only if you started it, for example with tsz.",
+      "acceptButton": "Accept",
+      "declineButton": "Decline",
+      "remember": "Remember for this Host",
+      "rememberHint": "Change it later in the Host editor under Advanced.",
       "progress": "{{name}}  {{percent}}%  {{done}} / {{total}}  {{speed}}/s",
       "saved_one": "Saved {{count}} file to {{folder}}",
       "saved_other": "Saved {{count}} files to {{folder}}",
@@ -1485,6 +1498,7 @@
       "stopped": "Stopped",
       "interrupted": "Interrupted: the Connection dropped",
       "duringBroadcast": "Not transferred: Broadcast is typing into this Terminal",
+      "downloadsDeclined": "Not saved: downloads from this Host are declined in its settings",
       "failed": "Transfer failed: {{reason}}",
       "failures": {
         "notFound": "{{path}} does not exist",

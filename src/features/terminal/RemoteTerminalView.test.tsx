@@ -132,6 +132,50 @@ it("asks for a download folder with the system picker and answers through its ow
   }
 });
 
+it("asks before a download, keeps the answer only when told to, and closes a withdrawn question", async () => {
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  const ipc = vi.mocked(invoke);
+  act(() => root.render(
+    <RemoteTerminalView paneId="accept-pane" host={host} onEditHost={() => {}} onClose={() => {}} />,
+  ));
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  const button = (name: string) => [...dialog()!.querySelectorAll("button")].find((item) => item.textContent === name)!;
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing); });
+    const { onEvent } = ipc.mock.calls.filter(([command]) => command === "remote_terminal_open").at(-1)![1] as {
+      onEvent: { onmessage: (message: TerminalMessage) => void };
+    };
+    const accepted = () => ipc.mock.calls.filter(([command]) => command === "terminal_transfer_accept").map(([, args]) => args);
+
+    await act(async () => onEvent.onmessage({ inTerminalTransfer: { requestId: 8, question: "acceptDownload" } }));
+    expect(dialog()?.textContent).toContain("Save files from Production?");
+    expect(open).not.toHaveBeenCalled();
+    const remember = [...dialog()!.querySelectorAll("label")].find((label) => label.textContent === "Remember for this Host")!.control!;
+    act(() => (remember as HTMLElement).click());
+    await act(async () => button("Accept").click());
+    expect(accepted()).toEqual([{ requestId: 8, accept: true, remember: true }]);
+    expect(dialog()).toBeNull();
+
+    await act(async () => onEvent.onmessage({ inTerminalTransfer: { requestId: 9, question: "acceptDownload" } }));
+    await act(async () => button("Decline").click());
+    expect(accepted().at(-1)).toEqual({ requestId: 9, accept: false, remember: false });
+
+    await act(async () => onEvent.onmessage({ inTerminalTransfer: { requestId: 10, question: "acceptDownload" } }));
+    expect(dialog()).not.toBeNull();
+    await act(async () => onEvent.onmessage({ inTerminalTransferWithdrawn: 10 }));
+    expect(dialog()).toBeNull();
+    expect(accepted()).toHaveLength(2);
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+  }
+});
+
 it("asks for files or folders to upload with the system picker", async () => {
   const root = createRoot(document.createElement("div"));
   const terminal = new Terminal({ allowProposedApi: true });

@@ -127,6 +127,7 @@ impl HostStore {
             copy.open_on_startup = false;
             copy.agent_access = AgentPermission::Off;
             copy.open_ssh_source = None;
+            copy.in_terminal_downloads = copy.in_terminal_downloads.without_consent();
             copy.group_id = host.group_id.as_ref().and_then(|g| groups.get(g).cloned());
             for forward in &mut copy.forwards {
                 forward.id = ForwardId::generate();
@@ -158,6 +159,7 @@ fn encode_export(groups: &[Group], mut hosts: Vec<Host>) -> String {
     for host in &mut hosts {
         host.agent_access = AgentPermission::Off;
         host.open_ssh_source = None;
+        host.in_terminal_downloads = host.in_terminal_downloads.without_consent();
     }
     serde_json::to_string_pretty(&FileRef {
         format: Some(EXPORT_FORMAT),
