@@ -94,3 +94,4 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 - `cd src-tauri && cargo test --workspace` (runs the Docker integration tests if Docker is available; also `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`)
 - `pnpm tauri build --debug --no-bundle` — build the app
 - `pnpm e2e:build && pnpm e2e` — build the E2E app and run the smoke test (needs Docker; Linux without a display: `xvfb-run pnpm e2e`)
+- `pnpm performance:transfers [both|plain|100ms] [rounds] [--large-only]` — transfer speed per layer against OpenSSH `scp`/`sftp` on the Docker links (needs Docker and the OpenSSH client; results and method in `docs/baseline.md`, "Transfer speed")
