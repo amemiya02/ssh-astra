@@ -445,6 +445,16 @@
     "locked": "已鎖定",
     "unreadOutput": "終端機有未讀輸出",
     "terminalBell": "終端機提示音",
+    "commandStatus": {
+      "needsInput": "等待你回答",
+      "running": "命令執行中",
+      "succeeded": "命令成功",
+      "failed": "命令失敗，結束代碼 {{code}}",
+      "progress": "進度 {{percent}}%",
+      "progressIndeterminate": "正在進行",
+      "progressError": "進度因錯誤停止",
+      "progressPaused": "進度已暫停"
+    },
     "color": {
       "label": "分頁顏色",
       "automatic": "自動",

@@ -11,9 +11,11 @@ import { appThemes } from "@/theme/themes";
 import type { Host } from "@/lib/ipc/hosts";
 import { TabPanels } from "./TabPanels";
 import { TabStrip } from "./TabStrip";
-import { createTabActivity } from "./tab-activity";
+import { createTabActivity, statusClearDelay } from "./tab-activity";
 import { emptyTabs, newPane, tabsReducer, type Pane, type TabsAction } from "./tabs";
 import { workspaceSetting } from "./workspace-prefs";
+
+const { testTerminals } = vi.hoisted(() => ({ testTerminals: new Set<Terminal>() }));
 
 // Keep the real workspace and reducer while substituting a Terminal that can hold user input.
 vi.mock("@/features/terminal/LocalTerminalView", () => ({
@@ -23,9 +25,11 @@ vi.mock("@/features/terminal/XtermView", () => ({
   XtermView: ({ attach }: { attach(terminal: Terminal): () => void }) => {
     useEffect(() => {
       const terminal = new Terminal({ allowProposedApi: true });
+      testTerminals.add(terminal);
       const detach = attach(terminal);
       return () => {
         detach();
+        testTerminals.delete(terminal);
         terminal.dispose();
       };
     }, [attach]);
@@ -181,6 +185,8 @@ describe("TabPanels", () => {
       act(() => first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
       expect(document.activeElement).toBe(second);
       expect(second.getAttribute("aria-selected")).toBe("true");
+      expect(second.querySelector("[data-unread-output]")).not.toBeNull();
+      act(() => vi.advanceTimersByTime(statusClearDelay));
       expect(second.querySelector("[data-unread-output]")).toBeNull();
 
       selectTabMenu("second", "Close tabs below");
@@ -296,5 +302,65 @@ describe("TabPanels", () => {
 
     expect(divider.getAttribute("aria-valuenow")).toBe("75");
     expect(container.querySelector('[role="separator"][aria-orientation="vertical"]')?.getAttribute("aria-valuenow")).toBe("50");
+  });
+});
+
+describe("tab status", () => {
+  const host: Host = {
+    id: "status-host", name: "Build server", address: "example.com", port: 22, user: "deploy",
+    auth: { type: "password" }, jumpHost: null, groupId: null, forwards: [],
+  };
+  const flush = () => act(async () => {
+    await Promise.all([...testTerminals].map((terminal) => new Promise<void>((resolve) => terminal.write("", resolve))));
+  });
+
+  it.each([
+    ["horizontal tabs", { tabOrientation: "horizontal", verticalTabsCompact: false }],
+    ["vertical tabs", { tabOrientation: "vertical", verticalTabsCompact: false }],
+    ["icon-only vertical tabs", { tabOrientation: "vertical", verticalTabsCompact: true }],
+  ] as const)("shows a command running, its progress, and its failure in %s until the tab is seen", async (_, layout) => {
+    setSetting(workspaceSetting, { ...getSetting(workspaceSetting), ...layout });
+    const { send } = renderWorkspace(newPane({ kind: "remote-terminal", host }, "build"));
+    await act(async () => {});
+    const { onEvent } = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+      onEvent: { onmessage(message: unknown): void };
+    };
+    const emit = async (message: unknown) => {
+      act(() => onEvent.onmessage(message));
+      await flush();
+    };
+    const shell = (event: unknown) => emit({ shellIntegration: event });
+    send({ type: "open", tabId: "other", pane: local("other") });
+    const tab = document.getElementById("tab-work")!;
+    const status = () => tab.querySelector("[data-tab-status]")?.getAttribute("data-tab-status");
+
+    await shell({ type: "availability", status: "available" });
+    await shell({ type: "promptStart", promptId: 1 });
+    expect(status()).toBeUndefined();
+    await shell({ type: "commandStart", commandLine: "make" });
+    expect(status()).toBe("running");
+    expect(tab.getAttribute("aria-label")).toContain("Command running");
+
+    await emit([...new TextEncoder().encode("\x1b]9;4;1;40\x07")]);
+    expect(tab.querySelector("[data-progress]")?.getAttribute("data-progress")).toBe("40");
+    expect(tab.getAttribute("aria-label")).toContain("Progress 40%");
+
+    await shell({ type: "commandEnd", exitCode: 2 });
+    expect(status()).toBe("failed");
+    expect(tab.getAttribute("aria-label")).toContain("Command failed, exit code 2");
+    expect(tab.getAttribute("aria-label")).not.toContain("Unread Terminal output");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      send({ type: "activate", id: "work" });
+      act(() => vi.advanceTimersByTime(statusClearDelay - 1));
+      expect(status()).toBe("failed");
+      act(() => vi.advanceTimersByTime(1));
+      expect(status()).toBe("progress");
+    } finally {
+      vi.useRealTimers();
+    }
+    await emit([...new TextEncoder().encode("\x1b]9;4;0\x07")]);
+    expect(status()).toBeUndefined();
   });
 });

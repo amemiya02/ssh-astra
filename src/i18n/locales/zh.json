@@ -445,6 +445,16 @@
     "locked": "已锁定",
     "unreadOutput": "终端有未读输出",
     "terminalBell": "终端响铃",
+    "commandStatus": {
+      "needsInput": "等待你回答",
+      "running": "命令运行中",
+      "succeeded": "命令成功",
+      "failed": "命令失败，退出码 {{code}}",
+      "progress": "进度 {{percent}}%",
+      "progressIndeterminate": "正在进行",
+      "progressError": "进度因错误停止",
+      "progressPaused": "进度已暂停"
+    },
     "color": {
       "label": "标签颜色",
       "automatic": "自动",

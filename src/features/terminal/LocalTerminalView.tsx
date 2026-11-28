@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { showToast } from "@/features/toasts/toastStore";
 import { useOsFileDrop } from "@/features/transfers/use-os-file-drop";
 import { BroadcastPaneContext } from "@/features/workspace/broadcast";
+import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import { incomingPane, movedTerminalReady, movingSourcePane, receiveMoveFence, registerMovableTerminal, restoreTerminalScreen } from "@/features/workspace/tab-window-move";
 import { stageMovedTerminal } from "@/lib/ipc/windows";
@@ -21,6 +22,7 @@ import { getSetting } from "@/lib/storage";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { XtermView } from "./XtermView";
 import { terminalPasteInput } from "./terminal-input";
+import { watchTerminalProgress } from "./terminal-progress";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
 import { terminalSetting } from "./terminal-prefs";
@@ -245,10 +247,15 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     const onBell = xterm.onBell(() => {
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
+    const stopProgress = paneId === undefined
+      ? undefined
+      : watchTerminalProgress(xterm, (progress) => paneSignals.progress(paneId, progress));
     start(initialCwdRef.current, paneId === undefined ? undefined : incomingPane(paneId));
 
     return () => {
       disposed = true;
+      stopProgress?.();
+      if (paneId !== undefined) paneSignals.progress(paneId, null);
       lifetime.abort();
       unregisterMove?.();
       pasteDroppedPaths.current = null;
