@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::fs_util::write_atomically;
 use crate::hosts::HostId;
 
-const CURRENT_VERSION: u32 = 1;
+/// v2 adds `steps`; a v1 Snippet is a plain command with none.
+const CURRENT_VERSION: u32 = 2;
 const EXPORT_FORMAT: &str = "sshastra-snippets";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -41,10 +42,89 @@ pub struct SnippetDraft {
     pub host_ids: Vec<HostId>,
     #[serde(default = "default_send_enter")]
     pub send_enter: bool,
+    /// A multi-step Snippet's steps, run in order in one Terminal; `command` and `send_enter` are
+    /// then unused. Empty for a plain command, which is also what one text step is saved as.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<SnippetStep>,
 }
 
 fn default_send_enter() -> bool {
     true
+}
+
+/// The longest a step waits, in seconds.
+pub const MAX_STEP_TIMEOUT_SECONDS: u32 = 3600;
+
+/// One step of a multi-step Snippet. The JSON shape (tagged by `type`) is shared by the library
+/// file, IPC, export and Backup; keep it stable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SnippetStep {
+    /// Types `text` (a template with variables), then Enter if `enter`.
+    Text {
+        text: String,
+        #[serde(default = "default_send_enter")]
+        enter: bool,
+    },
+    /// Presses one key.
+    Key { key: SnippetKey },
+    /// Waits until `text` appears in the Terminal's output.
+    #[serde(rename_all = "camelCase")]
+    WaitOutput { text: String, timeout_seconds: u32 },
+    /// Waits until the command the previous step typed finishes; a failure stops the run.
+    #[serde(rename_all = "camelCase")]
+    WaitCommand { timeout_seconds: u32 },
+    /// Asks the user `question`; an answer, when it takes one, is typed with Enter.
+    Ask {
+        question: String,
+        #[serde(default)]
+        answer: AskAnswer,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SnippetKey {
+    Enter,
+    Tab,
+    Escape,
+    Backspace,
+    Space,
+    Up,
+    Down,
+    Left,
+    Right,
+    CtrlC,
+    CtrlD,
+    CtrlZ,
+    CtrlL,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AskAnswer {
+    /// Continue or stop.
+    #[default]
+    None,
+    Text,
+    /// Typed without echo.
+    Secret,
+}
+
+impl SnippetStep {
+    fn is_complete(&self) -> bool {
+        let timeout = |seconds: u32| (1..=MAX_STEP_TIMEOUT_SECONDS).contains(&seconds);
+        match self {
+            Self::Text { text, enter } => *enter || !text.trim().is_empty(),
+            Self::Key { .. } => true,
+            Self::WaitOutput {
+                text,
+                timeout_seconds,
+            } => !text.is_empty() && timeout(*timeout_seconds),
+            Self::WaitCommand { timeout_seconds } => timeout(*timeout_seconds),
+            Self::Ask { question, .. } => !question.trim().is_empty(),
+        }
+    }
 }
 
 impl SnippetDraft {
@@ -52,7 +132,10 @@ impl SnippetDraft {
         if self.name.trim().is_empty() {
             return Err(SnippetStoreError::Invalid("name"));
         }
-        if self.command.trim().is_empty() {
+        if let Some(index) = self.steps.iter().position(|step| !step.is_complete()) {
+            return Err(SnippetStoreError::InvalidStep(index + 1));
+        }
+        if self.steps.is_empty() && self.command.trim().is_empty() {
             return Err(SnippetStoreError::Invalid("command"));
         }
         Ok(())
@@ -67,6 +150,18 @@ impl SnippetDraft {
             .filter(|group| !group.is_empty());
         let mut seen = HashSet::new();
         self.host_ids.retain(|id| seen.insert(id.clone()));
+        if let [SnippetStep::Text { text, enter }] = self.steps.as_slice() {
+            self.command = text.clone();
+            self.send_enter = *enter;
+            self.steps.clear();
+        } else if !self.steps.is_empty() {
+            self.command.clear();
+            for step in &mut self.steps {
+                if let SnippetStep::Ask { question, .. } = step {
+                    *question = question.trim().to_owned();
+                }
+            }
+        }
         Ok(self)
     }
 }
@@ -98,6 +193,8 @@ pub enum SnippetStoreError {
     UnsupportedVersion(u32),
     #[error("{0} is required")]
     Invalid(&'static str),
+    #[error("step {0} is incomplete")]
+    InvalidStep(usize),
     #[error("no such Snippet: {0}")]
     NotFound(SnippetId),
 }
@@ -109,7 +206,7 @@ struct FileVersion {
 }
 
 #[derive(Deserialize)]
-struct FileV1 {
+struct FileV1To2 {
     snippets: Vec<Snippet>,
 }
 
@@ -262,7 +359,8 @@ fn parse_file(bytes: &[u8]) -> Result<Vec<Snippet>, SnippetStoreError> {
         )));
     }
     match version {
-        1 => Ok(serde_json::from_slice::<FileV1>(bytes)
+        // v2 only added `steps`, which a v1 Snippet reads as none.
+        1 | 2 => Ok(serde_json::from_slice::<FileV1To2>(bytes)
             .map_err(corrupt)?
             .snippets),
         other => Err(SnippetStoreError::UnsupportedVersion(other)),

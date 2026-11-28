@@ -1,7 +1,9 @@
 use std::fs;
 
 use sshastra_core::hosts::HostId;
-use sshastra_core::snippets::{SnippetDraft, SnippetStore, SnippetStoreError};
+use sshastra_core::snippets::{
+    AskAnswer, SnippetDraft, SnippetKey, SnippetStep, SnippetStore, SnippetStoreError,
+};
 
 fn draft() -> SnippetDraft {
     SnippetDraft {
@@ -10,7 +12,31 @@ fn draft() -> SnippetDraft {
         group: Some(" Ops ".into()),
         host_ids: vec!["host-1".to_owned().into(), "host-2".to_owned().into()],
         send_enter: false,
+        steps: Vec::new(),
     }
+}
+
+fn steps() -> Vec<SnippetStep> {
+    vec![
+        SnippetStep::Text {
+            text: "sudo -k; sudo -v".into(),
+            enter: true,
+        },
+        SnippetStep::WaitOutput {
+            text: "password".into(),
+            timeout_seconds: 10,
+        },
+        SnippetStep::Ask {
+            question: " Your sudo password ".into(),
+            answer: AskAnswer::Secret,
+        },
+        SnippetStep::Key {
+            key: SnippetKey::CtrlC,
+        },
+        SnippetStep::WaitCommand {
+            timeout_seconds: 60,
+        },
+    ]
 }
 
 #[test]
@@ -63,8 +89,9 @@ fn current_version_can_load_minimal_data_and_uses_default_enter() {
     assert_eq!(sample.draft.group, None);
     store.upsert(None, draft()).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 1);
+    assert_eq!(json["version"], 2);
     assert_eq!(json["snippets"][0]["id"], "fixed");
+    assert_eq!(json["snippets"][0]["command"], "pwd");
 }
 
 #[test]
@@ -226,4 +253,141 @@ fn rejected_imports_leave_the_preexisting_library_intact() {
     assert_eq!(store.list(), std::slice::from_ref(&original));
     assert_eq!(fs::read(&backup).unwrap(), saved);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+}
+
+#[test]
+fn steps_are_saved_in_order_and_a_lone_text_step_is_a_plain_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("snippets.json");
+    let mut store = SnippetStore::open(&path).unwrap();
+
+    let mut multi = draft();
+    multi.command = String::new();
+    multi.steps = steps();
+    let saved = store.upsert(None, multi).unwrap();
+    assert_eq!(saved.draft.command, "");
+    assert_eq!(saved.draft.steps.len(), 5);
+    assert!(
+        matches!(&saved.draft.steps[2], SnippetStep::Ask { question, .. } if question == "Your sudo password")
+    );
+    assert_eq!(
+        SnippetStore::open(&path).unwrap().list(),
+        std::slice::from_ref(&saved)
+    );
+
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(json["version"], 2);
+    assert_eq!(
+        json["snippets"][0]["steps"],
+        serde_json::json!([
+            { "type": "text", "text": "sudo -k; sudo -v", "enter": true },
+            { "type": "waitOutput", "text": "password", "timeoutSeconds": 10 },
+            { "type": "ask", "question": "Your sudo password", "answer": "secret" },
+            { "type": "key", "key": "ctrlC" },
+            { "type": "waitCommand", "timeoutSeconds": 60 },
+        ])
+    );
+
+    let mut single = draft();
+    single.command = "ignored".into();
+    single.steps = vec![SnippetStep::Text {
+        text: "uptime".into(),
+        enter: false,
+    }];
+    let plain = store.upsert(Some(saved.id.clone()), single).unwrap();
+    assert_eq!(plain.draft.command, "uptime");
+    assert!(!plain.draft.send_enter);
+    assert!(plain.draft.steps.is_empty());
+}
+
+#[test]
+fn incomplete_steps_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SnippetStore::open(dir.path().join("snippets.json")).unwrap();
+    let incomplete = [
+        SnippetStep::Text {
+            text: " ".into(),
+            enter: false,
+        },
+        SnippetStep::WaitOutput {
+            text: "".into(),
+            timeout_seconds: 5,
+        },
+        SnippetStep::WaitOutput {
+            text: "$".into(),
+            timeout_seconds: 0,
+        },
+        SnippetStep::WaitCommand {
+            timeout_seconds: 3601,
+        },
+        SnippetStep::Ask {
+            question: " ".into(),
+            answer: AskAnswer::None,
+        },
+    ];
+    for step in incomplete {
+        let mut multi = draft();
+        multi.steps = vec![
+            SnippetStep::Key {
+                key: SnippetKey::Enter,
+            },
+            step,
+        ];
+        assert!(matches!(
+            store.upsert(None, multi),
+            Err(SnippetStoreError::InvalidStep(2))
+        ));
+    }
+    // Enter alone is a complete text step.
+    let mut enter = draft();
+    enter.steps = vec![
+        SnippetStep::Text {
+            text: "".into(),
+            enter: true,
+        },
+        SnippetStep::Key {
+            key: SnippetKey::Tab,
+        },
+    ];
+    store.upsert(None, enter).unwrap();
+    assert!(store.list()[0].draft.command.is_empty());
+}
+
+#[test]
+fn version_1_libraries_and_exports_load_as_plain_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("snippets.json");
+    let old = r#"{"version":1,"snippets":[{"id":"fixed","name":"Disk","command":"df -h","group":null,"hostIds":[],"sendEnter":false}]}"#;
+    fs::write(&path, old).unwrap();
+    let store = SnippetStore::open(&path).unwrap();
+    assert_eq!(store.list()[0].draft.command, "df -h");
+    assert!(store.list()[0].draft.steps.is_empty());
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+
+    let incoming = dir.path().join("old-export.json");
+    fs::write(
+        &incoming,
+        old.replace(
+            r#"{"version""#,
+            r#"{"format":"sshastra-snippets","version""#,
+        ),
+    )
+    .unwrap();
+    let mut destination = SnippetStore::open(dir.path().join("destination.json")).unwrap();
+    let report = destination.import_from(&incoming).unwrap();
+    assert_eq!(report.added[0].draft, store.list()[0].draft);
+}
+
+#[test]
+fn exports_carry_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SnippetStore::open(dir.path().join("snippets.json")).unwrap();
+    let mut multi = draft();
+    multi.steps = steps();
+    let saved = store.upsert(None, multi).unwrap();
+    let export = dir.path().join("export.json");
+    store.export_to(&export).unwrap();
+    let mut destination = SnippetStore::open(dir.path().join("destination.json")).unwrap();
+    let report = destination.import_from(&export).unwrap();
+    assert_eq!(report.added[0].draft, saved.draft);
 }
