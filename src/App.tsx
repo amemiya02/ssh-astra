@@ -36,7 +36,7 @@ import { browseModes, useBrowseMode } from "@/features/terminal/browse-mode";
 import { terminalSetting, zoomTerminalFont } from "@/features/terminal/terminal-prefs";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
 import { terminalOutputKinds, terminalOutputs } from "@/features/terminal/terminal-outputs";
-import { createBroadcast, type BroadcastScope } from "@/features/workspace/broadcast";
+import { createBroadcast, leftBroadcast, type BroadcastScope } from "@/features/workspace/broadcast";
 import { interruptionCounts } from "@/features/workspace/interruption-counts";
 import { MacosMenu } from "@/features/workspace/MacosMenu";
 import { paneNeighbors } from "@/features/workspace/pane-layout";
@@ -162,6 +162,12 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
   const [tabActivity] = useState(createTabActivity);
   useEffect(() => tabActivity.listen(), [tabActivity]);
   const broadcastMode = useStore(broadcast.store, (snapshot) => snapshot.mode);
+  const broadcastPaused = useStore(broadcast.store, (snapshot) => snapshot.paused !== null);
+  const focusedLeftBroadcast = useStore(broadcast.store, (snapshot) =>
+    focusedPaneId !== undefined && leftBroadcast(snapshot, focusedPaneId));
+  useEffect(() => {
+    if (broadcastPaused) showToast((t) => t("broadcast.pausedToast"));
+  }, [broadcastPaused]);
   useLayoutEffect(() => {
     const tabIds = tabs.map((tab) => tab.id);
     tabActivity.updateWorkspace(activeId, tabIds, tabNotifySettings(tabs));
@@ -195,7 +201,17 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
       title: t("broadcast.turnOff"),
       run: broadcast.stop,
     }] : []),
-  ], [activeId, broadcast, broadcastMode, hasFocusedTerminal, shortcuts, t, toggleBroadcast]));
+    ...(broadcastPaused ? [{
+      id: "broadcast.resume",
+      title: t("broadcast.resume"),
+      run: broadcast.resume,
+    }] : []),
+    ...(focusedLeftBroadcast && focusedPaneId !== undefined ? [{
+      id: "broadcast.rejoin",
+      title: t("broadcast.rejoin"),
+      run: () => broadcast.rejoin(focusedPaneId),
+    }] : []),
+  ], [activeId, broadcast, broadcastMode, broadcastPaused, focusedLeftBroadcast, focusedPaneId, hasFocusedTerminal, shortcuts, t, toggleBroadcast]));
   const lastLayout = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (moving) return;
@@ -679,6 +695,8 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
               ? paletteTabs.find((tab) => tab.id === broadcastMode.tabId)?.title
               : undefined,
             stop: broadcast.stop,
+            paused: broadcastPaused,
+            resume: broadcast.resume,
           },
         }}
       />

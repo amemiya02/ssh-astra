@@ -206,7 +206,7 @@ it("highlights every copy of the selection from the right-click menu in the them
   }
 });
 
-it("confirms menu paste before sending bracketed input to the Terminal and its Broadcast peers", async () => {
+it("confirms menu paste before sending it to the Terminal and its Broadcast peers, each in its own bracketed-paste mode", async () => {
   const { terminal, input, inTab, otherTab, cleanup } = broadcastFixture();
   vi.mocked(readText).mockResolvedValue("one\ntwo");
   try {
@@ -217,9 +217,8 @@ it("confirms menu paste before sending bracketed input to the Terminal and its B
     expect(input).toEqual([]);
     expect(inTab).not.toHaveBeenCalled();
     await answerPaste("Paste");
-    const bytes = "\x1b[200~one\rtwo\x1b[201~";
-    expect(input).toEqual([bytes]);
-    expect(inTab).toHaveBeenCalledExactlyOnceWith(bytes);
+    expect(input).toEqual(["\x1b[200~one\rtwo\x1b[201~"]);
+    expect(inTab).toHaveBeenCalledExactlyOnceWith("one\rtwo");
     expect(otherTab).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(document.activeElement).toBe(terminal.textarea));
   } finally {
@@ -1422,10 +1421,10 @@ it.each([
     pasteText(terminal, text);
     await answerPaste("Paste");
     expect(pasteDialog()).toBeNull();
-    const bytes = "\x1b[200~" + expected + "\x1b[201~";
-    expect(input).toEqual([bytes]);
-    expect(inTab.mock.calls).toEqual([[bytes]]);
-    expect(otherTab.mock.calls).toEqual([[bytes]]);
+    // Each in its own bracketed-paste mode: only the source turned it on.
+    expect(input).toEqual(["\x1b[200~" + expected + "\x1b[201~"]);
+    expect(inTab.mock.calls).toEqual([[expected]]);
+    expect(otherTab.mock.calls).toEqual([[expected]]);
   } finally {
     cleanup();
     setSetting(terminalSetting, original);
@@ -1507,11 +1506,31 @@ describe("answering the paste confirmation with edited text", () => {
 it("pastes a single line without its trailing line break to the Terminal and its Broadcast peers", async () => {
   const { terminal, input, inTab, otherTab, cleanup } = broadcastFixture();
   try {
-    pasteText(terminal, "sudo reboot\r\n");
+    pasteText(terminal, "uptime\r\n");
     expect(pasteDialog()).toBeNull();
+    expect(input).toEqual(["uptime"]);
+    expect(inTab.mock.calls).toEqual([["uptime"]]);
+    expect(otherTab).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+  }
+});
+
+it("asks before a single line with a dangerous command goes to several Terminals, but not to one", async () => {
+  const { terminal, input, inTab, broadcast, cleanup } = broadcastFixture();
+  try {
+    pasteText(terminal, "sudo reboot\r\n");
+    expect(pasteDialog()?.textContent).toContain("sudo reboot");
+    expect(input).toEqual([]);
+    expect(inTab).not.toHaveBeenCalled();
+    await answerPaste("Paste");
     expect(input).toEqual(["sudo reboot"]);
     expect(inTab.mock.calls).toEqual([["sudo reboot"]]);
-    expect(otherTab).not.toHaveBeenCalled();
+
+    broadcast.stop();
+    pasteText(terminal, "sudo reboot");
+    expect(pasteDialog()).toBeNull();
+    expect(input).toEqual(["sudo reboot", "sudo reboot"]);
   } finally {
     cleanup();
   }

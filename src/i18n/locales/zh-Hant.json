@@ -1021,7 +1021,12 @@
     "namedTabStatus": "廣播 · {{title}}",
     "windowStatus": "廣播 · 本視窗",
     "turnOff": "關閉廣播",
-    "recipient": "接收廣播輸入"
+    "recipient": "接收廣播輸入",
+    "paused": "廣播已暫停 · 密碼提示",
+    "pausedToast": "廣播已暫停：有終端機在要求輸入密碼。請在各個終端機中分別輸入，然後恢復廣播。",
+    "resume": "恢復廣播",
+    "left": "重新連線或重新啟動後已退出廣播",
+    "rejoin": "重新加入廣播"
   },
   "privacyMode": {
     "label": "隱私模式",

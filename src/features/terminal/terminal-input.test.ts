@@ -76,6 +76,15 @@ describe("planPaste", () => {
     expect(planPaste("line one\nline two\n", { confirm: true, alternateScreen: true })).toEqual({ paste: "line one\nline two\n" });
   });
 
+  it("asks before a dangerous command goes to more than one Terminal, even on one line or in a full-screen program", () => {
+    expect(planPaste("sudo reboot\n", { ...normal, recipients: 2 })).toEqual({ ask: { text: "sudo reboot", lines: 1 } });
+    expect(planPaste("rm -rf build", { confirm: false, alternateScreen: true, recipients: 3 })).toEqual({
+      ask: { text: "rm -rf build", lines: 1 },
+    });
+    expect(planPaste("sudo reboot", { ...normal, recipients: 1 })).toEqual({ paste: "sudo reboot" });
+    expect(planPaste("echo reboot", { ...normal, recipients: 2 })).toEqual({ paste: "echo reboot" });
+  });
+
   it("still asks about invisible characters in a full-screen program", () => {
     expect(planPaste("a\u202E\nb", { confirm: true, alternateScreen: true })).toEqual({
       ask: { text: "a\u202E\nb", lines: 2, invisibleCharacters: [{ character: "\u202E", offset: 1, line: 1, column: 2 }] },
