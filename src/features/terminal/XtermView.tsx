@@ -105,6 +105,8 @@ interface XtermViewProps {
   attach(xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse): () => void;
   /** The backend's overlays, placed over the screen (above the Snippet bar). */
   children?: ReactNode;
+  /** The grid size the backend sets (a tmux pane's), instead of what fits the pane. */
+  fixedSize?: TerminalSize;
 }
 
 function appearanceOptions(
@@ -124,7 +126,7 @@ function appearanceOptions(
  */
 export function XtermView({
   label, active, visible = active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
-  children,
+  children, fixedSize,
 }: XtermViewProps) {
   const { t, i18n } = useTranslation();
   const { theme } = useTheme();
@@ -160,6 +162,7 @@ export function XtermView({
   const [shownSize, setShownSize] = useState<TerminalSize | null>(null);
   const prefsRef = useRef(prefs);
   const visibleRef = useRef(visible);
+  const fixedSizeRef = useRef(fixedSize);
   const palette = resolveTerminalTheme(prefs.colorScheme, colorScheme, theme, prefs.importedSchemes);
   // The scrollbar's overview ruler (Command marks, search matches) draws no edge of its own.
   const xtermTheme = useMemo(() => ({ ...palette, overviewRulerBorder: palette.background }), [palette]);
@@ -209,6 +212,7 @@ export function XtermView({
     historyHostRef.current = historyHostId;
     visibleRef.current = visible;
     onTerminalKeyRef.current = onTerminalKey;
+    fixedSizeRef.current = fixedSize;
   });
 
   /** Pastes into this xterm in its own bracketed-paste mode, and into each Broadcast peer in that peer's. */
@@ -359,6 +363,7 @@ export function XtermView({
     const resizer = createScreenResizer(xterm, () => {
       // A hidden pane has no size: measure nothing, rather than shrink the shell to a sliver.
       if (container.clientWidth === 0 || container.clientHeight === 0) return;
+      if (fixedSizeRef.current) return fixedSizeRef.current;
       const proposed = fit.proposeDimensions();
       return proposed && Number.isFinite(proposed.cols) && Number.isFinite(proposed.rows) ? proposed : undefined;
     }, showSize);
@@ -645,6 +650,10 @@ export function XtermView({
   useEffect(() => {
     imagesRef.current?.setEnabled(prefs.inlineImages);
   }, [prefs.inlineImages]);
+
+  useEffect(() => {
+    fitIfVisible();
+  }, [fitIfVisible, fixedSize?.cols, fixedSize?.rows]);
 
   useEffect(() => {
     fitIfVisible();

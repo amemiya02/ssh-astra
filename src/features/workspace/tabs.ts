@@ -728,8 +728,9 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
       const pane = state.tabs.flatMap(tabPanes).find((pane) => pane.id === action.paneId);
       if (pane?.kind !== "remote-terminal" || (pane.tmuxView === true) === action.active) return state;
       return updatePane(state, action.paneId, (pane) => {
-        const { tmuxView: _, ...rest } = pane;
-        return action.active ? { ...rest, tmuxView: true } : rest;
+        const next = { ...pane, tmuxView: true as const };
+        if (!action.active) delete (next as Pane).tmuxView;
+        return next;
       });
     }
     case "tmuxWindows":

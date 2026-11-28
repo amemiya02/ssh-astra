@@ -17,6 +17,9 @@ export interface TmuxWindowsChange {
   current?: number;
 }
 
+/** A Terminal's tmux view as the workspace sees it: entered or left, or its windows changed. */
+export type TmuxWorkspaceChange = { type: "view"; active: boolean } | ({ type: "windows" } & TmuxWindowsChange);
+
 /** Where a tmux pane's output is drawn: its xterm. `done` runs once `data` is written. */
 export interface TmuxPaneScreen {
   write(data: Uint8Array, done: () => void): void;
@@ -27,8 +30,11 @@ export const PENDING_PANE_OUTPUT = 256 * 1024;
 /** Bytes typed into a pane per tmux command (each byte is three characters of the command). */
 export const SEND_KEYS_CHUNK = 512;
 
-/** Lists the windows of the attached session, one per line: id, active, active pane, layout, name. */
-export const LIST_WINDOWS = "list-windows -F \"#{window_id} #{window_active} #{pane_id} #{window_layout} #{window_name}\"";
+/**
+ * Lists the windows of the attached session, one per line: id, active, active pane, layout, the
+ * layout shown while a pane is zoomed (empty from a tmux that does not know it), name.
+ */
+export const LIST_WINDOWS = "list-windows -F \"#{window_id} #{window_active} #{pane_id} #{window_layout} #{window_visible_layout} #{window_name}\"";
 
 interface WindowState {
   name: string;
@@ -76,8 +82,10 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
       if (closed || !reply.ok) return;
       let current: number | undefined;
       const listed = reply.lines.flatMap((line): [number, WindowState][] => {
-        const [id, active, pane, layout, ...name] = line.split(" ");
-        const parsed = layout === undefined ? undefined : parseTmuxLayout(layout);
+        const [id, active, pane, layout, visible, ...name] = line.split(" ");
+        // A zoomed window shows its zoomed pane alone, at the window's size.
+        const shown = visible || layout;
+        const parsed = shown === undefined ? undefined : parseTmuxLayout(shown);
         const window = id?.startsWith("@") ? Number(id.slice(1)) : NaN;
         if (!parsed || !Number.isInteger(window)) return [];
         if (active === "1") current = window;
@@ -132,7 +140,7 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
         }
         case "layoutChange": {
           const window = windows.get(notification.window);
-          const layout = parseTmuxLayout(notification.layout);
+          const layout = parseTmuxLayout(notification.visibleLayout || notification.layout);
           if (!window) return refresh(false);
           if (!layout) return;
           window.layout = layout;

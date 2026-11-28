@@ -648,7 +648,8 @@
       "detached": "Durable Terminal 已分離",
       "ended": "Durable Terminal 已結束"
     },
-    "durableEndFailed": "無法結束 {{host}} 上的 Durable Terminal，它仍在執行：{{message}}。請在 Host 選單的「Durable Terminal」裡結束它。"
+    "durableEndFailed": "無法結束 {{host}} 上的 Durable Terminal，它仍在執行：{{message}}。請在 Host 選單的「Durable Terminal」裡結束它。",
+    "tmuxWindow": "tmux 視窗"
   },
   "palette": {
     "title": "指令面板",
@@ -1523,8 +1524,9 @@
       "failed": "無法儲存終端機內容：{{message}}"
     },
     "tmuxView": {
-      "active": "tmux 檢視：tmux 正以控制模式在此終端機中執行，在這裡輸入不會送到 shell。",
-      "detach": "分離"
+      "active": "tmux 檢視：tmux 正以控制模式在此終端機中執行，在這裡輸入不會送到 shell。它的視窗是旁邊的 tmux 分頁。",
+      "detach": "分離",
+      "paneLabel": "tmux 窗格 %{{pane}}"
     }
   },
   "proxy": {

@@ -24,7 +24,7 @@ const bytes = (count: number) => new Uint8Array(count);
 
 describe("tmux view", () => {
   it("lists tmux's windows on entering and shows its current one", async () => {
-    const tmux = fakeTmux(["@1 0 %1 b25d,80x24,0,0,1 bash", "@4 1 %6 c0de,80x24,0,0{40x24,0,0,5,39x24,41,0,6} vim main.rs"]);
+    const tmux = fakeTmux(["@1 0 %1 b25d,80x24,0,0,1  bash", "@4 1 %6 c0de,80x24,0,0{40x24,0,0,5,39x24,41,0,6} c0de,80x24,0,0{40x24,0,0,5,39x24,41,0,6} vim main.rs"]);
     tmux.view.start();
     await settle();
 
@@ -38,7 +38,7 @@ describe("tmux view", () => {
   });
 
   it("follows tmux: a new window is listed again, a split, rename, focus or close comes from its notification", async () => {
-    const tmux = fakeTmux(["@1 1 %1 b25d,80x24,0,0,1 bash"]);
+    const tmux = fakeTmux(["@1 1 %1 b25d,80x24,0,0,1 b25d,80x24,0,0,1 bash"]);
     tmux.view.start();
     await settle();
 
@@ -48,6 +48,9 @@ describe("tmux view", () => {
     tmux.view.notification({ type: "windowPaneChanged", window: 1, pane: 2 });
     tmux.view.notification({ type: "windowRenamed", window: 1, name: "top" });
     expect(tmux.last()!.windows[0]).toMatchObject({ name: "top", activePane: 2 });
+    // Zoomed in tmux: the zoomed pane alone, at the window's size.
+    tmux.view.notification({ type: "layoutChange", window: 1, layout: "c0de,80x24,0,0[80x12,0,0,1,80x11,0,13,2]", visibleLayout: "b25d,80x24,0,0,2", flags: "*Z" });
+    expect(tmux.last()!.windows[0]!.layout).toEqual({ type: "pane", pane: 2, cols: 80, rows: 24 });
 
     const listed = tmux.commands.length;
     tmux.view.notification({ type: "windowAdd", window: 2 });
@@ -59,7 +62,7 @@ describe("tmux view", () => {
   });
 
   it("becomes tabs and panes in the workspace", async () => {
-    const tmux = fakeTmux(["@1 1 %1 c0de,80x24,0,0{40x24,0,0,1,39x24,41,0,2} bash"]);
+    const tmux = fakeTmux(["@1 1 %1 c0de,80x24,0,0{40x24,0,0,1,39x24,41,0,2} c0de,80x24,0,0{40x24,0,0,1,39x24,41,0,2} bash"]);
     let state: TabsState = {
       tabs: [{ id: "a", layout: { type: "pane", pane: { id: "g", kind: "remote-terminal", host: { id: "h", name: "h", address: "h", port: 22, user: "u", auth: { type: "password" }, jumpHost: null, groupId: null, forwards: [] } } }, activePaneId: "g" }],
       activeId: "a",

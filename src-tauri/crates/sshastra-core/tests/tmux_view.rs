@@ -422,14 +422,18 @@ async fn new_windows_and_splits_come_with_their_layouts_and_their_panes_output()
 
     // What the app asks for when it enters tmux view.
     let listed = shell
-        .tmux_reply(
-            "list-windows -F '#{window_id} #{window_active} #{window_layout} #{window_name}'",
-        )
+        .tmux_reply(concat!(
+            "list-windows -F \"#{window_id} #{window_active} #{pane_id} ",
+            "#{window_layout} #{window_visible_layout} #{window_name}\""
+        ))
         .await;
     assert!(listed.ok);
     assert_eq!(listed.lines.len(), 1, "{listed:?}");
     let words: Vec<_> = listed.lines[0].split(' ').collect();
     assert!(words[0].starts_with('@') && words[1] == "1", "{listed:?}");
+    assert!(words[2].starts_with('%'), "{listed:?}");
+    // Not zoomed: what is shown is the whole layout.
+    assert!(words[3].contains('x') && words[4] == words[3], "{listed:?}");
 
     shell.tmux_command("new-window");
     shell

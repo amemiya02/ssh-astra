@@ -1,3 +1,4 @@
+import type { TmuxWorkspaceChange } from "@/features/tmux/tmux-view";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -110,6 +111,8 @@ interface RemoteTerminalViewProps {
   onEnded?(end: TerminalEnd): void;
   /** Its shell is this Durable Terminal (`undefined` with `ended`: its shell ended). */
   onDurable?(durable: DurableTerminalRef | undefined, ended?: boolean): void;
+  /** It entered or left tmux view, or its tmux windows changed. */
+  onTmux?(change: TmuxWorkspaceChange): void;
 }
 
 /**
@@ -134,6 +137,7 @@ export function RemoteTerminalView({
   onTerminal,
   onEnded,
   onDurable,
+  onTmux,
 }: RemoteTerminalViewProps) {
   const { t } = useTranslation();
   const [privacyMode] = useSetting(privacyModeSetting);
@@ -420,6 +424,7 @@ export function RemoteTerminalView({
             uploadRef={uploadRef}
             durable={durable}
             savesScreen={!temporary}
+            onTmux={onTmux}
             onTitleChange={(title) => {
               const updated = shellTitle.current !== title;
               shellTitle.current = title;

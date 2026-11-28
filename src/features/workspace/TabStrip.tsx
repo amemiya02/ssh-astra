@@ -31,7 +31,7 @@ import { TabStatusIndicator } from "./TabStatusIndicator";
 import { usePaneStatuses } from "./use-pane-statuses";
 import { paneTitleLive } from "./title-template";
 import { privacyModeSetting, workspaceHostName } from "./privacy-mode";
-import { groupTabsByHost, type TabGroup } from "./tab-groups";
+import { groupTabsByHost, groupTmuxTabs, type TabGroup } from "./tab-groups";
 import { workspaceSetting } from "./workspace-prefs";
 import {
   activePane,
@@ -147,15 +147,16 @@ export function TabStrip({
   const compact = vertical && verticalTabsCompact;
   const groups = useMemo((): TabGroup[] => vertical && grouping
     ? groupTabsByHost(tabs)
-    : tabs.map((tab) => ({ type: "tab", tab })), [grouping, tabs, vertical]);
-  const ordered = groups.flatMap((group) => group.type === "host" ? group.tabs : [group.tab]);
+    : groupTmuxTabs(tabs), [grouping, tabs, vertical]);
+  const ordered = groups.flatMap((group) => group.type === "tab" ? [group.tab] : group.tabs);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   // A collapsed Host group opens while one of its tabs is renamed, so the field has somewhere to be.
   const isCollapsed = (group: Extract<TabGroup, { type: "host" }>) =>
     collapsed.has(group.host.id) && !group.tabs.some(({ id }) => id === renamingId);
-  const visible = groups.flatMap((group) => group.type === "host"
-    ? isCollapsed(group) ? [] : group.tabs
-    : [group.tab]);
+  const visible = groups.flatMap((group) => {
+    if (group.type === "tab") return [group.tab];
+    return group.type === "host" && isCollapsed(group) ? [] : group.tabs;
+  });
   const focusableTabId = visible.find((tab) => tab.id === activeId)?.id ?? visible[0]?.id;
 
   function toggleHost(hostId: string) {
@@ -182,7 +183,7 @@ export function TabStrip({
     if (event.key === "Delete") {
       event.preventDefault();
       const tab = visible[index];
-      if (tab && !tab.locked) onTabAction({ type: "close", id: tab.id });
+      if (tab && !tab.locked && !tab.tmux) onTabAction({ type: "close", id: tab.id });
       return;
     }
     const step = vertical ? { ArrowDown: 1, ArrowUp: -1 }[event.key] : { ArrowRight: 1, ArrowLeft: -1 }[event.key];
@@ -272,6 +273,7 @@ export function TabStrip({
       status && t(`tabs.status.${status}`),
       durable && t(`tabs.durable.${durable}`),
       tab.locked && t("tabs.locked"),
+      tab.tmux && t("tabs.tmuxWindow"),
       ...tabStatusLabels(commandStatus, t),
       bellRang && t("tabs.terminalBell"),
       logging && t("terminal.log.active"),
@@ -296,7 +298,7 @@ export function TabStrip({
             ? "bg-surface text-foreground border-border"
             : "text-muted-foreground hover:bg-accent/60 hover:text-foreground active:bg-accent border-transparent",
         )}
-        onAuxClick={() => !tab.locked && onTabAction({ type: "close", id: tab.id })}
+        onAuxClick={() => !tab.locked && !tab.tmux && onTabAction({ type: "close", id: tab.id })}
         menu={<TabMenu
           tab={tab}
           vertical={vertical}
@@ -330,7 +332,7 @@ export function TabStrip({
           role="tab"
           aria-selected={active}
           aria-controls={tabPanelId(tab.id)}
-          aria-keyshortcuts={tab.locked ? undefined : "Delete"}
+          aria-keyshortcuts={tab.locked || tab.tmux ? undefined : "Delete"}
           aria-label={label}
           tabIndex={!hidden && tab.id === focusableTabId ? 0 : -1}
           title={label}
@@ -398,7 +400,8 @@ export function TabStrip({
             style={tab.color ? { backgroundColor: `var(--ansi-${tab.color}-ink)` } : undefined}
           />
         )}
-        {renaming ? null : tab.locked ? (
+        {/* tmux closes a tmux window's tab. */}
+        {renaming || tab.tmux ? null : tab.locked ? (
           <span aria-hidden className={cn(
             "text-muted-foreground grid shrink-0 place-items-center",
             compact ? "absolute right-0.5 bottom-0.5 size-3" : "mr-1 size-5",
@@ -442,6 +445,22 @@ export function TabStrip({
       >
         {groups.flatMap((group) => {
           if (group.type === "tab") return [renderTab(group.tab)];
+          if (group.type === "tmux") {
+            return [
+              <div
+                key={`tmux:${group.view}`}
+                role="presentation"
+                data-tmux-group
+                className={cn(
+                  "border-border flex min-w-0 shrink-0 gap-1 rounded-[10px] border border-dashed p-px",
+                  vertical ? "flex-col" : "items-center",
+                )}
+              >
+                {!compact && <span aria-hidden className="text-muted-foreground shrink-0 px-1.5 font-mono text-xs">tmux</span>}
+                {group.tabs.map((tab) => renderTab(tab))}
+              </div>,
+            ];
+          }
           const closed = isCollapsed(group);
           const commandStatus = closed ? strongestTabStatus(group.tabs.map(statusOf)) : null;
           const bellRang = closed && group.tabs.some(({ id }) => flashing.has(id));
