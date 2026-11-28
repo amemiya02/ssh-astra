@@ -1,6 +1,6 @@
 /**
  * How many lines pasting `text` would send. A single trailing line break does
- * not count as another line; more than one line asks for confirmation first.
+ * not count as another line.
  */
 export function pasteLines(text: string): number {
   if (text === "") return 0;
@@ -43,16 +43,29 @@ function findInvisibleCharacters(text: string): InvisiblePasteCharacter[] {
   return positions;
 }
 
-/** Ask before pasting invisible characters, or several lines when multi-line confirmation is on. */
+export interface PasteContext {
+  /** The multi-line paste confirmation setting. */
+  confirm: boolean;
+  /** Every Terminal receiving the paste shows the alternate screen (a full-screen program). */
+  alternateScreen: boolean;
+}
+
+/**
+ * The paste rules, in one place:
+ * - a single line loses its one trailing line break, so a pasted command waits for Enter;
+ * - invisible characters always ask first;
+ * - several lines ask first while confirmation is on, except in a full-screen program.
+ */
 export function planPaste(
   text: string,
-  confirm: boolean,
+  { confirm, alternateScreen }: PasteContext,
 ): { paste: string } | { ask: PendingPaste } | null {
   const lines = pasteLines(text);
-  if (lines === 0) return null;
+  if (lines === 1) text = text.replace(/(\r\n|\r|\n)$/, "");
+  if (lines === 0 || text === "") return null;
   const invisibleCharacters = findInvisibleCharacters(text);
   if (invisibleCharacters.length > 0) return { ask: { text, lines, invisibleCharacters } };
-  return confirm && lines > 1 ? { ask: { text, lines } } : { paste: text };
+  return confirm && lines > 1 && !alternateScreen ? { ask: { text, lines } } : { paste: text };
 }
 
 /** Snippets use terminal paste encoding, with an optional Enter after the paste. */

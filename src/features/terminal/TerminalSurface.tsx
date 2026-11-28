@@ -417,6 +417,7 @@ export function TerminalSurface({
         unregisterWriter = broadcast.register(
           tabId, paneId, (data) => sendInput(opened, data),
           () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
+          () => xterm.buffer.active.type === "alternate",
         );
       }
     };

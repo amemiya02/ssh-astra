@@ -17,7 +17,7 @@ it.each([
   const i18n = createInstance();
   await i18n.init({ resources, lng, interpolation: { escapeValue: false } });
   const text = "😀a\u202Eb";
-  const plan = planPaste(text, false);
+  const plan = planPaste(text, { confirm: false, alternateScreen: false });
   if (!plan || !("ask" in plan)) throw new Error("Expected the paste to require confirmation");
 
   const container = document.createElement("div");

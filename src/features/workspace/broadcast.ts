@@ -8,6 +8,8 @@ type Writer = {
   tabId: string;
   write(data: string): void | Promise<void>;
   bracketedPaste(): boolean;
+  /** The shell's Terminal shows the alternate screen (a full-screen program). */
+  alternateScreen(): boolean;
 };
 
 interface State {
@@ -64,8 +66,8 @@ export function createBroadcast() {
       if (mode?.scope === scope && (scope === "window" || mode.tabId === tabId)) stop();
       else store.setState({ mode: { scope, tabId } });
     },
-    register(tabId: string, paneId: string, write: Writer["write"], bracketedPaste = () => false) {
-      const writer: Writer = { tabId, write, bracketedPaste };
+    register(tabId: string, paneId: string, write: Writer["write"], bracketedPaste = () => false, alternateScreen = () => false) {
+      const writer: Writer = { tabId, write, bracketedPaste, alternateScreen };
       store.setState(({ writers }) => ({ writers: new Map(writers).set(paneId, writer) }));
       return () => {
         const { writers } = store.getState();
@@ -81,6 +83,8 @@ export function createBroadcast() {
       if (!route?.broadcasts) return;
       return {
         canPaste: route.stillFocused,
+        /** Every live peer shows the alternate screen. */
+        alternateScreen: () => route.livePeers().every((writer) => writer.alternateScreen()),
         send(data: string) {
           if (!route.stillFocused()) return;
           for (const writer of route.livePeers()) {
