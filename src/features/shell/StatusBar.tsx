@@ -78,7 +78,6 @@ export function StatusBar({
 }) {
   const { t } = useTranslation();
   const settingsShortcut = shortcutLabel("settings", useResolvedShortcuts());
-  const [{ enabled: agentEnabled }] = useSetting(agentAccessSetting);
   const [privacyMode] = useSetting(privacyModeSetting);
   const [{ showLatency }] = useSetting(terminalSetting);
   const { connected, reconnecting, forwards, transfers, activeRemote, activeTerminal, terminalSize, saveTemporaryHost, broadcast, browse, updateNotice } = info;
@@ -86,63 +85,9 @@ export function StatusBar({
     ? t("status.transfersSpeed", { count: transfers.count, speed: formatSize(Math.round(transfers.bytesPerSecond)) })
     : transfers.count > 0 ? t("status.transfers", { count: transfers.count }) : undefined;
   const activeRemoteLabel = activeRemote && (privacyMode ? workspaceHostName(activeRemote, t, true) : quickConnectLabel(activeRemote));
-  const broadcastStatus = broadcast?.scope === "group"
-    ? t("broadcast.groupStatus", { name: broadcast.groupName })
-    : broadcast?.tabTitle
-      ? t("broadcast.namedTabStatus", { title: broadcast.tabTitle })
-      : t(broadcast?.scope === "tab" ? "broadcast.tabStatus" : "broadcast.windowStatus");
-  const broadcastGroup = broadcast?.scope === "group" ? broadcast.groupName
-    : broadcast?.tabTitle ?? t(broadcast?.scope === "tab" ? "broadcast.thisTab" : "broadcast.thisWindow");
   return (
     <footer className="text-muted-foreground bg-background flex h-6 shrink-0 items-stretch border-t text-xs">
-      {broadcast?.paused && (
-        <Segment
-          as="button"
-          label={t("broadcast.resume")}
-          description={broadcast.paused === "prompt" ? t("broadcast.pausedToast") : undefined}
-          title={t("broadcast.resume")}
-          onClick={broadcast.resume}
-        >
-          <Pause className="text-warning size-3 shrink-0" aria-hidden />
-          <span className="max-w-48 truncate">
-            {broadcast.paused === "prompt" ? t("broadcast.paused") : t("broadcast.pausedStatus", { name: broadcastGroup })}
-          </span>
-        </Segment>
-      )}
-      {broadcast && !broadcast.paused && (
-        <Segment
-          as="button"
-          label={t("broadcast.turnOff")}
-          description={broadcastStatus}
-          title={t("broadcast.turnOff")}
-          onClick={broadcast.stop}
-        >
-          <Radio className="text-warning size-3 shrink-0" aria-hidden />
-          <span className="max-w-40 truncate">{broadcastStatus}</span>
-        </Segment>
-      )}
-      {broadcast && !broadcast.paused && broadcast.pause && (
-        <Segment as="button" label={t("broadcast.pause")} title={t("broadcast.pause")} onClick={broadcast.pause}>
-          <Pause className="size-3 shrink-0" aria-hidden />
-        </Segment>
-      )}
-      {browse && (
-        <Segment as="button" label={t("status.browseStop")} title={t("status.browseStop")} onClick={browse.stop}>
-          <ScrollText className="text-primary size-3 shrink-0" aria-hidden />
-          <span className="truncate">{t("status.browse")}</span>
-        </Segment>
-      )}
-      {agentEnabled && (
-        <Segment
-          as="button"
-          label={t("agentAccess.turnOff")}
-          title={t("agentAccess.turnOff")}
-          onClick={() => void setAgentAccess(false)}
-        >
-          <Cable className="text-primary size-3 shrink-0" aria-hidden />
-          <span className="max-w-40 truncate">{t("agentAccess.enabled")}</span>
-        </Segment>
-      )}
+      <StatusAlerts broadcast={broadcast} browse={browse} />
       <div role="status" className="flex min-w-0 flex-1 items-stretch overflow-hidden">
         {connected.length === 0 && reconnecting.length === 0 && <Segment>{t("status.noConnections")}</Segment>}
         {connected.map((host) => {
@@ -229,6 +174,74 @@ export function StatusBar({
         </IconButton>
       </div>
     </footer>
+  );
+}
+
+/**
+ * The segments that say input goes somewhere unusual or nowhere: Broadcast (running or paused),
+ * browse mode and Agent access. Focus mode keeps them in view when the status bar is hidden.
+ */
+export function StatusAlerts({ broadcast, browse }: Pick<StatusInfo, "broadcast" | "browse">) {
+  const { t } = useTranslation();
+  const [{ enabled: agentEnabled }] = useSetting(agentAccessSetting);
+  const broadcastStatus = broadcast?.scope === "group"
+    ? t("broadcast.groupStatus", { name: broadcast.groupName })
+    : broadcast?.tabTitle
+      ? t("broadcast.namedTabStatus", { title: broadcast.tabTitle })
+      : t(broadcast?.scope === "tab" ? "broadcast.tabStatus" : "broadcast.windowStatus");
+  const broadcastGroup = broadcast?.scope === "group" ? broadcast.groupName
+    : broadcast?.tabTitle ?? t(broadcast?.scope === "tab" ? "broadcast.thisTab" : "broadcast.thisWindow");
+  return (
+    <>
+      {broadcast?.paused && (
+        <Segment
+          as="button"
+          label={t("broadcast.resume")}
+          description={broadcast.paused === "prompt" ? t("broadcast.pausedToast") : undefined}
+          title={t("broadcast.resume")}
+          onClick={broadcast.resume}
+        >
+          <Pause className="text-warning size-3 shrink-0" aria-hidden />
+          <span className="max-w-48 truncate">
+            {broadcast.paused === "prompt" ? t("broadcast.paused") : t("broadcast.pausedStatus", { name: broadcastGroup })}
+          </span>
+        </Segment>
+      )}
+      {broadcast && !broadcast.paused && (
+        <Segment
+          as="button"
+          label={t("broadcast.turnOff")}
+          description={broadcastStatus}
+          title={t("broadcast.turnOff")}
+          onClick={broadcast.stop}
+        >
+          <Radio className="text-warning size-3 shrink-0" aria-hidden />
+          <span className="max-w-40 truncate">{broadcastStatus}</span>
+        </Segment>
+      )}
+      {broadcast && !broadcast.paused && broadcast.pause && (
+        <Segment as="button" label={t("broadcast.pause")} title={t("broadcast.pause")} onClick={broadcast.pause}>
+          <Pause className="size-3 shrink-0" aria-hidden />
+        </Segment>
+      )}
+      {browse && (
+        <Segment as="button" label={t("status.browseStop")} title={t("status.browseStop")} onClick={browse.stop}>
+          <ScrollText className="text-primary size-3 shrink-0" aria-hidden />
+          <span className="truncate">{t("status.browse")}</span>
+        </Segment>
+      )}
+      {agentEnabled && (
+        <Segment
+          as="button"
+          label={t("agentAccess.turnOff")}
+          title={t("agentAccess.turnOff")}
+          onClick={() => void setAgentAccess(false)}
+        >
+          <Cable className="text-primary size-3 shrink-0" aria-hidden />
+          <span className="max-w-40 truncate">{t("agentAccess.enabled")}</span>
+        </Segment>
+      )}
+    </>
   );
 }
 

@@ -1301,6 +1301,27 @@ async function reopenClosedTabShortcut() {
   })));
 }
 
+it("enters and leaves Focus mode from a focused Terminal with its shortcut, keeping it with the Window's layout", async () => {
+  await render(workspace({ type: "open", tabId: "work", pane: local("shell") }));
+  const modifiers = currentPlatform() === "mac"
+    ? { metaKey: true, shiftKey: true }
+    : { ctrlKey: true, altKey: true, shiftKey: true };
+  const press = () => act(async () => (container!.querySelector(".xterm-helper-textarea") ?? document.body).dispatchEvent(
+    new KeyboardEvent("keydown", { key: "F", code: "KeyF", bubbles: true, cancelable: true, ...modifiers }),
+  ));
+  const chrome = () => [container!.querySelector("nav"), container!.querySelector("footer")].map((element) => element !== null);
+  expect(chrome()).toEqual([true, true]);
+
+  await press();
+  expect(chrome()).toEqual([false, false]);
+  expect(container!.querySelector('[role="tablist"]')).not.toBeNull();
+  await vi.waitFor(() => expect(settingsFile.layout).toMatchObject({ focusMode: true }));
+
+  await press();
+  expect(chrome()).toEqual([true, true]);
+  await vi.waitFor(() => expect(settingsFile.layout).toMatchObject({ focusMode: false }));
+});
+
 it("deletes the saved screen of a pane closed out of a split tab at once, and keeps the other panes' screens", async () => {
   await render(workspace(
     { type: "open", tabId: "work", pane: local("left") },

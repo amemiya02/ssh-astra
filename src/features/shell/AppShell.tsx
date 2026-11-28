@@ -1,22 +1,24 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { PanelBottom, PanelRight } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Minimize2, PanelBottom, PanelRight } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useGroupRef, usePanelRef } from "react-resizable-panels";
 import { IconButton } from "@/components/IconButton";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { usePaletteActions, type PaletteAction } from "@/features/palette/palette-actions";
-import { currentPlatform } from "@/features/workspace/shortcuts";
+import { holdSizeOverlays } from "@/features/terminal/terminal-resize";
+import { useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
+import { currentPlatform, shortcutLabel } from "@/features/workspace/shortcuts";
 import { compactTabStripWidth, workspaceSetting } from "@/features/workspace/workspace-prefs";
 import { getSetting, setSetting, useSetting } from "@/lib/storage";
 import { ToastRegion } from "@/features/toasts/ToastRegion";
 import { cn } from "@/lib/utils";
 import { FilePanelDockContext, provideFilePanel } from "./file-panel-dock";
 import { NavRail, type NavRailProps } from "./NavRail";
-import { isPanelCollapsed, type FilePanelDock, type SidebarView } from "./shell-layout";
-import { StatusBar, type StatusInfo } from "./StatusBar";
+import { isPanelCollapsed, layoutSetting, type FilePanelDock, type GroupLayout, type SidebarView } from "./shell-layout";
+import { StatusAlerts, StatusBar, type StatusInfo } from "./StatusBar";
 import { TabStripGutter, verticalTabsMinMainWidth } from "./TabStripGutter";
-import { useShellLayout } from "./use-shell-layout";
+import { setFocusMode, toggleFocusMode, useShellLayout } from "./use-shell-layout";
 
 export interface AppShellProps {
   /** The sidebar column's views; the nav rail picks which one shows. All stay mounted. */
@@ -49,16 +51,20 @@ const defaultFilesSize: Record<FilePanelDock, string> = { right: "340px", bottom
 const overlayTitleBar = isTauri() && currentPlatform() === "mac";
 /** The native traffic lights are 78px wide even when the 48px rail scales with interface zoom. */
 const trafficLightInset = "max(0px, calc(78px / var(--interface-scale) - 48px))";
+/** In Focus mode the rail is gone and the tab strip starts at the window's edge. */
+const fullTrafficLightInset = "calc(78px / var(--interface-scale))";
 const sidebarSize = "248px";
 
 /**
  * The main window: nav rail | sidebar view | (tab strip / Terminal workspace + File panel dock), over a status bar.
- * Panel sizes, collapsed panels and the dock position persist across restarts.
+ * Panel sizes, collapsed panels and the dock position persist across restarts. Focus mode hides
+ * all but the tab strip and the workspace; like the Home rule below, it saves no sizes.
  */
 export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspace, onOpenTransfers, status, movingTab }: AppShellProps) {
   const { t } = useTranslation();
   const { layout, saveGroup, setDock, setSidebarView } = useShellLayout();
-  const { dock, sidebarView } = layout;
+  const { dock, sidebarView, focusMode } = layout;
+  const shortcuts = useResolvedShortcuts();
   const [{ tabOrientation, verticalTabWidth, verticalTabsCompact }] = useSetting(workspaceSetting);
   const verticalTabs = tabOrientation === "vertical";
   const resizableTabs = verticalTabs && !verticalTabsCompact;
@@ -72,27 +78,35 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
 
   const sidebarRef = usePanelRef();
   const filesRef = usePanelRef();
+  const shellRef = useGroupRef();
   const workspaceRef = useGroupRef();
 
   // On Home the Host list repeats Home's own cards, so the column is closed while Home is the
   // focused tab and the sidebar shows Hosts. That is a display rule, not the user's collapse: it
-  // saves nothing, and leaving Home reopens the column as it was. `autoHidden` says the rule
-  // closed it; `peek` is the Hosts rail button opening it for this visit.
+  // saves nothing, and leaving Home reopens the column as it was. `autoHidden` says a rule (this
+  // one or Focus mode) closed it; `peek` is the Hosts rail button opening it for this visit.
   const [peek, setPeek] = useState(false);
   const homeHosts = nav.activeKind === "home" && sidebarView === "hosts";
   if (peek && !homeHosts) setPeek(false);
-  const hideList = homeHosts && !peek;
-  // Opened on Home, the column starts closed (no flash of it) unless the user had it closed.
-  const [startsHidden] = useState(() => hideList && !isPanelCollapsed(layout.groups[shellGroup], "sidebar"));
+  const hideColumn = focusMode || (homeHosts && !peek);
+  // A rule that applies at start closes the column at once (no flash of it) unless the user had it closed.
+  const [startsHidden] = useState(() => hideColumn && !isPanelCollapsed(layout.groups[shellGroup], "sidebar"));
   const autoHidden = useRef(startsHidden);
   const [shellLayout] = useState(() =>
     startsHidden ? { ...layout.groups[shellGroup], sidebar: 0, main: 100 } : layout.groups[shellGroup],
   );
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
-    () => hideList || isPanelCollapsed(layout.groups[shellGroup], "sidebar"),
+    () => hideColumn || isPanelCollapsed(layout.groups[shellGroup], "sidebar"),
+  );
+  // Focus mode closes the File panel the same way, while there is one (not on Home or SFTP tabs).
+  const hideFiles = focusMode && !fullWorkspace;
+  const [filesStartHidden] = useState(() => hideFiles && !isPanelCollapsed(layout.groups[workspaceGroup(dock)], "files"));
+  const filesAutoHidden = useRef(filesStartHidden);
+  const [workspaceLayout] = useState(() =>
+    filesStartHidden ? { ...layout.groups[workspaceGroup(dock)], terminal: 100, files: 0 } : layout.groups[workspaceGroup(dock)],
   );
   const [filesCollapsed, setFilesCollapsed] = useState(() =>
-    isPanelCollapsed(layout.groups[workspaceGroup(dock)], "files"),
+    filesStartHidden || isPanelCollapsed(layout.groups[workspaceGroup(dock)], "files"),
   );
 
   // Switching docks keeps the same panels (so Terminals stay alive) and restores that dock's sizes.
@@ -130,50 +144,112 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
     if (fallback && panel.getSize().inPixels < parseFloat(fallback)) panel.resize(fallback);
   };
 
+  /**
+   * Brings back a panel a display rule closed: the group's sizes as last saved (the rule saved
+   * nothing since), or the panel's comfortable size when nothing is saved.
+   */
+  const reveal = (group: typeof shellRef, groupId: string, panel: typeof sidebarRef, panelId: string, fallback: string) => {
+    const saved: GroupLayout | undefined = getSetting(layoutSetting).groups[groupId];
+    if (saved && panelId in saved && !isPanelCollapsed(saved, panelId) && group.current) group.current.setLayout(saved);
+    else toggle(panel, true, fallback);
+  };
+  const revealFiles = () => reveal(workspaceRef, workspaceGroup(dock), filesRef, "files", defaultFilesSize[dock]);
+  const revealSidebar = () => reveal(shellRef, shellGroup, sidebarRef, "sidebar", sidebarSize);
+
   // The palette runs the latest toggle without re-registering on every render.
   const toggleFilesRef = useRef(() => {});
   useEffect(() => {
     toggleFilesRef.current = () => toggle(filesRef, filesCollapsed, defaultFilesSize[dock]);
-    expandFilesRef.current = () => { if (filesCollapsed) toggle(filesRef, true, defaultFilesSize[dock]); };
+    // Asked to show the File panel (e.g. a path opened from a Terminal), the window leaves Focus mode.
+    expandFilesRef.current = () => {
+      setFocusMode(false);
+      if (filesAutoHidden.current) {
+        filesAutoHidden.current = false;
+        revealFiles();
+      } else if (filesCollapsed) toggle(filesRef, true, defaultFilesSize[dock]);
+    };
   });
   useEffect(() => provideFilePanel(() => expandFilesRef.current()), []);
   usePaletteActions(
     useMemo(
-      (): PaletteAction[] => fullWorkspace ? [] : [
+      (): PaletteAction[] => fullWorkspace || focusMode ? [] : [
         {
           id: "files.togglePanel",
           title: filesCollapsed ? t("files.show") : t("files.hide"),
           run: () => toggleFilesRef.current(),
         },
       ],
-      [filesCollapsed, fullWorkspace, t],
+      [filesCollapsed, focusMode, fullWorkspace, t],
+    ),
+  );
+  const focusShortcut = shortcutLabel("toggleFocusMode", shortcuts);
+  usePaletteActions(
+    useMemo(
+      (): PaletteAction[] => [{
+        id: "shell.toggleFocusMode",
+        title: t(focusMode ? "shell.focusMode.leave" : "shell.focusMode.enter"),
+        keywords: [t("shell.focusMode.keywords")],
+        shortcut: focusShortcut,
+        run: toggleFocusMode,
+      }],
+      [focusMode, focusShortcut, t],
     ),
   );
 
-  // The display rule closes and reopens the column; the effect only reacts to the rule changing.
-  useEffect(() => {
+  // Focus mode resizes every Terminal at once; that is the app's chrome, so no size overlays.
+  const shownFocusMode = useRef(focusMode);
+  useLayoutEffect(() => {
+    if (shownFocusMode.current === focusMode) return;
+    shownFocusMode.current = focusMode;
+    holdSizeOverlays();
+  }, [focusMode]);
+
+  // The display rules close and reopen the column before the browser paints, together with the
+  // rail and status bar Focus mode hides; the effect only reacts to the rules changing.
+  useLayoutEffect(() => {
     const panel = sidebarRef.current;
     if (!panel) return;
-    if (hideList) {
+    if (hideColumn) {
       if (!panel.isCollapsed()) {
         autoHidden.current = true;
         panel.collapse();
       }
     } else if (autoHidden.current) {
       autoHidden.current = false;
-      toggle(sidebarRef, true, sidebarSize);
+      revealSidebar();
     }
-    // `toggle` only reads refs and its arguments.
+    // `revealSidebar` only reads refs and settings.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hideList]);
+  }, [hideColumn]);
 
-  /** Shows `view` in the sidebar, opening the column if it is collapsed. */
+  // The File panel comes and goes with the tab (Home and SFTP tabs have none), so the rule is
+  // applied again whenever it is there.
+  useLayoutEffect(() => {
+    const panel = filesRef.current;
+    if (!panel || fullWorkspace) return;
+    if (hideFiles) {
+      if (!panel.isCollapsed()) {
+        filesAutoHidden.current = true;
+        panel.collapse();
+      }
+    } else if (filesAutoHidden.current) {
+      filesAutoHidden.current = false;
+      revealFiles();
+    }
+    // `revealFiles` only reads refs and settings.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hideFiles, fullWorkspace]);
+
+  /** Shows `view` in the sidebar, opening the column if it is collapsed (and leaving Focus mode). */
   const showSidebarView = (view: SidebarView) => {
+    setFocusMode(false);
     setSidebarView(view);
     if (!sidebarCollapsed) return;
     if (autoHidden.current && view === "hosts") setPeek(true);
-    autoHidden.current = false;
-    toggle(sidebarRef, true, sidebarSize);
+    if (autoHidden.current) {
+      autoHidden.current = false;
+      revealSidebar();
+    } else toggle(sidebarRef, true, sidebarSize);
   };
   /**
    * The rail's behaviour: the open view's button collapses the column, any other shows its view.
@@ -202,14 +278,17 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
     <div className="flex h-full flex-col" inert={movingTab}>
       <h1 className="sr-only">{t("app.name")}</h1>
       <div className="relative flex min-h-0 flex-1">
-        <NavRail
-          {...nav}
-          sidebarView={sidebarView}
-          sidebarOpen={!sidebarCollapsed}
-          onSidebarView={pickSidebarView}
-        />
+        {!focusMode && (
+          <NavRail
+            {...nav}
+            sidebarView={sidebarView}
+            sidebarOpen={!sidebarCollapsed}
+            onSidebarView={pickSidebarView}
+          />
+        )}
         <ResizablePanelGroup
           id={shellGroup}
+          groupRef={shellRef}
           orientation="horizontal"
           className="min-h-0 flex-1"
           defaultLayout={shellLayout}
@@ -239,12 +318,12 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
               ))}
             </aside>
           </ResizablePanel>
-          <ResizableHandle className="focus-visible:ring-0" />
+          <ResizableHandle className={cn("focus-visible:ring-0", focusMode && "hidden")} />
           <ResizablePanel id="main" minSize={resizableTabs ? `${verticalTabsMinMainWidth + 12}px` : "320px"}>
             <div
               className="relative grid h-full min-w-0 grid-cols-[var(--tab-column)_minmax(0,1fr)_auto] grid-rows-[34px_minmax(0,1fr)] px-1.5"
               style={{
-                "--chrome-inset": overlayTitleBar && sidebarCollapsed ? trafficLightInset : "0px",
+                "--chrome-inset": !overlayTitleBar ? "0px" : focusMode ? fullTrafficLightInset : sidebarCollapsed ? trafficLightInset : "0px",
                 "--tab-column": verticalTabs
                   ? `min(${tabWidth + 6}px, max(${compactTabStripWidth + 6}px, calc(100% - 200px)))`
                   : "0px",
@@ -265,7 +344,13 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
                 )}
               </div>
               {verticalTabs && <div data-tauri-drag-region className="col-span-2 col-start-1 row-start-1 ml-[var(--chrome-inset)]" />}
-              {!fullWorkspace && (
+              {/* With the rail gone, the space beside the traffic lights still drags the window. */}
+              {focusMode && overlayTitleBar && (
+                <div data-tauri-drag-region className="absolute top-0 left-0 h-8.5 w-[var(--chrome-inset)]" />
+              )}
+              {focusMode ? (
+                <FocusModeBar status={status} shortcut={focusShortcut} />
+              ) : !fullWorkspace && (
                 <div className="col-start-3 row-start-1 ml-1 flex items-center gap-0.5" role="group" aria-label={t("files.dockGroup")}>
                   <DockButton current={dock} dock="bottom" collapsed={filesCollapsed} onSelect={selectDock} />
                   <DockButton current={dock} dock="right" collapsed={filesCollapsed} onSelect={selectDock} />
@@ -276,13 +361,13 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
                 groupRef={workspaceRef}
                 orientation={dock === "right" ? "horizontal" : "vertical"}
                 className={cn("col-end-4 row-start-2 min-h-0 min-w-0 pb-1.5", verticalTabs ? "col-start-2" : "col-start-1")}
-                defaultLayout={layout.groups[workspaceGroup(dock)]}
+                defaultLayout={workspaceLayout}
                 onLayoutChange={(next) => {
                   if ("files" in next) setFilesCollapsed(isPanelCollapsed(next, "files"));
                 }}
                 onLayoutChanged={(next, meta) => {
                   // A live tab-width preview also resizes the inner group through its ResizeObserver.
-                  if ("files" in next && (previewTabWidth === null || meta.isUserInteraction)) {
+                  if ("files" in next && !filesAutoHidden.current && (previewTabWidth === null || meta.isUserInteraction)) {
                     saveGroup(workspaceGroup(dock), meta.requestedLayout ?? next);
                   }
                 }}
@@ -319,12 +404,14 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
         </ResizablePanelGroup>
         <ToastRegion />
       </div>
-      <StatusBar
-        info={status}
-        onShowForwards={() => showSidebarView("forwards")}
-        onOpenTransfers={onOpenTransfers}
-        onOpenSettings={nav.onSettings}
-      />
+      {!focusMode && (
+        <StatusBar
+          info={status}
+          onShowForwards={() => showSidebarView("forwards")}
+          onOpenTransfers={onOpenTransfers}
+          onOpenSettings={nav.onSettings}
+        />
+      )}
     </div>
   );
 
@@ -335,6 +422,25 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
     }
     setDock(next);
   }
+}
+
+/**
+ * In Focus mode, at the end of the tab row: what must stay in view with the status bar hidden
+ * (Broadcast, browse mode, Agent access, the update notice), then the way back.
+ */
+function FocusModeBar({ status, shortcut }: { status?: StatusInfo; shortcut: string }) {
+  const { t } = useTranslation();
+  return (
+    <div className="col-start-3 row-start-1 ml-1 flex min-w-0 items-center gap-1">
+      <div className="text-muted-foreground bg-background flex h-6 min-w-0 items-stretch overflow-hidden rounded-md border text-xs empty:hidden [&>*:last-child]:border-r-0">
+        <StatusAlerts broadcast={status?.broadcast} browse={status?.browse} />
+        {status?.updateNotice}
+      </div>
+      <IconButton label={t("shell.focusMode.leave")} shortcut={shortcut} onClick={() => setFocusMode(false)}>
+        <Minimize2 />
+      </IconButton>
+    </div>
+  );
 }
 
 /** Dock buttons double as the File panel toggle: clicking the current dock shows or hides it. */

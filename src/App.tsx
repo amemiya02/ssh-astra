@@ -29,6 +29,7 @@ import { CommandPalette, type PaletteTab } from "@/features/palette/CommandPalet
 import { usePaletteActions, type PaletteAction } from "@/features/palette/palette-actions";
 import { DiagnosticsPaletteActions } from "@/features/settings/diagnostics-section";
 import { AppShell } from "@/features/shell/AppShell";
+import { toggleFocusMode } from "@/features/shell/use-shell-layout";
 import { TerminalDock } from "@/features/resources/TerminalDock";
 import type { ResourceHistories } from "@/features/resources/resource-history";
 import { SnippetsSidebar } from "@/features/snippets/SnippetsSidebar";
@@ -625,6 +626,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
         if (target) setRenamingTabId(target.id);
         return;
       }
+      case "toggleFocusMode":
+        return toggleFocusMode();
       case "toggleBroadcast":
         return toggleBroadcast(command.scope);
       case "openPalette":

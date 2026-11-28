@@ -66,7 +66,12 @@
     "navigation": "Navigation",
     "sidebar": "Sidebar",
     "showHosts": "Show Hosts",
-    "showForwards": "Show Port forwards"
+    "showForwards": "Show Port forwards",
+    "focusMode": {
+      "enter": "Enter Focus mode",
+      "leave": "Leave Focus mode",
+      "keywords": "distraction free zen hide chrome sidebar status bar"
+    }
   },
   "snippets": {
     "title": "Snippets",
@@ -1715,6 +1720,7 @@
         "splitRight": "Split right",
         "splitDown": "Split down",
         "toggleMaximizePane": "Toggle pane maximization",
+        "toggleFocusMode": "Toggle Focus mode",
         "focusPaneLeft": "Focus the pane to the left",
         "focusPaneRight": "Focus the pane to the right",
         "focusPaneUp": "Focus the pane above",

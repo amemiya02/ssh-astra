@@ -104,6 +104,7 @@ export function MacosMenu({ shortcuts, canClosePane, runWorkspaceCommand }: Maco
         paletteItem("workspace.splitRight", t("tabs.splitRight"), "splitRight"),
         paletteItem("workspace.splitDown", t("tabs.splitDown"), "splitDown"),
         paletteItem("workspace.toggleMaximizePane", t("tabs.maximizePane"), "toggleMaximizePane"),
+        paletteItem("shell.toggleFocusMode", t("shell.focusMode.enter"), "toggleFocusMode"),
       ],
       help: [
         paletteItem("diagnostics.openLogs", t("settings.diagnostics.open")),

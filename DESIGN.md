@@ -339,6 +339,8 @@ Within a tab, the focused pane splits to the right or down. Nested panes share a
 
 **Status bar.** Left: one segment per connected Host (green dot and name), per reconnecting Host (pulsing amber dot, try count), a Port forwards count (a button that opens the forwards view), transfers with speed, and the update notice. Each segment is 10px padded and closed by a 1px right rule. Right: the focused Host's address in mono, the theme menu and Settings.
 
+**Focus mode.** Cmd+Shift+F (macOS) or Ctrl+Alt+Shift+F, the palette and the View menu hide the nav rail, the sidebar column, the File panel and the status bar in one frame, leaving the tab strip over the workspace. The column and the dock are closed by a display rule that saves no sizes, so leaving restores them exactly, and a panel the user had closed stays closed. Every Terminal resizes at once without a size overlay. The dock toggles' place at the end of the tab row holds a 24px pill on the ground (1px border, 8px corners) with the status bar's Broadcast, browse mode and Agent access segments and the update notice, shown only when one of them is present, then a Leave Focus mode `IconButton`. On macOS `--chrome-inset` widens to the full traffic-light width and that space drags the window. Asking for a hidden part (Show Hosts, a path opened in the File panel) leaves Focus mode first.
+
 **Rhythm.** Tailwind's 4px scale with 2px steps in chrome: 2px between Host rows, 4px between tabs and rail buttons, 6px gutters, 8 to 12px inside panels, 24px dialog padding.
 
 **Responsive.** A desktop window, not a page: no breakpoints. Minimum sizes (main 320px, Terminal 200px) and collapse do the adapting.

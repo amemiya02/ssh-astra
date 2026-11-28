@@ -23,9 +23,16 @@ describe("layout settings", () => {
   it("restores the dock and panel sizes saved before a restart", () => {
     const saved = {
       dock: "bottom", sidebarView: "forwards", groups: { shell: { sidebar: 22, main: 78 } },
-      snippetBar: { shown: true, snippetIds: ["deploy", "logs"] },
+      snippetBar: { shown: true, snippetIds: ["deploy", "logs"] }, focusMode: true,
     };
     expect(layoutSetting.parse(saved)).toEqual(saved);
+  });
+
+  it("shows the whole chrome unless Focus mode was on when the Window saved its layout", () => {
+    expect(defaultShellLayout.focusMode).toBe(false);
+    expect(layoutSetting.parse({ dock: "right", groups: {} }).focusMode).toBe(false);
+    expect(layoutSetting.parse({ focusMode: "yes" }).focusMode).toBe(false);
+    expect(layoutSetting.parse({ focusMode: true }).focusMode).toBe(true);
   });
 
   it("keeps the Snippet bar hidden and empty until it is set up, and repairs a damaged one", () => {
@@ -64,6 +71,7 @@ describe("layout settings", () => {
       sidebarView: "hosts",
       groups: { shell: { sidebar: 30, main: 70 } },
       snippetBar: { shown: false, snippetIds: [] },
+      focusMode: false,
     });
   });
 });
