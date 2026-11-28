@@ -671,6 +671,7 @@
     "commandsNeedTerminal": "@ 列出当前远程 Terminal 的命令。请先聚焦一个远程 Terminal。",
     "groups": {
       "recent": "最近使用的 Host",
+      "directories": "最近目录",
       "hosts": "Host",
       "tabs": "标签页",
       "actions": "操作",

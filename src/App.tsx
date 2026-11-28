@@ -9,6 +9,7 @@ import { hostConnections } from "@/features/connect/hostConnection";
 import { AgentReviewDialog } from "@/features/agent/AgentReviewDialog";
 import { LaunchRequests } from "@/features/connect/LaunchRequests";
 import { CommandDialog, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { forgetDirectoriesOfDeletedHosts } from "@/features/files/recent-directories";
 import { FilePanelContent, type FilePanelPane } from "@/features/files/FilePanelContent";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { useRetainRemoteFilePanels } from "@/features/files/use-retain-remote-file-panels";
@@ -791,6 +792,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
     : undefined;
   const savedConnections = useMemo(() => new Map([...connections].filter(([id]) => !temporaryHosts.has(id))), [connections, temporaryHosts]);
   useRecordHostConnections(savedConnections);
+  useEffect(() => forgetDirectoriesOfDeletedHosts(hostsStore), []);
   const filePanelPane: FilePanelPane | undefined =
     focusedPane?.kind === "remote-terminal"
       ? { id: focusedPane.id, host: focusedPane.host, status: focusedPane.status ?? "connecting" }
@@ -1038,6 +1040,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
         openHosts={openHosts}
         connections={connections}
         commandsPaneId={hasFocusedTerminal ? focusedPaneId : undefined}
+        commandsHostId={focusedPane?.kind === "remote-terminal" ? focusedPane.host.id : undefined}
         onOpenHost={openRemoteTerminal}
         onQuickConnect={openQuickConnect}
         onActivateTab={activateTab}

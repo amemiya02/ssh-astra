@@ -9,6 +9,7 @@ import { AgentReviewDialog } from "@/features/agent/AgentReviewDialog";
 import { agentAccessSetting } from "@/features/agent/agent-access";
 import { filesSetting } from "@/features/files/file-prefs";
 import { fileBrowsers } from "@/features/files/fileBrowsers";
+import { directoryVisits } from "@/features/files/recent-directories";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { BroadcastPaneContext, createBroadcast, isBroadcastRecipient, leftBroadcast } from "@/features/workspace/broadcast";
 import { paneSignals } from "@/features/workspace/pane-signals";
@@ -102,6 +103,36 @@ it("returns the rendered viewport and recent scrollback through its own Terminal
       terminal.dispose();
       root.unmount();
     });
+  }
+});
+
+it("hands its shell's directory reports to the recent directories until the Connection drops", async () => {
+  const report = vi.spyOn(directoryVisits, "report");
+  const leave = vi.spyOn(directoryVisits, "leave");
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  const ipc = vi.mocked(invoke);
+  ipc.mockImplementation(async (command) => command === "remote_terminal_open" ? { id: 7, savedHost: true } : undefined);
+  act(() => root.render(<RemoteTerminalView paneId="cwd-pane" host={host} onEditHost={() => {}} onClose={() => {}} />));
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing); });
+    const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+      onEvent: { onmessage: (message: TerminalMessage) => void };
+    };
+    act(() => onEvent.onmessage({ cwd: "/srv/app" }));
+    expect(report).toHaveBeenCalledWith("cwd-pane", expect.objectContaining({ id: "prod" }), "/srv/app");
+    leave.mockClear();
+    act(() => onEvent.onmessage({ connection: { state: "reconnecting", attempt: 1, attempts: 3 } }));
+    expect(leave).toHaveBeenCalledWith("cwd-pane");
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+    report.mockRestore();
+    leave.mockRestore();
   }
 });
 

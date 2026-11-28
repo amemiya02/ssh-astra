@@ -1,8 +1,11 @@
 import { fuzzyMatch } from "@/features/hosts/hostTree";
 import { explicitTagQuery, hasHostTag } from "@/features/hosts/host-tags";
 
-/** `commands` are the focused Terminal's Command marks, shown only after the `@` prefix. */
-export type PaletteGroup = "hosts" | "tabs" | "actions" | "commands";
+/**
+ * `commands` are the focused Terminal's Command marks, shown only after the `@` prefix;
+ * `directories` its Host's recent directories.
+ */
+export type PaletteGroup = "hosts" | "directories" | "tabs" | "actions" | "commands";
 
 /** One row the command palette can show, whatever it opens or runs. */
 export interface PaletteEntry {
@@ -16,7 +19,7 @@ export interface PaletteEntry {
   keywords?: string[];
   /** Hosts only: their Tags, ranked below the existing searchable fields. */
   tags?: readonly string[];
-  /** Hosts only: 0 is the most recently opened. */
+  /** Hosts and directories: 0 is the most recently opened or visited. */
   recent?: number;
   /** Hosts only: a tab of this Window already has a Terminal on it. */
   open?: true;
@@ -29,7 +32,10 @@ export interface RankedEntry<T extends PaletteEntry = PaletteEntry> {
   titleMatches: number[];
 }
 
-const groupOrder: Record<PaletteGroup, number> = { hosts: 0, tabs: 1, actions: 2, commands: 3 };
+const groupOrder: Record<PaletteGroup, number> = { hosts: 0, directories: 1, tabs: 2, actions: 3, commands: 4 };
+/** With no query, recently opened Hosts come first, then recent directories, then the other Hosts. */
+const blankOrder = (entry: PaletteEntry) =>
+  entry.group === "hosts" ? (entry.recent === undefined ? 1.5 : 0) : groupOrder[entry.group];
 
 /** What a query searches: everything but commands, only actions (`>`), or only commands (`@`). */
 export type PaletteScope = "all" | "actions" | "commands";
@@ -71,8 +77,8 @@ const byRecency = (a: PaletteEntry, b: PaletteEntry) => (a.recent ?? Infinity) -
 const byOpenThenRecency = (a: PaletteEntry, b: PaletteEntry) => Number(!a.open) - Number(!b.open) || byRecency(a, b);
 
 /**
- * The palette's rows for `query`, best first. With no query: Hosts (recently opened first), then
- * tabs, then actions. With one: only matches, by how well the title (else detail or keywords)
+ * The palette's rows for `query`, best first. With no query: recently opened Hosts, recent
+ * directories, the other Hosts, then tabs, then actions. With one: only matches, by how well the title (else detail or keywords)
  * matches; of equally good Hosts, open ones go first, then the most recent. A leading `>` keeps only actions and `@` only
  * commands, each in the order given until text follows the prefix.
  */
@@ -81,7 +87,7 @@ export function rankPalette<T extends PaletteEntry>(all: T[], query: string): Ra
   const entries = all.filter((entry) => inScope(scope, entry.group));
   if (!q) {
     return [...entries]
-      .sort((a, b) => groupOrder[a.group] - groupOrder[b.group] || byRecency(a, b))
+      .sort((a, b) => blankOrder(a) - blankOrder(b) || byRecency(a, b))
       .map((entry) => ({ entry, id: entry.id, titleMatches: [] }));
   }
 
