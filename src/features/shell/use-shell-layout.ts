@@ -2,6 +2,16 @@ import { useCallback } from "react";
 import { getSetting, setSetting, useSetting } from "@/lib/storage";
 import { layoutSetting, type FilePanelDock, type GroupLayout, type SidebarView } from "./shell-layout";
 
+/** Turns this Window's Focus mode on or off (`ShellLayout.focusMode`); `AppShell` applies it. */
+export function setFocusMode(focusMode: boolean): void {
+  const prev = getSetting(layoutSetting);
+  if (prev.focusMode !== focusMode) setSetting(layoutSetting, { ...prev, focusMode });
+}
+
+export function toggleFocusMode(): void {
+  setFocusMode(!getSetting(layoutSetting).focusMode);
+}
+
 /** The persisted layout for this Window, saved whenever it changes. */
 export function useShellLayout() {
   const [layout] = useSetting(layoutSetting);

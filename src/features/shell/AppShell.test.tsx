@@ -16,7 +16,7 @@ import type { Host } from "@/lib/ipc/hosts";
 import { watchTerminalLatency } from "@/lib/ipc/terminal";
 import { AppShell } from "./AppShell";
 import { getSetting, setSetting, startSettings, type SettingsBackend } from "@/lib/storage";
-import { useFilePanelDock } from "./file-panel-dock";
+import { showFilePanel, useFilePanelDock } from "./file-panel-dock";
 import type { PaneKind } from "@/features/workspace/tabs";
 import { defaultShellLayout, layoutSetting } from "./shell-layout";
 import type { StatusInfo } from "./StatusBar";
@@ -356,6 +356,106 @@ describe("AppShell", () => {
       act(() => button(container, "Port forwards").click());
       expect(button(container, "Port forwards").getAttribute("aria-pressed")).toBe("true");
       expect(shown(container)).toBe(false);
+    });
+  });
+
+  describe("Focus mode", () => {
+    const focusAction = () => paletteActions.list().find((a) => a.id === "shell.toggleFocusMode");
+    const chrome = (container: HTMLElement) => ({
+      rail: container.querySelector("nav") !== null,
+      hostsShown: container.querySelector('nav button[aria-label="Hosts"]')?.getAttribute("aria-pressed") === "true",
+      dock: container.querySelector('[data-testid="dock"]')!.textContent,
+      statusBar: container.querySelector("footer") !== null,
+      tabs: container.querySelector('[role="tablist"]') !== null,
+      workspace: container.querySelector('section[aria-label="Terminals"]') !== null,
+    });
+    const status: StatusInfo = { connected: [], reconnecting: [], forwards: [], transfers: { count: 0, bytesPerSecond: 0 }, activeRemote: null };
+
+    it("leaves only the tabs and the workspace, then brings every part back as it was, saving no sizes", () => {
+      const container = render("local-terminal");
+      const before = chrome(container);
+      expect(before).toEqual({ rail: true, hostsShown: true, dock: "shown", statusBar: true, tabs: true, workspace: true });
+      const groups = structuredClone(getSetting(layoutSetting).groups);
+      expect(focusAction()?.title).toBe("Enter Focus mode");
+
+      act(() => focusAction()!.run());
+
+      expect(chrome(container)).toEqual({ rail: false, hostsShown: false, dock: "hidden", statusBar: false, tabs: true, workspace: true });
+      expect(getSetting(layoutSetting).focusMode).toBe(true);
+      expect(getSetting(layoutSetting).groups).toEqual(groups);
+      expect(focusAction()?.title).toBe("Leave Focus mode");
+      expect(toggleAction()).toBeUndefined();
+
+      act(() => focusAction()!.run());
+
+      expect(chrome(container)).toEqual(before);
+      expect(getSetting(layoutSetting).focusMode).toBe(false);
+      expect(getSetting(layoutSetting).groups).toEqual(groups);
+    });
+
+    it("keeps panels the user had closed closed after leaving", () => {
+      const container = render("local-terminal");
+      act(() => toggleAction()!.run());
+      act(() => container.querySelector<HTMLButtonElement>('nav button[aria-label="Hosts"]')!.click());
+      const before = chrome(container);
+      expect(before).toMatchObject({ hostsShown: false, dock: "hidden" });
+
+      act(() => focusAction()!.run());
+      act(() => focusAction()!.run());
+
+      expect(chrome(container)).toEqual(before);
+    });
+
+    it("starts in Focus mode when the Window was in it, and brings the chrome back from there", () => {
+      setSetting(layoutSetting, { ...defaultShellLayout, focusMode: true });
+      const container = render("local-terminal");
+      expect(chrome(container)).toMatchObject({ rail: false, dock: "hidden", statusBar: false, tabs: true });
+
+      act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Leave Focus mode"]')!.click());
+
+      expect(chrome(container)).toMatchObject({ rail: true, hostsShown: true, dock: "shown", statusBar: true });
+    });
+
+    it("keeps Broadcast, browse mode and the update notice in view and working", () => {
+      const resume = vi.fn();
+      const stopBrowse = vi.fn();
+      const container = render("local-terminal");
+      act(() => focusAction()!.run());
+      act(() => root!.render(shell("local-terminal", {
+        ...status,
+        broadcast: { scope: "group", groupName: "Web", stop() {}, paused: "user", resume },
+        browse: { stop: stopBrowse },
+        updateNotice: <span>Update available</span>,
+      })));
+      const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+      expect(container.querySelector("footer")).toBeNull();
+      expect(button("Resume Broadcast")?.textContent).toContain("Web");
+      act(() => button("Resume Broadcast")!.click());
+      expect(resume).toHaveBeenCalledOnce();
+      act(() => button("Leave browse mode")!.click());
+      expect(stopBrowse).toHaveBeenCalledOnce();
+      expect(container.textContent).toContain("Update available");
+
+      act(() => root!.render(shell("local-terminal", {
+        ...status, broadcast: { scope: "tab", stop() {}, pause() {} },
+      })));
+      expect(button("Turn off Broadcast")?.textContent).toContain("Broadcast · This tab");
+    });
+
+    it("leaves to show a sidebar view or the File panel asked for", () => {
+      const container = render("local-terminal");
+      const view = (text: string) => [...container.querySelectorAll("aside > div")].find((el) => el.textContent === text)!;
+      act(() => focusAction()!.run());
+      act(() => paletteActions.list().find((a) => a.id === "shell.showForwards")!.run());
+      expect(chrome(container)).toMatchObject({ rail: true, dock: "shown", statusBar: true });
+      expect(view("forwards view").hasAttribute("hidden")).toBe(false);
+      expect(container.querySelector('nav button[aria-label="Port forwards"]')!.getAttribute("aria-pressed")).toBe("true");
+
+      act(() => toggleAction()!.run());
+      act(() => focusAction()!.run());
+      act(() => showFilePanel());
+      expect(chrome(container)).toMatchObject({ rail: true, dock: "shown", statusBar: true });
     });
   });
 

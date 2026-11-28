@@ -66,7 +66,12 @@
     "navigation": "導航",
     "sidebar": "側邊欄",
     "showHosts": "顯示 Host 清單",
-    "showForwards": "顯示連接埠轉送"
+    "showForwards": "顯示連接埠轉送",
+    "focusMode": {
+      "enter": "進入專注模式",
+      "leave": "離開專注模式",
+      "keywords": "focus 專注 勿擾 禪 隱藏 側欄 狀態列"
+    }
   },
   "snippets": {
     "title": "命令片段",
@@ -1715,6 +1720,7 @@
         "splitRight": "向右拆分",
         "splitDown": "向下拆分",
         "toggleMaximizePane": "切換窗格最大化",
+        "toggleFocusMode": "切換專注模式",
         "focusPaneLeft": "聚焦左側窗格",
         "focusPaneRight": "聚焦右側窗格",
         "focusPaneUp": "聚焦上方窗格",

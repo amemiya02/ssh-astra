@@ -66,7 +66,12 @@
     "navigation": "导航",
     "sidebar": "侧边栏",
     "showHosts": "显示 Host 列表",
-    "showForwards": "显示端口转发"
+    "showForwards": "显示端口转发",
+    "focusMode": {
+      "enter": "进入专注模式",
+      "leave": "退出专注模式",
+      "keywords": "focus 专注 免打扰 禅 隐藏 侧栏 状态栏"
+    }
   },
   "snippets": {
     "title": "命令片段",
@@ -1715,6 +1720,7 @@
         "splitRight": "向右拆分",
         "splitDown": "向下拆分",
         "toggleMaximizePane": "切换窗格最大化",
+        "toggleFocusMode": "切换专注模式",
         "focusPaneLeft": "聚焦左侧窗格",
         "focusPaneRight": "聚焦右侧窗格",
         "focusPaneUp": "聚焦上方窗格",
