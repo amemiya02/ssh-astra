@@ -5,10 +5,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { notifySystem } from "@/features/notifications/system-notifications";
+import { addConnectionDetail, formatConnectionDetails, promptAnswered, type ConnectionDetail } from "@/features/connect/connection-details";
 import { ConnectionView, type ObservedProgress } from "@/features/connect/ConnectionView";
 import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
 import { DisconnectedOverlay } from "@/features/connect/DisconnectedOverlay";
 import { fileBrowsers } from "@/features/files/fileBrowsers";
+import { hostsStore } from "@/features/hosts/hostsStore";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { showToast } from "@/features/toasts/toastStore";
 import { transfersStore } from "@/features/transfers/transfersStore";
@@ -143,6 +145,11 @@ export function RemoteTerminalView({
 
   // Set while the Connection is down; the Terminal stays mounted under the overlay.
   const [recovery, setRecovery] = useState<Recovery | null>(null);
+  // Connection details: every step, question and state change of the current Connection, in memory only.
+  const [details, setDetails] = useState<ConnectionDetail[]>([]);
+  const record = useCallback((detail: ConnectionDetail, dropped = false) => {
+    setDetails((previous) => addConnectionDetail(previous, detail, { dropped }));
+  }, []);
   const terminalId = useRef<TerminalId | null>(null);
   const onSavedHost = useRef(false);
   const shellTitle = useRef("");
@@ -224,6 +231,7 @@ export function RemoteTerminalView({
       signal.throwIfAborted();
       let opening = true;
       let exited = false;
+      let down = false;
       const handleEvent: Parameters<OpenTerminal>[1] = (event) => {
         if (signal.aborted) return;
         if (event.type === "cwd") onCwdRef.current?.(event.path);
@@ -259,8 +267,10 @@ export function RemoteTerminalView({
           resolve(refusal(prompt));
           return;
         }
+        record({ at: Date.now(), type: "prompt", prompt });
         const cancel = () => {
           setPending((current) => current?.prompt.id === prompt.id ? null : current);
+          record(promptAnswered(prompt, refusal(prompt), Date.now()));
           resolve(refusal(prompt));
         };
         signal.addEventListener("abort", cancel, { once: true });
@@ -268,6 +278,7 @@ export function RemoteTerminalView({
           prompt,
           resolve: (answer) => {
             signal.removeEventListener("abort", cancel);
+            record(promptAnswered(prompt, answer, Date.now()));
             resolve(answer);
           },
         });
@@ -275,6 +286,7 @@ export function RemoteTerminalView({
       const updates: Parameters<typeof connectPromptChannel>[1] = {
         onProgress(progress) {
           if (signal.aborted || exited) return;
+          record({ at: Date.now(), type: "progress", progress });
           const observed = { ...progress, receivedAt: performance.now() };
           if (opening) setSteps((previous) => updateConnectionSteps(previous, observed));
           else setRecovery((current) => current?.state.state === "reconnecting"
@@ -284,6 +296,9 @@ export function RemoteTerminalView({
         onReconnect(state) {
           if (signal.aborted || exited) return;
           opening = false;
+          // A drop ends the Connection the details were about: they start over with it.
+          record({ at: Date.now(), type: "connection", state }, !down && !isUp(state));
+          down = !isUp(state);
           setRecovery((current) => {
             if (isUp(state)) return null;
             return { state, steps: state.state === "reconnecting" ? [] : current?.steps ?? [] };
@@ -305,24 +320,33 @@ export function RemoteTerminalView({
       onSavedHost.current = registered.savedHost;
       return registered.id;
     },
-    [host.id, initialCwd, expectedTarget, paneId, savedHostTerminal],
+    [host.id, initialCwd, expectedTarget, paneId, savedHostTerminal, record],
   );
   const reconnect = useCallback(() => {
     if (terminalId.current !== null) void reconnectTerminal(terminalId.current);
   }, []);
   const onOpenError = useCallback(
     (e: unknown) => {
-      setError(readCommandError(e));
+      const error = readCommandError(e);
+      setError(error);
+      record({ at: Date.now(), type: "error", error });
       setSteps((previous) => previous.map((step) => step.status === "running"
         ? { ...step, status: "failed", elapsedMs: step.elapsedMs + Math.max(0, performance.now() - step.receivedAt) }
         : step));
       onStatusChange?.("disconnected");
     },
-    [onStatusChange],
+    [onStatusChange, record],
   );
+
+  const connectionDetails = () => {
+    const hopIds = new Set(details.flatMap((detail) => detail.type === "progress" ? [detail.progress.hostId] : []));
+    const addresses = hostsStore.getState().tree.hosts.filter((hop) => hopIds.has(hop.id)).map((hop) => hop.address);
+    return formatConnectionDetails(details, { host: { ...host, name: displayHost.name }, privacyMode, t, addresses });
+  };
 
   const retry = () => {
     setSteps([]);
+    setDetails([]);
     setError(null);
     onStatusChange?.("connecting");
   };
@@ -356,6 +380,7 @@ export function RemoteTerminalView({
               setDropQuestion(null);
               onTerminalRef.current?.(null, false);
               setRecovery(null);
+              setDetails([]);
               onStatusChange?.("disconnected");
             }}
             label={displayHost.name}
@@ -378,10 +403,12 @@ export function RemoteTerminalView({
         </div>
       )}
       {!opened && (
-        <ConnectionView host={displayHost} steps={steps} error={error} onRetry={retry} onEditHost={temporary ? undefined : onEditHost} onClose={onClose} />
+        <ConnectionView host={displayHost} steps={steps} error={error} onRetry={retry} onEditHost={temporary ? undefined : onEditHost} onClose={onClose}
+          details={connectionDetails} />
       )}
       {opened && recovery && (
-        <DisconnectedOverlay host={displayHost} state={recovery.state} steps={recovery.steps} onReconnect={reconnect} />
+        <DisconnectedOverlay host={displayHost} state={recovery.state} steps={recovery.steps} onReconnect={reconnect}
+          details={connectionDetails} />
       )}
       {drop.over && <span aria-hidden className="ring-primary pointer-events-none absolute inset-1 z-10 rounded-md ring-2 ring-inset" />}
       <Dialog open={visible && connected && dropQuestion !== null} onOpenChange={(open) => !open && setDropQuestion(null)}>

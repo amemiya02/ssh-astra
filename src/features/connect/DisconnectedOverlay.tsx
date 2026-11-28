@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type { Host } from "@/lib/ipc/hosts";
 import type { ConnectionState } from "@/lib/ipc/terminal";
+import { ConnectionDetailsButton } from "./ConnectionDetailsButton";
 import { ConnectionSteps, type ObservedProgress } from "./ConnectionView";
 
 interface Props {
@@ -11,13 +12,15 @@ interface Props {
   state: Exclude<ConnectionState, { state: "connected" | "resumed" }>;
   steps: ObservedProgress[];
   onReconnect(): void;
+  /** The Connection's details as text (`formatConnectionDetails`), offered to read and copy. */
+  details?(): string;
 }
 
 /**
  * Covers a remote Terminal whose Connection dropped. While automatic tries run it shows
  * their progress; after the last failure it keeps those steps and offers manual Reconnect.
  */
-export function DisconnectedOverlay({ host, state, steps, onReconnect }: Props) {
+export function DisconnectedOverlay({ host, state, steps, onReconnect, details }: Props) {
   const { t } = useTranslation();
   return (
     <div className="bg-overlay absolute inset-0 z-10 flex items-center justify-center p-4">
@@ -40,11 +43,14 @@ export function DisconnectedOverlay({ host, state, steps, onReconnect }: Props) 
             </p>
           )}
         </div>
-        {state.state === "disconnected" && (
-          <Button size="sm" className="justify-self-center" onClick={onReconnect}>
-            {t("connect.lost.reconnect")}
-          </Button>
-        )}
+        <div className="flex flex-wrap justify-center gap-2">
+          {state.state === "disconnected" && (
+            <Button size="sm" onClick={onReconnect}>
+              {t("connect.lost.reconnect")}
+            </Button>
+          )}
+          {details && <ConnectionDetailsButton details={details} />}
+        </div>
         <ConnectionSteps host={host} steps={steps} />
         <p className="text-muted-foreground text-center text-xs text-pretty">{t("connect.lost.newShell")}</p>
       </div>

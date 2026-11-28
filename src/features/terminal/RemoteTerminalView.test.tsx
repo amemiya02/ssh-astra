@@ -1,5 +1,6 @@
 import { Terminal } from "@xterm/xterm";
 import { invoke } from "@tauri-apps/api/core";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ import { fileBrowsers } from "@/features/files/fileBrowsers";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { BroadcastPaneContext, createBroadcast, isBroadcastRecipient, leftBroadcast } from "@/features/workspace/broadcast";
 import { paneSignals } from "@/features/workspace/pane-signals";
+import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import { createTabActivity, TabActivityContext } from "@/features/workspace/tab-activity";
 import { startI18n } from "@/i18n";
 import type { ConnectProgress } from "@/lib/ipc/connect";
@@ -30,6 +32,7 @@ import { timedSends } from "./timed-send-runs";
 const notBrowsing = { active: false, onChange: () => ({ dispose() {} }) };
 
 vi.mock("./XtermView", () => ({ XtermView: vi.fn(() => null) }));
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ readText: vi.fn(), writeText: vi.fn(async () => undefined) }));
 // The mocked XtermView leaves no ThemeProvider to need; the Command marks still read the painted theme.
 vi.mock("@/theme/theme-context", async (original) => ({
   ...await original<typeof import("@/theme/theme-context")>(),
@@ -525,6 +528,49 @@ it("shows progress for each hop and keeps the failed attempt visible until Recon
       terminal.dispose();
       root.unmount();
     });
+  }
+});
+
+it("opens a dropped Connection's details from the overlay, from the drop on, without addresses in privacy mode", async () => {
+  await startSettings({ load: async () => ({ privacyMode: true }), save: async () => undefined });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const terminal = new Terminal({ allowProposedApi: true });
+  act(() => root.render(<RemoteTerminalView paneId="details-pane" host={host} onEditHost={() => {}} onClose={() => {}} />));
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls[0]![0].attach(terminal, { hover() {} }, notBrowsing); });
+    const [, args] = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")!;
+    const { onPrompt } = args as { onPrompt: { onmessage: (message: unknown) => void } };
+    const send = (message: unknown) => act(() => onPrompt.onmessage(message));
+    const button = (label: string) => [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === label);
+    const progress = { hostId: host.id, hostName: host.name, jumpHost: false, elapsedMs: 0, method: null, stage: "reach" };
+
+    send({ type: "progress", progress: { ...progress, status: "running" } });
+    send({ type: "reconnect", state: { state: "reconnecting", attempt: 1, attempts: 3 } });
+    send({ type: "progress", progress: { ...progress, status: "failed", elapsedMs: 1500 } });
+    send({ type: "reconnect", state: { state: "disconnected", reason: "prod.local refused the connection", reportReconnectFailure: false } });
+
+    act(() => button("Connection details")!.click());
+    const text = document.querySelector("pre")!.textContent!;
+    expect(text).toContain("Connection details: Production");
+    expect(text).toMatch(/Connection lost\. Reconnecting, try 1 of 3\n.*Production · Reach server: Failed \(1\.5 s\)\n.*Disconnected: \[address hidden\] refused the connection/);
+    // The first attempt belonged to the Connection that dropped.
+    expect(text.match(/Reach server/g)).toHaveLength(1);
+    expect(text).not.toContain("prod.local");
+    expect(text).not.toContain("Target:");
+
+    await act(async () => button("Copy")!.click());
+    expect(writeText).toHaveBeenCalledWith(text);
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+    container.remove();
+    setSetting(privacyModeSetting, false);
   }
 });
 
