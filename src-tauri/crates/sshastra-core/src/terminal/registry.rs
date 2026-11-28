@@ -267,6 +267,19 @@ impl TerminalRegistry {
         })
     }
 
+    pub fn set_broadcasting(&self, id: TerminalId, on: bool) -> Result<()> {
+        self.with(id, |terminal| terminal.set_broadcasting(on))
+    }
+
+    pub fn upload_at_prompt(
+        &self,
+        id: TerminalId,
+        prompt_id: u64,
+        paths: Vec<std::path::PathBuf>,
+    ) -> Result<()> {
+        self.with(id, |terminal| terminal.upload_at_prompt(prompt_id, paths))
+    }
+
     pub fn resize(&self, id: TerminalId, size: TerminalSize) -> Result<()> {
         let output = self
             .lock()

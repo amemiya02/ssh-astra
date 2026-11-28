@@ -4,15 +4,22 @@
 //! `direct-streamlocal` are reached through the exec fallback, a slow screen
 //! holds the program back through the helper's flow control, and a dropped
 //! Connection or a restarted app attaches to the same shell again with the
-//! output it missed (or learns how the shell ended).
+//! output it missed (or learns how the shell ended). An In-terminal
+//! transfer records no point to go on from while it runs, a dropped
+//! Connection interrupts it while the same shell goes on, and replayed
+//! output never starts one.
 //!
 //! Needs the helpers built first (`pnpm helper:build`); without them these
 //! tests skip, unless `SSHASTRA_DOCKER_TESTS=require`.
 
 mod support;
 
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use sshastra_core::files::{DiskFs, LocalFs};
 
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
@@ -22,8 +29,8 @@ use sshastra_core::ssh::{
     Prompter, RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{
-    ConnectionState, OutputFlow, ShellIntegrationEvent, ShellIntegrationStatus, Terminal,
-    TerminalEvent, TerminalOutput, TerminalSize,
+    ConnectionState, InTerminalTransfer, LocalEnd, OutputFlow, ShellIntegrationEvent,
+    ShellIntegrationStatus, Terminal, TerminalEvent, TerminalOutput, TerminalSize,
 };
 use support::{Service, Sshd};
 use tokio::sync::{mpsc, Mutex};
@@ -977,4 +984,178 @@ async fn clearing_app_files_ends_every_durable_terminal_and_leaves_nothing_on_th
     assert_eq!(durable::list(&connection).await.unwrap().len(), 1);
     terminal.close().unwrap();
     until_no_process(&sshd, "sshastra-terminal").await;
+}
+
+/// In-terminal downloads go to one folder; counts how often it was asked.
+struct SaveTo {
+    folder: PathBuf,
+    asked: AtomicUsize,
+}
+
+impl SaveTo {
+    fn new(folder: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            folder: folder.to_owned(),
+            asked: AtomicUsize::new(0),
+        })
+    }
+}
+
+impl LocalEnd for SaveTo {
+    fn fs(&self) -> Arc<dyn LocalFs> {
+        Arc::new(DiskFs)
+    }
+
+    fn download_directory(&self) -> BoxFuture<'static, Option<PathBuf>> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let folder = self.folder.clone();
+        Box::pin(async move { Some(folder) })
+    }
+}
+
+/// A random file of `megabytes` on the server, in a scratch folder of its
+/// own; returns its path.
+fn big_remote_file(sshd: &Sshd, megabytes: u32) -> String {
+    let dir = format!("/home/tester/itt-{}", uuid::Uuid::new_v4().simple());
+    sshd.run_as_tester(&format!(
+        "set -e; mkdir -p {dir}; head -c {megabytes}000000 /dev/urandom > {dir}/big.bin"
+    ));
+    format!("{dir}/big.bin")
+}
+
+fn entries(folder: &Path) -> Vec<String> {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+fn transferring(shell: &Durable) -> bool {
+    let screen = shell.screen.screen().contents();
+    screen.contains("big.bin") && screen.contains('%')
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transfer_records_no_point_to_go_on_from_until_it_ends() {
+    let Some(sshd) = server(Service::Ssh) else {
+        return;
+    };
+    let _home = HOME.lock().await;
+    let big = big_remote_file(&sshd, 100);
+    let folder = tempfile::tempdir().unwrap();
+    let end = SaveTo::new(folder.path());
+    let output = Arc::new(TerminalOutput::new("durable", SIZE, None, |_, _| {}));
+    let mut shell = Durable::open_configured(
+        &sshd,
+        Some(output.clone()),
+        OutputFlow::unlimited(),
+        DurableId::random(),
+        |options| options.in_terminal_transfer = InTerminalTransfer::new(end.clone()),
+    )
+    .await;
+    shell.until("Shell integration", available).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(shell.terminal.resume_at(output.buffer().end()).is_some());
+
+    shell.type_line(&format!("tsz {big}"));
+    shell.until("the transfer", transferring).await;
+    // The screen shows progress made of no output the Host keeps: a
+    // restarted app could not go on from it.
+    assert!(shell.terminal.resume_at(output.buffer().end()).is_none());
+    shell.terminal.write(b"\x03").unwrap();
+    shell.until_output("Stopped").await;
+    shell.type_line("echo after-$((40+2))");
+    shell.until_output("after-42").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(shell.terminal.resume_at(output.buffer().end()).is_some());
+    assert_eq!(end.asked.load(Ordering::SeqCst), 1);
+    assert!(entries(folder.path()).is_empty());
+    shell.terminal.close().unwrap();
+    shell.until("exit", |shell| shell.exit.is_some()).await;
+    sshd.run_as_tester(&format!("rm -rf {}", big.trim_end_matches("/big.bin")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_connection_interrupts_a_transfer_and_the_same_shell_goes_on() {
+    let Some(sshd) = server(Service::Flaky) else {
+        return;
+    };
+    let _flaky = FLAKY.lock().await;
+    let big = big_remote_file(&sshd, 200);
+    let folder = tempfile::tempdir().unwrap();
+    let end = SaveTo::new(folder.path());
+    let mut shell = Durable::open_configured(
+        &sshd,
+        None,
+        OutputFlow::unlimited(),
+        DurableId::random(),
+        |options| options.in_terminal_transfer = InTerminalTransfer::new(end.clone()),
+    )
+    .await;
+    shell.until("Shell integration", available).await;
+    shell
+        .until("the Durable Terminal", |shell| shell.from.is_some())
+        .await;
+    let pid = shell_pid(&mut shell).await;
+
+    shell.type_line(&format!("tsz {big}"));
+    shell.until("the transfer", transferring).await;
+    sshd.drop_connections();
+    shell.until_output("Interrupted").await;
+    assert!(
+        matches!(shell.connections[..], [.., ConnectionState::Resumed]),
+        "{:?}",
+        shell.connections
+    );
+    assert!(!shell.connections.contains(&ConnectionState::Connected));
+    assert_eq!(shell_pid(&mut shell).await, pid);
+    assert!(entries(folder.path()).is_empty());
+    let text = shell.text();
+    assert!(!text.contains("#DATA:"), "the protocol reached the screen");
+    shell.terminal.close().unwrap();
+    shell.until("exit", |shell| shell.exit.is_some()).await;
+    sshd.run_as_tester(&format!("rm -rf {}", big.trim_end_matches("/big.bin")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replayed_output_never_starts_a_transfer() {
+    let Some(sshd) = server(Service::Ssh) else {
+        return;
+    };
+    let _home = HOME.lock().await;
+    let mut first = ready(&sshd).await;
+    // A trigger line printed while the app is away (the typed line itself
+    // does not hold one).
+    first.type_line(
+        r"sleep 2; printf '\033[s::TRZSZ:%s:S:1.2.0:1764380000000:0\r\n' TRANSFER; echo away-$((6*7))",
+    );
+    first.until_output("TRANSFER; echo").await;
+    let (id, from) = (first.id.clone(), first.from.unwrap());
+    drop(first);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let folder = tempfile::tempdir().unwrap();
+    let end = SaveTo::new(folder.path());
+    let mut second = Durable::open_configured(
+        &sshd,
+        None,
+        OutputFlow::unlimited(),
+        id,
+        |options| {
+            options.resume_from = Some(from);
+            options.in_terminal_transfer = InTerminalTransfer::new(end.clone());
+        },
+    )
+    .await;
+    second
+        .until("the replay", |shell| shell.replaying == [true, false])
+        .await;
+    let replayed = second.text();
+    assert!(replayed.contains("::TRZSZ:TRANSFER:S:1.2.0"), "{replayed}");
+    assert!(replayed.contains("away-42"), "{replayed}");
+    second.type_line("echo after-$((40+2))");
+    second.until_output("after-42").await;
+    assert_eq!(end.asked.load(Ordering::SeqCst), 0);
+    second.terminal.close().unwrap();
+    second.until("exit", |shell| shell.exit.is_some()).await;
 }

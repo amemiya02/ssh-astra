@@ -1,14 +1,16 @@
 //! In-terminal transfer against Docker OpenSSH with the `trz` / `tsz`
 //! server programs: `tsz` in a remote Terminal downloads files into the
-//! folder the local end names, byte for byte; the screen, the Terminal log
-//! and the Recording show progress text, never the protocol; Ctrl-C stops a
-//! download and the Terminal goes on working.
+//! folder the local end names, and `trz` / `trz -d` upload the files and
+//! folders it picks (or that were dropped), byte for byte; the screen, the
+//! Terminal log and the Recording show progress text, never the protocol;
+//! Ctrl-C stops a transfer and the Terminal goes on working; no transfer
+//! starts while Broadcast types into the Terminal.
 
 mod support;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sshastra_core::files::{DiskFs, LocalFs};
@@ -19,8 +21,8 @@ use sshastra_core::ssh::{
     RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{
-    InTerminalTransfer, LocalEnd, TerminalEvent, TerminalId, TerminalOutput, TerminalRegistry,
-    TerminalSize,
+    InTerminalTransfer, LocalEnd, ShellIntegrationEvent, ShellIntegrationStatus, TerminalEvent, TerminalId, TerminalOutput,
+    TerminalRegistry, TerminalSize,
 };
 use support::{Service, Sshd};
 use tokio::sync::mpsc;
@@ -43,10 +45,33 @@ impl Prompter for TrustingPrompter {
     }
 }
 
-/// The local end of the tests: downloads go to one folder, or are declined.
+/// The local end of the tests: downloads go to one folder, or are
+/// declined; uploads send the paths given, or are declined.
+#[derive(Default)]
 struct Downloads {
     folder: Option<PathBuf>,
     asked: AtomicUsize,
+    uploads: Option<Vec<PathBuf>>,
+    /// Each upload question, `true` for folders.
+    upload_questions: Mutex<Vec<bool>>,
+    /// Whether a transfer runs, as each change was reported.
+    running: Mutex<Vec<bool>>,
+}
+
+impl Downloads {
+    fn saving_to(folder: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            folder: Some(folder.to_owned()),
+            ..Self::default()
+        })
+    }
+
+    fn uploading(paths: Vec<PathBuf>) -> Arc<Self> {
+        Arc::new(Self {
+            uploads: Some(paths),
+            ..Self::default()
+        })
+    }
 }
 
 impl LocalEnd for Downloads {
@@ -58,6 +83,16 @@ impl LocalEnd for Downloads {
         self.asked.fetch_add(1, Ordering::SeqCst);
         let folder = self.folder.clone();
         Box::pin(async move { folder })
+    }
+
+    fn upload_paths(&self, folders: bool) -> BoxFuture<'static, Option<Vec<PathBuf>>> {
+        self.upload_questions.lock().unwrap().push(folders);
+        let paths = self.uploads.clone();
+        Box::pin(async move { paths })
+    }
+
+    fn running(&self, running: bool) {
+        self.running.lock().unwrap().push(running);
     }
 }
 
@@ -102,6 +137,10 @@ struct Shell {
     rx: mpsc::UnboundedReceiver<TerminalEvent>,
     screen: vt100::Parser,
     output: Vec<u8>,
+    /// The latest prompt Shell integration reported.
+    prompt: Option<u64>,
+    /// Shell integration reported it is available.
+    available: bool,
     log: PathBuf,
     recording: PathBuf,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
@@ -143,6 +182,8 @@ impl Shell {
             rx,
             screen: vt100::Parser::new(SIZE.rows, SIZE.cols, 0),
             output: Vec::new(),
+            prompt: None,
+            available: false,
             log,
             recording,
             _dirs: (known_hosts, logs),
@@ -173,11 +214,42 @@ impl Shell {
                     self.screen.process(&bytes);
                     self.output.extend_from_slice(&bytes);
                 }
+                Ok(Some(TerminalEvent::ShellIntegration(ShellIntegrationEvent::PromptStart {
+                    prompt_id,
+                }))) => self.prompt = Some(prompt_id),
+                Ok(Some(TerminalEvent::ShellIntegration(ShellIntegrationEvent::Availability {
+                    status,
+                }))) => self.available = status == ShellIntegrationStatus::Available,
                 Ok(Some(TerminalEvent::Exit { .. }) | None) => {
                     panic!("the Terminal ended; screen:\n{}", self.text())
                 }
                 Ok(Some(_)) => {}
                 Err(_) => panic!("timed out; screen:\n{}", self.text()),
+            }
+        }
+    }
+
+    /// Takes in the events already sent; the prompt Shell integration
+    /// reported last.
+    fn latest_prompt(&mut self) -> u64 {
+        self.take_events();
+        self.prompt.expect("a prompt")
+    }
+
+    fn take_events(&mut self) {
+        while let Ok(event) = self.rx.try_recv() {
+            match event {
+                TerminalEvent::Output(bytes) => {
+                    self.screen.process(&bytes);
+                    self.output.extend_from_slice(&bytes);
+                }
+                TerminalEvent::ShellIntegration(ShellIntegrationEvent::PromptStart {
+                    prompt_id,
+                }) => self.prompt = Some(prompt_id),
+                TerminalEvent::ShellIntegration(ShellIntegrationEvent::Availability {
+                    status,
+                }) => self.available = status == ShellIntegrationStatus::Available,
+                _ => {}
             }
         }
     }
@@ -248,10 +320,7 @@ async fn tsz_downloads_files_byte_for_byte_and_shows_only_progress() {
     let folder = tempfile::tempdir().unwrap();
     // A file already there is kept; the download gets a new name.
     std::fs::write(folder.path().join("empty"), b"keep me").unwrap();
-    let end = Arc::new(Downloads {
-        folder: Some(folder.path().to_owned()),
-        asked: AtomicUsize::new(0),
-    });
+    let end = Downloads::saving_to(folder.path());
     let mut shell = Shell::open(&sshd, end.clone()).await;
 
     shell.type_line(&format!("cd {dir} && tsz numbers.txt bytes.bin empty"));
@@ -300,10 +369,7 @@ async fn ctrl_c_stops_a_download_and_the_terminal_goes_on() {
         "set -e; mkdir -p {dir}; head -c 200000000 /dev/urandom > {dir}/big.bin"
     ));
     let folder = tempfile::tempdir().unwrap();
-    let end = Arc::new(Downloads {
-        folder: Some(folder.path().to_owned()),
-        asked: AtomicUsize::new(0),
-    });
+    let end = Downloads::saving_to(folder.path());
     let mut shell = Shell::open(&sshd, end).await;
 
     shell.type_line(&format!("tsz {dir}/big.bin"));
@@ -332,10 +398,7 @@ async fn declining_the_folder_cancels_without_writing() {
         return;
     };
     let dir = remote_files(&sshd);
-    let end = Arc::new(Downloads {
-        folder: None,
-        asked: AtomicUsize::new(0),
-    });
+    let end = Arc::new(Downloads::default());
     let mut shell = Shell::open(&sshd, end.clone()).await;
 
     shell.type_line(&format!("tsz {dir}/numbers.txt"));
@@ -344,6 +407,249 @@ async fn declining_the_folder_cancels_without_writing() {
     shell.wait_for(|text| text.contains("after-42")).await;
 
     assert_eq!(end.asked.load(Ordering::SeqCst), 1);
+    assert_no_protocol("the screen", &shell.text());
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+/// The test files of `remote_files`, written to the local folder `dir`.
+fn local_files(dir: &Path) {
+    std::fs::write(dir.join("numbers.txt"), numbers()).unwrap();
+    std::fs::write(dir.join("bytes.bin"), bytes()).unwrap();
+    std::fs::write(dir.join("empty"), b"").unwrap();
+}
+
+fn md5_hex(data: &[u8]) -> String {
+    format!("{:x}", md5::compute(data))
+}
+
+/// `md5sum` of each file under the server folder `dir`, and every path
+/// there, both sorted.
+fn remote_tree(sshd: &Sshd, dir: &str) -> (String, String) {
+    let sums = sshd.run_as_tester(&format!(
+        "cd {dir} && find . -type f -print0 | sort -z | xargs -0 -r md5sum"
+    ));
+    let paths = sshd.run_as_tester(&format!("cd {dir} && find . -mindepth 1 | sort"));
+    (sums, paths)
+}
+
+fn scratch(sshd: &Sshd) -> String {
+    let dir = format!("/home/tester/itt-{}", uuid::Uuid::new_v4().simple());
+    sshd.run_as_tester(&format!("mkdir -p {dir}"));
+    dir
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn trz_uploads_the_picked_files_byte_for_byte() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let local = tempfile::tempdir().unwrap();
+    local_files(local.path());
+    let dir = scratch(&sshd);
+    // A file already there is kept; the program gives the upload a new name.
+    sshd.run_as_tester(&format!("echo keep > {dir}/empty"));
+    let end = Downloads::uploading(
+        ["numbers.txt", "bytes.bin", "empty"]
+            .iter()
+            .map(|name| local.path().join(name))
+            .collect(),
+    );
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+
+    shell.type_line(&format!("cd {dir} && trz"));
+    shell.wait_for(|text| text.contains("Saved 3 files")).await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+
+    assert_eq!(*end.upload_questions.lock().unwrap(), [false]);
+    assert_eq!(*end.running.lock().unwrap(), [true, false]);
+    let (sums, _) = remote_tree(&sshd, &dir);
+    let expected = format!(
+        "{}  ./bytes.bin\n{}  ./empty\n{}  ./empty.0\n{}  ./numbers.txt\n",
+        md5_hex(&bytes()),
+        md5_hex(b"keep\n"),
+        md5_hex(b""),
+        md5_hex(&numbers()),
+    );
+    assert_eq!(sums, expected);
+    assert_no_protocol("the screen", &shell.text());
+    assert_no_protocol("the output", &String::from_utf8_lossy(&shell.output));
+    let (log, recording) = shell.finish();
+    assert_no_protocol("the log", &log);
+    assert_no_protocol("the Recording", &recording);
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn trz_d_uploads_folders_and_files_byte_for_byte() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let local = tempfile::tempdir().unwrap();
+    let tree = local.path().join("tree");
+    std::fs::create_dir_all(tree.join("sub/deeper")).unwrap();
+    std::fs::create_dir_all(tree.join("hollow")).unwrap();
+    std::fs::write(tree.join("a.txt"), numbers()).unwrap();
+    std::fs::write(tree.join("sub/bytes.bin"), bytes()).unwrap();
+    std::fs::write(tree.join("sub/deeper/empty"), b"").unwrap();
+    std::fs::write(local.path().join("top.txt"), b"top\n").unwrap();
+    // A link to a file is sent as that file; a link to a folder is not followed.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(tree.join("a.txt"), tree.join("link")).unwrap();
+        std::os::unix::fs::symlink(tree.join("sub"), tree.join("folder-link")).unwrap();
+    }
+    let dir = scratch(&sshd);
+    let end = Downloads::uploading(vec![tree.clone(), local.path().join("top.txt")]);
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+
+    shell.type_line(&format!("cd {dir} && trz -d"));
+    shell.wait_for(|text| text.contains("Saved 2 files")).await;
+
+    assert_eq!(*end.upload_questions.lock().unwrap(), [true]);
+    let (sums, paths) = remote_tree(&sshd, &dir);
+    let link = if cfg!(unix) {
+        format!("{}  ./tree/link\n", md5_hex(&numbers()))
+    } else {
+        String::new()
+    };
+    let expected = format!(
+        "{}  ./top.txt\n{}  ./tree/a.txt\n{link}{}  ./tree/sub/bytes.bin\n{}  ./tree/sub/deeper/empty\n",
+        md5_hex(b"top\n"),
+        md5_hex(&numbers()),
+        md5_hex(&bytes()),
+        md5_hex(b""),
+    );
+    assert_eq!(sums, expected);
+    let link = if cfg!(unix) { "./tree/link\n" } else { "" };
+    assert_eq!(
+        paths,
+        format!(
+            "./top.txt\n./tree\n./tree/a.txt\n./tree/hollow\n{link}./tree/sub\n./tree/sub/bytes.bin\n./tree/sub/deeper\n./tree/sub/deeper/empty\n"
+        )
+    );
+    assert_no_protocol("the screen", &shell.text());
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dropped_paths_upload_into_the_shells_folder_without_asking() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let local = tempfile::tempdir().unwrap();
+    std::fs::create_dir(local.path().join("folder")).unwrap();
+    std::fs::write(local.path().join("folder/inside.txt"), b"inside\n").unwrap();
+    std::fs::write(local.path().join("numbers.txt"), numbers()).unwrap();
+    let dir = scratch(&sshd);
+    // Any question would be declined: the dropped paths need none.
+    let end = Arc::new(Downloads::default());
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+    // Typed once Shell integration is ready, so the prompt after it is idle.
+    let deadline = Instant::now() + WAIT;
+    while !shell.available {
+        assert!(Instant::now() < deadline, "Shell integration never started");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        shell.take_events();
+    }
+    shell.type_line(&format!("cd {dir}"));
+    let name = dir.rsplit('/').next().unwrap().to_owned();
+    shell
+        .wait_for(|text| text.contains(&format!("{name}$")))
+        .await;
+    // Everything for that prompt has arrived.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let prompt = shell.latest_prompt();
+
+    shell
+        .registry
+        .upload_at_prompt(
+            shell.id,
+            prompt,
+            vec![local.path().join("numbers.txt"), local.path().join("folder")],
+        )
+        .unwrap();
+    shell.wait_for(|text| text.contains("Saved 2 files")).await;
+
+    assert!(end.upload_questions.lock().unwrap().is_empty());
+    let (sums, _) = remote_tree(&sshd, &dir);
+    assert_eq!(
+        sums,
+        format!(
+            "{}  ./folder/inside.txt\n{}  ./numbers.txt\n",
+            md5_hex(b"inside\n"),
+            md5_hex(&numbers())
+        )
+    );
+    // A prompt that is no longer idle types nothing.
+    shell.type_line("echo busy-$((40+2))");
+    shell.wait_for(|text| text.contains("busy-42")).await;
+    shell
+        .registry
+        .upload_at_prompt(shell.id, prompt, vec![local.path().join("numbers.txt")])
+        .unwrap();
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+    assert_eq!(*end.running.lock().unwrap(), [true, false]);
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_transfer_starts_while_broadcast_types_into_the_terminal() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let dir = remote_files(&sshd);
+    let folder = tempfile::tempdir().unwrap();
+    let end = Downloads::saving_to(folder.path());
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+
+    shell.registry.set_broadcasting(shell.id, true).unwrap();
+    shell.type_line(&format!("tsz {dir}/numbers.txt"));
+    shell.wait_for(|text| text.contains("Broadcast")).await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+    assert_eq!(end.asked.load(Ordering::SeqCst), 0);
+    assert!(names(folder.path()).is_empty());
+
+    shell.registry.set_broadcasting(shell.id, false).unwrap();
+    shell.type_line(&format!("tsz {dir}/numbers.txt"));
+    shell.wait_for(|text| text.contains("Saved 1 file")).await;
+    assert_eq!(names(folder.path()), ["numbers.txt"]);
+    assert_no_protocol("the screen", &shell.text());
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_c_stops_an_upload_and_the_terminal_goes_on() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let local = tempfile::tempdir().unwrap();
+    // Large enough to be under way when Ctrl-C arrives; random, so it
+    // does not compress away.
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let big: Vec<u8> = (0..64 * 1024 * 1024)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect();
+    std::fs::write(local.path().join("big.bin"), big).unwrap();
+    let dir = scratch(&sshd);
+    let end = Downloads::uploading(vec![local.path().join("big.bin")]);
+    let mut shell = Shell::open(&sshd, end).await;
+
+    shell.type_line(&format!("cd {dir} && trz"));
+    shell
+        .wait_for(|text| text.contains("big.bin") && text.contains('%'))
+        .await;
+    shell.press(b"\x03");
+    shell.wait_for(|text| text.contains("Stopped")).await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
     assert_no_protocol("the screen", &shell.text());
     sshd.run_as_tester(&format!("rm -rf {dir}"));
 }

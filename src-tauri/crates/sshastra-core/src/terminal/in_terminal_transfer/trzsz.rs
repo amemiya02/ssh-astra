@@ -3,12 +3,19 @@
 //! Messages are lines `#TYPE:payload\n`. Strings and binary payloads are
 //! zlib-compressed and then base64-encoded; numbers are decimal. After the
 //! trigger the client sends `ACT` (accept or decline, and what it supports)
-//! and the program answers with `CFG`. A download (`tsz`) then sends `NUM`
-//! files, each as `NAME`, `SIZE`, `DATA` chunks and `MD5`; the client
-//! confirms every message with `SUCC` and ends with `EXIT`, a message the
-//! program prints. `FAIL` / `fail` from either side ends a transfer with a
-//! message. This client speaks protocol 1 (one confirmation per chunk) in
-//! base64 mode, so protocol bytes are printable ASCII.
+//! and the program answers with `CFG`. The sending side then sends `NUM`
+//! files, each as `NAME`, `SIZE`, `DATA` chunks and `MD5`; the receiving
+//! side confirms every message with `SUCC` (echoing the number or digest,
+//! or answering a name with the name it saved under), and the client ends
+//! with `EXIT`. A download (`tsz`) prints the client's `EXIT` message, an
+//! upload (`trz`) its own. In folder mode (`trz -d`) each `NAME` is JSON
+//! `{"path_id", "path_name", "is_dir", ...}`: the index of the picked path
+//! it belongs to and its path from there, folders before their contents
+//! and without `SIZE` or data. `FAIL` / `fail` from either side ends a
+//! transfer with a message the program prints (`FAIL` with a trace, so
+//! this client sends `fail`). This client speaks protocol 1 (one
+//! confirmation per chunk) in base64 mode, so protocol bytes are printable
+//! ASCII.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -23,8 +30,8 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::trigger::{Mode, Trigger};
-use super::{Action, Backlog, Input, LocalEnd};
-use crate::files::{FileKind, FileWriter, FsError, LocalFs};
+use super::{Action, Backlog, Input, LocalEnd, Plan, TransferFailure, TransferText};
+use crate::files::{FileKind, FileReader, FileWriter, FsError, LocalFs};
 
 const PROTOCOL: u32 = 1;
 /// The longest line taken: a full chunk, compressed and encoded, plus room.
@@ -38,12 +45,18 @@ const QUIET_AFTER_FAILURE: Duration = Duration::from_millis(100);
 /// After a stop, output is dropped until it pauses this long (at least).
 const QUIET_AFTER_STOP: Duration = Duration::from_millis(500);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+/// The first chunk an upload sends; each fast one doubles the next.
+const FIRST_UPLOAD_CHUNK: usize = 4 * 1024;
+/// The largest chunk an upload sends.
+const MAX_UPLOAD_CHUNK: usize = 1024 * 1024;
+/// A chunk confirmed faster than this lets the next one be twice as big.
+const FAST_CHUNK: Duration = Duration::from_millis(500);
 
 /// Why a transfer did not end with `EXIT`.
 #[derive(Debug)]
 enum Failure {
     /// Something failed here; the program is told why.
-    Local(String),
+    Local(TransferFailure),
     /// The user stopped it.
     Stopped,
     /// A Durable Terminal's Connection dropped during it.
@@ -58,13 +71,13 @@ type Outcome<T> = Result<T, Failure>;
 
 impl From<FsError> for Failure {
     fn from(error: FsError) -> Self {
-        Failure::Local(error.to_string())
+        Failure::Local(error.into())
     }
 }
 
 impl From<std::io::Error> for Failure {
     fn from(error: std::io::Error) -> Self {
-        Failure::Local(error.to_string())
+        Failure::Local(error.into())
     }
 }
 
@@ -79,6 +92,8 @@ struct Config {
     timeout: Option<u64>,
     protocol: Option<u32>,
     tmux_output_junk: bool,
+    /// The largest chunk the program takes.
+    bufsize: Option<u64>,
 }
 
 /// One running transfer, on a task of its own.
@@ -87,6 +102,7 @@ pub(super) struct Session {
     actions: mpsc::UnboundedSender<Action>,
     backlog: Arc<Backlog>,
     cols: Arc<AtomicU16>,
+    end: Arc<dyn LocalEnd>,
     /// Received bytes not yet taken as lines; the first `scanned` hold no newline.
     received: Vec<u8>,
     scanned: usize,
@@ -114,12 +130,14 @@ impl Session {
         actions: mpsc::UnboundedSender<Action>,
         backlog: Arc<Backlog>,
         cols: Arc<AtomicU16>,
+        end: Arc<dyn LocalEnd>,
     ) -> Self {
         Self {
             inputs,
             actions,
             backlog,
             cols,
+            end,
             received: Vec::new(),
             scanned: 0,
             connected: true,
@@ -131,19 +149,33 @@ impl Session {
         }
     }
 
-    pub(super) async fn run(mut self, trigger: Trigger, end: Arc<dyn LocalEnd>) {
+    pub(super) async fn run(mut self, trigger: Trigger, plan: Plan) {
         log::info!(
             "In-terminal transfer started mode={:?} programVersion={}",
             trigger.mode,
             trigger.version
         );
+        let end = Arc::clone(&self.end);
         let fs = end.fs();
         let mut staged = None;
-        let outcome = match trigger.mode {
-            Mode::Send => self.download(end.as_ref(), fs.as_ref(), &mut staged).await,
-            // Uploads are not offered yet: the program prints "Cancelled".
-            Mode::Receive | Mode::ReceiveDirectory | Mode::ReceiveNamed => {
-                Ok(Some(action_line(false)))
+        let outcome = match (trigger.mode, plan) {
+            // The program prints the message, or "Cancelled".
+            (_, Plan::Decline(Some(text))) => Ok(Some(line("fail", &encode(end.text(&text).as_bytes())))),
+            (_, Plan::Decline(None)) | (Mode::ReceiveNamed, _) => Ok(Some(action_line(false, false))),
+            (Mode::Send, _) => self.download(end.as_ref(), fs.as_ref(), &mut staged).await,
+            (Mode::Receive | Mode::ReceiveDirectory, plan) => {
+                let folders = trigger.mode == Mode::ReceiveDirectory;
+                let picked = match plan {
+                    Plan::Upload(paths) => Ok(Some(paths)),
+                    _ => self.while_waiting(end.upload_paths(folders)).await,
+                };
+                match picked {
+                    Ok(picked) => {
+                        let picked = picked.unwrap_or_default();
+                        self.upload(fs.as_ref(), picked, folders).await
+                    }
+                    Err(failure) => Err(failure),
+                }
             }
         };
         if let Some(staged) = staged.take() {
@@ -160,11 +192,12 @@ impl Session {
                 Ok(()) => None,
                 Err(_) => return,
             },
-            Err(Failure::Local(message)) => {
+            Err(Failure::Local(failure)) => {
                 if self.drop_until_quiet(QUIET_AFTER_FAILURE).await.is_err() {
                     return;
                 }
-                Some(line("FAIL", &encode(message.as_bytes())))
+                let message = end.text(&TransferText::Failed(failure));
+                Some(line("fail", &encode(message.as_bytes())))
             }
             Err(failure @ (Failure::Stopped | Failure::Interrupted)) => {
                 let quiet = QUIET_AFTER_STOP.max(self.slowest_chunk * 2);
@@ -172,8 +205,8 @@ impl Session {
                     return;
                 }
                 let message = match failure {
-                    Failure::Stopped => "Stopped",
-                    _ => "Interrupted",
+                    Failure::Stopped => end.text(&TransferText::Stopped),
+                    _ => end.text(&TransferText::Interrupted),
                 };
                 Some(line("fail", &encode(message.as_bytes())))
             }
@@ -191,23 +224,13 @@ impl Session {
     ) -> Outcome<Option<Vec<u8>>> {
         let chosen = end.download_directory();
         let Some(folder) = self.while_waiting(chosen).await? else {
-            return Ok(Some(action_line(false)));
+            return Ok(Some(action_line(false, false)));
         };
         let folder = check_folder(fs, folder).await?;
-        self.send(action_line(true))?;
-        let config: Config = serde_json::from_slice(&self.recv_decoded("CFG", true).await?)
-            .map_err(|e| Failure::Local(format!("invalid configuration: {e}")))?;
-        self.timeout = match config.timeout {
-            Some(0) => None,
-            Some(seconds) => Some(Duration::from_secs(seconds)),
-            None => Some(DEFAULT_TIMEOUT),
-        };
-        self.junk = config.tmux_output_junk;
-        self.quiet = config.quiet;
-        if config.binary || config.directory || config.protocol.unwrap_or(0) > PROTOCOL {
-            return Err(Failure::Local(
-                "the transfer asks for a mode this client does not support".into(),
-            ));
+        self.send(action_line(true, false))?;
+        let config = self.recv_config().await?;
+        if config.directory {
+            return Err(Failure::Local(TransferFailure::Unsupported));
         }
 
         let count = self.recv_number("NUM").await?;
@@ -247,7 +270,7 @@ impl Session {
             let expected = self.recv_decoded("MD5", false).await?;
             let digest = digest.finalize().0;
             if expected != digest {
-                return Err(Failure::Local("Check MD5 failed".into()));
+                return Err(Failure::Local(TransferFailure::Checksum));
             }
             let staging = staged.take().expect("a file is staged");
             let name = staging.publish(fs, &folder, &name).await?;
@@ -255,8 +278,130 @@ impl Session {
             self.send(line("SUCC", &encode(&digest)))?;
             saved.push(name);
         }
-        let message = saved_message(&saved, &folder);
+        let header = self.end.text(&TransferText::Saved {
+            count: saved.len(),
+            folder: folder.display().to_string(),
+        });
+        let message = with_names(header, &saved);
         Ok(Some(line("EXIT", &encode(message.as_bytes()))))
+    }
+
+    /// Reads the program's `CFG` and takes its timeout and display options;
+    /// fails for what this client cannot do.
+    async fn recv_config(&mut self) -> Outcome<Config> {
+        let config: Config = serde_json::from_slice(&self.recv_decoded("CFG", true).await?)
+            .map_err(|_| Failure::Local(TransferFailure::Protocol))?;
+        self.timeout = match config.timeout {
+            Some(0) => None,
+            Some(seconds) => Some(Duration::from_secs(seconds)),
+            None => Some(DEFAULT_TIMEOUT),
+        };
+        self.junk = config.tmux_output_junk;
+        self.quiet = config.quiet;
+        if config.binary || config.protocol.unwrap_or(0) > PROTOCOL {
+            return Err(Failure::Local(TransferFailure::Unsupported));
+        }
+        Ok(config)
+    }
+
+    /// Sends the picked files (`folders`: files and folders) to `trz`; the
+    /// `EXIT` line to end with, or the `ACT` declining when none are picked.
+    async fn upload(
+        &mut self,
+        fs: &dyn LocalFs,
+        picked: Vec<PathBuf>,
+        folders: bool,
+    ) -> Outcome<Option<Vec<u8>>> {
+        if picked.is_empty() {
+            return Ok(Some(action_line(false, true)));
+        }
+        let sources = sources(fs, &picked, folders).await?;
+        self.send(action_line(true, true))?;
+        let config = self.recv_config().await?;
+        if config.directory != folders {
+            return Err(Failure::Local(TransferFailure::Protocol));
+        }
+        let max_chunk = config
+            .bufsize
+            .and_then(|size| usize::try_from(size).ok())
+            .unwrap_or(MAX_UPLOAD_CHUNK)
+            .clamp(1024, MAX_UPLOAD_CHUNK);
+
+        self.send(line("NUM", &sources.len().to_string()))?;
+        self.expect_number(sources.len() as u64).await?;
+        let mut sent: Vec<String> = Vec::new();
+        let mut chunk = FIRST_UPLOAD_CHUNK.min(max_chunk);
+        for source in &sources {
+            let name = if folders {
+                serde_json::json!({
+                    "path_id": source.path_id,
+                    "path_name": source.names,
+                    "is_dir": source.is_dir,
+                    "archive": false,
+                    "size": source.size,
+                })
+                .to_string()
+            } else {
+                source.names.last().cloned().unwrap_or_default()
+            };
+            self.send(line("NAME", &encode(name.as_bytes())))?;
+            let remote = String::from_utf8_lossy(&self.recv_decoded("SUCC", false).await?).into_owned();
+            if !sent.contains(&remote) {
+                sent.push(remote);
+            }
+            if source.is_dir {
+                continue;
+            }
+            let shown = source.names.last().cloned().unwrap_or_default();
+            let mut reader = fs.open_read(&source.path).await?;
+            self.send(line("SIZE", &source.size.to_string()))?;
+            self.expect_number(source.size).await?;
+            let mut progress = Progress::new(&shown, source.size);
+            let mut digest = md5::Context::new();
+            let mut done = 0;
+            let mut buffer = vec![0; chunk];
+            while done < source.size {
+                let started = Instant::now();
+                let want = usize::try_from(source.size - done)
+                    .unwrap_or(usize::MAX)
+                    .min(chunk);
+                let data = read_full(&mut reader, &mut buffer[..want]).await?;
+                if data.len() < want {
+                    return Err(Failure::Local(TransferFailure::Changed {
+                        path: source.path.display().to_string(),
+                    }));
+                }
+                digest.consume(data);
+                self.send(line("DATA", &encode(data)))?;
+                self.expect_number(data.len() as u64).await?;
+                done += data.len() as u64;
+                let took = started.elapsed();
+                self.slowest_chunk = self.slowest_chunk.max(took);
+                self.show_progress(&mut progress, done, false);
+                if want == chunk && took < FAST_CHUNK && chunk < max_chunk {
+                    chunk = (chunk * 2).min(max_chunk);
+                    buffer.resize(chunk, 0);
+                }
+            }
+            let digest = digest.finalize().0;
+            self.send(line("MD5", &encode(&digest)))?;
+            if self.recv_decoded("SUCC", false).await? != digest {
+                return Err(Failure::Local(TransferFailure::Checksum));
+            }
+            self.show_progress(&mut progress, source.size, true);
+        }
+        let header = self.end.text(&TransferText::Sent { count: sent.len() });
+        let message = with_names(header, &sent);
+        Ok(Some(line("EXIT", &encode(message.as_bytes()))))
+    }
+
+    /// Waits for `SUCC` with `expected`, the number just sent.
+    async fn expect_number(&mut self, expected: u64) -> Outcome<()> {
+        if self.recv_number("SUCC").await? == expected {
+            Ok(())
+        } else {
+            Err(Failure::Local(TransferFailure::Protocol))
+        }
     }
 
     /// Waits for `future`, dropping output meanwhile (the program sends
@@ -327,11 +472,11 @@ impl Session {
             }
             self.scanned = self.received.len();
             if self.received.len() > MAX_LINE {
-                return Err(Failure::Local("a message is too long".into()));
+                return Err(Failure::Local(TransferFailure::Protocol));
             }
             tokio::select! {
                 () = sleep_until(deadline) => {
-                    return Err(Failure::Local("Receive data timeout".into()));
+                    return Err(Failure::Local(TransferFailure::Timeout));
                 }
                 input = self.inputs.recv() => match input {
                     None => return Err(Failure::Closed),
@@ -365,7 +510,7 @@ impl Session {
             Some(colon) if line.first() == Some(&b'#') => {
                 (&line[1..colon], line[colon + 1..].to_vec())
             }
-            _ => return Err(Failure::Local("an unexpected message".into())),
+            _ => return Err(Failure::Local(TransferFailure::Protocol)),
         };
         if kind == expect.as_bytes() {
             return Ok(payload);
@@ -373,10 +518,11 @@ impl Session {
         if matches!(kind, b"FAIL" | b"fail" | b"EXIT") {
             return Err(Failure::Remote);
         }
-        Err(Failure::Local(format!(
-            "expected {expect}, got {}",
+        log::warn!(
+            "In-terminal transfer expected {expect}, got {}",
             String::from_utf8_lossy(kind)
-        )))
+        );
+        Err(Failure::Local(TransferFailure::Protocol))
     }
 
     async fn recv_decoded(&mut self, expect: &str, may_have_junk: bool) -> Outcome<Vec<u8>> {
@@ -389,14 +535,14 @@ impl Session {
         std::str::from_utf8(&payload)
             .ok()
             .and_then(|text| text.parse().ok())
-            .ok_or_else(|| Failure::Local(format!("an invalid {expect}")))
+            .ok_or(Failure::Local(TransferFailure::Protocol))
     }
 
     async fn recv_data(&mut self, limit: usize) -> Outcome<Vec<u8>> {
         let payload = self.recv_payload("DATA", false).await?;
         let data = decode(&payload, limit)?;
         if data.is_empty() {
-            return Err(Failure::Local("an empty chunk".into()));
+            return Err(Failure::Local(TransferFailure::Protocol));
         }
         Ok(data)
     }
@@ -412,7 +558,7 @@ impl Session {
             return;
         }
         let cols = usize::from(self.cols.load(Ordering::Relaxed));
-        if let Some(text) = progress.line(received, done, cols) {
+        if let Some(text) = progress.line(received, done, cols, self.end.as_ref()) {
             self.line_open = !done;
             let _ = self.actions.send(Action::Screen(text.into_bytes()));
         }
@@ -426,8 +572,9 @@ async fn sleep_until(deadline: Option<Instant>) {
     }
 }
 
-/// The `ACT` line: whether this client takes the transfer, and what it supports.
-fn action_line(confirm: bool) -> Vec<u8> {
+/// The `ACT` line: whether this client takes the transfer, and what it
+/// supports (`folders`: sending folders, for uploads only).
+fn action_line(confirm: bool, folders: bool) -> Vec<u8> {
     let action = serde_json::json!({
         "lang": "rs",
         "version": "1.2.0",
@@ -435,7 +582,7 @@ fn action_line(confirm: bool) -> Vec<u8> {
         "newline": "\n",
         "protocol": PROTOCOL,
         "binary": false,
-        "support_dir": false,
+        "support_dir": folders,
     });
     line("ACT", &encode(action.to_string().as_bytes()))
 }
@@ -455,14 +602,14 @@ fn encode(bytes: &[u8]) -> String {
 fn decode(payload: &[u8], limit: usize) -> Outcome<Vec<u8>> {
     let compressed = base64::engine::general_purpose::STANDARD
         .decode(payload)
-        .map_err(|_| Failure::Local("invalid base64".into()))?;
+        .map_err(|_| Failure::Local(TransferFailure::Protocol))?;
     let mut data = Vec::new();
     flate2::read::ZlibDecoder::new(compressed.as_slice())
         .take(limit as u64 + 1)
         .read_to_end(&mut data)
-        .map_err(|_| Failure::Local("invalid compressed data".into()))?;
+        .map_err(|_| Failure::Local(TransferFailure::Protocol))?;
     if data.len() > limit {
-        return Err(Failure::Local("a chunk is larger than the file".into()));
+        return Err(Failure::Local(TransferFailure::Protocol));
     }
     Ok(data)
 }
@@ -475,18 +622,13 @@ fn find_last(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// The chosen folder, checked to be an absolute path to a directory.
 async fn check_folder(fs: &dyn LocalFs, folder: PathBuf) -> Outcome<PathBuf> {
+    let path = folder.display().to_string();
     if !folder.is_absolute() {
-        return Err(Failure::Local(format!(
-            "{} is not an absolute path",
-            folder.display()
-        )));
+        return Err(Failure::Local(TransferFailure::NotAbsolute { path }));
     }
     let stat = fs.stat(&folder).await?;
     if stat.kind != FileKind::Dir {
-        return Err(Failure::Local(format!(
-            "{} is not a folder",
-            folder.display()
-        )));
+        return Err(Failure::Local(TransferFailure::NotAFolder { path }));
     }
     Ok(folder)
 }
@@ -547,7 +689,7 @@ async fn free_name(fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<Strin
             Err(error) => return Err(error.into()),
         }
     }
-    Err(Failure::Local(format!("no free name for {name}")))
+    Err(Failure::Local(TransferFailure::NoFreeName { name: name.into() }))
 }
 
 fn numbered(name: &str, n: u32) -> String {
@@ -597,7 +739,7 @@ impl Staged {
             }
         }
         let _ = fs.remove_file(&self.path).await;
-        Err(Failure::Local(format!("no free name for {name}")))
+        Err(Failure::Local(TransferFailure::NoFreeName { name: name.into() }))
     }
 
     async fn discard(mut self, fs: &dyn LocalFs) {
@@ -609,14 +751,112 @@ impl Staged {
     }
 }
 
-fn saved_message(names: &[String], folder: &Path) -> String {
-    let files = if names.len() == 1 { "file" } else { "files" };
-    let mut message = format!("Saved {} {files} to {}", names.len(), folder.display());
+/// `header`, then each name on a line of its own.
+fn with_names(mut message: String, names: &[String]) -> String {
     for name in names {
         message.push_str("\r\n- ");
         message.push_str(name);
     }
     message
+}
+
+/// Reads until `buffer` is full or the file ends; what was read.
+async fn read_full<'a>(reader: &mut FileReader, buffer: &'a mut [u8]) -> Outcome<&'a [u8]> {
+    use tokio::io::AsyncReadExt;
+    let mut filled = 0;
+    while filled < buffer.len() {
+        let read = reader.read(&mut buffer[filled..]).await?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
+    }
+    Ok(&buffer[..filled])
+}
+
+/// One file or folder an upload sends.
+#[derive(Debug, PartialEq, Eq)]
+struct Source {
+    /// The picked path it belongs to, by index.
+    path_id: usize,
+    /// Its path from that picked path's folder: the picked name first.
+    names: Vec<String>,
+    is_dir: bool,
+    size: u64,
+    path: PathBuf,
+}
+
+/// What uploading `picked` sends: each file, or (`folders`) each folder
+/// before its contents, sorted by name. Symlinks to files are sent as
+/// files; symlinks to folders are not followed, nor are sockets, devices
+/// and FIFOs inside a folder. Only `picked` and what is inside them is read.
+async fn sources(fs: &dyn LocalFs, picked: &[PathBuf], folders: bool) -> Outcome<Vec<Source>> {
+    let mut sources = Vec::new();
+    for (path_id, path) in picked.iter().enumerate() {
+        let shown = path.display().to_string();
+        if !path.is_absolute() {
+            return Err(Failure::Local(TransferFailure::NotAbsolute { path: shown }));
+        }
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .ok_or(Failure::Local(TransferFailure::NotAFile { path: shown.clone() }))?;
+        let stat = fs.stat(path).await?;
+        match stat.kind {
+            FileKind::File => sources.push(Source {
+                path_id,
+                names: vec![name],
+                is_dir: false,
+                size: stat.size,
+                path: path.clone(),
+            }),
+            FileKind::Dir if folders => {
+                let mut pending = vec![(path.clone(), vec![name])];
+                while let Some((dir, names)) = pending.pop() {
+                    sources.push(Source {
+                        path_id,
+                        names: names.clone(),
+                        is_dir: true,
+                        size: 0,
+                        path: dir.clone(),
+                    });
+                    let mut entries = fs.list_dir(&dir).await?;
+                    entries.sort_by(|a, b| a.name.cmp(&b.name));
+                    let mut subfolders = Vec::new();
+                    for entry in entries {
+                        let child = dir.join(&entry.name);
+                        let mut child_names = names.clone();
+                        child_names.push(entry.name.clone());
+                        match (entry.kind, entry.link_target) {
+                            (FileKind::Dir, _) => subfolders.push((child, child_names)),
+                            (FileKind::File, _) => sources.push(Source {
+                                path_id,
+                                names: child_names,
+                                is_dir: false,
+                                size: entry.size,
+                                path: child,
+                            }),
+                            (FileKind::Symlink, Some(FileKind::File)) => {
+                                let size = fs.stat(&child).await?.size;
+                                sources.push(Source {
+                                    path_id,
+                                    names: child_names,
+                                    is_dir: false,
+                                    size,
+                                    path: child,
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                    // Popped in name order.
+                    pending.extend(subfolders.into_iter().rev());
+                }
+            }
+            _ => return Err(Failure::Local(TransferFailure::NotAFile { path: shown })),
+        }
+    }
+    Ok(sources)
 }
 
 /// One file's progress line.
@@ -638,7 +878,13 @@ impl Progress {
     }
 
     /// The line to draw now, if it is time to draw one.
-    fn line(&mut self, received: u64, done: bool, cols: usize) -> Option<String> {
+    fn line(
+        &mut self,
+        received: u64,
+        done: bool,
+        cols: usize,
+        end: &dyn LocalEnd,
+    ) -> Option<String> {
         let now = Instant::now();
         if !done && self.shown.is_some_and(|at| now - at < PROGRESS_INTERVAL) {
             return None;
@@ -650,13 +896,13 @@ impl Progress {
             .unwrap_or(100);
         let seconds = (now - self.started).as_secs_f64().max(0.001);
         let speed = (received as f64 / seconds) as u64;
-        let mut text = format!(
-            "{}  {percent}%  {} / {}  {}/s",
-            self.name,
-            human(received),
-            human(self.size),
-            human(speed)
-        );
+        let mut text = end.text(&TransferText::Progress {
+            name: self.name.clone(),
+            percent,
+            done: human(received),
+            total: human(self.size),
+            speed: human(speed),
+        });
         let width = cols.saturating_sub(1).max(1);
         if let Some((cut, _)) = text.char_indices().nth(width) {
             text.truncate(cut);
@@ -717,13 +963,25 @@ mod tests {
         assert_eq!(numbered("empty", 1), "empty (1)");
     }
 
+    struct English;
+
+    impl LocalEnd for English {
+        fn fs(&self) -> Arc<dyn LocalFs> {
+            Arc::new(crate::files::DiskFs)
+        }
+
+        fn download_directory(&self) -> crate::ssh::BoxFuture<'static, Option<PathBuf>> {
+            Box::pin(async { None })
+        }
+    }
+
     #[test]
     fn progress_fits_the_terminal_width() {
         let mut progress = Progress::new("a-very-long-file-name.bin", 4096);
-        let line = progress.line(1024, false, 20).unwrap();
+        let line = progress.line(1024, false, 20, &English).unwrap();
         assert_eq!(line, "\r\x1b[Ka-very-long-file-na");
-        assert_eq!(progress.line(2048, false, 20), None, "throttled");
-        let done = progress.line(4096, true, 200).unwrap();
+        assert_eq!(progress.line(2048, false, 20, &English), None, "throttled");
+        let done = progress.line(4096, true, 200, &English).unwrap();
         assert!(done.contains("100%  4.0 KiB / 4.0 KiB"), "{done}");
         assert!(done.ends_with("\r\n"));
     }
