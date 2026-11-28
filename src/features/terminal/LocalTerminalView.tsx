@@ -7,6 +7,8 @@ import { BroadcastPaneContext } from "@/features/workspace/broadcast";
 import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import { incomingPane, movedTerminalReady, movingSourcePane, receiveMoveFence, registerMovableTerminal, restoreTerminalScreen } from "@/features/workspace/tab-window-move";
+import { currentPlatform } from "@/features/workspace/shortcuts";
+import { openLocalPath, probeLocalPaths, revealLocalPath } from "@/lib/ipc/files";
 import { stageMovedTerminal } from "@/lib/ipc/windows";
 import {
   closeTerminal,
@@ -21,6 +23,9 @@ import {
 import { getSetting } from "@/lib/storage";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { XtermView } from "./XtermView";
+import { PathLinkTooltip } from "./PathLinkTooltip";
+import { createPathProbe } from "./path-probe";
+import { attachPathLinks, type PathLinkTarget } from "./xterm-path-links";
 import { terminalPasteInput } from "./terminal-input";
 import { watchTerminalProgress } from "./terminal-progress";
 import { terminalOutputs } from "./terminal-outputs";
@@ -53,6 +58,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
   const { t } = useTranslation();
   const [shellFallback, setShellFallback] = useState(false);
   const [running, setRunning] = useState(false);
+  const [pathLink, setPathLink] = useState<PathLinkTarget>();
   const dropTarget = useRef<HTMLDivElement>(null);
   const pasteDroppedPaths = useRef<((paths: string[]) => Promise<void>) | null>(null);
   const imagePasteRef = useRef<(() => Promise<void>) | null>(null);
@@ -89,6 +95,18 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     /** No shell attached: the next Enter starts one. */
     let waitingForRestart = false;
     const size = () => ({ cols: xterm.cols, rows: xterm.rows });
+    // A click shows the path in the file manager; Cmd/Ctrl-click opens it.
+    const pathLinks = attachPathLinks(xterm, {
+      reportedDirectory: () => lastCwd,
+      probe: createPathProbe(probeLocalPaths),
+      activate: (target, modified) => {
+        setPathLink(undefined);
+        void (modified ? openLocalPath(target.path) : revealLocalPath(target.path))
+          .catch(() => showToast((t) => t("terminal.pathLink.failed"), "error"));
+      },
+      hover: setPathLink,
+      mac: currentPlatform() === "mac",
+    });
 
     const offerRestart = () => {
       pasteDroppedPaths.current = null;
@@ -274,6 +292,8 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
 
     return () => {
       disposed = true;
+      pathLinks.dispose();
+      setPathLink(undefined);
       stopProgress?.();
       if (paneId !== undefined) {
         paneSignals.progress(paneId, null);
@@ -305,6 +325,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       <div className="min-h-0 flex-1">
         <XtermView active={active} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach} />
       </div>
+      {pathLink && active && <PathLinkTooltip target={pathLink} remote={false} mac={currentPlatform() === "mac"} />}
       {drop.over && <span aria-hidden className="ring-primary pointer-events-none absolute inset-1 z-10 rounded-md ring-2 ring-inset" />}
     </div>
   );

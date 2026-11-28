@@ -24,6 +24,7 @@ pub use transfer::{
 };
 
 use std::future::Future;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -485,6 +486,68 @@ pub async fn browse(fs: &dyn RemoteFs, path: &str) -> FsResult<Listing> {
     }
     let entries = fs.list_dir(&path).await?;
     Ok(Listing { path, entries })
+}
+
+/// How many paths [`probe_paths`] checks in one call.
+pub const MAX_PROBED_PATHS: usize = 10;
+
+/// A path named in Terminal output that exists: a file or a folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbedPath {
+    /// As looked up, with `~` expanded.
+    pub path: String,
+    pub kind: FileKind,
+    /// Bytes; 0 for a folder.
+    pub size: u64,
+}
+
+/// Which of `paths` (absolute, `~` or `~/x`) are files or folders, following
+/// symlinks, in order; `None` for the rest, including any past
+/// [`MAX_PROBED_PATHS`]. The paths are looked up at once.
+pub async fn probe_paths(fs: Arc<dyn RemoteFs>, paths: Vec<String>) -> Vec<Option<ProbedPath>> {
+    let mut found = vec![None; paths.len()];
+    let home = if paths
+        .iter()
+        .take(MAX_PROBED_PATHS)
+        .any(|p| p.starts_with('~'))
+    {
+        fs.home().await.ok()
+    } else {
+        None
+    };
+    let mut lookups = tokio::task::JoinSet::new();
+    for (index, path) in paths.into_iter().take(MAX_PROBED_PATHS).enumerate() {
+        let path = match (path.strip_prefix('~'), &home) {
+            (Some(""), Some(home)) => home.clone(),
+            (Some(rest), Some(home)) if rest.starts_with('/') => format!("{home}{rest}"),
+            (Some(_), _) => continue,
+            (None, _) => path,
+        };
+        let fs = fs.clone();
+        lookups.spawn(async move {
+            let stat = fs.stat(&path).await.ok()?;
+            let size = if stat.kind == FileKind::File {
+                stat.size
+            } else {
+                0
+            };
+            matches!(stat.kind, FileKind::File | FileKind::Dir).then_some((
+                index,
+                ProbedPath {
+                    path,
+                    kind: stat.kind,
+                    size,
+                },
+            ))
+        });
+    }
+    while let Some(result) = lookups.join_next().await {
+        if let Ok(Some((index, probed))) = result {
+            found[index] = Some(probed);
+        }
+    }
+    found
 }
 
 /// How many entries [`remove_tree`] would delete at `path`: 1 for a file or

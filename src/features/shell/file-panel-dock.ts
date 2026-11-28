@@ -19,3 +19,18 @@ export function useFilePanelDock(): FilePanelDockValue {
   if (!value) throw new Error("useFilePanelDock must be used inside AppShell's filePanel slot");
   return value;
 }
+
+let showDock: (() => void) | undefined;
+
+/** Shows the File panel dock if `AppShell` has one, e.g. for a path clicked in a Terminal. */
+export function showFilePanel(): void {
+  showDock?.();
+}
+
+/** `AppShell` offers its dock's `expand`; the returned cleanup withdraws it. */
+export function provideFilePanel(expand: () => void): () => void {
+  showDock = expand;
+  return () => {
+    if (showDock === expand) showDock = undefined;
+  };
+}

@@ -496,6 +496,14 @@ export function attachCommandMarks(xterm: Terminal, options: CommandMarkOptions 
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    /**
+     * The executed command a normal-buffer line belongs to: from its prompt
+     * line to the line where it ended, or on down while it runs.
+     */
+    commandAt(line: number): CommandMark | undefined {
+      const mark = findLast(marks, (candidate) => candidate.command !== undefined && candidate.prompt.marker.line <= line);
+      if (mark && (!mark.end || line <= mark.end.marker.line)) return mark.view;
+    },
     /** The marker on a command's prompt line, for decorating it. */
     marker(view: CommandMark): IMarker | undefined {
       return marks.find((mark) => mark.view === view)?.prompt.marker;

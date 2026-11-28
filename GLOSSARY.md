@@ -73,6 +73,10 @@ _Avoid_: Collapsed block
 A command line (or, for a merge request link, a page) the app offers after a command fails in a common way: a taken port, a push with no upstream branch, a misspelled command or subcommand. Taking it only fills the command line; the user runs it.
 _Avoid_: Quick fix, autocorrect
 
+**Path link**:
+A file path in Terminal output (a compiler error's `path:line:column`, a traceback, a search result, a diff header) that the app underlines once it has checked the file or folder exists. A relative path is taken from the directory of the command that printed it. In a remote Terminal a click shows it in the File panel and Cmd/Ctrl-click starts a Remote edit; in a Local terminal a click shows it in the system file manager and Cmd/Ctrl-click opens it.
+_Avoid_: File link, which could be a URL
+
 **Command outline**:
 The Commands tab beside a remote Terminal: a list of that Terminal's Command marks, newest first, to filter by command line, jump to, copy from or run again.
 _Avoid_: Command history, which is saved per Host; command list, blocks panel
