@@ -48,10 +48,15 @@ import { attachMouseReporting, type MouseReporting } from "./xterm-mouse";
 import { attachScrollPin, type ScrollPin, type ScrollPinView } from "./scroll-pin";
 import { attachKeyRules } from "./xterm-key-rules";
 import { attachScreenSelect } from "./xterm-screen-select";
+import { attachBrowseMode, type BrowseMode } from "./xterm-browse-mode";
+import { browseModes, refuseBrowseInput } from "./browse-mode";
 import { attachWordHighlights } from "./xterm-word-highlights";
 import { attachTerminalRenderer } from "./terminal-renderer";
 
 type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
+
+/** What a backend sees of browse mode: while it is on, input the app types must not reach the shell. */
+export type TerminalBrowse = Pick<BrowseMode, "active" | "onChange">;
 
 export const scrollbackLines = 10_000;
 
@@ -78,8 +83,9 @@ interface XtermViewProps {
    * Wires the Terminal to its backend. Called once, after it opens; returns the
    * teardown. Read later-changing values through refs: it is never called again.
    * Link providers it adds report the link under the pointer to `links`, for the menu.
+   * While `browse.active`, nothing the backend types for the app (Triggers, Broadcast, dropped paths) may reach the shell.
    */
-  attach(xterm: XTerm, links: TerminalLinks): () => void;
+  attach(xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse): () => void;
 }
 
 function appearanceOptions(
@@ -123,6 +129,11 @@ export function XtermView({
   const mouseRef = useRef<MouseReporting | null>(null);
   /** Screen select is showing its labels. */
   const [screenSelecting, setScreenSelecting] = useState(false);
+  const browseRef = useRef<BrowseMode | null>(null);
+  /** Browse mode is on: the view holds still and nothing typed reaches the shell. */
+  const [browsing, setBrowsing] = useState(false);
+  /** For browse mode's n / N, which repeat find's query while find is open. */
+  const findAgainRef = useRef<(direction: SearchDirection) => void>(() => {});
   /** Whether the view is off the bottom (so the Back to bottom button shows), and output arrived meanwhile. */
   const [scrollView, setScrollView] = useState<ScrollPinView>({ away: false, newOutput: false });
   const prefsRef = useRef(prefs);
@@ -179,6 +190,10 @@ export function XtermView({
   /** Use the source xterm's line endings and bracketed-paste mode for every recipient. */
   const applyPaste = useCallback((text: string, recipients: BroadcastRecipients) => {
     const xterm = xtermRef.current;
+    if (browseRef.current?.active) {
+      refuseBrowseInput();
+      return;
+    }
     if (!xterm || (paneId !== undefined && movingSourcePane(paneId)) || (recipients && !recipients.canPaste())) return;
     const relay = recipients && xterm.onData(recipients.send);
     applyingPaste.current = true;
@@ -191,6 +206,10 @@ export function XtermView({
   }, [paneId]);
 
   const requestPaste = useCallback((text: string, recipients: BroadcastRecipients) => {
+    if (browseRef.current?.active) {
+      refuseBrowseInput();
+      return;
+    }
     if (recipients && !recipients.canPaste()) return;
     const alternateScreen = xtermRef.current?.buffer.active.type === "alternate" && (!recipients || recipients.alternateScreen());
     const plan = planPaste(text, { confirm: prefsRef.current.confirmMultilinePaste, alternateScreen });
@@ -202,6 +221,10 @@ export function XtermView({
   const captureRecipients = useCallback(() => paneId === undefined ? undefined : broadcast?.capture(paneId), [broadcast, paneId]);
   const pasteImage = useCallback((paste: (() => Promise<void>) | null | undefined) => {
     if (!paste || !prefsRef.current.pasteImages || imagePasteRef?.current !== paste) return;
+    if (browseRef.current?.active) {
+      refuseBrowseInput();
+      return;
+    }
     void paste().catch(() => {
       if (imagePasteRef.current === paste) showToast((t) => t("terminal.imagePaste.failed"), "error");
     });
@@ -309,14 +332,33 @@ export function XtermView({
       },
     });
     const onScreenSelect = screenSelect.onChange(() => setScreenSelecting(screenSelect.active));
+    const browse = attachBrowseMode(xterm, {
+      scrollPin,
+      copy: (text) => void copyTextWithToast(text).catch(() => undefined),
+      find: () => {
+        openSearchRef.current();
+        searchInputRef.current?.focus();
+      },
+      findAgain: (direction) => findAgainRef.current(direction),
+    });
+    browseRef.current = browse;
+    const onBrowse = browse.onChange(() => {
+      setBrowsing(browse.active);
+      if (paneId !== undefined) browseModes.set(paneId, browse.active ? browse.stop : null);
+    });
     xterm.attachCustomKeyEventHandler((event) => {
       // Screen select takes every key while it is on (its read-only textarea keeps input methods out).
-      if (event.type !== "keydown") return !screenSelect.active;
+      if (event.type !== "keydown") return !screenSelect.active && !browse.active;
       // Input method keys belong to xterm's composition handling, never to a shortcut or feature.
       const rule = keyRules.keydown(event);
       if (rule === "inputMethod") return true;
       if (screenSelect.active) {
         screenSelect.key(event);
+        return false;
+      }
+      // Browse mode takes every key too; nothing reaches the shell while it is on.
+      if (browse.active) {
+        browse.key(event, matchTerminalShortcut(event, getResolvedShortcuts(platform)));
         return false;
       }
       if (rule === "inputMethodText") return false;
@@ -346,6 +388,11 @@ export function XtermView({
       if (shortcut === "screenSelect") {
         event.preventDefault();
         if (!screenSelect.start()) showToast((t) => t("terminal.screenSelect.nothing"));
+        return false;
+      }
+      if (shortcut === "browseMode") {
+        event.preventDefault();
+        if (!browse.start()) showToast((t) => t("terminal.browse.unavailable"));
         return false;
       }
       if (shortcut === "commandHistory" && historyHostRef.current !== undefined) {
@@ -429,7 +476,7 @@ export function XtermView({
     container.addEventListener("paste", onPaste, true);
     container.addEventListener("wheel", onZoomWheel, { capture: true, passive: false });
 
-    const detach = attachRef.current(xterm, links);
+    const detach = attachRef.current(xterm, links, browse);
     // After the backend's providers, so a path containing an address stays a path link.
     const addressLinks = attachAddressLinks(xterm, links);
     const wordHighlights = attachWordHighlights(xterm, { suspended: () => findingRef.current });
@@ -454,6 +501,11 @@ export function XtermView({
       onScreenSelect.dispose();
       screenSelect.dispose();
       setScreenSelecting(false);
+      browse.dispose();
+      onBrowse.dispose();
+      if (paneId !== undefined) browseModes.set(paneId, null);
+      browseRef.current = null;
+      setBrowsing(false);
       onScrollView.dispose();
       scrollPin.dispose();
       mouse.dispose();
@@ -480,7 +532,7 @@ export function XtermView({
       rendererRef.current = null;
       imagesRef.current = null;
     };
-  }, [broadcast, captureRecipients, fitIfVisible, imagePasteRef, pasteFromClipboard, pasteImage, requestPaste]);
+  }, [broadcast, captureRecipients, fitIfVisible, imagePasteRef, paneId, pasteFromClipboard, pasteImage, requestPaste]);
 
   useEffect(() => {
     const xterm = xtermRef.current;
@@ -555,6 +607,13 @@ export function XtermView({
     find(selected, "next", true);
   }, [find, searching]);
   useEffect(() => { openSearchRef.current = openSearch; });
+  useEffect(() => {
+    findAgainRef.current = (direction) => {
+      if (!searching || !query) return;
+      find(query, direction);
+      browseRef.current?.toSelection();
+    };
+  });
 
   const toggleSearchOption = useCallback((option: TerminalSearchOption) => {
     const next = { ...prefsRef.current, [option]: !prefsRef.current[option] };
@@ -565,6 +624,8 @@ export function XtermView({
   }, [find, query, updatePrefs]);
 
   const closeSearch = useCallback(() => {
+    // Browse mode carries on from the match find chose.
+    browseRef.current?.toSelection();
     searchRef.current?.clearDecorations();
     setResults(null);
     setQuery("");
@@ -625,7 +686,7 @@ export function XtermView({
             {menuLink?.kind === "ip" && (
               <>
                 {runAtPrompt && (
-                  <ContextMenuItem disabled={!atEmptyPrompt || !menuLink.connectable}
+                  <ContextMenuItem disabled={!atEmptyPrompt || !menuLink.connectable || browsing}
                     onSelect={() => runAtPrompt(pingCommand(menuLink.address))}>
                     <Activity />{t("terminal.address.ping", { address: menuLink.address })}
                   </ContextMenuItem>
@@ -662,10 +723,10 @@ export function XtermView({
                 }}>
                   <Copy />{t("macosMenu.copy")}
                 </ContextMenuItem>
-                <ContextMenuItem onSelect={pasteFromClipboard}>
+                <ContextMenuItem disabled={browsing} onSelect={pasteFromClipboard}>
                   <ClipboardPaste />{t("macosMenu.paste")}
                 </ContextMenuItem>
-                <ContextMenuItem disabled={!canCopy} onSelect={pasteSelection}>
+                <ContextMenuItem disabled={!canCopy || browsing} onSelect={pasteSelection}>
                   <TextCursorInput />{t("terminal.menu.pasteSelection")}
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => xtermRef.current?.selectAll()}>
@@ -755,7 +816,15 @@ export function XtermView({
           {t("terminal.screenSelect.hint")}
         </div>
       )}
-      {scrollView.away && !screenSelecting && (
+      {browsing && !screenSelecting && (
+        <div
+          role="status"
+          className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-fit max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-overlay"
+        >
+          {t("terminal.browse.hint")}
+        </div>
+      )}
+      {scrollView.away && !screenSelecting && !browsing && (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

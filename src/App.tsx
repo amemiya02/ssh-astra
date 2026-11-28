@@ -32,6 +32,7 @@ import { AppShell } from "@/features/shell/AppShell";
 import { TerminalDock } from "@/features/resources/TerminalDock";
 import type { ResourceHistories } from "@/features/resources/resource-history";
 import { SnippetsSidebar } from "@/features/snippets/SnippetsSidebar";
+import { browseModes, useBrowseMode } from "@/features/terminal/browse-mode";
 import { terminalSetting, zoomTerminalFont } from "@/features/terminal/terminal-prefs";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
 import { terminalOutputKinds, terminalOutputs } from "@/features/terminal/terminal-outputs";
@@ -152,6 +153,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
   const focusedPaneId = focused?.activePaneId;
   const paneMaximized = focused?.paneMaximized;
   const focusedPane = focused && activePane(focused);
+  const focusedBrowsing = useBrowseMode(focusedPane?.id);
   const focusedOutput = useStore(terminalOutputs.store, (snapshot) => focusedPaneId ? snapshot.get(focusedPaneId) : undefined);
   const hasFocusedTerminal = focusedPane?.kind === "local-terminal" || focusedPane?.kind === "remote-terminal";
   const [broadcast] = useState(createBroadcast);
@@ -643,6 +645,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
             ? { id: focusedPane.terminalId, generation: focusedPane.connectionGeneration ?? 0 }
             : undefined,
           saveTemporaryHost: focusedTemporaryHost && (() => hostsController.openTemporaryHostEditor(focusedTemporaryHost)),
+          browse: focusedPane && focusedBrowsing ? { stop: () => browseModes.stop(focusedPane.id) } : null,
           broadcast: broadcastMode && {
             scope: broadcastMode.scope,
             tabTitle: broadcastMode.scope === "tab" && broadcastMode.tabId !== activeId

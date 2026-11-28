@@ -2,8 +2,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { browseModes } from "@/features/terminal/browse-mode";
 import { createBroadcast } from "@/features/workspace/broadcast";
-import { startI18n } from "@/i18n";
+import { toastStore } from "@/features/toasts/toastStore";
+import i18n, { startI18n } from "@/i18n";
 import { exportSnippets, importSnippets, listSnippets, saveSnippet, type Snippet } from "@/lib/ipc/snippets";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
 import { SnippetsSidebar } from "./SnippetsSidebar";
@@ -80,6 +82,21 @@ it("shows scoped snippets only for a matching Host and sends only on an explicit
   await act(async () => button("Run")!.click());
   expect(write).toHaveBeenLastCalledWith("ls /var/log\r");
   expect(write).toHaveBeenCalledTimes(2);
+});
+
+it("sends nothing from a Terminal in browse mode, and says why", async () => {
+  const { render, write } = fixture();
+  browseModes.set("pane", () => {});
+  try {
+    await render();
+    await act(async () => button("Run Show path")!.click());
+    expect(write).not.toHaveBeenCalled();
+    expect(toastStore.getState().visible.map(({ message }) => message(i18n.t))).toContain(
+      "Browse mode is on, so nothing is typed into this Terminal. Press Esc to leave it.",
+    );
+  } finally {
+    browseModes.set("pane", null);
+  }
 });
 
 it("retains the editor and the saved list when an edit fails", async () => {

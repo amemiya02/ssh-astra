@@ -983,7 +983,9 @@
     "forwardsDynamic": "SOCKS {{from}}",
     "forwardsHttp": "HTTP CONNECT {{from}}",
     "transfers": "Transfers: {{count}}",
-    "transfersSpeed": "Transfers: {{count}} · {{speed}}/s"
+    "transfersSpeed": "Transfers: {{count}} · {{speed}}/s",
+    "browse": "Browse mode",
+    "browseStop": "Leave browse mode"
   },
   "theme": {
     "menuLabel": "Appearance: {{current}}",
@@ -1157,6 +1159,11 @@
     "screenSelect": {
       "hint": "Type a label to copy it, with Shift to paste it too. Esc cancels.",
       "nothing": "Nothing on the screen to select."
+    },
+    "browse": {
+      "hint": "Browse mode: arrows or H J K L move, V selects, Y copies, / finds. Esc leaves.",
+      "inputBlocked": "Browse mode is on, so nothing is typed into this Terminal. Press Esc to leave it.",
+      "unavailable": "Browse mode works on the normal screen, not in a full-screen program."
     },
     "search": {
       "label": "Find in Terminal",
@@ -1450,6 +1457,7 @@
         "completionList": "Completion list",
         "pasteSelection": "Paste selection",
         "screenSelect": "Screen select",
+        "browseMode": "Browse mode",
         "previousCommand": "Go to previous command",
         "nextCommand": "Go to next command",
         "selectToPreviousCommand": "Select to previous command",
@@ -1710,6 +1718,10 @@
         "label": "Screen select pattern",
         "description": "A regular expression for other text to label, such as ticket numbers. Leave it blank for none.",
         "invalid": "Not saved: the pattern is not a valid regular expression, or it matches empty text."
+      },
+      "browseMode": {
+        "label": "Browse mode",
+        "description": "Holds a Terminal's view still while its output keeps arriving, to read, select and copy by keyboard; nothing you type reaches the shell. Start it with ⇧⌘M on macOS or Ctrl+Shift+M elsewhere. Keys: arrows or H J K L move, Page Up and Page Down move a page, Home and End go to the start or end of the row, G and Shift+G go to the top or bottom, V starts or drops a selection, Y or Enter copies it (or the row), / opens find, N and Shift+N go to the next or previous match, Esc or Q leaves and shows the newest output."
       },
       "clipboardWrites": {
         "label": "Programs can copy to the clipboard",

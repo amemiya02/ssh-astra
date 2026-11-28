@@ -27,6 +27,11 @@ export interface ScrollPin {
   onChange(listener: () => void): IDisposable;
   /** Pins the Terminal and shows the bottom: the "Back to bottom" button. */
   toBottom(): void;
+  /**
+   * Holds the view where it is whatever output arrives, even at the bottom (browse
+   * mode), until the returned release. The pin itself is left alone.
+   */
+  freeze(): () => void;
   dispose(): void;
 }
 
@@ -58,6 +63,8 @@ export function attachScrollPin(xterm: Terminal): ScrollPin {
   const listeners = new Set<() => void>();
   /** Above zero while a feature (not the user) scrolls. */
   let programmatic = 0;
+  /** Above zero while the view is held still (`freeze`). */
+  let frozen = 0;
 
   const atBottom = () => {
     const buffer = xterm.buffer.active;
@@ -66,7 +73,7 @@ export function attachScrollPin(xterm: Terminal): ScrollPin {
 
   const sync = () => {
     const bottom = atBottom();
-    service.isUserScrolling = !(pinned && bottom);
+    service.isUserScrolling = frozen > 0 || !(pinned && bottom);
     if (bottom) newOutput = false;
     const away = !bottom;
     if (away === view.away && newOutput === view.newOutput) return;
@@ -111,7 +118,7 @@ export function attachScrollPin(xterm: Terminal): ScrollPin {
     }),
     xterm.onWriteParsed(() => {
       // The view may have moved while the screen was not drawn; a pinned Terminal shows the bottom.
-      if (redrawn && pinned && xterm.buffer.active.type === "normal") xterm.scrollToBottom();
+      if (redrawn && pinned && frozen === 0 && xterm.buffer.active.type === "normal") xterm.scrollToBottom();
       redrawn = false;
       if (!atBottom()) newOutput = true;
       sync();
@@ -132,6 +139,17 @@ export function attachScrollPin(xterm: Terminal): ScrollPin {
     toBottom() {
       xterm.scrollToBottom();
       pin();
+    },
+    freeze() {
+      frozen++;
+      sync();
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        frozen--;
+        sync();
+      };
     },
     dispose() {
       subscriptions.forEach((subscription) => subscription.dispose());

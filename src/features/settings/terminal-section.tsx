@@ -179,6 +179,8 @@ export function TerminalSection() {
       {currentPlatform() === "mac" ? toggle("optionAsMeta") : toggle("ctrlCCopies")}
       {toggle("copyOnSelect")}
       <ScreenSelectSettings prefs={prefs} updatePrefs={updatePrefs} />
+      {/* Its keys are fixed, so the row only explains them. */}
+      <SettingRow setting={settingRows.browseMode} />
       <SettingRow setting={settingRows.clipboardWrites}>
         <SegmentedControl
           label={t(settingRows.clipboardWrites.title)}
