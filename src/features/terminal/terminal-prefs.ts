@@ -140,8 +140,9 @@ export const terminalLinkOpenModes: readonly TerminalLinkOpen[] = ["click", "mod
 export type TerminalRightClick = "menu" | "paste" | "copyOrPaste" | "none";
 export const terminalRightClickModes: readonly TerminalRightClick[] = ["menu", "paste", "copyOrPaste", "none"];
 /** Ask each time, upload the dropped files, or type their local paths, quoted for the shell. */
-export type TerminalRemoteFileDrop = "ask" | "upload" | "path";
-export const terminalRemoteFileDropModes: readonly TerminalRemoteFileDrop[] = ["ask", "upload", "path"];
+/** `inTerminal`: an In-terminal transfer (`trz` typed at the prompt), used only when the Host has `trz`. */
+export type TerminalRemoteFileDrop = "ask" | "upload" | "inTerminal" | "path";
+export const terminalRemoteFileDropModes: readonly TerminalRemoteFileDrop[] = ["ask", "upload", "inTerminal", "path"];
 /** Never, only while the Terminal has the focus, or always. */
 export type TerminalClipboardWrites = "off" | "focused" | "always";
 export const terminalClipboardWriteModes: readonly TerminalClipboardWrites[] = ["off", "focused", "always"];

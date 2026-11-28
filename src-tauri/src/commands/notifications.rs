@@ -173,23 +173,48 @@ impl NotificationLocale {
         }
     }
 
-    pub(super) fn transfer_batch(
-        self,
-        completed: usize,
-        failed: usize,
-        cancelled: usize,
-    ) -> (String, String) {
+    /// The Interface language setting, or the system's language as the
+    /// renderer reported it (`transfers_watch`).
+    pub(crate) fn current(app: &tauri::AppHandle) -> Self {
+        let system = app
+            .try_state::<super::transfers::TransfersState>()
+            .map(|transfers| transfers.system_locale())
+            .unwrap_or_default();
+        app.state::<super::settings::SettingsState>()
+            .with(|store| {
+                Ok(store
+                    .sections()
+                    .get("general")
+                    .and_then(|value| value["language"].as_str())
+                    .and_then(Self::named))
+            })
+            .ok()
+            .flatten()
+            .unwrap_or(system)
+    }
+
+    /// Every UI message in this locale (the bundled locale file).
+    pub(crate) fn messages(self) -> &'static Value {
         static EN: LazyLock<Value> =
             LazyLock::new(|| locale(include_str!("../../../src/i18n/locales/en.json")));
         static ZH: LazyLock<Value> =
             LazyLock::new(|| locale(include_str!("../../../src/i18n/locales/zh.json")));
         static ZH_HANT: LazyLock<Value> =
             LazyLock::new(|| locale(include_str!("../../../src/i18n/locales/zh-Hant.json")));
-        let localized = match self {
-            Self::English => &*EN,
-            Self::SimplifiedChinese => &*ZH,
-            Self::TraditionalChinese => &*ZH_HANT,
-        };
+        match self {
+            Self::English => &EN,
+            Self::SimplifiedChinese => &ZH,
+            Self::TraditionalChinese => &ZH_HANT,
+        }
+    }
+
+    pub(super) fn transfer_batch(
+        self,
+        completed: usize,
+        failed: usize,
+        cancelled: usize,
+    ) -> (String, String) {
+        let localized = &self.messages()["notifications"]["transfers"];
         let title = localized["title"]
             .as_str()
             .expect("transfer notification title");
@@ -204,8 +229,7 @@ impl NotificationLocale {
 }
 
 fn locale(source: &str) -> Value {
-    let mut messages: Value = serde_json::from_str(source).expect("bundled UI messages are JSON");
-    messages["notifications"]["transfers"].take()
+    serde_json::from_str(source).expect("bundled UI messages are JSON")
 }
 
 #[cfg(test)]

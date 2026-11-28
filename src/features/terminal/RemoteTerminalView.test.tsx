@@ -118,11 +118,85 @@ it("asks for a download folder with the system picker and answers through its ow
     };
     await act(async () => onEvent.onmessage({ inTerminalTransfer: { requestId: 4, question: "downloadDirectory" } }));
     expect(open).toHaveBeenCalledWith({ directory: true, multiple: false, title: "Save downloaded files in" });
-    expect(ipc).toHaveBeenCalledWith("terminal_transfer_answer", { requestId: 4, path: "/Users/me/Downloads" });
+    expect(ipc).toHaveBeenCalledWith("terminal_transfer_answer", { requestId: 4, paths: ["/Users/me/Downloads"] });
 
     vi.mocked(open).mockResolvedValueOnce(null);
     await act(async () => onEvent.onmessage({ inTerminalTransfer: { requestId: 5, question: "downloadDirectory" } }));
-    expect(ipc).toHaveBeenCalledWith("terminal_transfer_answer", { requestId: 5, path: null });
+    expect(ipc).toHaveBeenCalledWith("terminal_transfer_answer", { requestId: 5, paths: null });
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+  }
+});
+
+it("asks for files or folders to upload with the system picker", async () => {
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  const ipc = vi.mocked(invoke);
+  act(() => root.render(
+    <RemoteTerminalView paneId="upload-pane" host={host} onEditHost={() => {}} onClose={() => {}} />,
+  ));
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing); });
+    const { onEvent } = ipc.mock.calls.filter(([command]) => command === "remote_terminal_open").at(-1)![1] as {
+      onEvent: { onmessage: (message: TerminalMessage) => void };
+    };
+    vi.mocked(open).mockResolvedValueOnce(["/Users/me/a.txt", "/Users/me/b.txt"] as never);
+    await act(async () => onEvent.onmessage({ inTerminalTransfer: { requestId: 6, question: "uploadFiles" } }));
+    expect(open).toHaveBeenCalledWith({ directory: false, multiple: true, title: "Choose files to upload" });
+    expect(ipc).toHaveBeenCalledWith("terminal_transfer_answer", {
+      requestId: 6, paths: ["/Users/me/a.txt", "/Users/me/b.txt"],
+    });
+
+    vi.mocked(open).mockResolvedValueOnce(null);
+    await act(async () => onEvent.onmessage({ inTerminalTransfer: { requestId: 7, question: "uploadFolders" } }));
+    expect(open).toHaveBeenCalledWith({ directory: true, multiple: true, title: "Choose folders to upload" });
+    expect(ipc).toHaveBeenCalledWith("terminal_transfer_answer", { requestId: 7, paths: null });
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+  }
+});
+
+it("tells the core while Broadcast types into it, and leaves Broadcast while its transfer runs", async () => {
+  const paneId = "broadcast-transfer-pane";
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  const broadcast = createBroadcast();
+  broadcast.register("tab", "source-pane", vi.fn());
+  broadcast.updateWorkspace("source-pane", ["tab"], ["source-pane", paneId]);
+  const ipc = vi.mocked(invoke);
+  const told = () => ipc.mock.calls.filter(([command]) => command === "terminal_set_broadcasting").map(([, args]) => args);
+
+  act(() => root.render(
+    <BroadcastPaneContext.Provider value={{ broadcast, tabId: "tab", paneId }}>
+      <RemoteTerminalView paneId={paneId} host={host} onEditHost={() => {}} onClose={() => {}} />
+    </BroadcastPaneContext.Provider>,
+  ));
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing); });
+    expect(told()).toEqual([]);
+    act(() => broadcast.toggle("tab", "tab"));
+    expect(told()).toEqual([{ id: 7, on: true }]);
+
+    const { onEvent } = ipc.mock.calls.filter(([command]) => command === "remote_terminal_open").at(-1)![1] as {
+      onEvent: { onmessage: (message: TerminalMessage) => void };
+    };
+    act(() => onEvent.onmessage({ inTerminalTransferRunning: true }));
+    expect(isBroadcastRecipient(broadcast.store.getState(), paneId)).toBe(false);
+    act(() => onEvent.onmessage({ inTerminalTransferRunning: false }));
+    expect(isBroadcastRecipient(broadcast.store.getState(), paneId)).toBe(true);
+
+    act(() => broadcast.stop());
+    expect(told()).toEqual([{ id: 7, on: true }, { id: 7, on: false }]);
   } finally {
     act(() => {
       detach?.();

@@ -1274,7 +1274,12 @@
       "actionBody": "將拖入的檔案上傳到 {{host}}，或將它們在本機上的路徑輸入到 shell。",
       "upload": "上傳",
       "typePaths": "輸入路徑",
-      "remember": "記住我的選擇"
+      "remember": "記住我的選擇",
+      "inTerminal": "在終端機內上傳",
+      "inTerminalNotAtPrompt": "在終端機內上傳需要 shell 停在空提示字元處。",
+      "inTerminalFailed": "無法在這個終端機裡開始上傳。",
+      "actionBodyInTerminal": "把拖入的檔案上傳到 {{host}}，或在這個終端機裡用 trz 上傳到 shell 的目前資料夾，或把它們在本機上的路徑輸入到 shell。",
+      "inTerminalBroadcasting": "廣播正在向這個終端機輸入時，無法在終端機內上傳。"
     },
     "commandHistory": {
       "title": "命令歷史",
@@ -1457,7 +1462,33 @@
       "sendAnyway": "仍要傳送"
     },
     "inTerminalTransfer": {
-      "downloadTitle": "下載的檔案儲存到"
+      "downloadTitle": "下載的檔案儲存到",
+      "uploadFilesTitle": "選擇要上傳的檔案",
+      "uploadFoldersTitle": "選擇要上傳的資料夾",
+      "progress": "{{name}}  {{percent}}%  {{done}} / {{total}}  {{speed}}/s",
+      "saved_one": "已儲存 {{count}} 個檔案到 {{folder}}",
+      "saved_other": "已儲存 {{count}} 個檔案到 {{folder}}",
+      "sent_one": "已傳送 {{count}} 項",
+      "sent_other": "已傳送 {{count}} 項",
+      "stopped": "已停止",
+      "interrupted": "已中斷：連線中斷",
+      "duringBroadcast": "未傳輸：廣播正在向這個終端機輸入",
+      "failed": "傳輸失敗：{{reason}}",
+      "failures": {
+        "notFound": "{{path}} 不存在",
+        "permissionDenied": "沒有權限使用 {{path}}",
+        "notAFolder": "{{path}} 不是資料夾",
+        "notAFile": "無法傳送 {{path}}",
+        "alreadyExists": "{{path}} 已存在",
+        "notAbsolute": "{{path}} 不是完整路徑",
+        "changed": "{{path}} 在傳送過程中被變更",
+        "noFreeName": "找不到 {{name}} 可用的名稱",
+        "checksum": "資料與校驗和不一致",
+        "timeout": "主機上的程式不再回應",
+        "protocol": "主機上的程式傳來了無法辨識的內容",
+        "unsupported": "主機上的程式要求 SSH Astra 不支援的模式",
+        "io": "{{message}}"
+      }
     },
     "saveScreen": {
       "action": "將內容另存為文字…",
@@ -2104,11 +2135,12 @@
       },
       "remoteFileDrop": {
         "label": "拖到遠端終端機上的檔案",
-        "description": "將檔案上傳到終端機的目前目錄，或將它們在本機上的路徑輸入到 shell。選擇「詢問」則每次拖放時選擇。",
+        "description": "將檔案上傳到終端機的目前目錄，在終端機內用 trz 上傳（主機上裝有 trz 時），或將它們在本機上的路徑輸入到 shell。選擇「詢問」則每次拖放時選擇。",
         "options": {
           "ask": "詢問",
           "upload": "上傳",
-          "path": "輸入路徑"
+          "path": "輸入路徑",
+          "inTerminal": "終端機內（trz）"
         }
       },
       "shellIntegration": {

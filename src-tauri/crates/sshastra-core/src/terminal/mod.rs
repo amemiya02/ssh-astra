@@ -23,7 +23,9 @@ pub(crate) use encoding::OutputDecoder;
 pub use encoding::{TerminalBackspace, TerminalCharset};
 pub use flow::OutputFlow;
 pub(crate) use in_terminal_transfer::{Action as TransferAction, TransferFilter};
-pub use in_terminal_transfer::{InTerminalTransfer, InTerminalTransferSettings, LocalEnd};
+pub use in_terminal_transfer::{
+    InTerminalTransfer, InTerminalTransferSettings, LocalEnd, TransferFailure, TransferText,
+};
 pub use local_pty::{LocalPty, ShellCommand};
 pub use local_shells::{local_shell_command, local_shells, local_wsl_paths, LocalShell};
 pub use log_text::TerminalLogText;
@@ -215,6 +217,19 @@ pub trait Terminal: Send {
     /// Follows a File panel only while the observed remote prompt is still idle.
     fn follow_file_directory(&mut self, _prompt_id: u64, _path: &str) -> Result<()> {
         Ok(())
+    }
+    /// Broadcast types into this Terminal (`true`) or no longer does: no
+    /// In-terminal transfer starts while it does.
+    fn set_broadcasting(&mut self, _on: bool) -> Result<()> {
+        Ok(())
+    }
+    /// Uploads dropped `paths` with an In-terminal transfer: types the
+    /// upload command at the observed idle prompt, if it is still idle,
+    /// and the transfer it starts sends these paths without asking.
+    fn upload_at_prompt(&mut self, _prompt_id: u64, _paths: Vec<std::path::PathBuf>) -> Result<()> {
+        Err(TerminalError::Io(
+            "In-terminal transfers need a remote Terminal".into(),
+        ))
     }
     /// Tells the shell the grid size changed so programs (vim, htop) reflow.
     fn resize(&mut self, size: TerminalSize) -> Result<()>;

@@ -58,6 +58,8 @@ interface State {
   paused: { paneId: string } | { byUser: true } | null;
   /** Panes whose shell was replaced while Broadcast was on: out of it until `rejoin(paneId)` or a new Broadcast. */
   left: ReadonlySet<string>;
+  /** Panes running an In-terminal transfer: out of every Broadcast, neither typing into nor typed into, until it ends. */
+  transferring: ReadonlySet<string>;
   /** This Window's named groups, saved with its layout. */
   groups: readonly BroadcastGroup[];
 }
@@ -77,6 +79,14 @@ function inBroadcastGroup(state: State, paneId: string): boolean {
 }
 
 export function isBroadcastRecipient(state: State, paneId: string): boolean {
+  return !state.left.has(paneId) && !state.transferring.has(paneId) && inBroadcastGroup(state, paneId);
+}
+
+/**
+ * The running Broadcast types into this pane's shell (paused or not, and even while its own In-terminal transfer
+ * keeps it out): the core turns down any transfer program started there.
+ */
+export function broadcastTypesInto(state: State, paneId: string): boolean {
   return !state.left.has(paneId) && inBroadcastGroup(state, paneId);
 }
 
@@ -87,7 +97,9 @@ export function leftBroadcast(state: State, paneId: string): boolean {
 
 /** One in-memory Broadcast per window, starting with the window's saved `groups`. A registration belongs to one live shell. */
 export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
-  const store = createStore<State>(() => ({ mode: null, writers: new Map(), paused: null, left: new Set(), groups }));
+  const store = createStore<State>(() => ({
+    mode: null, writers: new Map(), paused: null, left: new Set(), transferring: new Set(), groups,
+  }));
   let activePaneId: string | undefined;
   let openPanes: ReadonlySet<string> = new Set();
   /** The prompt each pane showed when the user resumed: it does not pause Broadcast again. */
@@ -235,6 +247,15 @@ export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
         if (prompt !== undefined) resumedOver.set(id, prompt);
       }
       store.setState({ paused: null });
+    },
+    /** A pane's In-terminal transfer started (`true`) or ended: it is out of Broadcast meanwhile. */
+    setTransferring(paneId: string, on: boolean) {
+      const { transferring } = store.getState();
+      if (transferring.has(paneId) === on) return;
+      const next = new Set(transferring);
+      if (on) next.add(paneId);
+      else next.delete(paneId);
+      store.setState({ transferring: next });
     },
     /** Brings a pane that left (its shell was replaced) back into the running Broadcast. */
     rejoin(paneId: string) {

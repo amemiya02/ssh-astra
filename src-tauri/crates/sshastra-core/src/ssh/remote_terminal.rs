@@ -139,6 +139,13 @@ enum Command {
         prompt_id: u64,
         input: Vec<u8>,
     },
+    /// Broadcast types into this Terminal, or stopped.
+    Broadcasting(bool),
+    UploadAtPrompt {
+        prompt_id: u64,
+        paths: Vec<std::path::PathBuf>,
+        folders: bool,
+    },
     ObserveIdlePrompt(oneshot::Sender<IdlePrompt>),
     Resize(TerminalSize),
     Reconnect,
@@ -497,6 +504,19 @@ impl Terminal for RemoteTerminal {
             self.send(Command::FollowDirectory { prompt_id, input })?;
         }
         Ok(())
+    }
+
+    fn set_broadcasting(&mut self, on: bool) -> Result<()> {
+        self.send(Command::Broadcasting(on))
+    }
+
+    fn upload_at_prompt(&mut self, prompt_id: u64, paths: Vec<std::path::PathBuf>) -> Result<()> {
+        let folders = paths.iter().any(|path| path.is_dir());
+        self.send(Command::UploadAtPrompt {
+            prompt_id,
+            paths,
+            folders,
+        })
     }
 
     fn resize(&mut self, size: TerminalSize) -> Result<()> {
@@ -1170,7 +1190,9 @@ impl Runner {
                         }
                     }
                     // Nothing else may type into a transfer.
-                    Command::ConnectionData { .. } | Command::FollowDirectory { .. }
+                    Command::ConnectionData { .. }
+                    | Command::FollowDirectory { .. }
+                    | Command::UploadAtPrompt { .. }
                         if self.transferring() => {}
                     Command::Data(bytes) => {
                         follow_prompt.input(&bytes);
@@ -1199,6 +1221,21 @@ impl Runner {
                             let _ = shell.write(&input);
                         }
                     }
+                    Command::UploadAtPrompt { prompt_id, paths, folders } => {
+                        let typed = matches!(startup, Startup::Ready)
+                            && follow_prompt.idle == Some(prompt_id);
+                        let command = self
+                            .transfer
+                            .as_mut()
+                            .filter(|_| typed)
+                            .and_then(|transfer| transfer.queue_upload(paths, folders));
+                        if let Some(command) = command {
+                            follow_prompt.take(prompt_id);
+                            self.report_idle_prompt(follow_prompt.idle);
+                            let _ = shell.write(command);
+                        }
+                    }
+                    Command::Broadcasting(on) => self.set_broadcasting(on),
                     Command::ObserveIdlePrompt(reply) => {
                         let _ = reply.send(self.idle_prompt.subscribe());
                     }
@@ -1280,6 +1317,12 @@ impl Runner {
         }
     }
 
+    fn set_broadcasting(&mut self, on: bool) {
+        if let Some(transfer) = &mut self.transfer {
+            transfer.set_broadcasting(on);
+        }
+    }
+
     fn transferring(&self) -> bool {
         self.transfer
             .as_ref()
@@ -1358,9 +1401,14 @@ impl Runner {
                 self.size = size;
                 Ok(false)
             }
+            Command::Broadcasting(on) => {
+                self.set_broadcasting(on);
+                Ok(false)
+            }
             Command::Data(_)
             | Command::ConnectionData { .. }
             | Command::FollowDirectory { .. }
+            | Command::UploadAtPrompt { .. }
             | Command::ObserveIdlePrompt(_) => Ok(false),
         }
     }

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { dismissAgentReview, invalidateAgentReview, openAgentReview } from "@/features/agent/agent-review";
 import { notifySystem } from "@/features/notifications/system-notifications";
 import { copyTextWithToast } from "@/features/toasts/copyFeedback";
-import { BroadcastPaneContext, isBroadcastRecipient } from "@/features/workspace/broadcast";
+import { BroadcastPaneContext, broadcastTypesInto, isBroadcastRecipient } from "@/features/workspace/broadcast";
 import type { TerminalCommand } from "@/features/workspace/shortcuts";
 import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
@@ -31,9 +31,12 @@ import {
   answerTransferQuestion,
   closeTerminal,
   isUp,
+  pickInTerminalUploads,
   pickTerminalOutputDirectory,
   resizeTerminal,
   saveClipboardImage,
+  setTerminalBroadcasting,
+  uploadAtPrompt,
   writeTerminal,
   type DurableTerminalAttach,
   type DurableTerminalRef,
@@ -106,6 +109,9 @@ function runCommandMarkShortcut(marks: CommandMarks, shortcut: TerminalCommand):
   }
 }
 
+/** How an In-terminal upload of dropped files went: typed, or why not (browse mode refuses it itself). */
+export type InTerminalUpload = "started" | "notAtPrompt" | "broadcasting" | "refused";
+
 export type OpenTerminal = (
   size: TerminalSize,
   onEvent: (event: TerminalEvent) => void,
@@ -141,6 +147,11 @@ interface Props {
    */
   typeRef?: RefObject<((text: string) => Promise<void>) | null>;
   /**
+   * Set while the shell is live: uploads dropped `paths` with an In-terminal transfer (`trz` typed at the
+   * shell's empty prompt). `null` while it is not connected.
+   */
+  uploadRef?: RefObject<((paths: string[]) => Promise<InTerminalUpload>) | null>;
+  /**
    * The Durable Terminal a pane restored after a restart attaches to again: its saved screen is
    * shown only if it ends where that Terminal's output can go on.
    */
@@ -167,6 +178,7 @@ export function TerminalSurface({
   historyHostId,
   onTitleChange,
   typeRef,
+  uploadRef,
   durable: restoredDurable,
   savesScreen = true,
 }: Props) {
@@ -503,6 +515,22 @@ export function TerminalSurface({
         await sendInput(opened, terminalPasteInput(text, bracketed, false), sourceGeneration);
       };
       imagePasteRef.current = paste;
+      if (uploadRef) {
+        uploadRef.current = async (paths) => {
+          if (browse.active) {
+            refuseBrowseInput();
+            return "refused";
+          }
+          if (broadcast && broadcastTypesInto(broadcast.store.getState(), paneId)) return "broadcasting";
+          if (movingSourcePane(paneId) || generation !== sourceGeneration || xterm.buffer.active.type !== "normal") {
+            return "notAtPrompt";
+          }
+          const prompt = shellIntegration.takeEmptyPrompt(paneId);
+          if (!prompt) return "notAtPrompt";
+          await uploadAtPrompt(prompt.terminalId, prompt.promptId, paths);
+          return "started";
+        };
+      }
       if (typeRef) {
         typeRef.current = async (text) => {
           if (movingSourcePane(paneId)) throw new Error("The Terminal is moving to another window");
@@ -518,7 +546,18 @@ export function TerminalSurface({
     const disablePaste = () => {
       imagePasteRef.current = null;
       if (typeRef) typeRef.current = null;
+      if (uploadRef) uploadRef.current = null;
     };
+    /** What the core was last told: whether Broadcast types into this Terminal (no transfer starts then). */
+    let toldBroadcasting = false;
+    const tellBroadcasting = () => {
+      if (id === undefined || !broadcast) return;
+      const on = broadcastTypesInto(broadcast.store.getState(), paneId);
+      if (on === toldBroadcasting) return;
+      toldBroadcasting = on;
+      void setTerminalBroadcasting(id, on).catch(() => undefined);
+    };
+    const stopBroadcastWatch = broadcast?.store.subscribe(tellBroadcasting);
     /** `newShell`: the Connection came back, so a running Broadcast keeps this Terminal out until it rejoins. */
     const registerWriter = (opened: TerminalId, newShell = false) => {
       const tabId = tabIdRef.current;
@@ -736,11 +775,22 @@ export function TerminalSurface({
         return;
       }
       if (event.type === "inTerminalTransfer") {
-        const { requestId } = event.question;
-        void pickTerminalOutputDirectory(tRef.current("terminal.inTerminalTransfer.downloadTitle"))
+        const { requestId, question } = event.question;
+        const t = tRef.current;
+        const picked = question === "downloadDirectory"
+          ? pickTerminalOutputDirectory(t("terminal.inTerminalTransfer.downloadTitle")).then((path) => path === null ? null : [path])
+          : pickInTerminalUploads(question === "uploadFolders", t(question === "uploadFolders"
+            ? "terminal.inTerminalTransfer.uploadFoldersTitle"
+            : "terminal.inTerminalTransfer.uploadFilesTitle"));
+        void picked
           .catch(() => null)
-          .then((path) => answerTransferQuestion(requestId, path))
+          .then((paths) => answerTransferQuestion(requestId, paths))
           .catch(() => undefined);
+        return;
+      }
+      if (event.type === "inTerminalTransferRunning") {
+        // Out of Broadcast while it runs, typing in or typed into.
+        broadcast?.setTransferring(paneId, event.running);
         return;
       }
       if (event.type === "agentScreen") {
@@ -781,6 +831,7 @@ export function TerminalSurface({
           return;
         }
         id = opened;
+        tellBroadcasting();
         acks.attach(opened);
         shellIntegration.attach(paneId, opened);
         suggestions.refresh();
@@ -902,6 +953,8 @@ export function TerminalSurface({
       paneSignals.cwd(paneId, undefined);
       paneSignals.alternateScreen(paneId, false);
       removeWriter();
+      stopBroadcastWatch?.();
+      broadcast?.setTransferring(paneId, false);
       unregisterMove?.();
       onData.dispose();
       onBrowse.dispose();
@@ -913,7 +966,7 @@ export function TerminalSurface({
       endedOnClose = durableClose.take(paneId);
       if (id !== undefined) void closeTerminal(id, !endedOnClose);
     };
-  }, [activity, broadcast, paneId, typeRef]);
+  }, [activity, broadcast, paneId, typeRef, uploadRef]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">

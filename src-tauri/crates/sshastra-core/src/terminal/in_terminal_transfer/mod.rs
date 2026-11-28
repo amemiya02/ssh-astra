@@ -1,5 +1,6 @@
 //! In-terminal transfer: files moved through a Terminal's own byte stream by
-//! a program on the Host (`tsz` sends files to this app), not over SFTP.
+//! a program on the Host (`tsz` sends files to this app, `trz` receives
+//! them), not over SFTP.
 //!
 //! [`TransferFilter`] is a stage on a remote Terminal's output path, after
 //! Shell integration and before the screen. It passes output on unchanged
@@ -11,13 +12,21 @@
 //! only what the screen sees. Ctrl-C stops a transfer; other keys are
 //! dropped while it runs.
 //!
-//! The local side ([`LocalEnd`]) chooses where files go and writes them
-//! through [`LocalFs`]. A download writes only into the folder it names,
+//! The local side ([`LocalEnd`]) chooses where files go and which are sent,
+//! reads and writes them through [`LocalFs`], and words what the Terminal
+//! shows ([`TransferText`]). An upload reads only the files and folders the
+//! user picked or dropped ([`TransferFilter::queue_upload`]), never ones the
+//! Host names. A download writes only into the folder it names,
 //! under names cleaned of path separators and control characters; a file
 //! already there is never replaced (the new one gets a free name). Each file
 //! is staged beside its destination and published once its checksum
 //! matches, so a stopped or failed transfer leaves no partial file.
+//!
+//! While Broadcast types into the Terminal
+//! ([`TransferFilter::set_broadcasting`]) no transfer starts: the program
+//! is told so and ends.
 
+mod text;
 mod trigger;
 mod trzsz;
 
@@ -25,13 +34,16 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::sync::{mpsc, Notify};
 
 use crate::files::LocalFs;
 use crate::ssh::BoxFuture;
-use trigger::{Detected, Detector};
+pub use text::{TransferFailure, TransferText};
+use tokio::time::Instant;
+use trigger::{Detected, Detector, Mode};
 
 /// The local side of In-terminal transfers, given by the app.
 pub trait LocalEnd: Send + Sync {
@@ -40,6 +52,21 @@ pub trait LocalEnd: Send + Sync {
     /// The folder to save one download's files in, asked for each download
     /// or a default; `None` when the user declines.
     fn download_directory(&self) -> BoxFuture<'static, Option<PathBuf>>;
+    /// The files (`folders`: folders) the user picks to upload, with the
+    /// system picker; `None` or none when the user declines. The default
+    /// declines every upload.
+    fn upload_paths(&self, folders: bool) -> BoxFuture<'static, Option<Vec<PathBuf>>> {
+        let _ = folders;
+        Box::pin(async { None })
+    }
+    /// `text` in the user's language. The default is English.
+    fn text(&self, text: &TransferText) -> String {
+        text.english()
+    }
+    /// A transfer started (`true`) or ended in this Terminal.
+    fn running(&self, running: bool) {
+        let _ = running;
+    }
 }
 
 /// Whether a remote Terminal runs In-terminal transfers, and with which
@@ -101,6 +128,23 @@ pub(crate) enum Action {
     Finish(Option<Vec<u8>>),
 }
 
+/// Where a transfer's files come from, or why it is turned down.
+enum Plan {
+    /// Ask the local end (a picker, or the download folder).
+    Ask,
+    /// Upload these dropped paths without asking.
+    Upload(Vec<PathBuf>),
+    /// Turn the program down, with this message for it to print.
+    Decline(Option<TransferText>),
+}
+
+/// Paths dropped on the Terminal, waiting for the `trz` typed for them.
+struct QueuedUpload {
+    paths: Vec<PathBuf>,
+    folders: bool,
+    until: Instant,
+}
+
 /// What the Terminal hands a running transfer.
 enum Input {
     Output(Vec<u8>),
@@ -147,6 +191,8 @@ pub(crate) struct TransferFilter {
     active: Option<Active>,
     /// The Terminal's width, for progress lines.
     cols: Arc<AtomicU16>,
+    broadcasting: bool,
+    queued: Option<QueuedUpload>,
 }
 
 struct Active {
@@ -162,7 +208,39 @@ impl TransferFilter {
             detector: Detector::default(),
             active: None,
             cols: Arc::new(AtomicU16::new(80)),
+            broadcasting: false,
+            queued: None,
         }
+    }
+
+    /// How long dropped paths wait for the program typed for them.
+    const QUEUED_UPLOAD: Duration = Duration::from_secs(10);
+
+    /// Broadcast types into this Terminal (`true`) or no longer does. While
+    /// it does, transfer programs are turned down.
+    pub(crate) fn set_broadcasting(&mut self, on: bool) {
+        self.broadcasting = on;
+    }
+
+    /// Paths the user dropped on the Terminal: the next `trz` started in the
+    /// next few seconds uploads them without asking. Returns the command to
+    /// type for them (`trz`, or `trz -d` when there are folders), or `None`
+    /// while a transfer runs or Broadcast is on.
+    pub(crate) fn queue_upload(
+        &mut self,
+        paths: Vec<PathBuf>,
+        folders: bool,
+    ) -> Option<&'static [u8]> {
+        if self.active.is_some() || self.broadcasting || paths.is_empty() {
+            return None;
+        }
+        self.queued = Some(QueuedUpload {
+            paths,
+            folders,
+            until: Instant::now() + Self::QUEUED_UPLOAD,
+        });
+        // A leading space keeps it out of most shells' history.
+        Some(if folders { b" trz -d\r" } else { b" trz\r" })
     }
 
     /// Takes the next screen output and returns what of it the screen
@@ -226,6 +304,7 @@ impl TransferFilter {
         };
         if matches!(action, Action::Finish(_)) {
             self.active = None;
+            self.end.running(false);
         }
         Some(action)
     }
@@ -244,7 +323,9 @@ impl TransferFilter {
         if same_shell {
             self.send(Input::Lost);
         } else {
-            self.active = None;
+            if self.active.take().is_some() {
+                self.end.running(false);
+            }
             self.detector = Detector::default();
         }
     }
@@ -275,14 +356,34 @@ impl TransferFilter {
         if !after.is_empty() {
             active.send_output(after);
         }
+        let plan = self.plan(trigger.mode);
         let session = trzsz::Session::new(
             inputs,
             actions_tx,
             Arc::clone(&active.backlog),
             Arc::clone(&self.cols),
+            Arc::clone(&self.end),
         );
-        tokio::spawn(session.run(trigger, Arc::clone(&self.end)));
+        tokio::spawn(session.run(trigger, plan));
         self.active = Some(active);
+        self.end.running(true);
+    }
+
+    fn plan(&mut self, mode: Mode) -> Plan {
+        let queued = self
+            .queued
+            .take()
+            .filter(|queued| Instant::now() < queued.until);
+        if self.broadcasting {
+            return Plan::Decline(Some(TransferText::DuringBroadcast));
+        }
+        match (mode, queued) {
+            // Files the Host names itself are never read.
+            (Mode::ReceiveNamed, _) => Plan::Decline(None),
+            (Mode::ReceiveDirectory, Some(queued)) => Plan::Upload(queued.paths),
+            (Mode::Receive, Some(queued)) if !queued.folders => Plan::Upload(queued.paths),
+            _ => Plan::Ask,
+        }
     }
 }
 

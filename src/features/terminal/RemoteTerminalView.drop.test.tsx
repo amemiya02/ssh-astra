@@ -8,6 +8,7 @@ import { useOsFileDrop } from "@/features/transfers/use-os-file-drop";
 import { toastStore } from "@/features/toasts/toastStore";
 import i18n, { startI18n } from "@/i18n";
 import type { Host } from "@/lib/ipc/hosts";
+import type { TerminalMessage } from "@/lib/ipc/terminal";
 import { getSetting, setSetting } from "@/lib/storage";
 import { appThemes } from "@/theme/themes";
 import { RemoteTerminalView } from "./RemoteTerminalView";
@@ -24,6 +25,8 @@ vi.mock("@/theme/theme-context", async (original) => ({
 }));
 // Native file drops come from Tauri; the test drops through the hook's callback.
 vi.mock("@/features/transfers/use-os-file-drop", () => ({ useOsFileDrop: vi.fn(() => ({ over: false })) }));
+/** Whether the Host has `trz`, as the core answers. */
+const host_ = vi.hoisted(() => ({ trz: false }));
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class<T> {
     constructor(public onmessage: (message: T) => void) {}
@@ -31,6 +34,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string) => {
     if (command === "remote_terminal_open") return { id: 7, savedHost: true };
     if (command === "transfers_upload") return [];
+    if (command === "terminal_in_terminal_upload_available") return host_.trz;
   }),
   isTauri: () => true,
 }));
@@ -58,6 +62,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  host_.trz = false;
   terminalCwds.report(paneId, "/srv/app");
 });
 
@@ -81,6 +86,16 @@ async function view(remoteFileDrop: TerminalRemoteFileDrop, browse = notBrowsing
     },
     writes: () => calls("terminal_write").map((args) => (args as { data: string }).data),
     uploads: () => calls("transfers_upload"),
+    inTerminal: () => calls("terminal_upload_at_prompt"),
+    /** The shell shows an empty prompt, as Shell integration reports it. */
+    prompt: async (promptId: number) => {
+      const { onEvent } = calls("remote_terminal_open").at(-1) as { onEvent: { onmessage(message: TerminalMessage): void } };
+      await act(async () => {
+        onEvent.onmessage({ shellIntegration: { type: "availability", status: "available" } });
+        onEvent.onmessage({ shellIntegration: { type: "promptStart", promptId } });
+      });
+    },
+    buttons: () => [...document.body.querySelectorAll('[role="dialog"] button')].map((button) => button.textContent).filter(Boolean),
     dialog: () => document.body.querySelector('[role="dialog"]'),
     click: async (text: string) => {
       const button = [...document.body.querySelectorAll("button")].find((item) => item.textContent === text);
@@ -170,5 +185,70 @@ it("types no paths into a Terminal in browse mode, and still uploads", async () 
     expect(screen.uploads()).toHaveLength(1);
   } finally {
     screen.cleanUp();
+  }
+});
+
+it("offers Upload in Terminal only when the Host has trz", async () => {
+  const screen = await view("ask");
+  try {
+    await screen.drop(paths);
+    expect(screen.buttons()).toEqual(["Cancel", "Type paths", "Upload"]);
+  } finally {
+    screen.cleanUp();
+  }
+
+  host_.trz = true;
+  const withTrz = await view("ask");
+  try {
+    await withTrz.prompt(3);
+    await withTrz.drop(paths);
+    expect(withTrz.buttons()).toEqual(["Cancel", "Type paths", "Upload in Terminal", "Upload"]);
+    withTrz.remember();
+    await withTrz.click("Upload in Terminal");
+    expect(withTrz.dialog()).toBeNull();
+    expect(withTrz.inTerminal()).toEqual([{ id: 7, promptId: 3, paths }]);
+    expect(withTrz.uploads()).toEqual([]);
+    expect(withTrz.writes()).toEqual([]);
+    expect(getSetting(terminalSetting).remoteFileDrop).toBe("inTerminal");
+  } finally {
+    withTrz.cleanUp();
+  }
+});
+
+it("asks instead when Upload in Terminal was remembered but the Host has no trz", async () => {
+  const screen = await view("inTerminal");
+  try {
+    await screen.prompt(3);
+    await screen.drop(paths);
+    expect(screen.buttons()).toEqual(["Cancel", "Type paths", "Upload"]);
+    expect(screen.inTerminal()).toEqual([]);
+  } finally {
+    screen.cleanUp();
+  }
+});
+
+it("uploads in the Terminal only at an empty prompt, and never in browse mode", async () => {
+  host_.trz = true;
+  const screen = await view("inTerminal");
+  try {
+    await screen.drop(paths);
+    expect(screen.inTerminal()).toEqual([]);
+    expect(toastStore.getState().visible.map(({ message }) => message(i18n.t))).toContain(
+      "Upload in Terminal needs the shell waiting at an empty prompt.",
+    );
+  } finally {
+    screen.cleanUp();
+  }
+
+  const browsing = await view("inTerminal", { active: true, onChange: () => ({ dispose() {} }) });
+  try {
+    await browsing.prompt(4);
+    await browsing.drop(paths);
+    expect(browsing.inTerminal()).toEqual([]);
+    expect(toastStore.getState().visible.map(({ message }) => message(i18n.t))).toContain(
+      "Browse mode is on, so nothing is typed into this Terminal. Press Esc to leave it.",
+    );
+  } finally {
+    browsing.cleanUp();
   }
 });
