@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchShortcut, matchTerminalShortcut } from "@/features/workspace/shortcuts";
+import { matchTerminalShortcut, stepShortcut } from "@/features/workspace/shortcuts";
 import { keyRuleSequence, terminalKeyRule, type KeyRuleContext, type KeyRuleEvent, type KeyRulePlatform } from "./terminal-key-rules";
 
 const platforms: KeyRulePlatform[] = ["mac", "windows", "other"];
@@ -230,7 +230,8 @@ describe("key rules and shortcuts", () => {
     });
     expect(taken.length).toBeGreaterThan(0);
     const conflicts = taken.filter((chord) =>
-      matchShortcut(chord, table, "terminal") !== null || matchTerminalShortcut(chord, table) !== null);
+      // `take` covers single chords and two-stroke shortcuts' leaders.
+      stepShortcut(null, chord, table, "terminal").take || matchTerminalShortcut(chord, table) !== null);
     expect(conflicts).toEqual([]);
   });
 });
