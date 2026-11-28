@@ -426,6 +426,10 @@ While a shown Terminal changes size (a window or split resize, a font change or 
 
 Typing in a Terminal hides the mouse pointer over it until the mouse moves; a modifier alone or a Cmd chord does not. Settings → Terminal → Hide pointer while typing turns it off. A trackpad pinch over a Terminal zooms its font like Ctrl/Cmd+wheel, one size per about 10 % of pinch rather than one per event.
 
+### Local echo
+
+At a remote bash or zsh prompt (Shell integration), a character typed before the Host echoes it is drawn in its cell after the cursor (`.terminal-local-echo`): an opaque cell in the Terminal background, the character in the theme foreground at 50% opacity, in the Terminal font. A deleted character becomes a blank cell. A cursor in the Terminal's own cursor style and colour follows the last one. When the echo arrives the cell goes and the Host's own character, with its colours, shows; when the echo differs it simply goes, with no message. Settings → Terminal → Local echo: Off (the default), Auto (only while echo latency is 50 ms or more) or On.
+
 ### Find in Terminal
 
 The find bar floats at the Terminal's top right on the popover surface: the mono query field, Match case, Match whole word and Use regular expression as `IconButton` toggles (on shows the `accent` fill), the match count, then Previous, Next and Close. The toggles are remembered in Terminal settings (also on Settings → Terminal). A regular expression that does not compile shows "Invalid regular expression" in `destructive` in place of the count and searches nothing. Opening find with a one-line selection fills the field with it. Every match ticks the centre of the scrollbar's overview ruler, beside the Command marks on its left.

@@ -1716,6 +1716,15 @@
         "label": "調整大小時顯示尺寸",
         "description": "終端機尺寸變化時短暫顯示目前的欄數和列數。"
       },
+      "localEcho": {
+        "label": "本地回顯",
+        "description": "在遠端 shell 提示字元處輸入時，先以淡色顯示輸入的字元，等主機回顯後再轉為正常。「自動」只在回顯需要 50 毫秒或更久時這樣做。",
+        "options": {
+          "off": "關",
+          "auto": "自動",
+          "on": "開"
+        }
+      },
       "hidePointerWhileTyping": {
         "label": "打字時隱藏指標",
         "description": "在終端機中打字後隱藏滑鼠指標，移動滑鼠後恢復。"

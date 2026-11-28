@@ -1716,6 +1716,15 @@
         "label": "调整大小时显示尺寸",
         "description": "终端尺寸变化时短暂显示当前的列数和行数。"
       },
+      "localEcho": {
+        "label": "本地回显",
+        "description": "在远程 shell 提示符处输入时，先以淡色显示输入的字符，等主机回显后再转为正常。“自动”只在回显需要 50 毫秒或更久时这样做。",
+        "options": {
+          "off": "关",
+          "auto": "自动",
+          "on": "开"
+        }
+      },
       "hidePointerWhileTyping": {
         "label": "打字时隐藏指针",
         "description": "在终端中打字后隐藏鼠标指针，移动鼠标后恢复。"

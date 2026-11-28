@@ -1716,6 +1716,15 @@
         "label": "Show size while resizing",
         "description": "Briefly show a Terminal’s columns and rows when its size changes."
       },
+      "localEcho": {
+        "label": "Local echo",
+        "description": "Show characters typed at a remote shell prompt, faded, before the Host echoes them back. Auto does so only while the echo takes 50 ms or more.",
+        "options": {
+          "off": "Off",
+          "auto": "Auto",
+          "on": "On"
+        }
+      },
       "hidePointerWhileTyping": {
         "label": "Hide pointer while typing",
         "description": "Hide the mouse pointer over a Terminal once you type, until the mouse moves."
