@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use sshastra_core::edit::Opener;
 use sshastra_core::files::{
-    self, DiskBrowser, FsError, FsId, FsRegistry, FsResult, Listing, NameSearchMode,
-    NameSearchResult, OpenRemote, PermissionChange, RemoteFs, SftpFs,
+    self, DiskBrowser, FsCapabilities, FsError, FsId, FsRegistry, FsResult, Listing,
+    NameSearchMode, NameSearchResult, OpenRemote, PermissionChange, RemoteFs, SftpFs,
 };
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::ConnectionManager;
@@ -172,6 +172,17 @@ pub async fn files_list(
 ) -> CommandResult<Listing> {
     let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
     Ok(files::browse(fs.as_ref(), &path).await?)
+}
+
+/// The optional operations the open file system supports, so the File panel
+/// shows only the entries that work.
+#[tauri::command]
+pub fn files_capabilities(
+    registry: State<'_, FsRegistry>,
+    id: FsId,
+) -> CommandResult<FsCapabilities> {
+    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
+    Ok(fs.capabilities())
 }
 
 /// Creates the directory `path`. Rejects with `alreadyExists` if the name

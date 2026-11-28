@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tokio::io::AsyncSeekExt;
 
-use super::{FileEntry, FileKind, FileReader, FileStat, FileWriter, FsError, FsResult, RemoteFs};
+use super::{
+    FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities, FsError, FsResult,
+    RemoteFs,
+};
 use crate::ssh::BoxFuture;
 
 /// The local side of a transfer. Mirrors the streaming part of
@@ -352,6 +355,16 @@ fn display_path(path: &Path) -> FsResult<String> {
 }
 
 impl RemoteFs for DiskBrowser {
+    fn capabilities(&self) -> FsCapabilities {
+        FsCapabilities {
+            rename: true,
+            permissions: cfg!(unix),
+            search: false,
+            archive: false,
+            resume: true,
+        }
+    }
+
     fn home(&self) -> BoxFuture<'_, FsResult<String>> {
         Box::pin(async { display_path(&self.home) })
     }

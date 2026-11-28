@@ -15,7 +15,8 @@ use tokio::task::JoinSet;
 
 use super::{
     cancellable_scan, join, publish_by_plain_rename, sum_folder, FileEntry, FileKind, FileReader,
-    FileStat, FileWriter, FsError, FsResult, NameMatch, NameSearchMode, NameSearchResult, RemoteFs,
+    FileStat, FileWriter, FsCapabilities, FsError, FsResult, NameMatch, NameSearchMode,
+    NameSearchResult, RemoteFs,
 };
 use crate::agent::{DirectoryRead, FILE_BYTE_LIMIT};
 use crate::ssh::{BoxFuture, Connection};
@@ -394,6 +395,10 @@ impl Drop for SftpFs {
 }
 
 impl RemoteFs for SftpFs {
+    fn capabilities(&self) -> FsCapabilities {
+        FsCapabilities::ALL
+    }
+
     fn transfer_namespace(&self) -> Option<&str> {
         Some(self.connection.file_namespace())
     }

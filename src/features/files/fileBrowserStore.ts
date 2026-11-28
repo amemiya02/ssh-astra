@@ -3,7 +3,7 @@ import type { ConnectionStatus } from "@/features/workspace/tabs";
 import { readCommandError, type CommandError } from "@/lib/ipc/connect";
 import { maxEditSize } from "@/lib/ipc/edit";
 import * as ipc from "@/lib/ipc/files";
-import type { FileEntry, FilePromise, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
+import type { FileEntry, FilePromise, FsCapabilities, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import {
   createSharedRemoteEdits,
@@ -19,7 +19,7 @@ export type FilesApi = Pick<
   typeof ipc,
   "openFiles" | "listFiles" | "closeFiles" | "createDir" | "createEmptyFile" | "renameFile" | "countFiles" | "deleteFiles" | "chmodFile"
   | "folderSize" | "searchNames" | "compressFiles" | "extractArchive"
-> & EditCommands;
+> & Partial<Pick<typeof ipc, "fileCapabilities">> & EditCommands;
 
 /**
  * A file `open` did not open in the editor without asking: over the size limit (offer a download)
@@ -66,6 +66,11 @@ export interface FileBrowserState {
   loading: boolean;
   /** Why the last open or navigation failed; the previous listing stays shown. */
   error: CommandError | null;
+  /**
+   * The optional operations the open file system supports (all of them when the API has no
+   * `fileCapabilities`); the rest are refused here and hidden by the view.
+   */
+  capabilities: FsCapabilities;
   /** Selected entry names in `path`. File operations and transfers act on these. */
   selection: ReadonlySet<string>;
   filePromise(directory: string, names: readonly string[]): FilePromise | null;
@@ -144,7 +149,11 @@ export interface FileBrowserState {
   dispose(): void;
 }
 
+/** What SFTP supports. */
+const allCapabilities: FsCapabilities = { rename: true, permissions: true, search: true, archive: true, resume: true };
 const notOpen: CommandError = { kind: "notOpen", message: "the File panel is not open" };
+const unsupported = (operation: keyof FsCapabilities): CommandError =>
+  ({ kind: "unsupported", message: `this file system does not support ${operation}` });
 
 /**
  * One File panel's state: the SFTP session over its Host's Connection, the directory shown
@@ -324,7 +333,7 @@ export function createFileBrowserStore(
 
     const move = async (source: FileMove, destination: string, folderLink = false): Promise<MoveFailure[]> => {
       const id = fsId;
-      if (id === null || get().moving || source.names.length === 0) return [];
+      if (id === null || get().moving || source.names.length === 0 || !get().capabilities.rename) return [];
       const generation = openGeneration;
       set({ moving: true, moveFailures: [] });
       const failures: MoveFailure[] = [];
@@ -358,6 +367,7 @@ export function createFileBrowserStore(
 
     return {
       phase: "closed",
+      capabilities: allCapabilities,
       edits: [],
       editQuestion: null,
       path: null,
@@ -389,12 +399,19 @@ export function createFileBrowserStore(
           set({ phase: "opening", error: null });
           try {
             const id = await api.openFiles(hostId);
+            let capabilities = allCapabilities;
+            try {
+              if (api.fileCapabilities) capabilities = await api.fileCapabilities(id);
+            } catch (e) {
+              void api.closeFiles(id).catch(() => {});
+              throw e;
+            }
             if (mine !== openGeneration) {
               void api.closeFiles(id).catch(() => {});
               return;
             }
             fsId = id;
-            set({ phase: "open" });
+            set({ phase: "open", capabilities });
             const first = get().path === null;
             await list(get().path ?? startPath ?? "", true);
             const missing = get().error?.kind === "notFound" || get().error?.kind === "notADirectory";
@@ -472,18 +489,18 @@ export function createFileBrowserStore(
       createFolder: async (name) => invalidName(name) ?? operate((id, dir) => api.createDir(id, childPath(dir, name)), { select: name }),
       createFile: async (name) =>
         invalidName(name) ?? operate((id, dir) => api.createEmptyFile(id, childPath(dir, name)), { select: name }),
-      rename: async (name, newName) =>
+      rename: async (name, newName) => !get().capabilities.rename ? unsupported("rename") :
         invalidName(newName) ?? operate((id, dir) => api.renameFile(id, childPath(dir, name), childPath(dir, newName)), { select: newName }),
-      compress: (directory, names, archive) =>
+      compress: async (directory, names, archive) => !get().capabilities.archive ? unsupported("archive") :
         operate((id, dir) => api.compressFiles(id, dir, names, archive), { directory, select: archive }),
-      extractArchive: (directory, archive) =>
+      extractArchive: async (directory, archive) => !get().capabilities.archive ? unsupported("archive") :
         operate((id, dir) => api.extractArchive(id, dir, archive), {
           directory,
           select: archiveFolderName(archive) ?? undefined,
         }),
       cutEntries(names) {
         const { path, moving } = get();
-        if (fsId !== null && path !== null && !moving && names.length > 0) {
+        if (fsId !== null && path !== null && !moving && names.length > 0 && get().capabilities.rename) {
           set({ cut: { directory: path, names: [...names] } });
         }
       },
@@ -519,7 +536,7 @@ export function createFileBrowserStore(
         }
       },
       remove: (names) => operate((id, dir) => api.deleteFiles(id, names.map((n) => childPath(dir, n)))),
-      setPermissions: (directory, name, change) =>
+      setPermissions: async (directory, name, change) => !get().capabilities.permissions ? unsupported("permissions") :
         operate((id, dir) => api.chmodFile(id, childPath(dir, name), change), { directory }),
       async calculateFolderSize(name) {
         const { path, entries } = get();
@@ -549,7 +566,8 @@ export function createFileBrowserStore(
       async searchNames(query, mode) {
         const { path, loading, phase } = get();
         const id = fsId;
-        if (local || phase !== "open" || id === null || path === null || (loading && listingNavigation) || query === "") return;
+        if (local || phase !== "open" || id === null || path === null || (loading && listingNavigation) || query === "" ||
+          !get().capabilities.search) return;
         stopSearch();
         const scan = new AbortController();
         nameScan = scan;

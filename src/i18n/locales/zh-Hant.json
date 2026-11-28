@@ -725,7 +725,8 @@
       "archiveFailed": "壓縮檔操作失敗。{{message}}",
       "moveIntoSelf": "不能將資料夾移入自身。",
       "notOpen": "檔案面板未連線。",
-      "other": "伺服器拒絕操作：{{message}}"
+      "other": "伺服器拒絕操作：{{message}}",
+      "unsupported": "此伺服器的檔案存取不支援此操作。"
     },
     "upload": "上傳檔案",
     "uploadTitle": "上傳到 {{path}}",
@@ -735,7 +736,14 @@
       "copied": "已複製 {{name}}",
       "failed": "無法複製 {{name}}。{{error}}"
     },
-    "dropHere": "放開以上傳至 {{path}}"
+    "dropHere": "放開以上傳至 {{path}}",
+    "capabilities": {
+      "unavailable": "此伺服器的檔案存取不支援：{{operations}}。",
+      "rename": "重新命名和移動",
+      "permissions": "權限",
+      "search": "依名稱尋找",
+      "archive": "壓縮和解壓縮"
+    }
   },
   "transfers": {
     "title": "傳輸",

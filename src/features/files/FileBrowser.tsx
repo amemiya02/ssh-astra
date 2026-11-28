@@ -50,7 +50,7 @@ import {
 import { getResolvedShortcuts, useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { matchFileHistoryShortcut, matchFileClipboardShortcut, shortcutAriaLabel, shortcutLabel, type ResolvedShortcuts } from "@/features/workspace/shortcuts";
 import type { CommandError } from "@/lib/ipc/connect";
-import type { FileEntry, FilePromise } from "@/lib/ipc/files";
+import type { FileEntry, FilePromise, FsCapabilities } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import { copyTextWithToast } from "@/features/toasts/copyFeedback";
 import { showToast } from "@/features/toasts/toastStore";
@@ -109,6 +109,9 @@ interface RemoteClipboard {
   onCut(): void;
 }
 
+/** The optional File panel entries a file system may lack, in the order the note lists them. */
+const limitedEntries = ["rename", "permissions", "search", "archive"] as const satisfies readonly (keyof FsCapabilities)[];
+
 export interface FilePanelDropTarget {
   paneId?: string;
   directory?: string;
@@ -136,9 +139,13 @@ export function FileBrowser({
   remoteClipboard?: RemoteClipboard;
   bookmarkHostId?: HostId;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const path = useStore(store, (s) => s.path);
   const error = useStore(store, (s) => s.error);
+  const capabilities = useStore(store, (s) => s.capabilities);
+  const remote = exchange?.side !== "local";
+  // Moves are renames, so a file system without rename offers no cut, paste or drag move.
+  enableMove &&= capabilities.rename;
   const canPaste = useStore(store, (s) => s.cut !== null && s.cut.directory !== s.path && !s.moving);
   const [operation, setOperation] = useState<FileOperation | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -148,7 +155,8 @@ export function FileBrowser({
   const dragged = useRef<FileMove | undefined>(undefined);
   const nativeDrag = useNativeFileDrag();
   const focusPanel = () => panel.current?.focus({ preventScroll: true });
-  const toggleSearch = exchange?.side === "local" ? undefined : () => {
+  const unavailable = remote ? limitedEntries.filter((entry) => !capabilities[entry]) : [];
+  const toggleSearch = !remote || !capabilities.search ? undefined : () => {
     if (searchOpen) focusPanel();
     setSearchOpen(!searchOpen);
   };
@@ -182,6 +190,14 @@ export function FileBrowser({
       {/* Sibling keys must differ: PathBar and FileTable sharing the path as key made React keep the old path bar. */}
       <PathBar key={`path:${path ?? ""}`} store={store} focusPanel={focusPanel} onOperation={setOperation}
         searchOpen={searchOpen} onToggleSearch={toggleSearch} bookmarkHostId={bookmarkHostId} />
+      {unavailable.length > 0 && (
+        <p role="note" className="text-muted-foreground px-3 pb-1.5 text-xs">
+          {t("files.capabilities.unavailable", {
+            operations: new Intl.ListFormat(i18n.language, { type: "conjunction" })
+              .format(unavailable.map((entry) => t(`files.capabilities.${entry}`))),
+          })}
+        </p>
+      )}
       {error && path !== null && (
         <p role="alert" className="text-destructive px-3 pb-1.5 text-xs">
           {errorText(t, error, hostName)}
@@ -197,7 +213,7 @@ export function FileBrowser({
       ) : (
         <FileTable key={`table:${path}`} store={store} path={path}
           onOperation={setOperation} onDownload={onDownload} exchange={exchange}
-          enableMove={enableMove} onPaste={paste} remoteClipboard={remoteClipboard} />
+          enableMove={enableMove} onPaste={paste} remoteClipboard={remoteClipboard} capabilities={capabilities} />
       ))}
       {operation && (
         <FileOperationDialog
@@ -419,6 +435,7 @@ function FileTable({
   enableMove,
   onPaste,
   remoteClipboard,
+  capabilities,
 }: {
   store: FileBrowserStore;
   path: string;
@@ -428,6 +445,7 @@ function FileTable({
   enableMove: boolean;
   onPaste?: () => void;
   remoteClipboard?: RemoteClipboard;
+  capabilities: FsCapabilities;
 }) {
   const { t, i18n } = useTranslation();
   const shortcuts = useResolvedShortcuts();
@@ -525,7 +543,7 @@ function FileTable({
       element.scrollTop = top + rowHeight - viewport;
   };
   const beginRename = (name: string, index: number) => {
-    if (rename?.busy) return;
+    if (rename?.busy || !capabilities.rename) return;
     setFocused(name);
     setRename({ name, value: name, busy: false, failure: null });
     reveal(index);
@@ -748,6 +766,7 @@ function FileTable({
                             onContextMenu={() => {
                               if (!selection.has(entry.name)) select(entry.name, "only");
                             }}
+                            capabilities={capabilities}
                             canExtract={names.length === 1 && isFileLike(entry) && archiveFolderName(entry.name) !== null}
                             onOperation={(kind) => {
                               if (kind === "rename") beginRename(entry.name, index);
@@ -850,6 +869,7 @@ function FileRow({
   onOpen,
   onContextMenu,
   onOperation,
+  capabilities,
   canExtract,
   onDownload,
   exchange,
@@ -878,6 +898,7 @@ function FileRow({
   onOpen(): void;
   onContextMenu(): void;
   onOperation(kind: FileOperation["kind"] | "rename"): void;
+  capabilities: FsCapabilities;
   canExtract: boolean;
   onDownload?: () => void;
   exchange?: FileExchange;
@@ -1035,7 +1056,7 @@ function FileRow({
         )}
         {onPaste && <PasteItem onPaste={onPaste} />}
         <ContextMenuSeparator />
-        {exchange?.side !== "local" && (
+        {exchange?.side !== "local" && capabilities.archive && (
           <>
             <ContextMenuItem onSelect={() => onOperation("compress")}>
               <FileArchive />
@@ -1049,11 +1070,13 @@ function FileRow({
             )}
           </>
         )}
-        <ContextMenuItem onSelect={() => { renameOnMenuClose.current = true; }}>
-          <Pencil />
-          {t("files.renameAction")}
-        </ContextMenuItem>
-        {entry.kind !== "symlink" && !(exchange?.side === "local" && entry.permissions === null) && (
+        {capabilities.rename && (
+          <ContextMenuItem onSelect={() => { renameOnMenuClose.current = true; }}>
+            <Pencil />
+            {t("files.renameAction")}
+          </ContextMenuItem>
+        )}
+        {capabilities.permissions && entry.kind !== "symlink" && !(exchange?.side === "local" && entry.permissions === null) && (
           <ContextMenuItem onSelect={() => onOperation("permissions")}>
             <KeyRound />
             {t("files.permissionsAction")}
