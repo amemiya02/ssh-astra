@@ -1150,6 +1150,24 @@ it.each([
   expect(invoke).not.toHaveBeenCalledWith("durable_terminal_end", expect.anything());
 });
 
+it.each([
+  ["Keep running", durableTerminal],
+  ["End", undefined],
+] as const)("reopens a Durable Terminal's tab closed with %s attached to it only if it was kept running", async (choice, durable) => {
+  savedHosts = [host];
+  await hostsStore.getState().load();
+  await render(workspace({ type: "open", tabId: "work", pane: durablePane("a") }));
+  await clickButton("Close Test Host");
+  await clickButton(choice, dialog()!);
+  expect(tabIds()).toEqual([]);
+
+  vi.mocked(invoke).mockClear();
+  await reopenClosedTabShortcut();
+  await clickButton("Connect");
+  const opens = vi.mocked(invoke).mock.calls.filter(([command]) => command === "remote_terminal_open");
+  expect(opens.map(([, args]) => (args as { durable?: unknown }).durable)).toEqual([durable]);
+});
+
 it("asks about a Durable Terminal even with close confirmations off, and Cancel keeps the tab", async () => {
   settingsFile = { ...settingsFile, workspacePreferences: { restoreTabs: "none", confirmClose: false } };
   await startSettings(settingsBackend);
@@ -1236,19 +1254,79 @@ it("closes a Local terminal and an unconnected restored pane without asking", as
   expect(terminalCloses()).toHaveLength(1);
 });
 
-it("deletes a Terminal pane's saved screen when it closes, and keeps the other panes' screens", async () => {
-  const deletes = () => vi.mocked(invoke).mock.calls
-    .filter(([command]) => command === "screen_snapshots_delete")
-    .map(([, args]) => (args as { paneIds: string[] }).paneIds);
+const screenDeletes = () => vi.mocked(invoke).mock.calls
+  .filter(([command]) => command === "screen_snapshots_delete")
+  .map(([, args]) => (args as { paneIds: string[] }).paneIds);
+
+async function reopenClosedTabShortcut() {
+  const modifiers = currentPlatform() === "mac"
+    ? { metaKey: true, shiftKey: true }
+    : { ctrlKey: true, altKey: true, shiftKey: true };
+  await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "T", code: "KeyT", bubbles: true, cancelable: true, ...modifiers,
+  })));
+}
+
+it("deletes the saved screen of a pane closed out of a split tab at once, and keeps the other panes' screens", async () => {
   await render(workspace(
-    { type: "open", tabId: "restored", pane: { ...remote("restored"), restoreConnection: "manual" } },
-    { type: "open", tabId: "work", pane: local("local") },
+    { type: "open", tabId: "work", pane: local("left") },
+    { type: "split", orientation: "horizontal", pane: local("right") },
   ));
   await closePaneShortcut();
-  await vi.waitFor(() => expect(deletes()).toEqual([["local"]]));
+  await vi.waitFor(() => expect(screenDeletes()).toEqual([["right"]]));
+});
 
+it("keeps a closed tab's saved screen while it can be reopened, and shows it again on reopening", async () => {
+  settingsFile = { workspacePreferences: { restoreTabs: "layout" } };
+  await startSettings(settingsBackend);
+  savedHosts = [host];
+  await hostsStore.getState().load();
+  await render(workspace({ type: "open", tabId: "work", pane: remote("shell") }));
+  await sendTerminalMessage({ shellIntegration: { type: "availability", status: "available" } });
   await clickButton("Close Test Host");
-  await vi.waitFor(() => expect(deletes()).toEqual([["local"], ["restored"]]));
+  expect(tabIds()).toEqual([]);
+  await flushTerminalOutput();
+  expect(screenDeletes()).toEqual([]);
+
+  await reopenClosedTabShortcut();
+  expect(tabIds()).toEqual(["tab-work"]);
+  // The restore path: the Terminal waits to be connected like a restored one.
+  await clickButton("Connect");
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("screen_snapshot_load", { paneId: "shell" }));
+  expect(screenDeletes()).toEqual([]);
+});
+
+it("reopens closed tabs from the palette, newest first, and offers it only when there is one", async () => {
+  await render(workspace({ type: "open", tabId: "one", pane: local("a") }, { type: "open", tabId: "two", pane: local("b") }));
+  await openPalette();
+  expect(paletteOptions().some((option) => option.textContent?.startsWith("Reopen closed tab"))).toBe(false);
+  await act(async () => paletteSearch().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+  await selectTabMenu("one", "Close other tabs");
+  await selectTabMenu("one", "Close tab");
+  expect(tabIds()).toEqual([]);
+
+  await paletteAction("Reopen closed tab");
+  expect(tabIds()).toEqual(["tab-one"]);
+  await reopenClosedTabShortcut();
+  expect(tabIds()).toEqual(["tab-one", "tab-two"]);
+});
+
+it("forgets closed tabs and deletes their saved screens when privacy mode turns on", async () => {
+  await render(workspace({ type: "open", tabId: "one", pane: local("a") }, { type: "open", tabId: "two", pane: local("b") }));
+  await closePaneShortcut();
+  expect(tabIds()).toEqual(["tab-one"]);
+  expect(screenDeletes()).toEqual([]);
+
+  await paletteAction("Turn on privacy mode");
+  await vi.waitFor(() => expect(screenDeletes()).toEqual([["b"]]));
+  await reopenClosedTabShortcut();
+  expect(tabIds()).toEqual(["tab-one"]);
+
+  await closePaneShortcut();
+  await vi.waitFor(() => expect(screenDeletes()).toEqual([["b"], ["a"]]));
+  await reopenClosedTabShortcut();
+  expect(tabIds()).toEqual([]);
 });
 
 it.each([

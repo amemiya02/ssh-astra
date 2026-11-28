@@ -12,6 +12,7 @@ export type WorkspaceCommand =
   | { type: "newTab" }
   | { type: "newWindow" }
   | { type: "closePane" }
+  | { type: "reopenClosedTab" }
   | { type: "split"; orientation: SplitOrientation }
   | { type: "cycleTab"; step: 1 | -1 }
   | { type: "cyclePane"; step: 1 | -1 }
@@ -83,7 +84,7 @@ const numberedTabShortcuts = [
 ] as const;
 
 export const shortcutNames = [
-  "newTab", "newWindow", "closePane", "splitRight", "splitDown", "toggleMaximizePane",
+  "newTab", "newWindow", "closePane", "reopenClosedTab", "splitRight", "splitDown", "toggleMaximizePane",
   ...paneFocusShortcuts.map(({ name }) => name),
   ...paneSwapShortcuts.map(({ name }) => name),
   ...paneResizeShortcuts.map(({ name }) => name),
@@ -175,6 +176,7 @@ const bindings: Record<Platform, Binding[]> = {
     { name: "newWindow", code: "KeyN", mods: ["meta"], command: { type: "newWindow" } },
     { name: "newTab", code: "KeyT", mods: ["meta"], command: { type: "newTab" } },
     { name: "closePane", code: "KeyW", mods: ["meta"], command: { type: "closePane" } },
+    { name: "reopenClosedTab", code: "KeyT", mods: ["meta", "shift"], command: { type: "reopenClosedTab" } },
     { name: "splitRight", code: "KeyD", mods: ["meta"], command: split("horizontal") },
     { name: "splitDown", code: "KeyD", mods: ["meta", "shift"], command: split("vertical") },
     { name: "toggleMaximizePane", code: "Enter", mods: ["meta", "shift"], command: { type: "toggleMaximizePane" } },
@@ -200,6 +202,8 @@ const bindings: Record<Platform, Binding[]> = {
     { name: "newWindow", code: "KeyN", mods: ["ctrl", "alt", "shift"], command: { type: "newWindow" } },
     { name: "newTab", code: "KeyT", mods: ["ctrl", "shift"], command: { type: "newTab" } },
     { name: "closePane", code: "KeyW", mods: ["ctrl", "shift"], command: { type: "closePane" } },
+    // Ctrl+Shift+T is New Local terminal here.
+    { name: "reopenClosedTab", code: "KeyT", mods: ["ctrl", "alt", "shift"], command: { type: "reopenClosedTab" } },
     { name: "splitRight", code: "KeyE", mods: ["ctrl", "shift"], command: split("horizontal") },
     { name: "splitDown", code: "KeyO", mods: ["ctrl", "shift"], command: split("vertical") },
     { name: "toggleMaximizePane", code: "Enter", mods: ["ctrl", "shift"], command: { type: "toggleMaximizePane" } },

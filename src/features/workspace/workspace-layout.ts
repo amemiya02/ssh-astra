@@ -18,8 +18,11 @@ export type SavedPane = { id: string } & (
   | { kind: "remote-terminal"; hostId: string; durable?: DurableTerminalRef }
 );
 
+/** A tab as saved: its layout, title, colour, lock and notifications, never live state. */
+export type SavedTab = Omit<Tab, "layout" | "paneMaximized" | "focusHistory"> & { layout: PaneLayout<SavedPane> };
+
 export interface WorkspaceLayout {
-  tabs: (Omit<Tab, "layout" | "paneMaximized"> & { layout: PaneLayout<SavedPane> })[];
+  tabs: SavedTab[];
   activeId: string | null;
   /** The Window's named Broadcast groups, each with at least one saved pane; absent when there are none. */
   broadcastGroups?: BroadcastGroup[];
@@ -33,16 +36,19 @@ export const maxBroadcastGroupName = 60;
  * and the Window's Broadcast groups (only their saved panes).
  */
 export function serializeWorkspaceLayout(state: TabsState, groups: readonly BroadcastGroup[] = []): WorkspaceLayout {
-  const tabs = state.tabs.flatMap(({ id, activePaneId, layout, customTitle, color, locked, notify }) => {
-    const saved = serializeLayout(layout);
-    if (!saved) return [];
-    const panes = layoutPanes(saved);
-    const active = panes.find((pane) => pane.id === activePaneId) ?? panes[0]!;
-    return [{ id, activePaneId: active.id, layout: saved, customTitle, color, locked, notify }];
-  });
+  const tabs = state.tabs.flatMap((tab) => serializeTab(tab) ?? []);
   const activeId = tabs.some((tab) => tab.id === state.activeId) ? state.activeId : tabs[0]?.id ?? null;
   const saved = new Set(tabs.flatMap((tab) => layoutPanes(tab.layout).map((pane) => pane.id)));
   return withGroups({ tabs, activeId }, keepPanes(groups, saved));
+}
+
+/** The tab as saved; `undefined` when none of its panes is kept (only Temporary Hosts). */
+export function serializeTab({ id, activePaneId, layout, customTitle, color, locked, notify }: Tab): SavedTab | undefined {
+  const saved = serializeLayout(layout);
+  if (!saved) return undefined;
+  const panes = layoutPanes(saved);
+  const active = panes.find((pane) => pane.id === activePaneId) ?? panes[0]!;
+  return { id, activePaneId: active.id, layout: saved, customTitle, color, locked, notify };
 }
 
 function keepPanes(groups: readonly BroadcastGroup[], paneIds: ReadonlySet<string>): BroadcastGroup[] {
@@ -244,6 +250,35 @@ export function restoreWorkspaceLayout(saved: WorkspaceLayout, hosts: readonly H
 
   const byId = new Map(hosts.map((host) => [host.id, host]));
   let order = 0;
+  const tabs = saved.tabs.flatMap((tab) => restoreTab(tab, byId, mode, () => order++) ?? []);
+  const first = tabs[0];
+  if (!first) return startupTabs();
+  const activeId = tabs.some((tab) => tab.id === saved.activeId) ? saved.activeId : first.id;
+  return { tabs, activeId };
+}
+
+/**
+ * One saved tab with its Hosts resolved, its remote panes disconnected and waiting to connect by
+ * `mode` (in the startup queue at `nextOrder()` for `connect`, else for a click). Panes whose Host
+ * is gone, or that `skip` refuses, are left out; `undefined` when none is left.
+ */
+export function restoreTab(
+  tab: SavedTab,
+  hosts: ReadonlyMap<string, Host>,
+  mode: RestoreTabs,
+  nextOrder: () => number,
+  skip?: (pane: Pane) => boolean,
+): Tab | undefined {
+  function restorePane(pane: SavedPane): Pane | undefined {
+    if (!("hostId" in pane)) return pane;
+    const host = hosts.get(pane.hostId);
+    if (!host) return undefined;
+    const { id, kind } = pane;
+    if (kind === "port-forwards") return { id, kind, host };
+    const restoreConnection = mode === "connect" ? { order: nextOrder() } : "manual";
+    const durable = pane.kind === "remote-terminal" ? pane.durable : undefined;
+    return { id, kind, host, status: "disconnected", restoreConnection, ...(durable ? { durable } : {}) };
+  }
   function restoreLayout(layout: PaneLayout<SavedPane>): PaneLayout | undefined {
     if (layout.type === "split") {
       const children = layout.children.flatMap(({ layout, ratio }) => {
@@ -254,28 +289,13 @@ export function restoreWorkspaceLayout(saved: WorkspaceLayout, hosts: readonly H
         ? { ...layout, children }
         : repairSplit(layout.orientation, children);
     }
-    const { pane } = layout;
-    if (!("hostId" in pane)) return { type: "pane", pane };
-
-    const host = byId.get(pane.hostId);
-    if (!host) return undefined;
-    const { id, kind } = pane;
-    if (kind === "port-forwards") return { type: "pane", pane: { id, kind, host } };
-
-    const restoreConnection = mode === "connect" ? { order: order++ } : "manual";
-    const durable = pane.kind === "remote-terminal" ? pane.durable : undefined;
-    return { type: "pane", pane: { id, kind, host, status: "disconnected", restoreConnection, ...(durable ? { durable } : {}) } };
+    const pane = restorePane(layout.pane);
+    return pane && !skip?.(pane) ? { type: "pane", pane } : undefined;
   }
 
-  const tabs = saved.tabs.flatMap((tab): Tab[] => {
-    const layout = restoreLayout(tab.layout);
-    if (!layout) return [];
-    const panes = layoutPanes(layout);
-    const activePaneId = panes.find((pane) => pane.id === tab.activePaneId)?.id ?? panes[0]!.id;
-    return [{ ...tab, layout, activePaneId }];
-  });
-  const first = tabs[0];
-  if (!first) return startupTabs();
-  const activeId = tabs.some((tab) => tab.id === saved.activeId) ? saved.activeId : first.id;
-  return { tabs, activeId };
+  const layout = restoreLayout(tab.layout);
+  if (!layout) return undefined;
+  const panes = layoutPanes(layout);
+  const activePaneId = panes.find((pane) => pane.id === tab.activePaneId)?.id ?? panes[0]!.id;
+  return { ...tab, layout, activePaneId };
 }

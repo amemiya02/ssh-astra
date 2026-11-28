@@ -558,6 +558,7 @@
       "confirm": "关闭"
     },
     "closeTab": "关闭标签",
+    "reopenClosed": "重新打开已关闭的标签",
     "closeOthers": "关闭其他标签",
     "closeRight": "关闭右侧标签",
     "duplicate": "复制标签",
@@ -1680,6 +1681,7 @@
         "newTab": "新建本地终端",
         "newWindow": "新建窗口",
         "closePane": "关闭窗格",
+        "reopenClosedTab": "重新打开已关闭的标签",
         "splitRight": "向右拆分",
         "splitDown": "向下拆分",
         "toggleMaximizePane": "切换窗格最大化",
