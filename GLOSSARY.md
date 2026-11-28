@@ -109,6 +109,10 @@ _Avoid_: Session log
 The position of a byte in a Terminal's output, counted from 0 when the Terminal opens and continuing across its reconnections. A screen that shows everything before an offset asks for the output from that offset on; output the app no longer holds is reported as missing.
 _Avoid_: Sequence number, cursor
 
+**Saved screen**:
+A Terminal pane's screen and scrollback, kept on this computer while its output pauses and shown again when the app restarts (screen history restore), before the pane's new shell or its Durable Terminal's output from where the screen ends. Never kept in privacy mode, deleted with its pane, never part of a Backup.
+_Avoid_: Session restore, snapshot (in UI copy)
+
 **Recording**:
 A timed record of a Terminal's output and size changes that can be replayed with an asciicast player.
 _Avoid_: Session recording, capture

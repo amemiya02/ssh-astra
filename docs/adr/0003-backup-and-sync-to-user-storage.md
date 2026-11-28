@@ -15,7 +15,7 @@ A Backup and the Sync target carry the same data:
 
 Three Host fields are local. They stay on the device and are never written or overwritten: `agentAccess` (ADR 0002: authorization belongs to this computer), `openSshSource` (a link into this computer's `~/.ssh/config`) and `openOnStartup` (automatic connections can run a ProxyCommand, so this computer must opt in). A Host that arrives from elsewhere starts with their defaults (Off, none, off). Every other Host and Group field is portable, including `identityFile` paths, which may need fixing on the other computer. A core test serializes a fully populated Host and Group and fails on any key missing from `PORTABLE_HOST_FIELDS` / `LOCAL_HOST_FIELDS`. A new field therefore has to be classified when it is added.
 
-Neither carries passwords, key passphrases, proxy passwords, the Backup passphrase, WebDAV passwords, Known hosts (the OpenSSH file belongs to the system and its trust is per computer), Command history, Terminal logs, Recordings, Agent access activity, transfers or Remote edits.
+Neither carries passwords, key passphrases, proxy passwords, the Backup passphrase, WebDAV passwords, Known hosts (the OpenSSH file belongs to the system and its trust is per computer), Command history, Terminal logs, Recordings, saved screens (screen history restore: they can show secrets and stay on the computer that showed them), Agent access activity, transfers or Remote edits.
 
 ## Backup file format
 
