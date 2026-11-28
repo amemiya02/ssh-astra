@@ -181,7 +181,7 @@ export function XtermView({
     if (active) xtermRef.current?.focus();
   };
   const snippetRunner = useSnippetRunner({
-    broadcast, paneId, hostId: paneMenu?.hostId,
+    broadcast, paneId, hostId: paneMenu?.hostId, host: paneMenu?.host,
     reportError: (message) => { if (message) showToast(() => message, "error"); },
     onCloseAutoFocus: restoreTerminalFocus,
   });

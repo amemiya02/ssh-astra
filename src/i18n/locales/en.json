@@ -80,7 +80,24 @@
     "hostScopeHelp": "Choose Hosts to limit where this Snippet appears. An empty selection shows it everywhere.",
     "removedHost": "Removed Host",
     "sendEnter": "Press Enter after sending",
-    "variableSyntax": "Use {{variable}} for a variable, {{fallback}} for a default, and {{escape}} for a literal placeholder.",
+    "variables": {
+      "title": "Variables",
+      "text": "Asks for a value when the Snippet runs, with an optional default.",
+      "choice": "Asks to pick one of the options; the first is chosen by default.",
+      "secret": "Asks for a secret, typed without echo. It is never shown in the app, and the command starts with a space so it stays out of Command history.",
+      "context": "These are filled in from the Terminal. Add a default, as in {{fallback}}, for when there is none; with neither, the Snippet asks.",
+      "escaping": "Every value is quoted for the Terminal's shell, so it arrives as typed. {{escape}} stays literal."
+    },
+    "context": {
+      "address": "Host address",
+      "user": "Username",
+      "cwd": "Current directory",
+      "selection": "Selected text",
+      "clipboard": "Clipboard text",
+      "date": "Today's date (YYYY-MM-DD)",
+      "time": "Current time (HH:MM:SS)"
+    },
+    "unsafeValue": "{{name}} holds a control character, so it cannot be typed into the command.",
     "run": "Run",
     "runNamed": "Run {{name}}",
     "promptDescription": "Enter the values to send with this command.",

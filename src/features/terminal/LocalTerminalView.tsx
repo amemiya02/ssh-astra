@@ -277,7 +277,9 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
             unregisterWriter = broadcast.register(
               tabId, paneId, (data) => browse.active ? undefined : writeTerminal(opened, data),
               () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
-          () => xterm.buffer.active.type === "alternate",
+              () => xterm.buffer.active.type === "alternate",
+              // Inside WSL the shell is not the program the app started, so it has no known rules.
+              { shell: wslDistribution ? undefined : shellProgram, cwd: () => lastCwd, selection: () => xterm.getSelection() },
             );
           }
           if (paneId !== undefined) {

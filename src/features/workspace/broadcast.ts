@@ -4,12 +4,23 @@ import { terminalPasteInput } from "@/features/terminal/terminal-input";
 
 export type BroadcastScope = "tab" | "window";
 type Mode = { scope: BroadcastScope; tabId: string };
+/** What a Snippet reads from the Terminal it types into. */
+export interface WriterDetails {
+  /** The shell program (a name or path), when the app knows it: a Local terminal's. */
+  shell?: string;
+  /** The shell's last reported directory. */
+  cwd?(): string | undefined;
+  /** The Terminal's selected text. */
+  selection?(): string;
+}
+
 type Writer = {
   tabId: string;
   write(data: string): void | Promise<void>;
   bracketedPaste(): boolean;
   /** The shell's Terminal shows the alternate screen (a full-screen program). */
   alternateScreen(): boolean;
+  details: WriterDetails;
 };
 
 interface State {
@@ -68,8 +79,11 @@ export function createBroadcast() {
       if (mode?.scope === scope && (scope === "window" || mode.tabId === tabId)) stop();
       else store.setState({ mode: { scope, tabId } });
     },
-    register(tabId: string, paneId: string, write: Writer["write"], bracketedPaste = () => false, alternateScreen = () => false) {
-      const writer: Writer = { tabId, write, bracketedPaste, alternateScreen };
+    register(
+      tabId: string, paneId: string, write: Writer["write"],
+      bracketedPaste = () => false, alternateScreen = () => false, details: WriterDetails = {},
+    ) {
+      const writer: Writer = { tabId, write, bracketedPaste, alternateScreen, details };
       store.setState(({ writers }) => ({ writers: new Map(writers).set(paneId, writer) }));
       return () => {
         const { writers } = store.getState();
@@ -121,6 +135,10 @@ export function createBroadcast() {
       return {
         /** The Terminals `send` would type into now: the focused one and its live Broadcast peers. */
         recipients: () => 1 + route.livePeers().length,
+        /** What the focused Terminal tells a Snippet: its shell, directory and selection. */
+        details: () => route.source.details,
+        /** The shell program of each Terminal `send` would type into, the focused one first. */
+        shells: () => [route.source, ...route.livePeers()].map((writer) => writer.details.shell),
         async send(text: string, enter: boolean) {
           if (!route.stillFocused()) return false;
           await Promise.all([route.source, ...route.livePeers()].map(async (writer) => {

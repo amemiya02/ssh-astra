@@ -4,18 +4,18 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { browseModes } from "@/features/terminal/browse-mode";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
-import { createBroadcast } from "@/features/workspace/broadcast";
+import { createBroadcast, type Broadcast } from "@/features/workspace/broadcast";
 import { toastStore } from "@/features/toasts/toastStore";
 import i18n, { startI18n } from "@/i18n";
 import { getSetting, setSetting } from "@/lib/storage";
 import { exportSnippets, importSnippets, listSnippets, saveSnippet, type Snippet } from "@/lib/ipc/snippets";
-import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
+import { pickOpenPath, pickSavePath, readClipboardText } from "@/lib/ipc/system";
 import { SnippetsSidebar } from "./SnippetsSidebar";
 
 vi.mock("@/lib/ipc/snippets", () => ({
   listSnippets: vi.fn(), saveSnippet: vi.fn(), deleteSnippet: vi.fn(), importSnippets: vi.fn(), exportSnippets: vi.fn(),
 }));
-vi.mock("@/lib/ipc/system", () => ({ pickOpenPath: vi.fn(), pickSavePath: vi.fn() }));
+vi.mock("@/lib/ipc/system", () => ({ pickOpenPath: vi.fn(), pickSavePath: vi.fn(), readClipboardText: vi.fn() }));
 
 const snippets: Snippet[] = [
   { id: "global", name: "Show path", command: "pwd", group: null, hostIds: [], sendEnter: false },
@@ -48,15 +48,23 @@ function button(label: string) {
     .find((button) => (button.getAttribute("aria-label") ?? button.textContent) === label);
 }
 
-function fixture() {
+function fixture(details?: Parameters<Broadcast["register"]>[5], host?: { address: string; user: string }) {
   const broadcast = createBroadcast();
   const write = vi.fn();
   broadcast.updateWorkspace("pane", ["tab"], ["pane"]);
-  broadcast.register("tab", "pane", write);
+  broadcast.register("tab", "pane", write, undefined, undefined, details);
   const render = (hostId?: string) => act(async () => {
-    root.render(<TooltipProvider><SnippetsSidebar broadcast={broadcast} paneId="pane" hostId={hostId} hosts={[]} /></TooltipProvider>);
+    root.render(<TooltipProvider><SnippetsSidebar broadcast={broadcast} paneId="pane" hostId={hostId} host={host} hosts={[]} /></TooltipProvider>);
   });
   return { broadcast, render, write };
+}
+
+function type(field: HTMLInputElement | HTMLSelectElement, value: string) {
+  act(() => {
+    const prototype = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+  });
 }
 
 it("shows scoped snippets only for a matching Host and sends only on an explicit Run", async () => {
@@ -205,5 +213,73 @@ describe("dangerous commands", () => {
     await act(async () => button("Send anyway")!.click());
     expect(write).toHaveBeenCalledTimes(2);
     expect(peer).toHaveBeenCalledExactlyOnceWith("sudo reboot\r");
+  });
+});
+
+describe("variables", () => {
+  const question = () => document.querySelector("[role=dialog]");
+
+  it("fills in the Terminal's directory, selection and Host, quoted for its shell, and reads the clipboard only when used", async () => {
+    vi.mocked(listSnippets).mockResolvedValue([
+      { id: "ctx", name: "Context", command: "cd ${@cwd} && grep ${@selection} ${@user}@${@address}", group: null, hostIds: [], sendEnter: true },
+      { id: "clip", name: "Clip", command: "echo ${@clipboard}", group: null, hostIds: [], sendEnter: false },
+    ]);
+    vi.mocked(readClipboardText).mockResolvedValue("a b");
+    const { render, write } = fixture({ shell: "/bin/bash", cwd: () => "/srv/my app", selection: () => "it's" }, { address: "10.0.0.5", user: "deploy" });
+    await render();
+    await act(async () => button("Run Context")!.click());
+    expect(write).toHaveBeenCalledExactlyOnceWith("cd '/srv/my app' && grep 'it'\\''s' deploy@10.0.0.5\r");
+    expect(readClipboardText).not.toHaveBeenCalled();
+    await act(async () => button("Run Clip")!.click());
+    expect(write).toHaveBeenLastCalledWith("echo 'a b'");
+  });
+
+  it("asks for what the context lacks, labelled by what it is", async () => {
+    vi.mocked(listSnippets).mockResolvedValue([
+      { id: "sel", name: "Search", command: "grep ${@selection} .", group: null, hostIds: [], sendEnter: false },
+    ]);
+    const { render, write } = fixture({ selection: () => "" });
+    await render();
+    act(() => button("Run Search")!.click());
+    expect(question()?.textContent).toContain("Selected text");
+    type(question()!.querySelector("input")!, "needle");
+    await act(async () => button("Run")!.click());
+    expect(write).toHaveBeenCalledExactlyOnceWith("grep needle .");
+  });
+
+  it("offers choices, takes a secret without echo, hides it in the question and keeps it out of history", async () => {
+    vi.mocked(listSnippets).mockResolvedValue([
+      { id: "db", name: "Drop", command: "mysql -p${*password} -e 'drop table ${table|users|orders}'", group: null, hostIds: [], sendEnter: true },
+    ]);
+    const { render, write } = fixture();
+    await render();
+    act(() => button("Run Drop")!.click());
+    const secret = question()!.querySelector<HTMLInputElement>("input")!;
+    expect(secret.type).toBe("password");
+    const choice = question()!.querySelector("select")!;
+    expect([...choice.options].map((option) => option.value)).toEqual(["users", "orders"]);
+    expect(choice.value).toBe("users");
+    type(choice, "orders");
+    type(secret, "hunter2");
+    act(() => button("Run")!.click());
+    expect(question()?.textContent).toContain("Send dangerous commands?");
+    expect(question()?.textContent).not.toContain("hunter2");
+    expect(question()?.textContent).toContain("mysql -p•••••• -e 'drop table orders'");
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => button("Send anyway")!.click());
+    expect(write).toHaveBeenCalledExactlyOnceWith(" mysql -phunter2 -e 'drop table orders'\r");
+  });
+
+  it("says which value cannot be typed safely", async () => {
+    vi.mocked(listSnippets).mockResolvedValue([
+      { id: "sel", name: "Echo", command: "echo ${@selection}", group: null, hostIds: [], sendEnter: false },
+    ]);
+    const { render, write } = fixture({ selection: () => "a\u0007b" });
+    await render();
+    await act(async () => button("Run Echo")!.click());
+    expect(write).not.toHaveBeenCalled();
+    expect(toastStore.getState().visible.map(({ message }) => message(i18n.t))).toContain(
+      "Selected text holds a control character, so it cannot be typed into the command.",
+    );
   });
 });
