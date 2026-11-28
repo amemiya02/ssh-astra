@@ -62,7 +62,16 @@ import { durableClose } from "@/features/terminal/durable-close";
 import { savedScreens } from "@/features/terminal/screen-history";
 import { TabStrip } from "@/features/workspace/TabStrip";
 import { createTabActivity } from "@/features/workspace/tab-activity";
-import { moveTabToNewWindow, movingSourcePane } from "@/features/workspace/tab-window-move";
+import {
+  adoptIncomingTabMove,
+  dragOutRefusalNow,
+  incomingTabMoveFailed,
+  moveTabIntoWindow,
+  moveTabToNewWindow,
+  movingSourcePane,
+  tmuxViewIn,
+  type DragOutRefusal,
+} from "@/features/workspace/tab-window-move";
 import { WorkspaceDragContext } from "@/features/workspace/WorkspaceDragContext";
 import {
   activePane,
@@ -100,7 +109,7 @@ import { createTemporaryHost, forgetTemporaryHost, isTemporaryHost, type Host, t
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
 import { readCommandError, refusal } from "@/lib/ipc/connect";
 import { endDurableTerminal } from "@/lib/ipc/durable";
-import { newWindow } from "@/lib/ipc/windows";
+import { newWindow, onTabMovesIn, tabDropTarget, type TabDrop } from "@/lib/ipc/windows";
 import { getSetting, setSetting, useSetting } from "@/lib/storage";
 
 const platform = currentPlatform();
@@ -149,29 +158,82 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
     keptScreens.current = kept;
     if (closed.length > 0) void savedScreens.forget(closed).catch(() => undefined);
   }, [closedTabs, tabs]);
-  const moveInProgress = useRef(incomingMove !== undefined);
+  /** Moves this Window takes part in: a tab leaving, or one arriving (also at startup). */
+  const moveInProgress = useRef(incomingMove !== undefined ? 1 : 0);
+  const beginMove = useCallback(() => {
+    moveInProgress.current += 1;
+    flushSync(() => setMoving(true));
+  }, []);
+  const endMove = useCallback(() => {
+    moveInProgress.current -= 1;
+    if (moveInProgress.current === 0) setMoving(false);
+  }, []);
+  const startupMoveEnded = useRef(false);
   useEffect(() => {
     void incomingMove?.then(() => {
-      moveInProgress.current = false;
-      setMoving(false);
+      if (startupMoveEnded.current) return;
+      startupMoveEnded.current = true;
+      endMove();
     });
-  }, [incomingMove]);
+  }, [endMove, incomingMove]);
+  // Another Window drops a tab here: it joins at the end, and leaves again if the move fails.
+  useEffect(() => onTabMovesIn(() => {
+    void adoptIncomingTabMove().then(async (adoption) => {
+      if (!adoption) return;
+      beginMove();
+      dispatch({ type: "adoptMovedTab", tab: adoption.tab });
+      if (!await adoption.settled) {
+        // Its panes go on in the Window it came from, with their saved screens.
+        for (const pane of tabPanes(adoption.tab)) movedAway.current.add(pane.id);
+        flushSync(() => dispatch({ type: "removeMovedTab", id: adoption.tab.id }));
+        adoption.release();
+      }
+      endMove();
+    });
+  }, incomingTabMoveFailed), [beginMove, endMove]);
 
-  const moveToWindow = async (tab: Tab) => {
-    if (moveInProgress.current) return;
-    moveInProgress.current = true;
-    flushSync(() => setMoving(true));
+  const refuseMove = (reason: DragOutRefusal) => showToast((t) => t(`tabs.moveRefused.${reason}`));
+
+  /** Moves `tab` into the open Window `into`, or to a new one (under the pointer after a `drop`). */
+  const moveToWindow = async (tab: Tab, to: { into?: string; drop?: TabDrop } = {}) => {
+    if (moveInProgress.current > 0) return;
+    if (tmuxViewIn(tab)) {
+      refuseMove("tmuxView");
+      return;
+    }
+    beginMove();
     try {
-      await moveTabToNewWindow(tab);
+      if (to.into !== undefined) await moveTabIntoWindow(tab, to.into);
+      else await moveTabToNewWindow(tab, to.drop);
       // Its panes go on in the other Window, with their saved screens.
       for (const pane of tabPanes(tab)) movedAway.current.add(pane.id);
       dispatch({ type: "removeMovedTab", id: tab.id });
     } catch {
-      showToast((t) => t("tabs.moveToNewWindowFailed"), "error");
+      showToast((t) => t(to.into !== undefined ? "tabs.moveIntoWindowFailed" : "tabs.moveToNewWindowFailed"), "error");
     } finally {
-      moveInProgress.current = false;
-      setMoving(false);
+      endMove();
     }
+  };
+
+  /** A tab released outside the Window: into the Window under the pointer, or a new one on the desktop. */
+  const dragTabOut = async (id: string, drop: TabDrop) => {
+    const tab = tabs.find((tab) => tab.id === id);
+    if (!tab || moveInProgress.current > 0) return;
+    const onlyTab = tabs.length === 1;
+    const refused = dragOutRefusalNow(tab, "window", onlyTab);
+    if (refused) {
+      refuseMove(refused);
+      return;
+    }
+    const target = await tabDropTarget(drop.x, drop.y).catch(() => ({ type: "desktop" } as const));
+    if (target.type === "inside") return;
+    if (target.type === "window") {
+      await moveToWindow(tab, { into: target.label });
+      return;
+    }
+    const alone = dragOutRefusalNow(tab, "newWindow", onlyTab);
+    if (alone) refuseMove(alone);
+    else await moveToWindow(tab, { drop });
   };
   const [pendingClose, setPendingClose] = useState<{
     action: CloseAction;
@@ -181,7 +243,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   } | null>(null);
 
   function requestClose(action: CloseAction) {
-    if (pendingClose || moveInProgress.current) return;
+    if (pendingClose || moveInProgress.current > 0) return;
     const durable = durableTerminalsClosing(state, action);
     // Keep running or End is a choice, not a confirmation: asked even with confirmations off.
     if (durable.length > 0) {
@@ -596,7 +658,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   );
 
   function runWorkspaceCommand(command: WorkspaceCommand) {
-    if (pendingClose || moveInProgress.current) return;
+    if (pendingClose || moveInProgress.current > 0) return;
     const tab = activeTab(state);
     switch (command.type) {
       case "newTab":
@@ -651,7 +713,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   const shortcutCapture = useWorkspaceShortcuts(platform, runWorkspaceCommand, tabActivity.prepareSound, {
     canShow: () => {
       const tab = activeTab(state);
-      return !pendingClose && !moveInProgress.current && tab?.layout.type === "split" && !tab.paneMaximized;
+      return !pendingClose && moveInProgress.current === 0 && tab?.layout.type === "split" && !tab.paneMaximized;
     },
     onChange: setPaneNumbersShown,
   }, setShortcutSequence);
@@ -786,6 +848,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
               onSplit={split}
               onSaveTemporaryHost={hostsController.openTemporaryHostEditor}
               onMoveToWindow={isTauri() ? (tab) => { void moveToWindow(tab); } : undefined}
+              onDragOut={isTauri() ? (id, drop) => { void dragTabOut(id, drop); } : undefined}
             />
           }
           workspace={

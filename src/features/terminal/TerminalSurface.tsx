@@ -11,6 +11,7 @@ import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import {
   incomingPane,
+  markTmuxView,
   movedTerminalReady,
   movingSourcePane,
   quietScreen,
@@ -234,6 +235,11 @@ export function TerminalSurface({
   /** tmux control mode runs in this Terminal: its screen gets no output and typing does not reach the shell. */
   const [tmuxView, setTmuxView] = useState(false);
   const tmuxDetachRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    // A tab showing a tmux view cannot move to another Window yet.
+    markTmuxView(paneId, tmuxView);
+    return () => markTmuxView(paneId, false);
+  }, [paneId, tmuxView]);
   const [completionView, setCompletionView] = useState<{
     view: CompletionView; textarea: HTMLTextAreaElement | undefined; cursor: CellRect | undefined;
   }>();

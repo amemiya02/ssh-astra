@@ -576,6 +576,14 @@
     "duplicate": "複製分頁",
     "moveToNewWindow": "移到新視窗",
     "moveToNewWindowFailed": "無法將分頁移到新視窗。",
+    "moveIntoWindowFailed": "無法將分頁移到另一個視窗。",
+    "moveRefused": {
+      "home": "首頁留在所在的視窗：每個視窗都有自己的首頁。",
+      "notTerminal": "只有終端機分頁可以拖到另一個視窗。請在那個視窗裡開啟此頁面。",
+      "tmuxView": "顯示 tmux 檢視的分頁暫時無法移到另一個視窗。請先分離 tmux。",
+      "notReady": "分頁裡的終端機開啟後才能移動。",
+      "onlyTab": "這是視窗裡唯一的分頁。把它拖到另一個視窗上即可移過去。"
+    },
     "rename": "重新命名分頁",
     "renameHint": "Enter 儲存，Esc 取消。清除標題即可還原自動命名。",
     "title": "分頁標題",

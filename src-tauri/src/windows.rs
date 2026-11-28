@@ -23,6 +23,7 @@ use crate::error::{CommandError, CommandResult};
 use crate::prompts::PendingPrompts;
 use crate::terminal_handoff::TerminalRoute;
 
+pub(crate) mod tab_drop;
 pub(crate) mod tab_move;
 
 pub(crate) const MAIN: &str = "main";
@@ -230,9 +231,19 @@ pub(crate) fn restore(app: &App, visible: bool) -> tauri::Result<()> {
 }
 
 fn build(app: &AppHandle, label: &str, presentation: Presentation) -> tauri::Result<WebviewWindow> {
+    build_placed(app, label, presentation, None)
+}
+
+/// A placed Window opens hidden, moves into place and then shows, so it never flashes elsewhere.
+fn build_placed(
+    app: &AppHandle,
+    label: &str,
+    presentation: Presentation,
+    placement: Option<tab_drop::Placement>,
+) -> tauri::Result<WebviewWindow> {
     let mut config = app.config().app.windows[0].clone();
     config.label = label.into();
-    config.visible = presentation != Presentation::Hidden;
+    config.visible = presentation != Presentation::Hidden && placement.is_none();
     config.focus = presentation == Presentation::Focused;
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
     let windows = app.state::<Windows>();
@@ -244,6 +255,16 @@ fn build(app: &AppHandle, label: &str, presentation: Presentation) -> tauri::Res
     let result = builder.build();
     match &result {
         Ok(window) => {
+            if let Some(placement) = placement {
+                let _ = window.set_size(placement.size);
+                let _ = window.set_position(placement.position);
+                if presentation != Presentation::Hidden {
+                    let _ = window.show();
+                }
+                if presentation == Presentation::Focused {
+                    let _ = window.set_focus();
+                }
+            }
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             app.state::<TransfersState>().activity.window_opened(window);
             #[cfg(target_os = "linux")]
