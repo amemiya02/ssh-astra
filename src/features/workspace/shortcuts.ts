@@ -67,7 +67,7 @@ export const shortcutNames = [
   "nextTab", "previousTab", "nextPane", "previousPane", "moveTabRight", "moveTabLeft",
   ...numberedTabShortcuts,
   "broadcastTab", "broadcastWindow", "commandPalette", "settings", "terminalZoomIn", "terminalZoomOut",
-  "find", "commandHistory", "completionList", "pasteSelection", ...commandMarkShortcuts, "fileBack", "fileForward", "fileCopy", "fileCut", "filePaste",
+  "find", "commandHistory", "completionList", "pasteSelection", "screenSelect", ...commandMarkShortcuts, "fileBack", "fileForward", "fileCopy", "fileCut", "filePaste",
 ] as const;
 
 export type ShortcutName = (typeof shortcutNames)[number];
@@ -182,7 +182,7 @@ const bindings: Record<Platform, Binding[]> = {
 
 /** Shortcuts a focused Terminal handles itself (xterm's key handler), not the window. */
 export type TerminalCommand =
-  | "find" | "commandHistory" | "completionList" | "pasteSelection" | (typeof commandMarkShortcuts)[number];
+  | "find" | "commandHistory" | "completionList" | "pasteSelection" | "screenSelect" | (typeof commandMarkShortcuts)[number];
 
 interface TerminalBinding {
   name: ShortcutName;
@@ -214,6 +214,8 @@ const terminalBindings: Record<Platform, TerminalBinding[]> = {
     completionList,
     // Types the selection at the prompt without touching the clipboard.
     { name: "pasteSelection", code: "KeyV", mods: ["meta", "shift"], command: "pasteSelection" },
+    // Labels the text worth copying on the screen (`xterm-screen-select.ts`).
+    { name: "screenSelect", code: "Space", mods: ["meta", "shift"], command: "screenSelect" },
     ...commandMarkBindings("meta", ["meta", "shift"]),
   ],
   // Ctrl+F is forward-char in readline, so the shell keeps it.
@@ -223,6 +225,7 @@ const terminalBindings: Record<Platform, TerminalBinding[]> = {
     completionList,
     // Ctrl+Shift+V is the web view's own clipboard paste.
     { name: "pasteSelection", code: "KeyV", mods: ["ctrl", "alt", "shift"], command: "pasteSelection" },
+    { name: "screenSelect", code: "Space", mods: ["ctrl", "shift"], command: "screenSelect" },
     // Ctrl+Shift+C is the usual Terminal copy elsewhere.
     ...commandMarkBindings("ctrl", ["ctrl", "alt", "shift"]),
   ],

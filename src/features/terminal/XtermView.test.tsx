@@ -11,7 +11,8 @@ import { createRoot } from "react-dom/client";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { shortcutSetting } from "@/features/workspace/shortcut-settings";
-import { startI18n } from "@/i18n";
+import i18n, { startI18n } from "@/i18n";
+import { toastStore } from "@/features/toasts/toastStore";
 import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeContext } from "@/theme/theme-context";
 import { appearanceSetting } from "@/theme/theme";
@@ -1772,4 +1773,149 @@ it("measures a Terminal for its size only while it is shown", () => {
     // A short screen history takes both at once.
     expect([terminal.cols, terminal.rows]).toEqual([100, 40]);
   } finally { cleanup(); }
+});
+
+describe("Screen select", () => {
+  const shortcut = { key: " ", code: "Space", ctrlKey: true, shiftKey: true };
+  /** A key as the browser sends it: keydown, then keypress for a character. */
+  const type = (terminal: Terminal, init: KeyboardEventInit) => {
+    const down = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    act(() => { terminal.textarea!.dispatchEvent(down); });
+    if (init.key?.length === 1 && !down.defaultPrevented) {
+      act(() => { terminal.textarea!.dispatchEvent(new KeyboardEvent("keypress", { bubbles: true, cancelable: true, ...init, charCode: init.key!.charCodeAt(0) })); });
+    }
+    return down;
+  };
+  const letter = (key: string, shiftKey = false) => ({ key, code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0), shiftKey });
+  const write = (terminal: Terminal, data: string) =>
+    act(async () => new Promise<void>((resolve) => terminal.write(data, resolve)));
+  const labels = (container: HTMLElement) =>
+    [...container.querySelectorAll(".terminal-screen-hint")].map((element) => element.textContent).sort();
+  const status = (container: HTMLElement) =>
+    [...container.querySelectorAll('[role="status"]')].find((element) => /label/i.test(element.textContent ?? ""))?.textContent;
+
+  async function mount() {
+    const previous = getSetting(terminalSetting);
+    setSetting(terminalSetting, { ...previous, copyOnSelect: false });
+    vi.mocked(writeText).mockResolvedValue(undefined);
+    const mounted = mountTerminal();
+    await write(mounted.terminal, "see https://example.com/x\r\nat /etc/hosts");
+    return {
+      ...mounted,
+      cleanup() {
+        mounted.cleanup();
+        vi.mocked(writeText).mockReset();
+        setSetting(terminalSetting, previous);
+      },
+    };
+  }
+
+  it("labels the screen's URLs and paths, copies and selects the one typed, then ends", async () => {
+    const { container, terminal, input, cleanup } = await mount();
+    try {
+      expect(type(terminal, shortcut).defaultPrevented).toBe(true);
+      // The nearest the bottom gets the first label.
+      await vi.waitFor(() => expect(labels(container)).toEqual(["a", "s"]));
+      expect(status(container)).toBe("Type a label to copy it, with Shift to paste it too. Esc cancels.");
+      expect(terminal.textarea!.readOnly).toBe(true);
+
+      type(terminal, letter("s"));
+      expect(writeText).toHaveBeenCalledWith("https://example.com/x");
+      expect(terminal.getSelection()).toBe("https://example.com/x");
+      await vi.waitFor(() => expect(labels(container)).toEqual([]));
+      expect(status(container)).toBeUndefined();
+      expect(terminal.textarea!.readOnly).toBe(false);
+      expect(input).toEqual([]);
+
+      // What was chosen is the selection, so Paste selection types it.
+      type(terminal, { key: "V", code: "KeyV", ctrlKey: true, altKey: true, shiftKey: true });
+      expect(input).toEqual(["https://example.com/x"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("copies and pastes the text of a label typed in upper case", async () => {
+    const { container, terminal, input, cleanup } = await mount();
+    try {
+      type(terminal, shortcut);
+      await vi.waitFor(() => expect(labels(container)).toHaveLength(2));
+      type(terminal, letter("A", true));
+      expect(writeText).toHaveBeenCalledWith("/etc/hosts");
+      expect(input).toEqual(["/etc/hosts"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("lets no key reach the shell until Esc ends it", async () => {
+    const { container, terminal, input, cleanup } = await mount();
+    try {
+      type(terminal, shortcut);
+      await vi.waitFor(() => expect(labels(container)).toHaveLength(2));
+      // No label starts with q.
+      expect(type(terminal, letter("q")).defaultPrevented).toBe(true);
+      expect(input).toEqual([]);
+      expect(labels(container)).toHaveLength(2);
+
+      type(terminal, { key: "Escape", code: "Escape", keyCode: 27 });
+      await vi.waitFor(() => expect(labels(container)).toEqual([]));
+      expect(input).toEqual([]);
+      expect(writeText).not.toHaveBeenCalled();
+      type(terminal, letter("q"));
+      expect(input).toEqual(["q"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("does not start when nothing on the screen matches", async () => {
+    const { container, terminal, cleanup } = mountTerminal();
+    // Earlier tests' Copied toasts fill the visible slots and queue; clear them out.
+    for (let visible = toastStore.getState().visible; visible.length; visible = toastStore.getState().visible) {
+      visible.forEach(({ id }) => toastStore.getState().dismiss(id));
+    }
+    const shown: string[] = [];
+    const stopWatching = toastStore.subscribe(({ visible }, before) => {
+      for (const toast of visible) if (!before.visible.includes(toast)) shown.push(toast.message(i18n.t));
+    });
+    try {
+      await write(terminal, "plain words only");
+      type(terminal, shortcut);
+      expect(status(container)).toBeUndefined();
+      expect(terminal.textarea!.readOnly).toBe(false);
+      expect(shown).toContain("Nothing on the screen to select.");
+    } finally {
+      stopWatching();
+      cleanup();
+    }
+  });
+
+  it("leaves the view and the scroll pin where they were", async () => {
+    const { container, terminal, input, cleanup } = mountTerminal();
+    const lines = (count: number, from: number) => Array.from({ length: count }, (_, i) => `/srv/log/${from + i}\r\n`).join("");
+    try {
+      await write(terminal, lines(60, 1));
+      const scrollable = terminal.element!.querySelector(".xterm-scrollable-element")!;
+      act(() => {
+        for (let notch = 0; notch < 5; notch++) {
+          scrollable.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, bubbles: true, cancelable: true }));
+        }
+      });
+      const top = terminal.buffer.active.viewportY;
+      expect(top).toBeLessThan(terminal.buffer.active.baseY);
+
+      type(terminal, shortcut);
+      await vi.waitFor(() => expect(labels(container).length).toBeGreaterThan(0));
+      expect(terminal.buffer.active.viewportY).toBe(top);
+      type(terminal, letter("a"));
+      expect(terminal.buffer.active.viewportY).toBe(top);
+      expect(input).toEqual([]);
+      // Still unpinned: new output leaves the view alone.
+      await write(terminal, lines(5, 61));
+      expect(terminal.buffer.active.viewportY).toBe(top);
+    } finally {
+      cleanup();
+    }
+  });
 });

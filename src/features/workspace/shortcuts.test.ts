@@ -288,6 +288,16 @@ describe("Paste selection", () => {
   });
 });
 
+describe("Screen select", () => {
+  it("is Cmd+Shift+Space on macOS and Ctrl+Shift+Space elsewhere, leaving Ctrl+Space to the completion list", () => {
+    expect(matchTerminalShortcut(chord(" ", { metaKey: true, shiftKey: true }, "Space"), "mac")).toBe("screenSelect");
+    expect(matchTerminalShortcut(chord(" ", { ctrlKey: true, shiftKey: true }, "Space"), "other")).toBe("screenSelect");
+    expect(matchTerminalShortcut(chord(" ", { ctrlKey: true }, "Space"), "other")).toBe("completionList");
+    expect(shortcutLabel("screenSelect", "mac")).toBe("⇧⌘Space");
+    expect(shortcutLabel("screenSelect", "other")).toBe("Ctrl+Shift+Space");
+  });
+});
+
 describe("Command mark shortcuts", () => {
   const arrow = (key: "ArrowUp" | "ArrowDown", mods: Partial<Omit<KeyChord, "key" | "code">>) => chord(key, mods, key);
 

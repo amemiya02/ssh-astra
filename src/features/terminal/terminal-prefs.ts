@@ -6,6 +6,7 @@ import {
   type TerminalColorScheme,
 } from "@/theme/terminal-themes";
 import { defaultTerminalHighlighting, normalizeTerminalHighlighting, type TerminalHighlighting } from "./terminal-highlighting";
+import { defaultScreenSelectKinds, normalizeScreenSelectPattern, screenSelectKinds, type ScreenSelectKind } from "./screen-select";
 
 /**
  * How every Terminal looks and behaves. The Settings tab edits these
@@ -98,6 +99,10 @@ export interface TerminalPrefs {
   searchWholeWord: boolean;
   /** Find reads the query as a regular expression (`terminal-search.ts`). */
   searchRegex: boolean;
+  /** What Screen select labels (`screen-select.ts`): the built-in kinds chosen, in their fixed order. */
+  screenSelectKinds: readonly ScreenSelectKind[];
+  /** A regular expression Screen select labels too; "" for none. Never one that matches empty text. */
+  screenSelectPattern: string;
 }
 
 export const minFontSize = 8;
@@ -202,6 +207,8 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   searchCaseSensitive: false,
   searchWholeWord: false,
   searchRegex: false,
+  screenSelectKinds: defaultScreenSelectKinds,
+  screenSelectPattern: "",
 };
 
 /** The `terminal` section of the settings file. */
@@ -278,5 +285,9 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs |
     searchCaseSensitive: bool(raw.searchCaseSensitive, d.searchCaseSensitive),
     searchWholeWord: bool(raw.searchWholeWord, d.searchWholeWord),
     searchRegex: bool(raw.searchRegex, d.searchRegex),
+    screenSelectKinds: Array.isArray(raw.screenSelectKinds)
+      ? screenSelectKinds.filter((kind) => (raw.screenSelectKinds as unknown[]).includes(kind))
+      : d.screenSelectKinds,
+    screenSelectPattern: normalizeScreenSelectPattern(raw.screenSelectPattern),
   };
 }
