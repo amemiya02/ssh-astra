@@ -1,5 +1,5 @@
 import type { Terminal as XTerm } from "@xterm/xterm";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { dismissAgentReview, invalidateAgentReview, openAgentReview } from "@/features/agent/agent-review";
 import { notifySystem } from "@/features/notifications/system-notifications";
@@ -113,6 +113,11 @@ interface Props {
   historyHostId?: HostId;
   /** The program set a window title (OSC 0/2); an empty string clears it. */
   onTitleChange?(title: string): void;
+  /**
+   * Set while the shell is live: types `text` into this Terminal alone (never through Broadcast),
+   * as one paste. `null` while it is not connected.
+   */
+  typeRef?: RefObject<((text: string) => Promise<void>) | null>;
 }
 
 /**
@@ -132,6 +137,7 @@ export function TerminalSurface({
   colorScheme,
   historyHostId,
   onTitleChange,
+  typeRef,
 }: Props) {
   const { t } = useTranslation();
   const { broadcast, tabId } = useContext(BroadcastPaneContext) ?? {};
@@ -400,7 +406,7 @@ export function TerminalSurface({
         completion.refresh();
       }
     };
-    const enableImagePaste = (opened: TerminalId) => {
+    const enablePaste = (opened: TerminalId) => {
       const sourceGeneration = generation;
       const paste = async () => {
         const path = await saveClipboardImage(opened, { host: hostRef.current, generation: sourceGeneration });
@@ -411,6 +417,17 @@ export function TerminalSurface({
         await sendInput(opened, terminalPasteInput(text, bracketed, false), sourceGeneration);
       };
       imagePasteRef.current = paste;
+      if (typeRef) {
+        typeRef.current = async (text) => {
+          if (movingSourcePane(paneId)) throw new Error("The Terminal is moving to another window");
+          const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
+          await sendInput(opened, terminalPasteInput(text, bracketed, false), sourceGeneration);
+        };
+      }
+    };
+    const disablePaste = () => {
+      imagePasteRef.current = null;
+      if (typeRef) typeRef.current = null;
     };
     const registerWriter = (opened: TerminalId) => {
       if (broadcast && tabId !== undefined && !unregisterWriter) {
@@ -527,11 +544,11 @@ export function TerminalSurface({
           generation++;
           shellIntegration.open(paneId, id);
           if (id !== undefined) {
-            enableImagePaste(id);
+            enablePaste(id);
             registerWriter(id);
           }
         } else {
-          imagePasteRef.current = null;
+          disablePaste();
           removeWriter();
           shellIntegration.close(paneId);
         }
@@ -568,7 +585,7 @@ export function TerminalSurface({
       resetSuggestions();
       marks.interrupt();
       invalidateAgentReview(paneId, true);
-      imagePasteRef.current = null;
+      disablePaste();
       removeWriter();
       output.close();
       paneSignals.progress(paneId, null);
@@ -600,7 +617,7 @@ export function TerminalSurface({
         suggestions.refresh();
         output.attach(opened);
         if (connected) {
-          enableImagePaste(opened);
+          enablePaste(opened);
           registerWriter(opened);
         }
         unregisterMove = registerMovableTerminal(paneId, opened, xterm, () => {
@@ -679,7 +696,7 @@ export function TerminalSurface({
       promptInput.dispose();
       stopReview();
       invalidateAgentReview(paneId, true);
-      imagePasteRef.current = null;
+      disablePaste();
       output.close();
       stopNotifications();
       stopProgress();
@@ -697,7 +714,7 @@ export function TerminalSurface({
       shellIntegration.close(paneId);
       if (id !== undefined) void closeTerminal(id);
     };
-  }, [activity, activityTabId, broadcast, paneId, tabId]);
+  }, [activity, activityTabId, broadcast, paneId, tabId, typeRef]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">

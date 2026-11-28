@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { notifySystem } from "@/features/notifications/system-notifications";
 import { ConnectionView, type ObservedProgress } from "@/features/connect/ConnectionView";
 import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
@@ -27,10 +29,12 @@ import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
 import { reconnectTerminal, setTerminalTitle, type ConnectionState, type TerminalId } from "@/lib/ipc/terminal";
 import { transferHost } from "@/lib/ipc/transfers";
-import { useSetting } from "@/lib/storage";
+import { getSetting, setSetting, useSetting } from "@/lib/storage";
 import type { ConnectionStatus, ReconnectProgress, TerminalEnd } from "@/features/workspace/tabs";
 import { incomingPane } from "@/features/workspace/tab-window-move";
 import { stageMovedTerminal } from "@/lib/ipc/windows";
+import { quoteDroppedPaths } from "./dropped-paths";
+import { terminalSetting } from "./terminal-prefs";
 import { TerminalSurface, type OpenTerminal } from "./TerminalSurface";
 
 /** The tab dot while a dropped Connection is retried. */
@@ -46,6 +50,11 @@ function updateConnectionSteps(previous: ObservedProgress[], progress: ObservedP
   if (index < 0) return [...previous, progress];
   return previous.map((step, i) => i === index ? progress : step);
 }
+
+/** Files dropped on the Terminal: first whether to upload them, then (if the shell has not said) where to. */
+type DropQuestion =
+  | { step: "action"; paths: string[] }
+  | { step: "destination"; paths: string[]; panelPath: string | null };
 
 interface PendingPrompt {
   prompt: ConnectPrompt;
@@ -115,7 +124,8 @@ export function RemoteTerminalView({
   const [opened, setOpened] = useState(false);
   const [connected, setConnected] = useState(false);
   const [steps, setSteps] = useState<ObservedProgress[]>([]);
-  const [dropQuestion, setDropQuestion] = useState<{ paths: string[]; panelPath: string | null } | null>(null);
+  const [dropQuestion, setDropQuestion] = useState<DropQuestion | null>(null);
+  const [rememberDrop, setRememberDrop] = useState(false);
 
   // Set while the Connection is down; the Terminal stays mounted under the overlay.
   const [recovery, setRecovery] = useState<Recovery | null>(null);
@@ -131,13 +141,40 @@ export function RemoteTerminalView({
       showToast((t) => t("terminal.fileDrop.uploadFailed", { host: displayHost.name }), "error");
     }
   };
-  const drop = useOsFileDrop(dropTarget, visible && connected, (paths) => {
+  const uploadDropped = (paths: string[]) => {
     const path = terminalCwds.lastReported(paneId);
     if (path !== undefined) void upload(paths, path);
-    else setDropQuestion({ paths, panelPath: fileBrowsers.find(paneId)?.getState().path ?? null });
+    else setDropQuestion({ step: "destination", paths, panelPath: fileBrowsers.find(paneId)?.getState().path ?? null });
+  };
+  const typeRef = useRef<((text: string) => Promise<void>) | null>(null);
+  // The remote shell is not known; bash, zsh, sh and ksh all read POSIX single quotes literally.
+  const typePaths = async (paths: string[]) => {
+    try {
+      const text = quoteDroppedPaths("sh", paths);
+      if (text === null || !typeRef.current) throw new Error("Cannot type these paths into the shell");
+      await typeRef.current(text);
+    } catch {
+      showToast((t) => t("terminal.fileDrop.pasteFailed"), "error");
+    }
+  };
+  const drop = useOsFileDrop(dropTarget, visible && connected, (paths) => {
+    const action = getSetting(terminalSetting).remoteFileDrop;
+    if (action === "upload") uploadDropped(paths);
+    else if (action === "path") void typePaths(paths);
+    else {
+      setRememberDrop(false);
+      setDropQuestion({ step: "action", paths });
+    }
   });
+  const chooseDropAction = (action: "upload" | "path") => {
+    if (dropQuestion?.step !== "action") return;
+    if (rememberDrop) setSetting(terminalSetting, { ...getSetting(terminalSetting), remoteFileDrop: action });
+    setDropQuestion(null);
+    if (action === "upload") uploadDropped(dropQuestion.paths);
+    else void typePaths(dropQuestion.paths);
+  };
   const chooseDropDirectory = (directory: string | null) => {
-    if (dropQuestion === null) return;
+    if (dropQuestion?.step !== "destination") return;
     setDropQuestion(null);
     void upload(dropQuestion.paths, directory);
   };
@@ -301,6 +338,7 @@ export function RemoteTerminalView({
             visible={visible && opened}
             colorScheme={host.terminalScheme}
             historyHostId={temporary ? undefined : host.id}
+            typeRef={typeRef}
             onTitleChange={(title) => {
               const updated = shellTitle.current !== title;
               shellTitle.current = title;
@@ -320,7 +358,24 @@ export function RemoteTerminalView({
       )}
       {drop.over && <span aria-hidden className="ring-primary pointer-events-none absolute inset-1 z-10 rounded-md ring-2 ring-inset" />}
       <Dialog open={visible && connected && dropQuestion !== null} onOpenChange={(open) => !open && setDropQuestion(null)}>
-        {dropQuestion !== null && (
+        {dropQuestion?.step === "action" && (
+          <DialogContent showCloseButton={false}>
+            <DialogHeader>
+              <DialogTitle>{t("terminal.fileDrop.actionTitle")}</DialogTitle>
+              <DialogDescription>{t("terminal.fileDrop.actionBody", { host: displayHost.name })}</DialogDescription>
+            </DialogHeader>
+            <div className="flex items-center gap-2">
+              <Checkbox id={`${paneId}-drop-remember`} checked={rememberDrop} onCheckedChange={(next) => setRememberDrop(next === true)} />
+              <Label htmlFor={`${paneId}-drop-remember`} className="text-xs font-normal">{t("terminal.fileDrop.remember")}</Label>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" autoFocus onClick={() => setDropQuestion(null)}>{t("terminal.fileDrop.cancel")}</Button>
+              <Button variant="outline" onClick={() => chooseDropAction("path")}>{t("terminal.fileDrop.typePaths")}</Button>
+              <Button onClick={() => chooseDropAction("upload")}>{t("terminal.fileDrop.upload")}</Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+        {dropQuestion?.step === "destination" && (
           <DialogContent showCloseButton={false}>
             <DialogHeader>
               <DialogTitle>{t("terminal.fileDrop.destinationTitle")}</DialogTitle>
