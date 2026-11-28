@@ -45,6 +45,10 @@ An application window with its own tabs, sidebar, and focus. Hosts, settings, Co
 One interactive shell running over a Connection, shown as a tab or a split pane.
 _Avoid_: Session, console, shell tab
 
+**Durable Terminal**:
+A Terminal whose shell keeps running on the Host while the app is detached from it, after a dropped Connection or after the app quits, so the user can attach to the same shell again and see what it printed meanwhile. It is attached, detached or ended. It is turned on per Host.
+_Avoid_: Persistent session, tmux session, screen session
+
 **Agent access**:
 Allows a local external MCP client to observe selected open Terminals on saved Hosts and, with Approval required, ask the user to review individual command proposals and file writes. It is off by default and enabled per Host.
 _Avoid_: AI assistant, automation
