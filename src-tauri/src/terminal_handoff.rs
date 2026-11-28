@@ -579,7 +579,7 @@ mod tests {
             let mut expected = b"pending".to_vec();
             if overflow {
                 let chunk = vec![b'!'; 64 * 1024];
-                while *state.borrow() == None {
+                while state.borrow().is_none() {
                     out(&route, &buffer, &chunk);
                     expected.extend(&chunk);
                 }
@@ -605,7 +605,7 @@ mod tests {
         for _ in 0..MAX_PENDING_MESSAGES {
             route.send(InvokeResponseBody::Json("{}".into()));
         }
-        assert_eq!(*state.borrow(), None);
+        assert!(state.borrow().is_none());
         route.send(InvokeResponseBody::Json("{}".into()));
         assert_eq!(*state.borrow(), Some(false));
         assert_eq!(output(&mut old), b"x");
