@@ -100,3 +100,17 @@ _Avoid_: Tunnel, port mapping
 **Connect only**:
 Connecting to a Host without opening a Terminal: the Connection stays open (with its auto-start Port forwards) until the user disconnects it.
 _Avoid_: Background connection, headless session
+
+### Carrying data between computers
+
+**Backup**:
+A passphrase-encrypted file holding the Hosts, Groups, Tags, Snippets, Bookmarks and portable settings, without any credentials.
+_Avoid_: Export (that is the unencrypted Host list export)
+
+**Sync target**:
+A location the user owns where several computers share one Backup: a folder, a WebDAV address or a git repository.
+_Avoid_: Cloud, account
+
+**Portable setting**:
+A setting that travels in a Backup and through a Sync target. Every other setting is local to the computer it was made on.
+_Avoid_: Synced setting, global setting
