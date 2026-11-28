@@ -32,6 +32,7 @@ import { watchTerminalProgress } from "./terminal-progress";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
 import { mergeOutput, type OutputMerger } from "./output-merge";
+import { coalesceResizes } from "./terminal-resize";
 import { terminalSetting } from "./terminal-prefs";
 import { notifyTrigger, watchTerminalBell } from "./terminal-notifications";
 import { looksLikeSecretPrompt, triggerSendApprovals, triggerSendInput } from "./trigger-send";
@@ -91,7 +92,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     let unregisterMove: (() => void) | undefined;
     let lastCwd = initialCwdRef.current;
     let fallback = false;
-    let canResize = false;
+    const resizes = coalesceResizes(resizeTerminal);
     let unregisterWriter: (() => void) | undefined;
     let releaseOutput: (() => void) | undefined;
     let screenOutput: OutputMerger | undefined;
@@ -151,7 +152,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       screenOutput?.dispose();
       screenOutput = undefined;
       id = undefined;
-      canResize = false;
+      resizes.detach();
       pendingInput = "";
       waitingForRestart = true;
       xterm.options.cursorBlink = false;
@@ -240,7 +241,6 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
           }
           id = opened;
           acks.attach(opened);
-          canResize = moved === undefined;
           const isCurrent = () => !disposed && !exited && id === opened;
           const pastePaths = async (paths: string[]) => {
             if (!isCurrent()) return;
@@ -284,11 +284,9 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
           // Catch up on any resize that happened while the shell was starting.
           if (moved && paneId !== undefined) {
             void movedTerminalReady(paneId)?.then(() => {
-              if (!isCurrent()) return;
-              canResize = true;
-              void resizeTerminal(opened, size());
+              if (isCurrent()) resizes.attach(opened, size());
             });
-          } else void resizeTerminal(opened, size());
+          } else resizes.attach(opened, size());
         },
         (error: unknown) => {
           if (disposed || exited) return;
@@ -312,9 +310,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         start();
       }
     });
-    const onResize = xterm.onResize((next) => {
-      if (id !== undefined && canResize) void resizeTerminal(id, next);
-    });
+    const onResize = xterm.onResize(({ cols, rows }) => resizes.request({ cols, rows }));
     const stopBell = watchTerminalBell(xterm, () => {
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
@@ -346,6 +342,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       pendingInput = "";
       onData.dispose();
       onResize.dispose();
+      resizes.detach();
       stopBell();
       onBufferChange.dispose();
       if (id !== undefined) void closeTerminal(id);
