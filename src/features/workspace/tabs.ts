@@ -3,7 +3,7 @@ import type { TabNotify } from "@/features/notifications/notification-policy";
 import { defaultTitleTemplate, type TerminalExitBehavior, type TerminalTitleSource } from "@/features/terminal/terminal-prefs";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/launches";
-import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
+import type { DurableTerminalRef, TerminalId, TmuxSessionRef } from "@/lib/ipc/terminal";
 import type { AnsiHue } from "@/theme/monogram-ink";
 import { paneCounts, type TmuxLayout } from "@/features/tmux/tmux-layout";
 import { paneInDirection, paneNeighbors, resizePaneInDirection, resizePaneLayout, type PaneDirection, type SplitResize } from "./pane-layout";
@@ -88,7 +88,17 @@ export type Pane = {
   durableEnded?: boolean;
   /** A remote Terminal in tmux view: its tmux windows are tabs of their own (`Tab.tmux`). */
   tmuxView?: true;
+  /** The tmux session its tmux view shows, saved so a new shell (after a drop or a restart) attaches to it again. */
+  tmuxSession?: TmuxSessionRef;
+  /** Its tmux windows' tabs when the Connection dropped, and the tab they followed: tmux view brings them back there. */
+  tmuxTabs?: TmuxTabsLeft;
 } & PaneKind;
+
+/** The tabs of a tmux view that ended with its Connection, kept until it comes back (never saved). */
+export interface TmuxTabsLeft {
+  after: string | null;
+  tabs: Tab[];
+}
 
 /** How a Terminal ended: its shell exited (`code` is `null` when unknown), or its Connection was lost for good. */
 export type TerminalEnd = { type: "exit"; code: number | null } | { type: "connectionLost" };
@@ -208,8 +218,14 @@ export type TabsAction =
   | { type: "durableTerminal"; paneId: string; durable: DurableTerminalRef | undefined; ended?: boolean }
   | { type: "showDockView"; paneId: string; view: TerminalDockView }
   | { type: "localCwd"; paneId: string; cwd: string }
-  /** The remote Terminal pane entered or left tmux view; leaving closes its tmux windows' tabs. */
-  | { type: "tmuxView"; paneId: string; active: boolean }
+  /**
+   * The remote Terminal pane entered or left tmux view; leaving closes its tmux windows' tabs.
+   * `resumable`: the Connection dropped, so tmux view may come back; its tabs are kept for then
+   * (`tmuxWindows` puts them back), else its session is forgotten.
+   */
+  | { type: "tmuxView"; paneId: string; active: boolean; resumable?: boolean }
+  /** The tmux session the pane's tmux view shows; `undefined`: it could not come back, so forget it and its tabs. */
+  | { type: "tmuxSession"; paneId: string; session: TmuxSessionRef | undefined }
   /**
    * The tmux windows of the tmux view in `paneId`, in tmux's order: each is a tab right after the
    * pane's tab, its panes laid out as tmux lays them out; tabs of windows not listed close.
@@ -508,7 +524,10 @@ function tmuxWindows(state: TabsState, { paneId, windows, current, chrome }: Ext
   const home = tabOfPane(state, paneId);
   const gateway = home && tabPanes(home).find((pane) => pane.id === paneId);
   if (!home || gateway?.kind !== "remote-terminal" || !gateway.tmuxView) return state;
-  const before = new Map(state.tabs.filter((tab) => tab.tmux?.view === paneId).map((tab) => [tab.tmux!.window, tab]));
+  const shownTabs = state.tabs.filter((tab) => tab.tmux?.view === paneId);
+  // Back after a drop: the tabs it had, where they were.
+  const left = shownTabs.length === 0 ? gateway.tmuxTabs : undefined;
+  const before = new Map((left?.tabs ?? shownTabs).map((tab) => [tab.tmux!.window, tab]));
   const opened = windows.map((window): Tab => {
     const old = before.get(window.id);
     const layout = tmuxPaneLayout(window.layout, ({ pane, cols, rows }) => ({
@@ -531,8 +550,9 @@ function tmuxWindows(state: TabsState, { paneId, windows, current, chrome }: Ext
   });
   const rest = state.tabs.filter((tab) => tab.tmux?.view !== paneId);
   const firstOld = state.tabs.findIndex((tab) => tab.tmux?.view === paneId);
+  const afterLeft = left?.after == null ? -1 : rest.findIndex((tab) => tab.id === left.after);
   // Where the tmux view's tabs were, or else right after its Terminal's tab.
-  const at = firstOld === -1 ? rest.indexOf(home) + 1 : firstOld;
+  const at = firstOld !== -1 ? firstOld : afterLeft !== -1 ? afterLeft + 1 : rest.indexOf(home) + 1;
   const tabs = [...rest.slice(0, at), ...opened, ...rest.slice(at)];
   const shown = state.tabs.find((tab) => tab.id === state.activeId);
   const watching = shown === home || shown?.tmux?.view === paneId;
@@ -540,7 +560,8 @@ function tmuxWindows(state: TabsState, { paneId, windows, current, chrome }: Ext
   let activeId = state.activeId;
   if (watching && currentTab) activeId = currentTab.id;
   else if (!tabs.some((tab) => tab.id === activeId)) activeId = currentTab?.id ?? home.id;
-  return { ...state, tabs, activeId };
+  const next = { ...state, tabs, activeId };
+  return gateway.tmuxTabs ? updatePane(next, paneId, (pane) => withoutTmux(pane, "tmuxTabs")) : next;
 }
 
 /** The shown tab's panes that wait to be shown join the startup queue, after every pane already in it. */
@@ -760,12 +781,21 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
     case "tmuxView": {
       const pane = state.tabs.flatMap(tabPanes).find((pane) => pane.id === action.paneId);
       if (pane?.kind !== "remote-terminal" || (pane.tmuxView === true) === action.active) return state;
+      if (action.active) return updatePane(state, action.paneId, (pane) => ({ ...pane, tmuxView: true as const }));
+      const kept = state.tabs.filter((tab) => tab.tmux?.view === action.paneId);
+      const first = state.tabs.indexOf(kept[0]!);
+      const after = first > 0 ? state.tabs[first - 1]!.id : null;
       return updatePane(state, action.paneId, (pane) => {
-        const next = { ...pane, tmuxView: true as const };
-        if (!action.active) delete (next as Pane).tmuxView;
-        return next;
+        const left = withoutTmux(pane, "tmuxView", "tmuxTabs");
+        if (!action.resumable) return withoutTmux(left, "tmuxSession");
+        return kept.length > 0 ? { ...left, tmuxTabs: { after, tabs: kept } } : left;
       });
     }
+    case "tmuxSession":
+      return updatePane(state, action.paneId, (pane) => {
+        if (pane.kind !== "remote-terminal") return pane;
+        return action.session ? { ...pane, tmuxSession: action.session } : withoutTmux(pane, "tmuxSession", "tmuxTabs");
+      });
     case "tmuxWindows":
       return tmuxWindows(state, action);
     case "connectRestoredPane":
@@ -990,6 +1020,13 @@ function replaceTab(state: TabsState, next: Tab): TabsState {
 function updateTab(state: TabsState, id: string, changes: Partial<Tab>): TabsState {
   const tab = state.tabs.find((tab) => tab.id === id);
   return tab ? replaceTab(state, { ...tab, ...changes }) : state;
+}
+
+/** `pane` without these tmux view fields. */
+function withoutTmux(pane: Pane, ...keys: ("tmuxView" | "tmuxSession" | "tmuxTabs")[]): Pane {
+  const next = { ...pane };
+  for (const key of keys) delete next[key];
+  return next;
 }
 
 function updatePane(state: TabsState, paneId: string, update: (pane: Pane) => Pane): TabsState {

@@ -14,11 +14,15 @@
 //! views that write it acknowledge it.
 
 mod action;
+pub(crate) mod client;
 mod control;
+pub mod history;
+mod session;
 
 pub use action::{Direction, SplitOrientation, TmuxAction};
 pub(crate) use control::is_pane_output_line;
 pub use control::{ControlEvent, ControlParser, Fed, Notification, PaneId, SessionId, WindowId};
+pub use session::TmuxSession;
 
 use serde::Serialize;
 
@@ -44,6 +48,19 @@ pub enum TmuxEvent {
     Control(ControlEvent),
     /// The Terminal is no longer in tmux view and shows its shell again.
     Left(TmuxLeft),
+    /// What draws a tmux pane as tmux holds it, history included, from a
+    /// full reset ([`history`]): it replaces whatever the pane showed, and
+    /// the pane's output after it follows on. Counted and acknowledged like
+    /// pane output.
+    History { pane: PaneId, data: Vec<u8> },
+    /// The session tmux view shows, as tmux reported it: a new shell
+    /// attaches to it again after a dropped Connection, and a restarted app
+    /// passes it back ([`crate::ssh::RemoteTerminalOptions::tmux_session`]).
+    Session(TmuxSession),
+    /// A new shell was to attach to the tmux session again, but tmux has no
+    /// such session any more (or the attach could not be typed): the
+    /// Terminal stays at its shell.
+    NotResumed,
 }
 
 /// Why a Terminal left tmux view.

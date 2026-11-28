@@ -7,7 +7,9 @@
 //! and a pane's output nobody acknowledges holds the Terminal back like
 //! screen output does. What the app does to tmux's windows and panes
 //! (`TmuxAction`) happens in tmux, and the layout tmux then notifies, which
-//! the app shows, is tmux's own.
+//! the app shows, is tmux's own. Panes of a session that already ran come
+//! with their history, and after a drop (or a restart) the Terminal attaches
+//! to the very session it showed, or stays at its shell and says so.
 
 mod support;
 
@@ -24,7 +26,7 @@ use sshastra_core::ssh::{
 };
 use sshastra_core::terminal::tmux::{
     ControlEvent, Direction, Notification, PaneId, SplitOrientation, TmuxAction, TmuxEvent,
-    TmuxLeft, TmuxReply, WindowId,
+    TmuxLeft, TmuxReply, TmuxSession, WindowId,
 };
 use sshastra_core::terminal::{
     ConnectionState, OutputBuffer, OutputFlow, TerminalEvent, TerminalId, TerminalOutput,
@@ -95,8 +97,10 @@ struct Shell {
     output: Vec<u8>,
     buffer: OutputBuffer,
     tmux: Vec<TmuxEvent>,
-    /// Each pane's output, unescaped.
+    /// Each pane's output, unescaped, from its last history on.
     panes: HashMap<PaneId, Vec<u8>>,
+    /// Each pane's last history.
+    histories: HashMap<PaneId, Vec<u8>>,
     flow: OutputFlow,
     /// Whether pane output is acknowledged as it arrives (screen output
     /// always is).
@@ -108,6 +112,12 @@ struct Shell {
 
 impl Shell {
     async fn open(sshd: &Sshd) -> Self {
+        let mut shell = Self::open_with(sshd, |_| {}).await;
+        shell.wait_for(|shell| shell.text().ends_with('$')).await;
+        shell
+    }
+
+    async fn open_with(sshd: &Sshd, set: impl FnOnce(&mut RemoteTerminalOptions)) -> Self {
         let known_hosts = tempfile::tempdir().unwrap();
         let logs = tempfile::tempdir().unwrap();
         let manager = Arc::new(ConnectionManager::new(KnownHosts::new(
@@ -115,6 +125,7 @@ impl Shell {
         )));
         let host = host(sshd);
         let mut options = RemoteTerminalOptions::for_host(&host, true);
+        set(&mut options);
         let connect = move || {
             let (manager, host) = (manager.clone(), host.clone());
             async move { manager.connect(&host, Arc::new(TrustingPrompter)).await }
@@ -137,7 +148,7 @@ impl Shell {
         let registry = TerminalRegistry::default();
         let id = registry.insert_with_output(Box::new(terminal), output);
         let log = registry.start_log(id, logs.path()).unwrap();
-        let mut shell = Self {
+        Self {
             registry,
             id,
             rx,
@@ -146,14 +157,13 @@ impl Shell {
             buffer,
             tmux: Vec::new(),
             panes: HashMap::new(),
+            histories: HashMap::new(),
             flow,
             ack_panes: true,
             connection: None,
             log,
             _dirs: (known_hosts, logs),
-        };
-        shell.wait_for(|shell| shell.text().ends_with('$')).await;
-        shell
+        }
     }
 
     fn take(&mut self, event: TerminalEvent) {
@@ -172,6 +182,13 @@ impl Shell {
                         .unwrap();
                 }
                 self.panes.entry(pane).or_default().extend_from_slice(&data);
+            }
+            TerminalEvent::Tmux(TmuxEvent::History { pane, data }) => {
+                self.registry
+                    .acknowledge_output(self.id, data.len())
+                    .unwrap();
+                self.panes.insert(pane, data.clone());
+                self.histories.insert(pane, data);
             }
             TerminalEvent::Tmux(event) => self.tmux.push(event),
             TerminalEvent::Connection(state) => self.connection = Some(state),
@@ -228,6 +245,42 @@ impl Shell {
         }
     }
 
+    /// Fetches a pane's history and takes events until it came.
+    async fn history(&mut self, pane: PaneId) -> String {
+        self.histories.remove(&pane);
+        let mut reply = self.registry.tmux_history(self.id, pane).unwrap();
+        let deadline = tokio::time::sleep(WAIT);
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                answer = &mut reply => {
+                    assert!(answer.expect("tmux answered").ok, "no history of {pane:?}");
+                    break;
+                }
+                Some(event) = self.rx.recv() => self.take(event),
+                () = &mut deadline => panic!("no history of {pane:?}"),
+            }
+        }
+        // The reply may overtake the history it follows.
+        self.wait_for(|shell| shell.histories.contains_key(&pane))
+            .await;
+        String::from_utf8_lossy(&self.histories[&pane]).into_owned()
+    }
+
+    fn entered(&self) -> usize {
+        self.tmux
+            .iter()
+            .filter(|event| **event == TmuxEvent::Entered)
+            .count()
+    }
+
+    fn session(&self) -> Option<&TmuxSession> {
+        self.tmux.iter().rev().find_map(|event| match event {
+            TmuxEvent::Session(session) => Some(session),
+            _ => None,
+        })
+    }
+
     fn pane_text(&self, pane: PaneId) -> String {
         String::from_utf8_lossy(self.panes.get(&pane).map_or(&[][..], Vec::as_slice)).into_owned()
     }
@@ -251,7 +304,7 @@ impl Shell {
         self.tmux.iter().fold(false, |in_view, event| match event {
             TmuxEvent::Entered => true,
             TmuxEvent::Left(_) => false,
-            TmuxEvent::Control(_) => in_view,
+            _ => in_view,
         })
     }
 
@@ -367,41 +420,6 @@ async fn control_mode_reports_windows_and_panes_and_leaving_it_gives_the_shell_b
     assert_no_protocol("the output", &String::from_utf8_lossy(&shell.output));
     shell.registry.stop_log(shell.id).unwrap();
     assert_no_protocol("the log", &std::fs::read_to_string(&shell.log).unwrap());
-    sshd.run_as_tester(&format!("tmux kill-session -t {session}"));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_dropped_connection_leaves_tmux_view_for_the_new_shell() {
-    let Some(sshd) = support::sshd(Service::Flaky) else {
-        return;
-    };
-    let mut shell = Shell::open(&sshd).await;
-    let session = session_name();
-    shell.type_line(&format!("tmux -CC -f /dev/null new-session -s {session}"));
-    shell
-        .wait_for(|shell| {
-            shell.in_view() && shell.notified(|n| matches!(n, Notification::SessionChanged { .. }))
-        })
-        .await;
-
-    sshd.drop_connections();
-    shell
-        .wait_for(|shell| shell.connection == Some(ConnectionState::Connected))
-        .await;
-    assert!(!shell.in_view());
-    assert!(shell
-        .tmux
-        .contains(&TmuxEvent::Left(TmuxLeft::ConnectionLost)));
-    shell.wait_for(|shell| shell.text().ends_with('$')).await;
-    shell.type_line("echo back-$((40+2))");
-    shell
-        .wait_for(|shell| shell.text().contains("back-42"))
-        .await;
-    // The tmux session goes on on the Host, ready to be attached again.
-    assert!(sshd
-        .run_as_tester("tmux list-sessions -F '#S'")
-        .lines()
-        .any(|name| name == session));
     sshd.run_as_tester(&format!("tmux kill-session -t {session}"));
 }
 
@@ -831,4 +849,261 @@ async fn what_the_app_does_to_panes_and_windows_happens_in_tmux_and_comes_back_a
     let windows = shell.tmux_reply("list-windows -F '#{window_id}'").await;
     assert_eq!(windows.lines, [format!("@{}", window.0)]);
     sshd.run_as_tester(&format!("tmux kill-session -t {session}"));
+}
+
+/// The words made of letters and digits in `text`, escape sequences left out.
+fn words(text: &str) -> Vec<String> {
+    let mut plain = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.next_if_eq(&'[').is_some() {
+                while chars.next_if(|c| !c.is_ascii_alphabetic()).is_some() {}
+            }
+            chars.next();
+            plain.push(' ');
+        } else {
+            plain.push(c);
+        }
+    }
+    plain
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn panes_of_a_session_that_ran_come_with_what_they_showed() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let session = session_name();
+    sshd.run_as_tester(&format!(
+        "tmux -f /dev/null new-session -d -s {session} -x 80 -y 20 && \
+         tmux send-keys -t {session} 'seq 1 400 | sed s/^/row/' Enter && \
+         tmux split-window -t {session} && \
+         tmux send-keys -t {session}.1 'echo pane-two-$((6*7))' Enter && \
+         sleep 1"
+    ));
+    let mut shell = Shell::open(&sshd).await;
+    shell.type_line(&format!("tmux -CC attach -t {session}"));
+    shell
+        .wait_for(|shell| {
+            shell.in_view() && shell.notified(|n| matches!(n, Notification::SessionChanged { .. }))
+        })
+        .await;
+
+    let panes = shell.tmux_reply("list-panes -F '#{pane_id}'").await;
+    let [first, second] = &panes.lines[..] else {
+        panic!("{panes:?}");
+    };
+    let first = shell.history(pane_id(first)).await;
+    // The whole history, not only the screen, and no more than tmux holds.
+    let rows = words(&first);
+    let start = rows.iter().position(|word| word == "row1").expect(&first);
+    let wanted: Vec<_> = (1..=400).map(|n| format!("row{n}")).collect();
+    assert_eq!(rows[start..start + 400], wanted[..]);
+    assert!(first.starts_with("\x1bc"));
+    let second = shell.history(pane_id(second)).await;
+    assert!(second.contains("pane-two-42"), "{second:?}");
+    sshd.run_as_tester(&format!("tmux kill-session -t {session}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn output_while_a_pane_s_history_is_fetched_is_neither_lost_nor_shown_twice() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = Shell::open(&sshd).await;
+    let session = session_name();
+    shell.type_line(&format!(
+        "tmux -CC -f /dev/null new-session -s {session} -x 80 -y 20"
+    ));
+    shell
+        .wait_for(|shell| {
+            shell.in_view() && shell.notified(|n| matches!(n, Notification::SessionChanged { .. }))
+        })
+        .await;
+    let pane = shell.tmux_reply("display-message -p '#{pane_id}'").await;
+    let pane = pane_id(&pane.lines[0]);
+    shell.tmux_command(&format!(
+        "send-keys -t %{} -l 'for i in $(seq 1 2000); do echo n$i; done; echo end-$((40+2))'",
+        pane.0
+    ));
+    shell.tmux_command(&format!("send-keys -t %{} Enter", pane.0));
+    shell
+        .wait_for(|shell| shell.pane_text(pane).contains("n300"))
+        .await;
+
+    shell.history(pane).await;
+    shell
+        .wait_for(|shell| shell.pane_text(pane).contains("end-42"))
+        .await;
+
+    // History, then the output after it: every line once, in order.
+    let numbers: Vec<_> = words(&shell.pane_text(pane))
+        .into_iter()
+        .filter(|word| word.starts_with('n') && word[1..].parse::<u32>().is_ok())
+        .collect();
+    let wanted: Vec<_> = (1..=2000).map(|n| format!("n{n}")).collect();
+    assert_eq!(numbers, wanted);
+    sshd.run_as_tester(&format!("tmux kill-session -t {session}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_drop_leaves_tmux_view_and_the_new_shell_attaches_to_the_same_session_again() {
+    let Some(sshd) = support::sshd(Service::Flaky) else {
+        return;
+    };
+    let mut shell = Shell::open(&sshd).await;
+    let session = session_name();
+    shell.type_line(&format!("tmux -CC -f /dev/null new-session -s {session}"));
+    shell.wait_for(|shell| shell.session().is_some()).await;
+    shell.tmux_command("new-window");
+    shell
+        .wait_for(|shell| shell.windows_added().len() == 2)
+        .await;
+    let listing = "list-windows -F '#{window_id} #{window_layout}'";
+    let before = shell.tmux_reply(listing).await.lines;
+    let identity = shell.session().cloned().unwrap();
+
+    sshd.drop_connections();
+    shell
+        .wait_for(|shell| shell.connection == Some(ConnectionState::Connected))
+        .await;
+    assert!(shell
+        .tmux
+        .contains(&TmuxEvent::Left(TmuxLeft::ConnectionLost)));
+    shell
+        .wait_for(|shell| {
+            shell.entered() == 2
+                && shell.in_view()
+                && shell.notified(
+                    |n| matches!(n, Notification::SessionChanged { session, .. } if *session == identity.session),
+                )
+        })
+        .await;
+    // The same session, the same windows and panes.
+    assert_eq!(shell.tmux_reply(listing).await.lines, before);
+    assert!(!shell.tmux.contains(&TmuxEvent::NotResumed));
+    assert_eq!(
+        sshd.run_as_tester(&format!(
+            "tmux list-clients -t {session} -F '#{{client_control_mode}}'"
+        ))
+        .lines()
+        .filter(|line| *line == "1")
+        .count(),
+        1,
+        "one control mode client, the one attached again"
+    );
+    sshd.run_as_tester(&format!("tmux kill-session -t {session}"));
+}
+
+/// What tmux says about session `target` on socket `socket`, as the app asks.
+fn identity(sshd: &Sshd, socket: &str, target: &str) -> TmuxSession {
+    let format = TmuxSession::QUERY
+        .trim_start_matches("display-message -p '")
+        .trim_end_matches('\'');
+    let said = sshd.run_as_tester(&format!(
+        "tmux -L {socket} display-message -p -t {target} \"{format}\""
+    ));
+    TmuxSession::parse(said.trim()).expect(&said)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_that_is_gone_leaves_the_shell_and_says_so() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let socket = session_name();
+    sshd.run_as_tester(&format!(
+        "tmux -L {socket} -f /dev/null new-session -d -s first"
+    ));
+    let gone = identity(&sshd, &socket, "first");
+    // A new tmux server on the same socket: its first session has the same id.
+    sshd.run_as_tester(&format!(
+        "tmux -L {socket} kill-server; \
+         for try in $(seq 50); do tmux -L {socket} -f /dev/null new-session -d -s second && break; sleep 0.2; done"
+    ));
+    let other = identity(&sshd, &socket, "second");
+    assert_eq!(other.session, gone.session);
+    assert_ne!(other, gone);
+
+    let mut shell = Shell::open_with(&sshd, |options| options.tmux_session = Some(gone)).await;
+    shell
+        .wait_for(|shell| shell.tmux.contains(&TmuxEvent::NotResumed))
+        .await;
+    assert_eq!(shell.entered(), 0, "{:#?}", shell.tmux);
+    shell.wait_for(|shell| shell.text().ends_with('$')).await;
+    shell.type_line("echo shell-$((40+2))");
+    shell
+        .wait_for(|shell| shell.text().contains("shell-42"))
+        .await;
+    assert_eq!(
+        sshd.run_as_tester(&format!("tmux -L {socket} list-clients"))
+            .trim(),
+        "",
+        "attached to no other session"
+    );
+    sshd.run_as_tester(&format!("tmux -L {socket} kill-server"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restarted_app_attaches_to_the_session_its_tmux_view_showed() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let session = session_name();
+    sshd.run_as_tester(&format!("tmux -f /dev/null new-session -d -s {session}"));
+    let identity = identity(&sshd, "default", &session);
+
+    let mut shell = Shell::open_with(&sshd, |options| {
+        options.tmux_session = Some(identity.clone());
+    })
+    .await;
+    shell
+        .wait_for(|shell| {
+            shell.in_view()
+                && shell.notified(
+                    |n| matches!(n, Notification::SessionChanged { name, .. } if *name == session),
+                )
+        })
+        .await;
+    sshd.run_as_tester(&format!("tmux kill-session -t {session}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pane_keeping_a_long_history_gives_only_its_newest_part() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let session = session_name();
+    sshd.run_as_tester(&format!(
+        "echo 'set -g history-limit 200000' > /tmp/{session}.conf && \
+         tmux -L {session} -f /tmp/{session}.conf new-session -d -s {session} -x 80 -y 20 && \
+         tmux -L {session} send-keys -t {session} 'seq 1 30000 | sed s/^/row/' Enter && \
+         while ! tmux -L {session} capture-pane -p -t {session} | grep -q row30000; do sleep 0.2; done"
+    ));
+    let mut shell = Shell::open(&sshd).await;
+    shell.type_line(&format!("tmux -L {session} -CC attach -t {session}"));
+    shell
+        .wait_for(|shell| {
+            shell.in_view() && shell.notified(|n| matches!(n, Notification::SessionChanged { .. }))
+        })
+        .await;
+    let pane = shell.tmux_reply("display-message -p '#{pane_id}'").await;
+    let history = shell.history(pane_id(&pane.lines[0])).await;
+
+    let rows: Vec<_> = words(&history)
+        .into_iter()
+        .filter(|word| word.starts_with("row"))
+        .collect();
+    let lines = sshastra_core::terminal::tmux::history::HISTORY_LINES as usize;
+    assert!(rows.len() <= lines + 20, "{} rows", rows.len());
+    assert_eq!(rows.last().map(String::as_str), Some("row30000"));
+    assert!(history.len() <= sshastra_core::terminal::tmux::history::HISTORY_BYTES + 64);
+    sshd.run_as_tester(&format!(
+        "tmux -L {session} kill-server; rm /tmp/{session}.conf"
+    ));
 }

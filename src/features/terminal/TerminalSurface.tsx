@@ -43,6 +43,7 @@ import {
   setTerminalBroadcasting,
   tmuxAction,
   tmuxCommand,
+  tmuxHistory,
   uploadAtPrompt,
   writeTerminal,
   type DurableTerminalAttach,
@@ -704,17 +705,19 @@ export function TerminalSurface({
         command: (command) => id === undefined ? Promise.reject(new Error("not open")) : tmuxCommand(id, command),
         act: (action) => id === undefined ? Promise.reject(new Error("not open")) : tmuxAction(id, action),
         acknowledge: acknowledgeTmux,
+        history: (pane) => id === undefined ? Promise.reject(new Error("not open")) : tmuxHistory(id, pane),
       }, (change) => onTmuxRef.current?.({ type: "windows", ...change }));
       tmuxViews.open(paneId, view);
       onTmuxRef.current?.({ type: "view", active: true });
       if (id === undefined) tmuxStartPending = true;
       else view.start();
     };
-    const leaveTmux = () => {
+    /** `resumable`: the Connection dropped, so the new shell attaches to the session again. */
+    const leaveTmux = (resumable = false) => {
       tmuxStartPending = false;
       if (!tmuxViews.get(paneId)) return;
       tmuxViews.close(paneId);
-      onTmuxRef.current?.({ type: "view", active: false });
+      onTmuxRef.current?.({ type: "view", active: false, resumable });
     };
 
     /** The pane closed with End: its Durable Terminal ends instead of detaching. */
@@ -730,10 +733,11 @@ export function TerminalSurface({
         screenOutput.push(event.data);
         return;
       }
-      if (event.type === "tmuxOutput") {
+      if (event.type === "tmuxOutput" || event.type === "tmuxHistory") {
         const view = tmuxViews.get(paneId);
-        if (view) view.output(event.pane, event.data);
-        else acknowledgeTmux(event.data.byteLength);
+        if (!view) acknowledgeTmux(event.data.byteLength);
+        else if (event.type === "tmuxOutput") view.output(event.pane, event.data);
+        else view.history(event.pane, event.data);
         return;
       }
       // Whatever follows output acts on the screen once that output is on it.
@@ -783,9 +787,19 @@ export function TerminalSurface({
           tmuxViews.get(paneId)?.notification(change.notification);
           return;
         }
+        if (change.type === "session") {
+          onTmuxRef.current?.({ type: "session", session: change.session });
+          return;
+        }
+        if (change.type === "notResumed") {
+          // Not counted as output: the offset stays the core's byte count.
+          xterm.write(`\r\n\x1b[2m${tRef.current("terminal.tmuxView.notResumed")}\x1b[0m\r\n`);
+          onTmuxRef.current?.({ type: "session", session: undefined });
+          return;
+        }
         setTmuxView(change.type === "entered");
         if (change.type === "entered") enterTmux();
-        else leaveTmux();
+        else leaveTmux(change.reason === "connectionLost");
         return;
       }
       if (event.type === "replaying") {
