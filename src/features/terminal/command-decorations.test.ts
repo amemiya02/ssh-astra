@@ -140,3 +140,20 @@ it("scrolls to a command and briefly highlights its prompt and command line", as
   await write(xterm, "\x1b[?1049h");
   expect(decorations.reveal(make)).toBe(false);
 });
+
+it("draws no mark, tick or menu for a command guessed from Enter without Shell integration", async () => {
+  const { xterm, marks, container } = screen();
+  const onClick = vi.fn();
+  attachCommandDecorations(xterm, marks, { colors, enabled: true, onClick });
+  await write(xterm, "$ ls");
+  marks.enter();
+  await write(xterm, "\r\na b\r\n$ ");
+  await begin(xterm, marks, "true");
+  await finish(xterm, marks, "", 0);
+
+  await vi.waitFor(() => expect(shown(container)).toEqual([{ state: "success", color: colors.success }]));
+  expect(ruler.filter((color) => color === colors.running)).toEqual([]);
+  container.querySelector<HTMLElement>(".terminal-command-mark")!.click();
+  expect(onClick).toHaveBeenCalledWith(expect.objectContaining({ commandLine: "true" }), expect.anything());
+  expect(marks.jump("previous")).toBe(true);
+});

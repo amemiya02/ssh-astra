@@ -16,14 +16,14 @@ afterEach(() => {
 });
 
 /** Selection needs a rendered Terminal; scrolling needs layout, which jsdom lacks, so only an unrendered one scrolls. */
-function screen(cols = 20, rows = 5, scrollback = 100, rendered = false) {
+function screen(cols = 20, rows = 5, scrollback = 100, rendered = false, integrated = false) {
   const xterm = new Terminal({ cols, rows, scrollback, allowProposedApi: true });
   terminals.push(xterm);
   if (rendered) {
     vi.stubGlobal("matchMedia", () => ({ addListener() {}, removeListener() {} }));
     xterm.open(document.body.appendChild(document.createElement("div")));
   }
-  const marks = attachCommandMarks(xterm);
+  const marks = attachCommandMarks(xterm, { integrated: () => integrated });
   return { xterm, marks };
 }
 
@@ -239,4 +239,100 @@ it("ends a command its dropped Connection never finished, without an exit code",
   expect(marks.commands()).toMatchObject([{ commandLine: "tail -f log", exitCode: undefined }]);
   expect(marks.commands()[0]!.endedAt).toBeTypeOf("number");
   expect(marks.lastOutput()).toBe("line");
+});
+
+/** A shell without any markers: the user types a command at its prompt and presses Enter. */
+async function typed(xterm: Terminal, marks: CommandMarks, line: string, output: string) {
+  await write(xterm, `$ ${line}`);
+  marks.enter();
+  await write(xterm, `\r\n${output}`);
+}
+
+it("without Shell integration, marks where Enter was pressed off the start of a line, for jumping only", async () => {
+  const { xterm, marks } = screen(20, 4);
+  for (const name of ["one", "two", "three"]) await typed(xterm, marks, `echo ${name}`, `${name}\r\n${name}\r\n${name}\r\n`);
+  // Enter at the start of a line marks nothing.
+  marks.enter();
+  await write(xterm, "\r\n$ ");
+
+  expect(marks.commands()).toEqual([]);
+  const buffer = xterm.buffer.active;
+  expect(buffer.baseY).toBe(10);
+  expect(marks.jump("previous")).toBe(true);
+  expect(buffer.viewportY).toBe(8);
+  marks.jump("previous");
+  expect(buffer.viewportY).toBe(4);
+  marks.jump("previous");
+  expect(buffer.viewportY).toBe(0);
+  marks.jump("next");
+  expect(buffer.viewportY).toBe(4);
+});
+
+const osc = (code: number, data: string) => `\x1b]${code};${data}\x07`;
+
+it("turns the prompt markers a shell configured for other terminals into complete Command marks", async () => {
+  const { xterm, marks } = screen(30);
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+  await write(xterm, `${osc(7, "file://box/home/me")}${osc(133, "A")}$ ${osc(133, "B")}ls -la`);
+  await write(xterm, `\r\n${osc(133, "C")}a\r\nb\r\n`);
+  now.mockReturnValue(1_800);
+  await write(xterm, `${osc(133, "D;0")}${osc(133, "A;aid=1")}$ ${osc(133, "B")}false\r\n${osc(133, "C")}`);
+  await write(xterm, `${osc(133, "D;1")}`);
+  // VS Code's form names the command line itself, escaped.
+  await write(xterm, `${osc(633, "P;Cwd=/tmp")}${osc(633, "A")}> ${osc(633, "B")}echo "a;b"\r\n`);
+  await write(xterm, `${osc(633, "E;echo \"a\\x3bb\";nonce")}${osc(633, "C")}a;b\r\n${osc(633, "D;0")}${osc(633, "A")}> ${osc(633, "B")}`);
+  now.mockRestore();
+
+  expect(marks.commands()).toMatchObject([
+    { line: 0, commandLine: "ls -la", cwd: "/home/me", exitCode: 0, startedAt: 1_000, endedAt: 1_800 },
+    { line: 3, commandLine: "false", cwd: "/home/me", exitCode: 1 },
+    { line: 4, commandLine: "echo \"a;b\"", cwd: "/tmp", exitCode: 0 },
+  ]);
+  expect(marks.outputText(marks.commands()[0]!)).toBe("a\nb");
+  expect(marks.lastOutput()).toBe("a;b");
+});
+
+it("marks a command once when the shell's own prompt markers and Enter both report it", async () => {
+  const { xterm, marks } = screen(30, 3);
+  for (const name of ["one", "two"]) {
+    // A two-line prompt: Enter is pressed a row below where the prompt starts.
+    await write(xterm, `${osc(133, "A")}me@box\r\n$ ${osc(133, "B")}echo ${name}`);
+    marks.enter();
+    await write(xterm, `\r\n${osc(133, "C")}${name}\r\n${osc(133, "D;0")}`);
+  }
+  await write(xterm, `${osc(133, "A")}me@box\r\n$ `);
+
+  expect(marks.commands().map(({ line, commandLine }) => [line, commandLine])).toEqual([[0, "echo one"], [3, "echo two"]]);
+  const buffer = xterm.buffer.active;
+  marks.jump("previous");
+  expect(buffer.viewportY).toBe(3);
+  marks.jump("previous");
+  expect(buffer.viewportY).toBe(0);
+});
+
+it("leaves other terminals' prompt markers and Enter to Shell integration while it reports the commands", async () => {
+  const { xterm, marks } = screen(30, 5, 100, false, true);
+  await chunk(xterm, marks, `${osc(133, "A")}${prompt}${osc(133, "B")}`, [{ type: "promptStart", promptId: 1 }]);
+  marks.enter();
+  await chunk(xterm, marks, `ls\r\n${osc(133, "C")}${start("ls")}a\r\n${osc(133, "D;0")}${end(0)}`, [
+    { type: "commandStart", commandLine: "ls" },
+    { type: "commandEnd", exitCode: 0 },
+  ]);
+  await chunk(xterm, marks, `${osc(133, "A")}${prompt}`, [{ type: "promptStart", promptId: 2 }]);
+
+  expect(marks.commands()).toMatchObject([{ line: 0, commandLine: "ls", exitCode: 0 }]);
+  expect(marks.lastOutput()).toBe("a");
+});
+
+it("keeps the commands guessed from Enter when the tab moves to another Window", async () => {
+  const source = screen(20, 4);
+  for (let i = 0; i < 2; i++) await typed(source.xterm, source.marks, `seq 5`, "1\r\n2\r\n3\r\n4\r\n5\r\n");
+  await write(source.xterm, "$ ");
+
+  const target = await moveToAnotherWindow(source);
+  expect(target.marks.commands()).toEqual([]);
+  target.marks.jump("previous");
+  expect(target.xterm.buffer.active.viewportY).toBe(6);
+  target.marks.jump("previous");
+  expect(target.xterm.buffer.active.viewportY).toBe(0);
 });
