@@ -492,6 +492,8 @@ In Shortcuts, each action lists its current key combinations. Select a combinati
 
 Terminal keyword highlighting uses the active Terminal palette. Settings → Terminal offers a switch for the built-in rules and a list of custom text or regular-expression rules. Matches use xterm decorations in the visible normal buffer.
 
+Settings → Triggers lists each Trigger as a bordered row (on/off checkbox, name, then pattern in mono and its action, scope and cooldown in muted `text-xs`, edit and remove icon buttons); adding or editing opens a dialog. A highlight Trigger paints its match like a manual highlight (the palette hue behind, AA ink over it). A hint is a one-row pill at the right edge of the matched line's last row, at most 40 cells and half the Terminal's width: the Terminal's font and foreground on `primary` 14% over the Terminal background, a `primary/45%` 1px border, 3px radius, ellipsis, and it never takes the pointer. Both go away when the column count changes.
+
 ### Theme gallery (signature)
 Settings lists every theme as a card (10px radius, 6px padding, auto-fill at min 10rem, 12px gaps), light and dark in their own groups. Each card is a miniature of the window drawn from that theme's own values (tab strip, sidebar, a few lines of Terminal text, the six ANSI swatches and a primary square) with the name in `text-xs` 500. Checked: primary border, `selected` fill, primary check. Hovering or focusing a card previews that theme across the whole window, Terminals included; leaving restores the committed one; click commits. The status bar's theme menu lists the same themes.
 

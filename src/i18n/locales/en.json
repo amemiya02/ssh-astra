@@ -961,6 +961,10 @@
     },
     "terminal": {
       "title": "Terminal notification"
+    },
+    "trigger": {
+      "title": "{{name}} on {{host}}",
+      "untitled": "Trigger fired on {{host}}"
     }
   },
   "status": {
@@ -1353,6 +1357,7 @@
     "sections": {
       "appearance": "Appearance",
       "terminal": "Terminal",
+      "triggers": "Triggers",
       "files": "Files",
       "connection": "Connection",
       "transfers": "Transfers",
@@ -1903,6 +1908,54 @@
         "label": "Check for updates on startup",
         "description": "When a newer version is out, the status bar offers to install it. Nothing is downloaded until you choose to."
       }
+    },
+    "triggers": {
+      "label": "Triggers",
+      "description": "When a line of Terminal output matches a pattern, highlight the match, send a notification or show a hint beside the line. Patterns ignore case. Up to {{max}} Triggers.",
+      "add": "Add Trigger",
+      "new": "New Trigger",
+      "edit": "Edit Trigger",
+      "editNamed": "Edit {{name}}",
+      "remove": "Remove {{name}}",
+      "enabled": "Turn on {{name}}",
+      "name": "Name",
+      "pattern": "Pattern",
+      "kind": "Pattern type",
+      "problems": {
+        "invalid": "Enter a valid regular expression.",
+        "matchesEmpty": "This pattern can match an empty line. Make it match some text.",
+        "tooLong": "Use at most {{max}} characters."
+      },
+      "action": "Action",
+      "actions": {
+        "highlight": "Highlight the match",
+        "notify": "Send a notification",
+        "hint": "Show a hint"
+      },
+      "hint": "Hint text",
+      "hintPlaceholder": "The Trigger's name",
+      "scope": "Applies to",
+      "scopes": {
+        "all": "All Terminals",
+        "tags": "Hosts with a Tag",
+        "hosts": "Chosen Hosts"
+      },
+      "tags": "Tags",
+      "hosts": "Hosts",
+      "noTags": "No Host has a Tag yet.",
+      "noHosts": "No Hosts saved yet.",
+      "removedHost": "Removed Host",
+      "cooldown": "Cooldown in seconds",
+      "cooldownHelp": "After it fires, the Trigger waits this long before it fires again in the same Terminal.",
+      "summary": {
+        "tags": "Tags: {{tags}}",
+        "hosts_one": "{{count}} Host",
+        "hosts_other": "{{count}} Hosts",
+        "cooldown_one": "{{count}} s cooldown",
+        "cooldown_other": "{{count}} s cooldown"
+      },
+      "save": "Save",
+      "cancel": "Cancel"
     }
   },
   "updates": {

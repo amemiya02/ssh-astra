@@ -190,6 +190,10 @@ export const settingRows = {
   customHighlighting: row("terminal", "settings.terminal.highlighting.custom",
     { en: "keyword highlighting syntax regex regular expression pattern colour color", zh: "关键词 高亮 语法 正则表达式 模式 颜色 着色", "zh-Hant": "關鍵字 醒目提示 語法 規則運算式 模式 顏色 上色" }, "settings.terminal.highlighting.description",
   ),
+  triggers: row("triggers", "settings.triggers.label",
+    { en: "trigger automation watch output pattern regex match alert notify notification hint highlight cooldown", zh: "触发器 自动 监视 输出 模式 正则 匹配 提醒 通知 提示 高亮 冷却", "zh-Hant": "觸發器 自動 監看 輸出 模式 規則運算式 相符 提醒 通知 提示 醒目提示 冷卻" },
+    "settings.triggers.description",
+  ),
 
   showModified: row("files", "settings.files.showModified",
     { en: "file list timestamp mtime last changed", zh: "文件列表 时间戳 最后修改", "zh-Hant": "檔案清單 時間戳記 最後修改" },

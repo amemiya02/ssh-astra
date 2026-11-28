@@ -11,12 +11,14 @@ import type { SettingsCategory } from "./setting-rows";
 import { ShortcutsSection } from "./shortcuts-section";
 import { TerminalSection } from "./terminal-section";
 import { TransfersSection } from "./transfers-section";
+import { TriggersSection } from "./triggers-section";
 import { UpdatesSection } from "./updates-section";
 
 /** Register a category once its settings are available in the app. */
 export const settingsPageSections: readonly { id: SettingsCategory; Component: ComponentType }[] = [
   { id: "appearance", Component: AppearanceCategory },
   { id: "terminal", Component: TerminalSection },
+  { id: "triggers", Component: TriggersSection },
   { id: "files", Component: FilesSection },
   { id: "connection", Component: ConnectionSection },
   { id: "transfers", Component: TransfersSection },

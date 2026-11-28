@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandFinishedNotice, shouldNotifyOutput, shouldSendNotification } from "./notification-policy";
+import { commandFinishedNotice, shouldNotifyOutput, shouldNotifyTrigger, shouldSendNotification } from "./notification-policy";
 
 it("drops a notification while the app window is in front", () => {
   expect(shouldSendNotification({ foreground: true, enabled: true })).toBe(false);
@@ -78,4 +78,10 @@ describe("new output in a tab", () => {
   it("notifies once until the tab has been seen again", () => {
     expect(shouldNotifyOutput({ tab: { output: true }, attention: unseen, notifiedSinceSeen: true })).toBe(false);
   });
+});
+
+it("notifies for a Trigger unless its tab is shown in a focused window", () => {
+  expect(shouldNotifyTrigger({ windowFocused: true, tabVisible: true })).toBe(false);
+  expect(shouldNotifyTrigger({ windowFocused: true, tabVisible: false })).toBe(true);
+  expect(shouldNotifyTrigger({ windowFocused: false, tabVisible: true })).toBe(true);
 });

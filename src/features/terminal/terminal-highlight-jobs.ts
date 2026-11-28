@@ -1,6 +1,10 @@
+import type { PatternRule } from "./terminal-highlighting";
 import type { HighlightReply, HighlightRequest } from "./terminal-highlight-worker";
 
-type Result = Extract<HighlightReply, { matches: unknown }> | { timedOut: number } | { unavailable: true };
+/** A finished batch, or why it has none: the rule at `timedOut` ran too long, or no Worker could start. */
+export type HighlightResult<T> = T | { timedOut: number } | { unavailable: true };
+type Answer = Exclude<HighlightReply, { ruleStarted: number }>;
+type Result = HighlightResult<Answer>;
 type Job = HighlightRequest & { done: (result: Result) => void };
 
 const startupTimeout = 2_000;
@@ -48,7 +52,7 @@ function startNext() {
   if (current || !queue.length) return;
   current = queue.shift()!;
   lastRule = undefined;
-  const { lines, rules } = current;
+  const { lines, rules, triggers } = current;
   try {
     if (!worker) {
       worker = new Worker(new URL("./terminal-highlight-worker.ts", import.meta.url), { type: "module" });
@@ -65,15 +69,29 @@ function startNext() {
     } else {
       armTimeout(ruleTimeout);
     }
-    worker.postMessage({ lines, rules } satisfies HighlightRequest);
+    worker.postMessage(triggers ? { lines, rules, triggers } : { lines, rules });
   } catch {
     fail();
   }
 }
 
 /** At most one Worker per window. Each pane can cancel its own queued or running batch. */
-export function requestHighlightMatches(request: HighlightRequest, done: Job["done"]): () => void {
-  const job = { ...request, done };
+export function requestHighlightMatches(
+  request: Extract<HighlightRequest, { triggers?: undefined }>,
+  done: (result: HighlightResult<Extract<Answer, { matches: unknown }>>) => void,
+): () => void {
+  return enqueue({ ...request, done: done as Job["done"] });
+}
+
+/** Which Trigger patterns match each line, on the same Worker and with the same timeouts as keyword highlights. */
+export function requestTriggerHits(
+  request: { lines: string[]; rules: PatternRule[] },
+  done: (result: HighlightResult<Extract<Answer, { hits: unknown }>>) => void,
+): () => void {
+  return enqueue({ ...request, triggers: true, done: done as Job["done"] });
+}
+
+function enqueue(job: Job): () => void {
   queue.push(job);
   queueMicrotask(startNext);
   return () => {
