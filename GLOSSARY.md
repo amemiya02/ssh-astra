@@ -69,6 +69,10 @@ _Avoid_: Block, cell
 A finished command whose output rows are taken out of the Terminal's screen, leaving its prompt and command line and one labelled row that unfolds it. Search and selection skip the hidden rows; copying its output still gives all of it.
 _Avoid_: Collapsed block
 
+**Fix suggestion**:
+A command line (or, for a merge request link, a page) the app offers after a command fails in a common way: a taken port, a push with no upstream branch, a misspelled command or subcommand. Taking it only fills the command line; the user runs it.
+_Avoid_: Quick fix, autocorrect
+
 **Command outline**:
 The Commands tab beside a remote Terminal: a list of that Terminal's Command marks, newest first, to filter by command line, jump to, copy from or run again.
 _Avoid_: Command history, which is saved per Host; command list, blocks panel
