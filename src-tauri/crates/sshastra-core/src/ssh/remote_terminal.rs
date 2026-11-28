@@ -26,6 +26,7 @@
 //! helper, it runs as an ordinary Terminal and [`RemoteTerminal::durable`]
 //! says why.
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,7 +46,7 @@ use super::{
     shell_quote, BoxFuture, ConnectError, ConnectStage, Connection, Prompter, RemoteShell,
 };
 use crate::hosts::Host;
-use crate::terminal::tmux::{Piece, TmuxEvent, TmuxView};
+use crate::terminal::tmux::{ControlEvent, Piece, TmuxEvent, TmuxReply, TmuxView};
 use crate::terminal::{
     ConnectionState, IdlePrompt, InTerminalTransfer, OutputBuffer, OutputDecoder, OutputFlow,
     Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, Terminal,
@@ -142,8 +143,9 @@ enum Command {
     },
     /// Broadcast types into this Terminal, or stopped.
     Broadcasting(bool),
-    /// A tmux command line for tmux view, with its newline.
-    Tmux(Vec<u8>),
+    /// A tmux command line for tmux view, with its newline, and who waits
+    /// for its reply.
+    Tmux(Vec<u8>, oneshot::Sender<TmuxReply>),
     UploadAtPrompt {
         prompt_id: u64,
         paths: Vec<std::path::PathBuf>,
@@ -334,6 +336,7 @@ impl RemoteTerminal {
             replay_until: None,
             transfer,
             tmux: TmuxView::new(),
+            tmux_replies: VecDeque::new(),
         };
         match shell {
             Some(shell) => {
@@ -514,13 +517,19 @@ impl Terminal for RemoteTerminal {
         self.send(Command::Broadcasting(on))
     }
 
-    fn tmux_command(&mut self, command: &str) -> Result<()> {
+    fn tmux_command(&mut self, command: &str) -> Result<oneshot::Receiver<TmuxReply>> {
         if command.contains(['\n', '\r']) {
             return Err(TerminalError::Io("a tmux command is one line".into()));
         }
+        // An empty line detaches the tmux client.
+        if command.trim().is_empty() {
+            return Err(TerminalError::Io("a tmux command is not empty".into()));
+        }
         let mut line = self.charset.encode_input(command.as_bytes());
         line.push(b'\n');
-        self.send(Command::Tmux(line))
+        let (reply, answer) = oneshot::channel();
+        self.send(Command::Tmux(line, reply))?;
+        Ok(answer)
     }
 
     fn upload_at_prompt(&mut self, prompt_id: u64, paths: Vec<std::path::PathBuf>) -> Result<()> {
@@ -891,6 +900,9 @@ struct Runner {
     /// The tmux view stage, before the In-terminal transfer stage: in tmux
     /// view, output goes to tmux events instead of the screen.
     tmux: TmuxView,
+    /// Who waits for the replies to the tmux commands sent, in order: tmux
+    /// answers this client's commands in the order it read them.
+    tmux_replies: VecDeque<oneshot::Sender<TmuxReply>>,
 }
 
 impl Runner {
@@ -1164,6 +1176,7 @@ impl Runner {
                             transfer.connection_lost(same_shell);
                         }
                         if let Some(left) = self.tmux.connection_lost(same_shell) {
+                            self.tmux_replies.clear();
                             (self.sink)(TerminalEvent::Tmux(left));
                         }
                         return Ok(cwd);
@@ -1223,9 +1236,9 @@ impl Runner {
                     | Command::FollowDirectory { .. }
                     | Command::UploadAtPrompt { .. }
                         if self.tmux.is_active() => {}
-                    Command::Tmux(line) => {
-                        if self.tmux.is_active() {
-                            let _ = shell.write(&line);
+                    Command::Tmux(line, reply) => {
+                        if self.tmux.is_active() && shell.write(&line).is_ok() {
+                            self.tmux_replies.push_back(reply);
                         }
                     }
                     Command::Data(bytes) => {
@@ -1335,9 +1348,25 @@ impl Runner {
             match piece {
                 Piece::Screen(bytes) => self.show_screen(bytes),
                 Piece::Tmux(event) => {
-                    if event == TmuxEvent::Entered {
+                    match &event {
                         // A line held as a possible trigger ended there.
-                        self.show_transfer_held();
+                        TmuxEvent::Entered => self.show_transfer_held(),
+                        TmuxEvent::Control(ControlEvent::Reply {
+                            ok,
+                            from_this_client: true,
+                            lines,
+                            ..
+                        }) => {
+                            if let Some(reply) = self.tmux_replies.pop_front() {
+                                let _ = reply.send(TmuxReply {
+                                    ok: *ok,
+                                    lines: lines.clone(),
+                                });
+                            }
+                        }
+                        // Commands still unanswered get no reply.
+                        TmuxEvent::Left(_) => self.tmux_replies.clear(),
+                        TmuxEvent::Control(_) => {}
                     }
                     (self.sink)(TerminalEvent::Tmux(event));
                 }
@@ -1463,7 +1492,7 @@ impl Runner {
                 Ok(false)
             }
             Command::Data(_)
-            | Command::Tmux(_)
+            | Command::Tmux(..)
             | Command::ConnectionData { .. }
             | Command::FollowDirectory { .. }
             | Command::UploadAtPrompt { .. }

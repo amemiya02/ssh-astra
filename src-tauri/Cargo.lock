@@ -5599,6 +5599,7 @@ name = "sshastra"
 version = "0.4.0"
 dependencies = [
  "arboard",
+ "base64 0.22.1",
  "block2",
  "cap-fs-ext",
  "cap-std",

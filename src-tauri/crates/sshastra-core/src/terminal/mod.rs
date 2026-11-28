@@ -237,9 +237,13 @@ pub trait Terminal: Send {
         ))
     }
     /// In tmux view, sends one tmux command (a line of the control mode
-    /// protocol, without its newline); its reply follows as a
-    /// [`tmux::ControlEvent::Reply`]. Out of tmux view it is dropped.
-    fn tmux_command(&mut self, _command: &str) -> Result<()> {
+    /// protocol, without its newline). The receiver gets its reply (also
+    /// sent as a [`tmux::ControlEvent::Reply`]); it is dropped unanswered
+    /// when the Terminal is not in tmux view or leaves it first.
+    fn tmux_command(
+        &mut self,
+        _command: &str,
+    ) -> Result<tokio::sync::oneshot::Receiver<tmux::TmuxReply>> {
         Err(TerminalError::Io(
             "tmux view needs a remote Terminal".into(),
         ))
