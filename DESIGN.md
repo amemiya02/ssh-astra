@@ -333,6 +333,8 @@ Within a tab, the focused pane splits to the right or down. Nested panes share a
 
 **Host list selection.** Click a Host or press Space to select it. Cmd or Ctrl toggles a Host and Shift selects a range in the displayed Host order. The sidebar footer shows the selection count and opens actions for the selection. Enter or double-click opens a Terminal on the focused Host.
 
+**Command palette.** A Host row shows its Connection dot (with `tabs.status` text for assistive tech) and, when a Terminal on it is open in the Window, an Open badge (1px border, 4px corners, `text-xs` muted). Choosing it switches to that Terminal; holding Cmd (macOS) or Ctrl while pressing Enter or clicking opens another. A leading `>` lists only actions, a leading `@` only the focused remote Terminal's commands, newest first, as 8px state dots and mono command lines (addresses hidden in privacy mode, folded ones noted as Folded); choosing one scrolls the Terminal there like the Command outline. Without Command marks `@` says why instead of a list. A muted `text-xs` line under the list names both prefixes and the modifier.
+
 **Quick connect.** A valid SSH address adds an outline action above the Hosts on Home and the first result in the command palette. Both read “Connect to …” and switch to “Quick connect” in privacy mode. An exact saved Host name takes priority in either search.
 
 **Save as Host.** A Temporary Host offers this action in its tab menu and, when focused, at the right of the status bar. The Host editor fills in the connection details and asks for a name. Saving keeps the same Connection, Terminals and File panels.

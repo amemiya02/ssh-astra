@@ -6,7 +6,7 @@ import { IconButton } from "@/components/IconButton";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { commandMarkState, type CommandMarkState } from "./command-decorations";
+import { commandMarkDot, commandMarkState } from "./command-decorations";
 import type { CommandMark } from "./command-marks";
 import { filterCommands, useCommandOutlineSource, useOutlineCommands, type CommandOutlineSource } from "./command-outline";
 import { CommandMarkMenuItems } from "./CommandMarkMenu";
@@ -14,13 +14,6 @@ import { useShellIntegration } from "./shellIntegration";
 
 /** How much of a command's output the hover preview shows. */
 const previewLines = 8;
-
-const stateDot: Record<CommandMarkState, string> = {
-  running: "bg-primary",
-  success: "bg-success",
-  failure: "bg-destructive",
-  interrupted: "bg-muted-foreground",
-};
 
 /** Stable React keys for marks, which carry no id of their own. */
 const markKeys = new WeakMap<CommandMark, number>();
@@ -87,7 +80,7 @@ export function CommandOutline({ paneId, previewSide = "left" }: { paneId: strin
                   <TooltipPrimitive.Trigger asChild>
                     <button type="button" onClick={() => source.reveal(mark)}
                       className="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset">
-                      <span aria-hidden className={cn("size-2 shrink-0 rounded-full", stateDot[state])} />
+                      <span aria-hidden className={cn("size-2 shrink-0 rounded-full", commandMarkDot[state])} />
                       <span dir="ltr" className={cn("min-w-0 flex-1 truncate font-mono text-xs", !mark.commandLine && "text-muted-foreground italic")}>
                         {mark.commandLine || t("terminal.commandOutline.unknownCommand")}
                       </span>
