@@ -11,6 +11,7 @@ mod local_pty;
 mod local_shells;
 mod log_text;
 mod output;
+mod output_buffer;
 mod recording;
 mod registry;
 mod shell_integration;
@@ -23,6 +24,7 @@ pub use local_pty::{LocalPty, ShellCommand};
 pub use local_shells::{local_shell_command, local_shells, local_wsl_paths, LocalShell};
 pub use log_text::TerminalLogText;
 pub use output::{OutputKind, OutputStatus, TerminalOutput};
+pub use output_buffer::{OutputBuffer, OutputSince};
 pub use registry::{SavedTerminalMetadata, TerminalId, TerminalRegistry};
 pub use shell_integration::{CwdParser, ShellOutput, Shown, INJECTION, REPORT_CWD};
 
@@ -154,6 +156,8 @@ pub enum TerminalError {
     Recording(std::io::Error),
     #[error("no such terminal: {0}")]
     NotFound(TerminalId),
+    #[error("the Terminal has sent {end} output bytes, not {offset}")]
+    OffsetAhead { offset: u64, end: u64 },
 }
 
 pub type Result<T, E = TerminalError> = std::result::Result<T, E>;
