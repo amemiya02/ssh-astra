@@ -124,3 +124,19 @@ it("reports the command under the pointer", async () => {
   element.dispatchEvent(new MouseEvent("mouseleave"));
   expect(onHover).toHaveBeenLastCalledWith(undefined);
 });
+
+it("scrolls to a command and briefly highlights its prompt and command line", async () => {
+  const { xterm, marks, container } = screen();
+  const decorations = attachCommandDecorations(xterm, marks, { colors, enabled: false, highlightMs: 400 });
+  await begin(xterm, marks, "make");
+  await finish(xterm, marks, "built", 0);
+  await begin(xterm, marks, "make test");
+  const [make] = marks.commands() as [CommandMark];
+
+  expect(decorations.reveal(make)).toBe(true);
+  await vi.waitFor(() => expect(container.querySelectorAll(".terminal-command-highlight")).toHaveLength(1));
+  await vi.waitFor(() => expect(container.querySelectorAll(".terminal-command-highlight")).toHaveLength(0));
+
+  await write(xterm, "\x1b[?1049h");
+  expect(decorations.reveal(make)).toBe(false);
+});
