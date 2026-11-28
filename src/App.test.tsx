@@ -30,6 +30,7 @@ import type { Transfer } from "@/lib/ipc/transfers";
 import { getSetting, startSettings, type SettingsBackend } from "@/lib/storage";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 import { statusClearDelay } from "@/features/workspace/tab-activity";
+import { OUTPUT_MERGE_MS } from "@/features/terminal/output-merge";
 import { App } from "./App";
 
 vi.hoisted(() => {
@@ -565,6 +566,8 @@ it("asks for a destination after reconnecting when the replacement shell has yet
 
 async function flushTerminalOutput() {
   await act(async () => {
+    // Output close behind earlier output waits for the merged write.
+    await new Promise((resolve) => setTimeout(resolve, OUTPUT_MERGE_MS * 2));
     await Promise.all([...testTerminals].map((terminal) => new Promise<void>((resolve) => terminal.write("", resolve))));
   });
 }

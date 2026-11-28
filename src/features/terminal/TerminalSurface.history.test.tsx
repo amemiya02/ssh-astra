@@ -13,6 +13,7 @@ import { ThemeContext } from "@/theme/theme-context";
 import { appearanceSetting } from "@/theme/theme";
 import { appThemes } from "@/theme/themes";
 import { CommandOutline } from "./CommandOutline";
+import { OUTPUT_MERGE_MS } from "./output-merge";
 import { TerminalSurface } from "./TerminalSurface";
 import { terminalSetting } from "./terminal-prefs";
 
@@ -84,6 +85,8 @@ async function mount(history = Promise.resolve(["echo saved command"]), completi
   const shellText = () => terminal.buffer.active.getLine(terminal.buffer.active.cursorY)?.translateToString(true);
   const receive = (text: string) => act(async () => {
     output(text);
+    // Output close behind earlier output waits for the merged write.
+    await new Promise((resolve) => setTimeout(resolve, OUTPUT_MERGE_MS * 2));
     await new Promise<void>((resolve) => terminal.write("", resolve));
   });
   const prompt = (verified = true, cwd?: string) => act(async () => {

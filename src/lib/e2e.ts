@@ -16,13 +16,15 @@ export interface E2eHooks {
   /** Minimal buffer and renderer observations for the manual benchmark. */
   terminalMetrics(tailLines?: number): TerminalMetrics[];
   setFocusedCursorBlink(enabled: boolean): void;
-  trackOutput(terminal: Terminal, data: Uint8Array, onParsed?: () => void): void;
+  /** Writes output to `terminal`, counting it; `messages` is how many output messages the write merges. */
+  trackOutput(terminal: Terminal, data: Uint8Array, onParsed?: () => void, messages?: number): void;
   trackInput(terminal: Terminal, characters: number): void;
 }
 
 interface TerminalCounters {
   renders: number;
   outputMessages: number;
+  outputWrites: number;
   outputBytes: number;
   pendingOutputBytes: number;
   peakPendingOutputBytes: number;
@@ -79,13 +81,14 @@ export const e2eHooks: E2eHooks | null =
           if (!terminal) throw new Error("No Terminal has focus");
           terminal.options.cursorBlink = enabled;
         },
-        trackOutput: (terminal, data, onParsed) => {
+        trackOutput: (terminal, data, onParsed, messages = 1) => {
           const counters = terminals.get(terminal);
           if (!counters) {
             terminal.write(data, onParsed);
             return;
           }
-          counters.outputMessages++;
+          counters.outputMessages += messages;
+          counters.outputWrites++;
           counters.outputBytes += data.byteLength;
           counters.pendingOutputBytes += data.byteLength;
           counters.peakPendingOutputBytes = Math.max(counters.peakPendingOutputBytes, counters.pendingOutputBytes);
@@ -109,6 +112,7 @@ export function exposeTerminal(xterm: Terminal): () => void {
   const counters: TerminalCounters = {
     renders: 0,
     outputMessages: 0,
+    outputWrites: 0,
     outputBytes: 0,
     pendingOutputBytes: 0,
     peakPendingOutputBytes: 0,

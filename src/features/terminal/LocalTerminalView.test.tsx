@@ -113,7 +113,11 @@ it("acknowledges written output to the core in batches, including output from be
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   act(() => root.render(<LocalTerminalView />));
   const detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal);
-  const parsed = () => new Promise<void>((done) => terminal.write("", done));
+  // Waits out the merge window too, so output merged into a later write is on the screen.
+  const parsed = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise<void>((done) => terminal.write("", done));
+  };
   const output = (bytes: number) => new TextEncoder().encode("x".repeat(bytes));
   try {
     const [, receive] = vi.mocked(openLocalTerminal).mock.calls[0]!;
@@ -134,6 +138,42 @@ it("acknowledges written output to the core in batches, including output from be
     expect(vi.mocked(acknowledgeTerminalOutput).mock.calls).toEqual([[7, 40 * 1024], [7, 32 * 1024 + 10]]);
   } finally {
     detach();
+    terminal.dispose();
+    act(() => root.unmount());
+  }
+});
+
+it("writes the first output after a quiet spell at once, merges what follows and acknowledges what it wrote", async () => {
+  vi.mocked(openLocalTerminal).mockClear().mockResolvedValue({ id: 8, shellProgram: "bash", wslDistribution: null });
+  vi.mocked(acknowledgeTerminalOutput).mockClear().mockResolvedValue();
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  const writes: number[] = [];
+  const write = terminal.write.bind(terminal);
+  vi.spyOn(terminal, "write").mockImplementation((data, callback) => {
+    writes.push(typeof data === "string" ? data.length : data.byteLength);
+    write(data, callback);
+  });
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  act(() => root.render(<LocalTerminalView />));
+  let detach: (() => void) | undefined;
+  await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal); });
+  const settled = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise<void>((done) => terminal.write("", done));
+  };
+  try {
+    const [, receive] = vi.mocked(openLocalTerminal).mock.calls[0]!;
+    const chunk = new TextEncoder().encode("l".repeat(1024));
+    receive({ type: "output", data: chunk });
+    expect(writes).toEqual([1024]);
+    for (let i = 0; i < 39; i++) receive({ type: "output", data: chunk });
+    expect(writes).toEqual([1024]);
+    await settled();
+    expect(writes.filter((bytes) => bytes > 0)).toEqual([1024, 39 * 1024]);
+    expect(vi.mocked(acknowledgeTerminalOutput).mock.calls).toEqual([[8, 40 * 1024]]);
+  } finally {
+    detach?.();
     terminal.dispose();
     act(() => root.unmount());
   }

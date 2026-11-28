@@ -40,6 +40,7 @@ import { attachStickyCommand } from "./sticky-command";
 import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
+import { mergeOutput } from "./output-merge";
 import { notifyCommandFinished, notifyNewOutput, watchTerminalNotifications } from "./terminal-notifications";
 import { watchTerminalProgress } from "./terminal-progress";
 import { TerminalCompletionList } from "./TerminalCompletionList";
@@ -329,6 +330,17 @@ export function TerminalSurface({
     const stopReview = shellIntegration.store.subscribe(() => invalidateAgentReview(paneId));
     const output = terminalOutputs.track(paneId);
     const acks = trackOutputAcks();
+    const screenOutput = mergeOutput((data, messages) => {
+      promptInput.beforeWrite();
+      suggestions.hide();
+      const bytes = data.byteLength;
+      const written = () => {
+        acks.written(bytes);
+        afterOutput();
+      };
+      if (e2eHooks) e2eHooks.trackOutput(xterm, data, written, messages);
+      else xterm.write(data, written);
+    });
     if (moved?.log) output.status("log", { state: "active" });
     if (moved?.recording) output.status("recording", { state: "active" });
     const size = () => ({ cols: xterm.cols, rows: xterm.rows });
@@ -351,26 +363,20 @@ export function TerminalSurface({
 
     void openSurface((event) => {
       if (lifetime.signal.aborted || exited) return;
-      if (event.type === "moveFence") {
-        invalidateAgentReview(paneId, true);
-        resetSuggestions();
-        receiveMoveFence(paneId, event.token);
-        return;
-      }
       if (event.type === "output") {
         if (activity && activityTabId !== undefined && event.data.length > 0) {
           activity.output(activityTabId);
           if (activity.claimOutputNotice(activityTabId)) notifyNewOutput(labelRef.current, activityTabId);
         }
-        promptInput.beforeWrite();
-        suggestions.hide();
-        const bytes = event.data.byteLength;
-        const written = () => {
-          acks.written(bytes);
-          afterOutput();
-        };
-        if (e2eHooks) e2eHooks.trackOutput(xterm, event.data, written);
-        else xterm.write(event.data, written);
+        screenOutput.push(event.data);
+        return;
+      }
+      // Whatever follows output acts on the screen once that output is on it.
+      screenOutput.flush();
+      if (event.type === "moveFence") {
+        invalidateAgentReview(paneId, true);
+        resetSuggestions();
+        receiveMoveFence(paneId, event.token);
         return;
       }
       if (event.type === "cwd") {
@@ -528,6 +534,7 @@ export function TerminalSurface({
 
     return () => {
       lifetime.abort();
+      screenOutput.dispose();
       acks.detach();
       suggestionsRef.current = null;
       completionRef.current = null;
