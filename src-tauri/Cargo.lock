@@ -5620,6 +5620,7 @@ dependencies = [
  "chrono",
  "dunce",
  "encoding_rs",
+ "futures-util",
  "glob",
  "hmac",
  "httparse",

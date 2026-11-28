@@ -70,5 +70,8 @@ try {
     env: releaseEnv, stdio: ["ignore", "inherit", "inherit"],
   });
 } finally {
-  printOutput("docker", [...compose, "down", "--rmi", "all"]);
+  // Remove only this project's own image: shared base images may be in use
+  // by other Compose projects.
+  printOutput("docker", [...compose, "down"]);
+  printOutput("docker", ["image", "rm", `${project}-sshd`]);
 }

@@ -3,7 +3,8 @@
 //!
 //! Each [`Transfer`] is one item the user dropped or picked. At most
 //! [`TransferQueue::set_concurrency`] transfers run at once (the rest wait,
-//! in order); a folder's files copy one after another inside its transfer.
+//! in order). Inside a folder's transfer, up to that many of its files copy
+//! at once, fewer when the server limits open handles.
 //! Every change goes to the listener as a whole [`Transfer`]; byte progress
 //! is throttled to one update per transfer every [`PROGRESS_INTERVAL`].
 
@@ -13,12 +14,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, watch};
 
 use super::staged_write::{OpenedWrite, Partial, Side, StageLease, StageSlots, StagedWrite};
-use super::{join, FileKind, FileStat, FsError, FsResult, LocalFs, RemoteFs};
+use super::{join, FileEntry, FileKind, FileStat, FsError, FsResult, LocalFs, RemoteFs};
 use crate::{
     hosts::HostId,
     ssh::{BoxFuture, ConnectionAvailability},
@@ -29,6 +31,10 @@ pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Bytes read and written per step of a copy.
 const CHUNK: usize = 256 * 1024;
+
+/// Open handles a server's limit keeps free for other users of the session
+/// (remote edits, the overwrite rename session) when files copy at once.
+const HANDLE_RESERVE: usize = 4;
 
 /// Opens the remote side of a transfer. Called at the start of every attempt
 /// (so a retry after a dropped Connection gets a fresh session).
@@ -190,6 +196,9 @@ struct State {
     answer_all: Option<bool>,
     events: VecDeque<Transfer>,
     publishing: bool,
+    /// Counts attempts started, so a folder listing can tell whether another
+    /// transfer may have written into it since.
+    starts: u64,
 }
 
 struct Entry {
@@ -198,6 +207,8 @@ struct Entry {
     /// Files (relative paths) finished in earlier attempts; a retry skips them.
     done: HashSet<String>,
     completed_bytes: u64,
+    /// Bytes of each file being copied now, by relative path.
+    active: HashMap<String, u64>,
     partials: Vec<StageLease>,
     control: Option<watch::Sender<Control>>,
     answer: Option<oneshot::Sender<ConflictAnswer>>,
@@ -325,6 +336,7 @@ impl TransferQueue {
                     answer_all: None,
                     events: VecDeque::new(),
                     publishing: false,
+                    starts: 0,
                 }),
                 asking: tokio::sync::Mutex::new(()),
                 stages: StageSlots::default(),
@@ -702,6 +714,7 @@ impl TransferQueue {
                 job,
                 done: HashSet::new(),
                 completed_bytes: 0,
+                active: HashMap::new(),
                 partials: Vec::new(),
                 control: None,
                 answer: None,
@@ -795,6 +808,7 @@ impl Inner {
                     return;
                 };
                 st.running += 1;
+                st.starts += 1;
                 let entry = st
                     .entries
                     .get_mut(&id)
@@ -1014,6 +1028,7 @@ impl Inner {
             let done = files.filter(|(rel, _)| entry.done.contains(*rel));
             info.files_done = done.clone().count() as u64;
             entry.completed_bytes = done.map(|(_, size)| size).sum();
+            entry.active.clear();
             // Keep the last progress visible while a retry verifies its partial.
             // The first file's actual offset will replace it before copying.
             if entry.partials.is_empty() {
@@ -1025,100 +1040,229 @@ impl Inner {
             }
         });
 
+        let width = interruptible(control, true, async {
+            Ok::<_, FsError>(self.files_at_once(&items, source, target).await)
+        })
+        .await?;
+        let mut files_in = HashMap::<&str, usize>::new();
+        for item in items.iter().filter(|item| item.stat.is_some()) {
+            *files_in.entry(parent(&item.rel)).or_default() += 1;
+        }
         let mut directories = HashMap::new();
+        let mut copies = FuturesUnordered::new();
+        let mut outcome = Ok(());
         for item in &items {
-            control.borrow().check()?;
+            if outcome.is_err() {
+                break;
+            }
+            if let Err(stop) = control.borrow().check() {
+                merge(&mut outcome, Err(stop));
+                break;
+            }
             let destination = target.at(&item.rel);
             let Some(source_stat) = &item.stat else {
                 // Let destination creation finish before acknowledging a pause.
-                let directory = interruptible(control, false, async {
-                    ensure_dir(&destination).await?;
-                    destination.canonicalize().await
-                })
-                .await?;
-                directories.insert(item.rel.as_str(), directory);
+                let files = files_in.get(item.rel.as_str()).copied().unwrap_or(0);
+                let prepared =
+                    interruptible(control, false, self.prepare_directory(&destination, files));
+                match alongside(&mut copies, &mut outcome, prepared).await {
+                    Ok(directory) => {
+                        directories.insert(item.rel.as_str(), directory);
+                    }
+                    Err(stop) => merge(&mut outcome, Err(stop)),
+                }
                 continue;
             };
             if self.lock().entries[&id].done.contains(&item.rel) {
                 continue;
             }
-            let file = if item.rel.is_empty() {
-                interruptible(control, true, destination.canonicalize_parent()).await?
+            let (file, listing) = if item.rel.is_empty() {
+                let parent = interruptible(control, true, destination.canonicalize_parent());
+                match alongside(&mut copies, &mut outcome, parent).await {
+                    Ok(file) => (file, None),
+                    Err(stop) => {
+                        merge(&mut outcome, Err(stop));
+                        break;
+                    }
+                }
             } else {
-                let (parent, name) = item.rel.rsplit_once('/').unwrap_or(("", &item.rel));
-                directories[parent].at(name)
+                let Directory { side, listing } = &directories[parent(&item.rel)];
+                (side.at(name(&item.rel)), listing.clone())
             };
-            let parked = file.sibling()?;
-            let slot = self.stages.for_path(&parked);
-            let mut partial =
-                interruptible(control, true, async { Ok::<_, FsError>(slot.lock().await) }).await?;
-            let (original, copy) = interruptible(control, true, async {
-                match file.stat().await {
-                    Ok(_) if job.private => {
-                        Err(FsError::AlreadyExists(destination.display()).into())
-                    }
-                    Ok(stat) if stat.kind == FileKind::Dir => {
-                        Err(FsError::NotADirectory(destination.display()).into())
-                    }
-                    Ok(stat) => Ok((Some(stat), self.overwrite(id, destination.display()).await?)),
-                    Err(FsError::NotFound(_)) => Ok((None, true)),
-                    Err(e) => Err(Stop::from(e)),
-                }
-            })
-            .await?;
-            if copy {
-                let source = source.at(&item.rel);
-                let mut stage = StagedWrite::new(&file, parked, original, job.private);
-                let reserved = self.lock().entries[&id]
-                    .partials
-                    .iter()
-                    .find(|lease| lease.reserved && Arc::ptr_eq(&lease.slot, &slot))
-                    .map(|lease| lease.partial.clone());
-                let previous = reserved.as_deref().or(partial.as_deref());
-                let result = self
-                    .copy(id, &source, source_stat, &mut stage, previous, control)
-                    .await;
-                if result.is_ok() {
-                    if reserved.is_none() {
-                        *partial = None;
-                    }
-                } else {
-                    // Keep a paused transfer's unique stage available to that
-                    // transfer when another job uses the same destination.
-                    let reserve = matches!(result, Err(Stop::Paused))
-                        || (reserved.is_some()
-                            && (partial.is_some() || *control.borrow() == Control::Cancel));
-                    if !reserve && *control.borrow() != Control::Cancel {
-                        stage.park().await;
-                    }
-                    if let Some(retained) =
-                        stage.partial(&source, source_stat, job.target.opener(), previous)
-                    {
-                        let retained = Arc::new(retained);
-                        if !reserve || reserved.is_none() {
-                            *partial = (!reserve).then(|| retained.clone());
-                        }
-                        let mut st = self.lock();
-                        let leases = &mut st
-                            .entries
-                            .get_mut(&id)
-                            .expect("a running transfer is listed")
-                            .partials;
-                        leases.retain(|lease| !Arc::ptr_eq(&lease.slot, &slot));
-                        leases.push(StageLease {
-                            slot: slot.clone(),
-                            partial: retained,
-                            reserved: reserve,
-                        });
-                    }
-                }
-                result?;
-            } else {
-                self.set_file_offset(id, 0);
-                self.progress(id, source_stat.size);
+            while copies.len() >= width {
+                let copied = copies.next().await.expect("a copy is running");
+                merge(&mut outcome, copied);
             }
-            self.file_done(id, &item.rel, source_stat.size);
+            if outcome.is_err() {
+                break;
+            }
+            copies.push(self.copy_file(
+                id,
+                job,
+                source,
+                (&item.rel, source_stat),
+                (file, destination),
+                listing,
+                control.clone(),
+            ));
         }
+        // Every started file settles, so its staging file is accounted for.
+        while let Some(copied) = copies.next().await {
+            merge(&mut outcome, copied);
+        }
+        outcome
+    }
+
+    /// How many of `items`' files copy at once: the concurrency setting, and
+    /// few enough that every running transfer fits a server's handle limit.
+    async fn files_at_once(&self, items: &[Item], source: &Side, target: &Side) -> usize {
+        let files = items.iter().filter(|item| item.stat.is_some()).count();
+        if files < 2 {
+            return 1;
+        }
+        let concurrency = self.lock().concurrency;
+        let mut width = concurrency.min(files);
+        for side in [source, target] {
+            if let Side::Remote(fs, ..) = side {
+                if let Some(limit) = fs.open_handle_limit().await {
+                    // Each file holds at most one handle per side, and
+                    // every running transfer may share this session.
+                    let share = limit.saturating_sub(HANDLE_RESERVE) / concurrency;
+                    width = width.min(share.max(1));
+                }
+            }
+        }
+        width
+    }
+
+    /// Makes `destination` a directory and notes what it already holds, so
+    /// its files need no request each to find out. Only while this transfer
+    /// is the only one running: another could add files after the listing.
+    async fn prepare_directory(&self, destination: &Side, files: usize) -> FsResult<Directory> {
+        let epoch = {
+            let st = self.lock();
+            (st.running == 1).then_some(st.starts)
+        };
+        let created = ensure_dir(destination).await?;
+        let side = destination.canonicalize().await?;
+        let entries = match epoch {
+            Some(_) if created => Some(Vec::new()),
+            // Listing costs a few requests, more than one file saves.
+            Some(_) if files >= 2 => side.list_dir_no_follow().await.ok(),
+            _ => None,
+        };
+        let listing = epoch.zip(entries).map(|(epoch, entries)| {
+            Arc::new(Listing {
+                entries: entries.into_iter().map(|e| (e.name.clone(), e)).collect(),
+                epoch,
+            })
+        });
+        Ok(Directory { side, listing })
+    }
+
+    /// Copies one file of the transfer: `file` is where it goes, and
+    /// `destination` the same path as the user sees it.
+    #[allow(clippy::too_many_arguments)]
+    async fn copy_file(
+        &self,
+        id: TransferId,
+        job: &Job,
+        source: &Side,
+        (rel, source_stat): (&str, &FileStat),
+        (file, destination): (Side, Side),
+        listing: Option<Arc<Listing>>,
+        mut control: watch::Receiver<Control>,
+    ) -> Result<(), Stop> {
+        let control = &mut control;
+        let parked = file.sibling()?;
+        let slot = self.stages.for_path(&parked);
+        let mut partial =
+            interruptible(control, true, async { Ok::<_, FsError>(slot.lock().await) }).await?;
+        let listing = listing.filter(|listing| self.lock().starts == listing.epoch);
+        let listed = listing.as_ref().and_then(|listing| listing.existing(&file));
+        let (original, copy) = interruptible(control, true, async {
+            let existing = match listed {
+                Some(existing) => existing,
+                None => match file.stat().await {
+                    Ok(stat) => Some(stat),
+                    Err(FsError::NotFound(_)) => None,
+                    Err(e) => return Err(Stop::from(e)),
+                },
+            };
+            match existing {
+                Some(_) if job.private => Err(FsError::AlreadyExists(destination.display()).into()),
+                Some(stat) if stat.kind == FileKind::Dir => {
+                    Err(FsError::NotADirectory(destination.display()).into())
+                }
+                Some(stat) => Ok((Some(stat), self.overwrite(id, destination.display()).await?)),
+                None => Ok((None, true)),
+            }
+        })
+        .await?;
+        if copy {
+            let source = source.at(rel);
+            let parked_absent = listing
+                .as_ref()
+                .is_some_and(|listing| !listing.holds(&parked));
+            let mut stage = StagedWrite::new(&file, parked, original, job.private);
+            let reserved = self.lock().entries[&id]
+                .partials
+                .iter()
+                .find(|lease| lease.reserved && Arc::ptr_eq(&lease.slot, &slot))
+                .map(|lease| lease.partial.clone());
+            let previous = reserved.as_deref().or(partial.as_deref());
+            let result = self
+                .copy(
+                    id,
+                    rel,
+                    &source,
+                    source_stat,
+                    &mut stage,
+                    previous,
+                    parked_absent && previous.is_none(),
+                    control,
+                )
+                .await;
+            if result.is_ok() {
+                if reserved.is_none() {
+                    *partial = None;
+                }
+            } else {
+                // Keep a paused transfer's unique stage available to that
+                // transfer when another job uses the same destination.
+                let reserve = matches!(result, Err(Stop::Paused))
+                    || (reserved.is_some()
+                        && (partial.is_some() || *control.borrow() == Control::Cancel));
+                if !reserve && *control.borrow() != Control::Cancel {
+                    stage.park().await;
+                }
+                if let Some(retained) =
+                    stage.partial(&source, source_stat, job.target.opener(), previous)
+                {
+                    let retained = Arc::new(retained);
+                    if !reserve || reserved.is_none() {
+                        *partial = (!reserve).then(|| retained.clone());
+                    }
+                    let mut st = self.lock();
+                    let leases = &mut st
+                        .entries
+                        .get_mut(&id)
+                        .expect("a running transfer is listed")
+                        .partials;
+                    leases.retain(|lease| !Arc::ptr_eq(&lease.slot, &slot));
+                    leases.push(StageLease {
+                        slot: slot.clone(),
+                        partial: retained,
+                        reserved: reserve,
+                    });
+                }
+            }
+            result?;
+        } else {
+            self.set_file_offset(id, rel, 0);
+            self.progress(id, rel, source_stat.size);
+        }
+        self.file_done(id, rel, source_stat.size);
         Ok(())
     }
 
@@ -1144,48 +1288,61 @@ impl Inner {
         ))
     }
 
+    /// Copies `source` through `stage`. `skip_parked` says a listing found no
+    /// parked partial to claim.
+    #[allow(clippy::too_many_arguments)]
     async fn copy(
         &self,
         id: TransferId,
+        rel: &str,
         source: &Side,
         source_stat: &FileStat,
         stage: &mut StagedWrite<'_>,
         previous: Option<&Partial>,
+        skip_parked: bool,
         control: &mut watch::Receiver<Control>,
     ) -> Result<(), Stop> {
         control.borrow().check()?;
         // Let the claim and the open below finish. A server can move or
         // create the file before sending its reply.
-        stage.claim(previous).await?;
+        stage.claim(previous, skip_parked).await?;
         let plan = interruptible(control, true, stage.plan(source, source_stat, previous)).await?;
-        let (mut reader, mut writer, unprotected) = match stage.begin(source, plan).await? {
+        let (mut reader, mut writer, offset, unprotected) = match stage.begin(source, plan).await? {
             OpenedWrite::Staged(reader, writer, offset) => {
-                self.set_file_offset(id, offset);
-                (reader, writer, false)
+                self.set_file_offset(id, rel, offset);
+                (reader, writer, offset, false)
             }
             OpenedWrite::NeedsInPlace(reader) => {
                 control.borrow().check()?;
-                self.set_file_offset(id, 0);
+                self.set_file_offset(id, rel, 0);
                 if !self.lock().entries[&id].info.unprotected {
                     self.update(id, |entry| entry.info.unprotected = true);
                 }
                 // Publishing the warning can itself let the user interrupt.
                 control.borrow().check()?;
-                (reader, stage.begin_in_place().await?, true)
+                (reader, stage.begin_in_place().await?, 0, true)
             }
         };
         let mut copied = async {
             let mut buf = vec![0; CHUNK];
-            loop {
+            // Copy the size the walk found: stopping there saves asking for
+            // an end of file, a round trip per remote file.
+            let mut remaining = source_stat.size.saturating_sub(offset);
+            while remaining > 0 {
+                let want = remaining.min(CHUNK as u64) as usize;
                 // An in-place overwrite has no staging file. Once started,
                 // finish that file before honoring a pause.
                 let n = interruptible(control, !unprotected, async {
-                    reader.read(&mut buf).await.map_err(|e| source.io_error(e))
+                    reader
+                        .read(&mut buf[..want])
+                        .await
+                        .map_err(|e| source.io_error(e))
                 })
                 .await?;
                 if n == 0 {
                     break;
                 }
+                remaining -= n as u64;
                 interruptible(control, false, async {
                     writer
                         .write_all(&buf[..n])
@@ -1193,7 +1350,7 @@ impl Inner {
                         .map_err(|e| stage.target().io_error(e))
                 })
                 .await?;
-                self.progress(id, n as u64);
+                self.progress(id, rel, n as u64);
             }
             interruptible(control, false, async {
                 writer
@@ -1240,14 +1397,16 @@ impl Inner {
         result
     }
 
-    fn set_file_offset(&self, id: TransferId, offset: u64) {
+    /// Starts counting file `rel` from `offset` bytes.
+    fn set_file_offset(&self, id: TransferId, rel: &str, offset: u64) {
         {
             let mut st = self.lock();
             let entry = st
                 .entries
                 .get_mut(&id)
                 .expect("a running transfer is listed");
-            let bytes_done = entry.completed_bytes + offset;
+            entry.active.insert(rel.to_owned(), offset);
+            let bytes_done = entry.completed_bytes + entry.active.values().sum::<u64>();
             if offset == 0 && entry.info.bytes_done == bytes_done {
                 return;
             }
@@ -1259,15 +1418,18 @@ impl Inner {
         self.publish();
     }
 
-    /// Counts `bytes` more done; tells the listener at most every
-    /// [`PROGRESS_INTERVAL`].
-    fn progress(&self, id: TransferId, bytes: u64) {
+    /// Counts `bytes` more of file `rel` done; tells the listener at most
+    /// every [`PROGRESS_INTERVAL`].
+    fn progress(&self, id: TransferId, rel: &str, bytes: u64) {
         {
             let mut st = self.lock();
             let Some(entry) = st.entries.get_mut(&id) else {
                 return;
             };
             entry.info.bytes_done += bytes;
+            if let Some(active) = entry.active.get_mut(rel) {
+                *active += bytes;
+            }
             let now = Instant::now();
             if entry
                 .last_progress
@@ -1286,6 +1448,7 @@ impl Inner {
         let mut st = self.lock();
         if let Some(entry) = st.entries.get_mut(&id) {
             entry.done.insert(rel.to_owned());
+            entry.active.remove(rel);
             entry.completed_bytes += size;
             entry.info.files_done += 1;
         }
@@ -1312,6 +1475,79 @@ where
             }
         }
         result = operation => result.map_err(Stop::from),
+    }
+}
+
+/// Keeps the first reason a folder's copies stopped. A failure outranks a
+/// pause or cancel seen by another file, so its message is not lost.
+fn merge(outcome: &mut Result<(), Stop>, next: Result<(), Stop>) {
+    match (&*outcome, next) {
+        (_, Ok(())) => {}
+        (Ok(()), Err(stop))
+        | (Err(Stop::Paused | Stop::Cancelled), Err(stop @ Stop::Failed(_))) => {
+            *outcome = Err(stop);
+        }
+        _ => {}
+    }
+}
+
+/// Runs `operation` while the running copies keep going.
+async fn alongside<T>(
+    copies: &mut FuturesUnordered<impl Future<Output = Result<(), Stop>>>,
+    outcome: &mut Result<(), Stop>,
+    operation: impl Future<Output = T>,
+) -> T {
+    tokio::pin!(operation);
+    loop {
+        tokio::select! {
+            biased;
+            value = &mut operation => return value,
+            Some(copied) = copies.next(), if !copies.is_empty() => merge(outcome, copied),
+        }
+    }
+}
+
+fn parent(rel: &str) -> &str {
+    rel.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+fn name(rel: &str) -> &str {
+    rel.rsplit_once('/').map_or(rel, |(_, name)| name)
+}
+
+/// A destination directory of a folder transfer.
+struct Directory {
+    side: Side,
+    listing: Option<Arc<Listing>>,
+}
+
+/// What a destination directory held when its transfer was the only one
+/// running ([`State::starts`] was `epoch`).
+struct Listing {
+    entries: HashMap<String, FileEntry>,
+    epoch: u64,
+}
+
+impl Listing {
+    /// Whether `file` existed, when the listing can tell (symlinks and
+    /// special files need a `stat`).
+    fn existing(&self, file: &Side) -> Option<Option<FileStat>> {
+        let Some(entry) = self.entries.get(file.file_name()?) else {
+            return Some(None);
+        };
+        matches!(entry.kind, FileKind::File | FileKind::Dir).then(|| {
+            Some(FileStat {
+                kind: entry.kind,
+                size: entry.size,
+                modified: entry.modified,
+                permissions: entry.permissions,
+            })
+        })
+    }
+
+    fn holds(&self, file: &Side) -> bool {
+        file.file_name()
+            .is_none_or(|name| self.entries.contains_key(name))
     }
 }
 
@@ -1433,11 +1669,12 @@ async fn walk(source: &Side, direction: TransferDirection) -> FsResult<Vec<Item>
 }
 
 /// Makes the destination a directory; an existing one is merged into.
-async fn ensure_dir(target: &Side) -> FsResult<()> {
+/// Returns whether it was created.
+async fn ensure_dir(target: &Side) -> FsResult<bool> {
     match target.stat().await {
-        Ok(stat) if stat.kind == FileKind::Dir => Ok(()),
+        Ok(stat) if stat.kind == FileKind::Dir => Ok(false),
         Ok(_) => Err(FsError::NotADirectory(target.display())),
-        Err(FsError::NotFound(_)) => target.create_dir().await,
+        Err(FsError::NotFound(_)) => target.create_dir().await.map(|()| true),
         Err(e) => Err(e),
     }
 }

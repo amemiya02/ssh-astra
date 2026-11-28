@@ -247,6 +247,62 @@ async fn a_nested_folder_survives_an_upload_and_a_download() {
     assert_eq!(t.bytes_done, big.len() as u64 + 11 + 14);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn many_small_files_copy_at_once_within_the_servers_handle_limit() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let fs = remote(&sshd, scratch.path()).await;
+    // OpenSSH reports its open-file limit through `limits@openssh.com`.
+    let limit = fs.open_handle_limit().await.expect("a handle limit");
+    assert!(limit > 10, "{limit}");
+
+    let small = scratch.path().join("small");
+    std::fs::create_dir_all(small.join("nested")).unwrap();
+    for i in 0..200u32 {
+        let dir = if i % 4 == 0 {
+            small.join("nested")
+        } else {
+            small.clone()
+        };
+        std::fs::write(dir.join(format!("{i:03}.bin")), i.to_be_bytes().repeat(256)).unwrap();
+    }
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let remote_dir = format!("/home/tester/small-{unique}");
+    fs.create_dir(&remote_dir).await.unwrap();
+
+    let queue = TransferQueue::new(Arc::new(DiskFs), |_| {});
+    queue.set_concurrency(10);
+    let opener: OpenRemote = {
+        let fs = Arc::clone(&fs);
+        Arc::new(move || {
+            let fs = Arc::clone(&fs);
+            Box::pin(async move { Ok(fs) })
+        })
+    };
+    let up = queue.upload(opener.clone(), small.clone(), remote_dir.clone());
+    settle(&queue).await;
+    let down = scratch.path().join("down");
+    std::fs::create_dir(&down).unwrap();
+    let back = queue.download(opener, format!("{remote_dir}/small"), down.clone());
+    settle(&queue).await;
+
+    for id in [up, back] {
+        let t = queue.list().into_iter().find(|t| t.id == id).unwrap();
+        assert_eq!(t.state, TransferState::Done);
+        assert_eq!((t.files_done, t.bytes_done), (200, 200 * 1024));
+    }
+    let (up_files, up_dirs) = tree(&small);
+    let (down_files, down_dirs) = tree(&down.join("small"));
+    assert_eq!(up_files.len(), 200);
+    assert_eq!(down_dirs, up_dirs);
+    assert_eq!(down_files, up_files);
+}
+
 async fn wait_until(queue: &TransferQueue, condition: impl Fn(&Transfer) -> bool) -> Transfer {
     tokio::time::timeout(Duration::from_secs(50), async {
         loop {
