@@ -111,7 +111,8 @@ impl SftpFs {
         .await
     }
 
-    /// Lists matching entries in one directory on the Terminal's current transport.
+    /// Lists entries in one directory on the Terminal's current transport whose names start with
+    /// `prefix` in any case.
     pub async fn completion_paths(
         connection: &Connection,
         directory: &str,
@@ -137,7 +138,7 @@ impl SftpFs {
                 directory.to_owned()
             };
             Self::list_bounded(&session, &path, MAX_VISITED, |name, attrs| {
-                name.starts_with(prefix)
+                starts_with_any_case(name, prefix)
                     && (!name.starts_with('.') || prefix.starts_with('.'))
                     && (!directories_only || kind(attrs) == FileKind::Dir)
             })
@@ -1063,4 +1064,13 @@ fn error(path: &str, e: SftpError) -> FsError {
 
 fn seek_error(path: &str, e: std::io::Error) -> FsError {
     FsError::Io(format!("{path}: {e}"))
+}
+
+/// Whether `name` starts with `prefix`, ignoring case.
+fn starts_with_any_case(name: &str, prefix: &str) -> bool {
+    let mut name = name.chars().flat_map(char::to_lowercase);
+    prefix
+        .chars()
+        .flat_map(char::to_lowercase)
+        .all(|expected| name.next() == Some(expected))
 }
