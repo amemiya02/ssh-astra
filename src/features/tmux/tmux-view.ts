@@ -60,7 +60,6 @@ export function tmuxClientSize(area: TmuxArea, metrics: TmuxPaneMetrics, layout:
   };
 }
 
-
 /** A pane's output kept while no screen shows it yet; older output beyond this is dropped. */
 export const PENDING_PANE_OUTPUT = 256 * 1024;
 /** Bytes typed into a pane per tmux command (each byte is three characters of the command). */
