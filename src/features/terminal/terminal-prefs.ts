@@ -39,6 +39,8 @@ export interface TerminalPrefs {
   copyOnSelect: boolean;
   /** Right-click pastes instead of opening the Terminal menu. */
   rightClickPaste: boolean;
+  /** Whether a plain click opens a link, or only a click with Cmd (macOS) / Ctrl held (`linkClick`). */
+  linkOpen: TerminalLinkOpen;
   /** Saves an image-only clipboard as a PNG and pastes its path. */
   pasteImages: boolean;
   /**
@@ -73,6 +75,12 @@ export interface TerminalPrefs {
   commandFixes: boolean;
   /** Whether a Terminal's pane closes when it ends (`closesWhenEnded` in `features/workspace/tabs.ts`). */
   exitBehavior: TerminalExitBehavior;
+  /** Find in a Terminal (`TerminalSearchBar`) tells upper from lower case. */
+  searchCaseSensitive: boolean;
+  /** Find matches only whole words. */
+  searchWholeWord: boolean;
+  /** Find reads the query as a regular expression (`terminal-search.ts`). */
+  searchRegex: boolean;
 }
 
 export const minFontSize = 8;
@@ -88,6 +96,9 @@ export const terminalTitleSources: readonly TerminalTitleSource[] = ["shell", "h
  */
 export type TerminalExitBehavior = "keep" | "always" | "userExit";
 export const terminalExitBehaviors: readonly TerminalExitBehavior[] = ["keep", "always", "userExit"];
+/** How a click opens a link in a Terminal: any click, or only one with Cmd (macOS) / Ctrl held. */
+export type TerminalLinkOpen = "click" | "modifierClick";
+export const terminalLinkOpenModes: readonly TerminalLinkOpen[] = ["click", "modifierClick"];
 export const defaultTitleTemplate = "{dir} — {command}";
 const maxTitleTemplateLength = 200;
 
@@ -141,6 +152,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   inlineImages: true,
   copyOnSelect: true,
   rightClickPaste: false,
+  linkOpen: "click",
   pasteImages: false,
   shellIntegration: true,
   commandHistory: false,
@@ -157,6 +169,9 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   commandRange: true,
   commandFixes: true,
   exitBehavior: "keep",
+  searchCaseSensitive: false,
+  searchWholeWord: false,
+  searchRegex: false,
 };
 
 /** The `terminal` section of the settings file. */
@@ -207,6 +222,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     inlineImages: bool(raw.inlineImages, d.inlineImages),
     copyOnSelect: bool(raw.copyOnSelect, d.copyOnSelect),
     rightClickPaste: bool(raw.rightClickPaste, d.rightClickPaste),
+    linkOpen: terminalLinkOpenModes.find((mode) => mode === raw.linkOpen) ?? d.linkOpen,
     pasteImages: bool(raw.pasteImages, d.pasteImages),
     shellIntegration: bool(raw.shellIntegration, d.shellIntegration),
     commandHistory: bool(raw.commandHistory, d.commandHistory),
@@ -223,5 +239,8 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     commandRange: bool(raw.commandRange, d.commandRange),
     commandFixes: bool(raw.commandFixes, d.commandFixes),
     exitBehavior: terminalExitBehaviors.find((behavior) => behavior === raw.exitBehavior) ?? d.exitBehavior,
+    searchCaseSensitive: bool(raw.searchCaseSensitive, d.searchCaseSensitive),
+    searchWholeWord: bool(raw.searchWholeWord, d.searchWholeWord),
+    searchRegex: bool(raw.searchRegex, d.searchRegex),
   };
 }

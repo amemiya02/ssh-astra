@@ -87,6 +87,13 @@ export interface FileBrowserState {
   refresh(): Promise<void>;
   /** Enters a directory (or a link to one); opens a file (or a link to one) in the user's editor. */
   open(entry: FileEntry): Promise<void>;
+  /**
+   * Shows an absolute path named in Terminal output: a folder opened, a file selected in its
+   * folder. Asked before the SFTP session opens, the panel opens there instead.
+   */
+  locate(path: string, kind: "file" | "dir"): Promise<void>;
+  /** Edits the absolute file `path` (`size` bytes), asking first when it is over the size limit. */
+  editPath(path: string, size: number): Promise<void>;
   /** Files opened in the user's editor, uploaded on every save; oldest first. */
   edits: RemoteEditItem[];
   /** A file `open` asks about before editing it; the dialog may download it instead. */
@@ -180,6 +187,8 @@ export function createFileBrowserStore(
   const folderSizeScans = new Map<string, AbortController>();
   let nameScan: AbortController | null = null;
   let anchor: string | null = null;
+  /** Where `locate` asked to go while the session was not open yet. */
+  let located: { path: string; selectName?: string } | null = null;
   /** Only successful listings enter history, using the canonical paths returned by the filesystem. */
   const history: string[] = [];
   let historyIndex = -1;
@@ -413,7 +422,10 @@ export function createFileBrowserStore(
             fsId = id;
             set({ phase: "open", capabilities });
             const first = get().path === null;
-            await list(get().path ?? startPath ?? "", true);
+            const target = located;
+            located = null;
+            if (target) await list(target.path, false, { selectName: target.selectName, userNavigation: true });
+            else await list(get().path ?? startPath ?? "", true);
             const missing = get().error?.kind === "notFound" || get().error?.kind === "notADirectory";
             if (mine === openGeneration && ((first && startPath && get().path === null) || (!first && missing))) {
               await list("", true);
@@ -449,6 +461,21 @@ export function createFileBrowserStore(
         } else if (entry.kind === "file" && entry.size > maxEditSize && !remoteEdits.isOpen(path)) {
           set({ editQuestion: { path, name: entry.name, reason: "tooLarge" } });
         } else if (isFileLike(entry)) await remoteEdits.open(path);
+      },
+
+      locate(path, kind) {
+        const target = kind === "dir" ? { path } : { path: parentPath(path), selectName: path.slice(path.lastIndexOf("/") + 1) };
+        if (fsId === null) {
+          located = target;
+          return Promise.resolve();
+        }
+        return list(target.path, false, { selectName: target.selectName, userNavigation: true });
+      },
+
+      async editPath(path, size) {
+        if (size > maxEditSize && !remoteEdits.isOpen(path)) {
+          set({ editQuestion: { path, name: path.slice(path.lastIndexOf("/") + 1), reason: "tooLarge" } });
+        } else await remoteEdits.open(path);
       },
 
       async answerEditQuestion(answer) {

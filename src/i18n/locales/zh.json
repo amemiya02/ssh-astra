@@ -1013,6 +1013,28 @@
     "stickyCommand": {
       "goTo": "回到这条命令"
     },
+    "pathLink": {
+      "show": "{{click}}在 File panel 中显示",
+      "edit": "{{click}}以编辑",
+      "reveal": "{{click}}在文件管理器中显示",
+      "open": "{{click}}以打开",
+      "failed": "无法打开这个路径。"
+    },
+    "link": {
+      "click": "点击",
+      "modifierClick": "{{modifier}}+点击",
+      "open": "{{click}}以打开",
+      "openLink": "打开链接",
+      "copyAddress": "复制链接地址"
+    },
+    "address": {
+      "ping": "Ping {{address}}",
+      "copy": "复制地址"
+    },
+    "timestamp": {
+      "label": "Unix 时间",
+      "value": "{{local}}（UTC {{utc}}）"
+    },
     "commandFix": {
       "label": "修正建议",
       "use": "采用",
@@ -1120,7 +1142,11 @@
       "noResults": "无结果",
       "previous": "上一个匹配",
       "next": "下一个匹配",
-      "close": "关闭查找"
+      "close": "关闭查找",
+      "caseSensitive": "区分大小写",
+      "wholeWord": "全字匹配",
+      "regex": "使用正则表达式",
+      "invalidRegex": "正则表达式无效"
     },
     "paste": {
       "title": "粘贴 {{count}} 行？",
@@ -1167,6 +1193,10 @@
       "rosePineDawn": "Rosé Pine 黎明",
       "rosePineMoon": "Rosé Pine 月色",
       "terafox": "Terafox"
+    },
+    "highlights": {
+      "add": "高亮选中内容",
+      "clear": "清除高亮"
     }
   },
   "proxy": {
@@ -1583,7 +1613,18 @@
         "label": "关键词高亮",
         "builtIn": {
           "label": "内置规则",
-          "description": "为错误、警告、失败、成功和 IPv4 地址着色。"
+          "description": "为下面勾选的内容着色。重叠时，靠后的规则优先。",
+          "rules": {
+            "errors": "错误",
+            "warnings": "警告",
+            "failures": "失败",
+            "successes": "成功",
+            "info": "Info",
+            "debug": "Debug",
+            "ipv4": "IPv4 地址",
+            "mac": "MAC 地址",
+            "url": "网址"
+          }
         },
         "description": "最多可添加 {{max}} 条自定义规则。模式不区分大小写，靠后的规则优先。",
         "custom": "自定义高亮规则",
@@ -1620,6 +1661,14 @@
         "choose": "选择文件夹",
         "reset": "使用默认位置",
         "failed": "无法选择终端输出文件夹。{{message}}"
+      },
+      "linkOpen": {
+        "label": "打开链接的方式",
+        "description": "选择单击即可打开 Terminal 里的链接，还是必须按住 {{modifier}} 再点击，这样误点不会打开任何东西。按住 {{modifier}} 时再加 Shift，执行路径的另一个动作。",
+        "options": {
+          "click": "单击",
+          "modifierClick": "{{modifier}}+点击"
+        }
       },
       "rightClickPaste": {
         "label": "右键操作",
@@ -1673,6 +1722,18 @@
       "shellIntegration": {
         "label": "Shell 集成",
         "description": "此后新开的远程 bash、zsh 终端在你 cd 时通知文件面板，让它跟着切换目录。关闭后所有文件面板立即停止跟随，也不会向新的 shell 输入任何内容；「同步到终端目录」仍然可用。"
+      },
+      "searchCaseSensitive": {
+        "label": "查找：区分大小写",
+        "description": "在终端中查找时区分大小写。也可以在查找栏里切换。"
+      },
+      "searchWholeWord": {
+        "label": "查找：全字匹配",
+        "description": "在终端中查找时只匹配完整的词。也可以在查找栏里切换。"
+      },
+      "searchRegex": {
+        "label": "查找：正则表达式",
+        "description": "在终端中查找时把查找内容当作正则表达式。也可以在查找栏里切换。"
       }
     },
     "files": {

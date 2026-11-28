@@ -7,7 +7,7 @@ use std::sync::Arc;
 use sshastra_core::edit::Opener;
 use sshastra_core::files::{
     self, DiskBrowser, FsCapabilities, FsError, FsId, FsRegistry, FsResult, Listing,
-    NameSearchMode, NameSearchResult, OpenRemote, PermissionChange, RemoteFs, SftpFs,
+    NameSearchMode, NameSearchResult, OpenRemote, PermissionChange, ProbedPath, RemoteFs, SftpFs,
 };
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::ConnectionManager;
@@ -137,6 +137,43 @@ pub async fn files_local_delete(app: AppHandle, paths: Vec<String>) -> CommandRe
 pub async fn files_local_open_path(path: std::path::PathBuf) -> CommandResult<()> {
     // Pass a native filesystem path to the system's default application.
     Ok(SystemOpener.open(&path).map_err(FsError::Io)?)
+}
+
+/// Which local paths named in a Local terminal's output exist (`~` is the
+/// user's home directory).
+#[tauri::command]
+pub async fn files_local_probe_paths(
+    app: AppHandle,
+    paths: Vec<String>,
+) -> CommandResult<Vec<Option<ProbedPath>>> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|e| FsError::Io(e.to_string()))?;
+    Ok(files::probe_paths(Arc::new(DiskBrowser::new(home)), paths).await)
+}
+
+/// Shows a local file or folder in the system file manager.
+#[tauri::command]
+pub async fn files_local_reveal(path: std::path::PathBuf) -> CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move || tauri_plugin_opener::reveal_item_in_dir(path))
+        .await
+        .map_err(std::io::Error::other)?
+        .map_err(std::io::Error::other)?;
+    Ok(())
+}
+
+/// Which paths named in a remote Terminal's output exist on its Host, over
+/// the Host's shared SFTP session. Fails with `notConnected` without a
+/// Connection.
+#[tauri::command]
+pub async fn files_probe_paths(
+    connections: State<'_, ConnectionManager>,
+    host_id: HostId,
+    paths: Vec<String>,
+) -> CommandResult<Vec<Option<ProbedPath>>> {
+    let session = connections.live_sftp(&host_id).await?;
+    Ok(files::probe_paths(session as Arc<dyn RemoteFs>, paths).await)
 }
 
 /// The Host's shared SFTP session on its live Connection

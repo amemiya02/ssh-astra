@@ -28,6 +28,7 @@ describe("terminal preferences", () => {
     expect(prefs.bell).toBe("none");
     expect(prefs.copyOnSelect).toBe(true);
     expect(prefs.rightClickPaste).toBe(false);
+    expect(prefs.linkOpen).toBe("click");
     expect(prefs.pasteImages).toBe(false);
     expect(prefs.shellIntegration).toBe(true);
     expect(prefs.commandHistory).toBe(false);
@@ -72,10 +73,14 @@ describe("terminal preferences", () => {
       importedSchemes: [{ id: "imported:sample" as const, name: "Sample", palette }],
       highlighting: {
         builtIn: false,
+        builtInRules: {
+          errors: true, warnings: false, failures: true, successes: true, info: true, debug: false, ipv4: true, mac: true, url: false,
+        },
         rules: [{ id: "job", pattern: "job \\d+", kind: "regex" as const, hue: "magenta" as const, enabled: true }],
       },
       copyOnSelect: false,
       rightClickPaste: false,
+      linkOpen: "modifierClick" as const,
       pasteImages: true,
       shellIntegration: false,
       commandHistory: true,
@@ -92,6 +97,9 @@ describe("terminal preferences", () => {
       commandFixes: false,
       exitBehavior: "userExit" as const,
       stickyCommandExclude: ["tail", "journalctl"],
+      searchCaseSensitive: true,
+      searchWholeWord: true,
+      searchRegex: true,
     };
     (await openSettings(backend)).set(terminalSetting, changed);
     expect(backend.file.terminal).toEqual(changed);
@@ -110,8 +118,10 @@ describe("terminal preferences", () => {
       titleTemplate: "  ",
       bell: "both",
       exitBehavior: "close",
+      linkOpen: "doubleClick",
     })).toMatchObject({
       exitBehavior: "keep",
+      linkOpen: "click",
       fontWeight: 900,
       lineHeight: 1,
       letterSpacing: 3,

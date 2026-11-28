@@ -12,7 +12,9 @@ export interface CustomHighlightRule extends HighlightRule {
 }
 
 export interface TerminalHighlighting {
+  /** All built-in rules on or off; `builtInRules` keeps the choice of each while they are off. */
   builtIn: boolean;
+  builtInRules: Record<BuiltInHighlightId, boolean>;
   rules: CustomHighlightRule[];
 }
 
@@ -28,16 +30,45 @@ const maxHighlightRules = 50;
 
 const ipOctet = "(?:25[0-5]|2[0-4]\\d|1\\d{2}|[1-9]?\\d)";
 
-export const builtInHighlightRules: readonly HighlightRule[] = [
-  { pattern: "\\berrors?\\b", kind: "regex", hue: "red", enabled: true },
-  { pattern: "\\bwarn(?:ings?)?\\b", kind: "regex", hue: "yellow", enabled: true },
-  { pattern: "\\bfail(?:ed|ures?)?\\b", kind: "regex", hue: "red", enabled: true },
-  { pattern: "\\b(?:succeeded|success(?:ful)?)\\b", kind: "regex", hue: "green", enabled: true },
-  { pattern: `\\b(?:${ipOctet}\\.){3}${ipOctet}\\b`, kind: "regex", hue: "cyan", enabled: true },
-];
+const hex = "[\\da-f]";
+/** Six pairs split by one kind of separator, or Cisco's three dotted quads; never part of a longer run. */
+const macAddress = [
+  `(?<!\\w|${hex}[:-])${hex}{2}([:-])${hex}{2}(?:\\1${hex}{2}){4}(?!\\w|[:-]${hex})`,
+  `(?<!\\w|${hex}\\.)${hex}{4}\\.${hex}{4}\\.${hex}{4}(?!\\w|\\.${hex})`,
+].join("|");
+/** A web address ends before trailing sentence punctuation; every start needs a scheme or `www.`, so a line costs linear time. */
+const webAddress = "\\b(?:(?:https?|ftp|sftp|ssh|file)://|www\\.)[^\\s<>\"'`]*[^\\s<>\"'`.,;:!?)\\]}]";
+
+/**
+ * Each built-in rule the user can turn on, in precedence order (later wins). `enabled` is its default:
+ * the first five were the whole set before the others were added, so they start on.
+ */
+export const builtInHighlightRules = [
+  { id: "errors", pattern: "\\berrors?\\b", kind: "regex", hue: "red", enabled: true },
+  { id: "warnings", pattern: "\\bwarn(?:ings?)?\\b", kind: "regex", hue: "yellow", enabled: true },
+  { id: "failures", pattern: "\\bfail(?:ed|ures?)?\\b", kind: "regex", hue: "red", enabled: true },
+  { id: "successes", pattern: "\\b(?:succeeded|success(?:ful)?)\\b", kind: "regex", hue: "green", enabled: true },
+  { id: "info", pattern: "\\binfo\\b", kind: "regex", hue: "blue", enabled: false },
+  { id: "debug", pattern: "\\bdebug\\b", kind: "regex", hue: "magenta", enabled: false },
+  { id: "ipv4", pattern: `\\b(?:${ipOctet}\\.){3}${ipOctet}\\b`, kind: "regex", hue: "cyan", enabled: true },
+  { id: "mac", pattern: macAddress, kind: "regex", hue: "cyan", enabled: false },
+  { id: "url", pattern: webAddress, kind: "regex", hue: "blue", enabled: false },
+] as const satisfies readonly (HighlightRule & { id: string })[];
+
+export type BuiltInHighlightId = (typeof builtInHighlightRules)[number]["id"];
+export type BuiltInHighlightRule = HighlightRule & { id: BuiltInHighlightId };
+
+const defaultBuiltInRules = Object.fromEntries(
+  builtInHighlightRules.map(({ id, enabled }) => [id, enabled]),
+) as Record<BuiltInHighlightId, boolean>;
+
+/** The built-in rules that are on, in precedence order. */
+export function activeBuiltInRules({ builtIn, builtInRules }: TerminalHighlighting): BuiltInHighlightRule[] {
+  return builtIn ? builtInHighlightRules.filter(({ id }) => builtInRules[id]).map((rule) => ({ ...rule, enabled: true })) : [];
+}
 
 export const maxCustomHighlightRules = maxHighlightRules - builtInHighlightRules.length;
-export const defaultTerminalHighlighting: TerminalHighlighting = { builtIn: true, rules: [] };
+export const defaultTerminalHighlighting: TerminalHighlighting = { builtIn: true, builtInRules: defaultBuiltInRules, rules: [] };
 
 function escapePattern(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -59,7 +90,8 @@ export function isValidHighlightPattern(kind: HighlightRule["kind"], pattern: st
 
 export function normalizeTerminalHighlighting(raw: unknown): TerminalHighlighting {
   if (typeof raw !== "object" || raw === null) return defaultTerminalHighlighting;
-  const { builtIn, rules } = raw as Partial<TerminalHighlighting>;
+  const { builtIn, builtInRules, rules } = raw as Partial<TerminalHighlighting>;
+  const chosen = typeof builtInRules === "object" && builtInRules !== null ? builtInRules : {};
   const ids = new Set<string>();
   const normalized: CustomHighlightRule[] = [];
   for (const rule of Array.isArray(rules) ? rules.slice(0, maxCustomHighlightRules) : []) {
@@ -76,7 +108,14 @@ export function normalizeTerminalHighlighting(raw: unknown): TerminalHighlightin
       enabled: rule.enabled === true,
     });
   }
-  return { builtIn: typeof builtIn === "boolean" ? builtIn : defaultTerminalHighlighting.builtIn, rules: normalized };
+  return {
+    builtIn: typeof builtIn === "boolean" ? builtIn : defaultTerminalHighlighting.builtIn,
+    builtInRules: Object.fromEntries(builtInHighlightRules.map(({ id, enabled }) => {
+      const value: unknown = Object.hasOwn(chosen, id) ? (chosen as Record<string, unknown>)[id] : undefined;
+      return [id, typeof value === "boolean" ? value : enabled];
+    })) as Record<BuiltInHighlightId, boolean>,
+    rules: normalized,
+  };
 }
 
 export function isHighlightableLine(text: string): boolean {

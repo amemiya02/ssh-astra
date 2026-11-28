@@ -7,12 +7,15 @@ import {
   normalizeCommandNames,
   terminalBellModes,
   terminalExitBehaviors,
+  terminalLinkOpenModes,
   terminalNumberFields,
   terminalTitleSources,
   type TerminalPrefs,
   type TerminalTitleSource,
 } from "@/features/terminal/terminal-prefs";
 import { TerminalSchemeSelect } from "@/features/terminal/TerminalSchemeSelect";
+import { linkModifier } from "@/features/terminal/link-click";
+import { currentPlatform } from "@/features/workspace/shortcuts";
 import { showToast } from "@/features/toasts/toastStore";
 import { readCommandError } from "@/lib/ipc/connect";
 import { pickTerminalOutputDirectory } from "@/lib/ipc/terminal";
@@ -24,7 +27,7 @@ import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
 import { TerminalSchemeSettings } from "./terminal-scheme-settings";
 import { TitleTemplateSetting } from "./title-template-setting";
 
-type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency";
+type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex";
 
 export function TerminalSection() {
   const { t } = useTranslation();
@@ -181,6 +184,20 @@ export function TerminalSection() {
           onChange={(mode) => updatePrefs({ rightClickPaste: mode === "paste" })}
         />
       </SettingRow>
+      <SettingRow setting={settingRows.linkOpen} descriptionValues={{ modifier: linkModifier(currentPlatform() === "mac") }}>
+        <SegmentedControl
+          label={t(settingRows.linkOpen.title)}
+          value={prefs.linkOpen}
+          options={terminalLinkOpenModes.map((value) => ({
+            value,
+            label: t(`settings.terminal.linkOpen.options.${value}`, { modifier: linkModifier(currentPlatform() === "mac") }),
+          }))}
+          onChange={(linkOpen) => updatePrefs({ linkOpen })}
+        />
+      </SettingRow>
+      {toggle("searchCaseSensitive")}
+      {toggle("searchWholeWord")}
+      {toggle("searchRegex")}
       {toggle("confirmMultilinePaste")}
       {toggle("pasteImages")}
       {toggle("shellIntegration")}

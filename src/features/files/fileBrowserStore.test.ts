@@ -432,6 +432,46 @@ describe("fileBrowserStore", () => {
   });
 });
 
+describe("paths from the Terminal", () => {
+  it("shows a file selected in its folder, and opens a folder", async () => {
+    const { api, store } = await connected();
+
+    await store.getState().locate("/home/me/src/main.rs", "file");
+    expect(shown(store).path).toBe("/home/me/src");
+    expect([...store.getState().selection]).toEqual(["main.rs"]);
+
+    await store.getState().locate("/home", "dir");
+    expect(shown(store).path).toBe("/home");
+    expect(store.getState().selection.size).toBe(0);
+    expect(api.listFiles).toHaveBeenLastCalledWith(7, "/home");
+  });
+
+  it("opens where a path asked for before its SFTP session opened", async () => {
+    const api = fakeApi();
+    const store = createFileBrowserStore(api, "host-1", "/home");
+
+    await store.getState().locate("/home/me/src/lib.rs", "file");
+    expect(api.listFiles).not.toHaveBeenCalled();
+    await store.getState().connect();
+
+    expect(api.listFiles).toHaveBeenCalledExactlyOnceWith(7, "/home/me/src");
+    expect([...store.getState().selection]).toEqual(["lib.rs"]);
+  });
+
+  it("edits a file by its path without the panel open, asking first when it is over the size limit", async () => {
+    const api = fakeApi();
+    const store = createFileBrowserStore(api, "host-1");
+
+    await store.getState().editPath("/srv/app/server.js", 120);
+    expect(api.openRemoteEdit).toHaveBeenCalledWith("host-1", "/srv/app/server.js", expect.any(Function), { allowBinary: false });
+    expect(store.getState().edits.map(({ name, status }) => ({ name, status }))).toEqual([{ name: "server.js", status: "editing" }]);
+
+    await store.getState().editPath("/srv/app/dump.sql", 10 * 1024 * 1024 + 1);
+    expect(api.openRemoteEdit).toHaveBeenCalledTimes(1);
+    expect(store.getState().editQuestion).toEqual({ path: "/srv/app/dump.sql", name: "dump.sql", reason: "tooLarge" });
+  });
+});
+
 describe("remote editing", () => {
   const edits = (store: Awaited<ReturnType<typeof connected>>["store"]) =>
     store.getState().edits.map(({ name, status }) => ({ name, status }));

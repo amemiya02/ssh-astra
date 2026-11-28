@@ -670,3 +670,37 @@ describe("fix suggestions", () => {
     } finally { mounted.close(); }
   });
 });
+
+it("pings an address in the output by typing the command at the empty prompt", async () => {
+  const { bytes, container, key, prompt, receive, close } = await mount();
+  const surface = container.querySelector<HTMLElement>(".xterm-screen")!;
+  surface.style.padding = "0px";
+  const mouse = (type: string, init: MouseEventInit = {}) =>
+    surface.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 4, clientY: 2, ...init }));
+  const pingItem = async () => {
+    act(() => { mouse("mousemove"); });
+    await act(async () => {
+      mouse("mousedown", { button: 2 });
+      mouse("mouseup", { button: 2 });
+      mouse("contextmenu", { button: 2 });
+    });
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent === "Ping 192.0.2.10")!;
+  };
+  try {
+    await receive("192.0.2.10 is up\r\n");
+    await prompt();
+    key("x", 88);
+    await receive("x");
+    let ping = await pingItem();
+    expect(ping.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+
+    await receive("\r\n");
+    await prompt();
+    const typed = bytes().length;
+    ping = await pingItem();
+    expect(ping.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => ping.click());
+    expect(bytes().slice(typed)).toEqual([{ id: 42, data: "\x1b[200~ping 192.0.2.10\x1b[201~\r", generation: 0 }]);
+  } finally { close(); }
+});

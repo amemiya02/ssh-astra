@@ -10,7 +10,7 @@ import { SftpWorkspace } from "@/features/files/SftpWorkspace";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { TerminalPaneMenuContext } from "@/features/terminal/terminal-pane-menu";
 import { RemoteTerminalView } from "@/features/terminal/RemoteTerminalView";
-import type { Host } from "@/lib/ipc/hosts";
+import type { Host, QuickConnectTarget } from "@/lib/ipc/hosts";
 import type { TerminalId } from "@/lib/ipc/terminal";
 import { cn } from "@/lib/utils";
 import { BroadcastPaneContext, isBroadcastRecipient, type Broadcast } from "./broadcast";
@@ -31,6 +31,8 @@ interface TabPanelsProps {
   onSplitPane(paneId: string, orientation: SplitOrientation): void;
   onClosePane(paneId: string): void;
   onEditHost(host: Host): void;
+  /** Quick connect to an address a Terminal offers (an IP address in its output). */
+  onQuickConnect?(target: QuickConnectTarget): void;
   onConnectRestoredPane(paneId: string): void;
   /** A program in the pane set its title (empty string clears it). */
   onTitleChange(paneId: string, title: string): void;
@@ -114,6 +116,7 @@ function SplitPanes({ broadcast, tab, active, nextConnection, onResizeSplit, ...
               <TerminalPaneMenuContext.Provider value={{
                 hostId: pane.kind === "remote-terminal" ? pane.host.id : undefined,
                 split: canSplit(tab, pane.id) ? (orientation) => callbacks.onSplitPane(pane.id, orientation) : undefined,
+                quickConnect: callbacks.onQuickConnect,
               }}>
                 <PaneContent pane={pane} active={active && focused} visible={active && (!maximized || focused)}
                   autoConnect={pane.id === nextConnection} {...callbacks} />

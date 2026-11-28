@@ -1013,6 +1013,28 @@
     "stickyCommand": {
       "goTo": "回到這條命令"
     },
+    "pathLink": {
+      "show": "{{click}}以在 File panel 中顯示",
+      "edit": "{{click}}以編輯",
+      "reveal": "{{click}}以在檔案管理員中顯示",
+      "open": "{{click}}以開啟",
+      "failed": "無法開啟這個路徑。"
+    },
+    "link": {
+      "click": "點按",
+      "modifierClick": "{{modifier}}+點按",
+      "open": "{{click}}以開啟",
+      "openLink": "開啟連結",
+      "copyAddress": "複製連結位址"
+    },
+    "address": {
+      "ping": "Ping {{address}}",
+      "copy": "複製位址"
+    },
+    "timestamp": {
+      "label": "Unix 時間",
+      "value": "{{local}}（UTC {{utc}}）"
+    },
     "commandFix": {
       "label": "修正建議",
       "use": "採用",
@@ -1120,7 +1142,11 @@
       "noResults": "無結果",
       "previous": "上一個符合",
       "next": "下一個符合",
-      "close": "關閉尋找"
+      "close": "關閉尋找",
+      "caseSensitive": "區分大小寫",
+      "wholeWord": "全字相符",
+      "regex": "使用規則運算式",
+      "invalidRegex": "規則運算式無效"
     },
     "paste": {
       "title": "貼上 {{count}} 行？",
@@ -1167,6 +1193,10 @@
       "rosePineDawn": "Rosé Pine Dawn",
       "rosePineMoon": "Rosé Pine Moon",
       "terafox": "Terafox"
+    },
+    "highlights": {
+      "add": "醒目提示選取內容",
+      "clear": "清除醒目提示"
     }
   },
   "proxy": {
@@ -1583,7 +1613,18 @@
         "label": "關鍵字醒目提示",
         "builtIn": {
           "label": "內置規則",
-          "description": "為錯誤、警告、失敗、成功和 IPv4 位址上色。"
+          "description": "為下方勾選的內容上色。重疊時，較後的規則優先。",
+          "rules": {
+            "errors": "錯誤",
+            "warnings": "警告",
+            "failures": "失敗",
+            "successes": "成功",
+            "info": "Info",
+            "debug": "Debug",
+            "ipv4": "IPv4 位址",
+            "mac": "MAC 位址",
+            "url": "網址"
+          }
         },
         "description": "最多可新增 {{max}} 條自訂規則。比對時不區分大小寫，清單中較後面的規則優先。",
         "custom": "自訂醒目提示規則",
@@ -1620,6 +1661,14 @@
         "choose": "選擇資料夾",
         "reset": "使用預設位置",
         "failed": "無法選擇終端機輸出資料夾。{{message}}"
+      },
+      "linkOpen": {
+        "label": "開啟連結的方式",
+        "description": "選擇點按即可開啟 Terminal 中的連結，還是必須按住 {{modifier}} 再點按，這樣誤點不會開啟任何東西。按住 {{modifier}} 時再加 Shift，執行路徑的另一個動作。",
+        "options": {
+          "click": "點按",
+          "modifierClick": "{{modifier}}+點按"
+        }
       },
       "rightClickPaste": {
         "label": "右鍵操作",
@@ -1673,6 +1722,18 @@
       "shellIntegration": {
         "label": "Shell 整合",
         "description": "在新開啟的遠端 bash 或 zsh 終端機中執行 cd 時，檔案面板會跟著切換目錄。停用時，所有檔案面板會立即停止跟隨，也不會向新的 shell 輸入內容。「同步至終端機目錄」仍可使用。"
+      },
+      "searchCaseSensitive": {
+        "label": "尋找：區分大小寫",
+        "description": "在終端機中尋找時區分大小寫。也可以在尋找列中切換。"
+      },
+      "searchWholeWord": {
+        "label": "尋找：全字相符",
+        "description": "在終端機中尋找時只比對完整的單字。也可以在尋找列中切換。"
+      },
+      "searchRegex": {
+        "label": "尋找：規則運算式",
+        "description": "在終端機中尋找時把尋找內容當作規則運算式。也可以在尋找列中切換。"
       }
     },
     "files": {

@@ -601,6 +601,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
             onSplitPane={(paneId, orientation) => split(orientation, paneId)}
             onClosePane={(paneId) => requestClose({ type: "closePane", paneId })}
             onEditHost={(host) => hostsController.actions.edit(hosts.find((saved) => saved.id === host.id) ?? host)}
+            onQuickConnect={(target) => void openQuickConnect(target)}
             onConnectRestoredPane={(paneId) => dispatch({ type: "connectRestoredPane", paneId })}
             onTitleChange={retitle}
             onRemoteTerminal={(paneId, id, savedHost) => dispatch({ type: "attachRemoteTerminal", paneId, id, savedHost })}

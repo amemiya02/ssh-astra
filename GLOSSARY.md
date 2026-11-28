@@ -62,7 +62,7 @@ Command lines the app records locally for each saved Host after the user runs th
 _Avoid_: Shell history, which belongs to the shell
 
 **Command mark**:
-The place of one executed command in a Terminal's screen history: its prompt, command line, directory, where its output starts and ends, its start and end times and its exit code. It exists only while Shell integration is available, and goes away when its lines are trimmed from the screen history.
+The place of one executed command in a Terminal's screen history: its prompt, command line, directory, where its output starts and ends, its start and end times and its exit code. It comes from Shell integration, or from prompt markers (OSC 133 / 633) the user's shell already sends for other terminals, and goes away when its lines are trimmed from the screen history. Without either, pressing Enter off the start of a line records a low-confidence mark that only command jumps use.
 _Avoid_: Block, cell
 
 **Folded command**:
@@ -72,6 +72,10 @@ _Avoid_: Collapsed block
 **Fix suggestion**:
 A command line (or, for a merge request link, a page) the app offers after a command fails in a common way: a taken port, a push with no upstream branch, a misspelled command or subcommand. Taking it only fills the command line; the user runs it.
 _Avoid_: Quick fix, autocorrect
+
+**Path link**:
+A file path in Terminal output (a compiler error's `path:line:column`, a traceback, a search result, a diff header) that the app underlines once it has checked the file or folder exists. A relative path is taken from the directory of the command that printed it. In a remote Terminal a click shows it in the File panel and Cmd/Ctrl-click starts a Remote edit; in a Local terminal a click shows it in the system file manager and Cmd/Ctrl-click opens it.
+_Avoid_: File link, which could be a URL
 
 **Command outline**:
 The Commands tab beside a remote Terminal: a list of that Terminal's Command marks, newest first, to filter by command line, jump to, copy from or run again.

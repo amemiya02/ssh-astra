@@ -124,6 +124,30 @@ export function openLocalPath(path: string): Promise<void> {
   return invoke("files_local_open_path", { path });
 }
 
+/** Mirrors `sshastra_core::files::ProbedPath`: a path named in Terminal output that exists. */
+export interface ProbedPath {
+  /** As looked up, `~` expanded. */
+  path: string;
+  kind: "file" | "dir";
+  /** Bytes; 0 for a folder. */
+  size: number;
+}
+
+/** Which of `paths` (absolute, `~/x`) exist on the Host, over its shared SFTP session; at most 10 are checked. */
+export function probeRemotePaths(hostId: HostId, paths: string[]): Promise<(ProbedPath | null)[]> {
+  return invoke("files_probe_paths", { hostId, paths });
+}
+
+/** Which local `paths` exist; at most 10 are checked. */
+export function probeLocalPaths(paths: string[]): Promise<(ProbedPath | null)[]> {
+  return invoke("files_local_probe_paths", { paths });
+}
+
+/** Shows a local file or folder in the system file manager. */
+export function revealLocalPath(path: string): Promise<void> {
+  return invoke("files_local_reveal", { path });
+}
+
 /**
  * Lists a directory. `""` and `~` are the home directory, `~/x` is under it; the server
  * resolves the rest (`..`, symlinks). Rejects with `notFound`, `permissionDenied`,

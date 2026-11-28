@@ -1,4 +1,4 @@
-import { ClipboardPaste, Columns2, Copy, Eraser, Rows2, Search, SquareDashed } from "lucide-react";
+import { Activity, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { FitAddon } from "@xterm/addon-fit";
@@ -9,6 +9,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { exposeTerminal } from "@/lib/e2e";
+import { quickConnectLabel } from "@/features/connect/quick-connect";
 import { SnippetMenu } from "@/features/snippets/SnippetMenu";
 import { useSnippetRunner } from "@/features/snippets/use-snippet-runner";
 import { showToast } from "@/features/toasts/toastStore";
@@ -17,7 +18,7 @@ import { externalLinkDestination } from "@/lib/external-link";
 import { openExternalUrl, readClipboardText, writeClipboardText } from "@/lib/ipc/system";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/theme/theme-context";
-import { resolveTerminalTheme, terminalSearchDecorations } from "@/theme/terminal-themes";
+import { resolveTerminalTheme, terminalSearchDecorations, manualHighlightColors } from "@/theme/terminal-themes";
 import type { HostId } from "@/lib/ipc/hosts";
 import { CommandFoldMenuItems } from "./CommandFoldMenuItems";
 import { CommandHistoryDialog } from "./CommandHistoryDialog";
@@ -28,13 +29,20 @@ import { BroadcastPaneContext, type Broadcast } from "@/features/workspace/broad
 import { movingSourcePane } from "@/features/workspace/tab-window-move";
 import { getResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { currentPlatform, matchTerminalShortcut, type TerminalCommand } from "@/features/workspace/shortcuts";
+import { linkClick, linkModifier, type HoveredLink, type TerminalLinks } from "./link-click";
 import { planPaste, type PendingPaste } from "./terminal-input";
 import { TerminalPaneMenuContext } from "./terminal-pane-menu";
 import { selectAllEvent } from "./terminal-selection";
+import { ensureOverviewRuler } from "./command-decorations";
 import { zoomTerminalFont, type TerminalPrefs } from "./terminal-prefs";
 import { useTerminalPrefs } from "./terminal-prefs-context";
+import { invalidSearchQuery, searchQueryFromSelection, type TerminalSearchOption, type TerminalSearchOptions } from "./terminal-search";
+import { pingCommand, timestampTexts, unixTimestamp, type UnixTimestamp } from "./terminal-addresses";
+import { attachAddressLinks } from "./xterm-address-links";
 import { attachTerminalHighlighting } from "./xterm-highlighting";
 import { attachTerminalImages } from "./xterm-images";
+import { attachManualHighlights, highlightableSelection } from "./xterm-manual-highlights";
+import { attachWordHighlights } from "./xterm-word-highlights";
 
 type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
 
@@ -49,6 +57,10 @@ interface XtermViewProps {
   historyHostId?: HostId;
   canPasteHistory?(): boolean;
   onTerminalKey?(event: KeyboardEvent, shortcut: TerminalCommand | null): boolean;
+  /** The shell is at an empty prompt (Shell integration), so the menu may type a command into it. */
+  atEmptyPrompt?: boolean;
+  /** Types a command line at the empty prompt and runs it, e.g. Ping. Without it the menu offers none. */
+  runAtPrompt?(commandLine: string): boolean;
   /** A program set a window title (OSC 0/2); an empty string clears it. */
   onTitleChange?(title: string): void;
   /** The image paste for the running shell, or null between attachments. */
@@ -56,8 +68,9 @@ interface XtermViewProps {
   /**
    * Wires the Terminal to its backend. Called once, after it opens; returns the
    * teardown. Read later-changing values through refs: it is never called again.
+   * Link providers it adds report the link under the pointer to `links`, for the menu.
    */
-  attach(xterm: XTerm): () => void;
+  attach(xterm: XTerm, links: TerminalLinks): () => void;
 }
 
 function appearanceOptions(
@@ -69,14 +82,17 @@ function appearanceOptions(
 /**
  * xterm.js with everything a Terminal tab shares, whatever it is attached to:
  * the user's font, size, ligatures and colour scheme (live), find in scrollback,
- * clickable links, copy on select, right-click paste and paste confirmation.
+ * clickable links (opened by a click or Cmd/Ctrl-click, `linkOpen`; the menu opens
+ * or copies the one under the pointer), copy on select, right-click paste and paste confirmation.
  */
-export function XtermView({ label, active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, onTitleChange, imagePasteRef, attach }: XtermViewProps) {
-  const { t } = useTranslation();
+export function XtermView({
+  label, active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
+}: XtermViewProps) {
+  const { t, i18n } = useTranslation();
   const { theme } = useTheme();
   const { broadcast, paneId } = useContext(BroadcastPaneContext) ?? {};
   const paneMenu = useContext(TerminalPaneMenuContext);
-  const { prefs } = useTerminalPrefs();
+  const { prefs, updatePrefs } = useTerminalPrefs();
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const applyingPaste = useRef(false);
@@ -84,8 +100,13 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuFocus = useRef<"terminal" | "search" | "managed">("terminal");
   const searchRef = useRef<SearchAddon | null>(null);
+  /** For the find shortcut, which xterm's key handler sees before React renders. */
+  const openSearchRef = useRef(() => {});
+  /** Find is showing matches; it selects them, which must not mark copies of the word. */
+  const findingRef = useRef(false);
   const rendererRef = useRef<Renderer | null>(null);
   const imagesRef = useRef<ReturnType<typeof attachTerminalImages> | null>(null);
+  const manualHighlightsRef = useRef<ReturnType<typeof attachManualHighlights> | null>(null);
   const prefsRef = useRef(prefs);
   const palette = resolveTerminalTheme(prefs.colorScheme, colorScheme, theme, prefs.importedSchemes);
   // The scrollbar's overview ruler (Command marks, search matches) draws no edge of its own.
@@ -96,10 +117,21 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
   const historyHostRef = useRef(historyHostId);
   const onTerminalKeyRef = useRef(onTerminalKey);
   const [canCopy, setCanCopy] = useState(false);
+  /** For the open menu: the selection as text to highlight, and whether any manual highlights are shown. */
+  const [highlightText, setHighlightText] = useState<string>();
+  const [hasHighlights, setHasHighlights] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResults | null>(null);
   const [pendingPaste, setPendingPaste] = useState<{ preview: PendingPaste; recipients: BroadcastRecipients } | null>(null);
   const [linkDestination, setLinkDestination] = useState<string | null>(null);
+  /** The link under the pointer, and the one the open menu acts on. */
+  const hoveredLinkRef = useRef<HoveredLink | undefined>(undefined);
+  const [linkHovered, setLinkHovered] = useState(false);
+  const [menuLink, setMenuLink] = useState<HoveredLink>();
+  /** The selection, when it is exactly one Unix timestamp. */
+  const [selectedTime, setSelectedTime] = useState<UnixTimestamp>();
+  const keyboardMenu = useRef(false);
   const [historyHost, setHistoryHost] = useState<HostId>();
   if (historyHost !== undefined && (!active || historyHost !== historyHostId)) setHistoryHost(undefined);
 
@@ -118,6 +150,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     themeRef.current = xtermTheme;
     attachRef.current = attach;
     onTitleChangeRef.current = onTitleChange;
+    findingRef.current = searching && query !== "";
     historyHostRef.current = historyHostId;
     onTerminalKeyRef.current = onTerminalKey;
   });
@@ -174,11 +207,28 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     const container = containerRef.current;
     if (!container) return;
     const initial = prefsRef.current;
+    const mac = currentPlatform() === "mac";
+    const links: TerminalLinks = {
+      hover: (link) => {
+        hoveredLinkRef.current = link;
+        setLinkHovered(link !== undefined);
+      },
+    };
+    const openDestination = (destination: string) => void openExternalUrl(destination).catch(() => undefined);
     const activateLink = (event: MouseEvent, uri: string) => {
       const destination = externalLinkDestination(uri);
-      if (!destination) return;
+      if (!destination || !linkClick(event, prefsRef.current.linkOpen, mac)) return;
       event.preventDefault();
-      void openExternalUrl(destination).catch(() => undefined);
+      openDestination(destination);
+    };
+    const hoverLink = (_event: MouseEvent, uri: string) => {
+      const destination = externalLinkDestination(uri);
+      setLinkDestination(destination);
+      links.hover(destination === null ? undefined : { address: destination, open: () => openDestination(destination) });
+    };
+    const leaveLink = () => {
+      setLinkDestination(null);
+      links.hover(undefined);
     };
 
     const xterm = new XTerm({
@@ -188,8 +238,8 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
         // xterm's default permits only HTTP(S). Both callbacks enforce our allowlist.
         allowNonHttpProtocols: true,
         activate: activateLink,
-        hover: (_event, uri) => setLinkDestination(externalLinkDestination(uri)),
-        leave: () => setLinkDestination(null),
+        hover: hoverLink,
+        leave: leaveLink,
       },
       scrollback: scrollbackLines,
       theme: themeRef.current,
@@ -198,7 +248,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     const search = new SearchAddon();
     xterm.loadAddon(fit);
     xterm.loadAddon(search);
-    xterm.loadAddon(new WebLinksAddon(activateLink));
+    xterm.loadAddon(new WebLinksAddon(activateLink, { hover: hoverLink, leave: leaveLink }));
     xterm.open(container);
     xtermRef.current = xterm;
     fitRef.current = fit;
@@ -220,7 +270,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
       }
       if (shortcut === "find") {
         event.preventDefault();
-        setSearching(true);
+        openSearchRef.current();
         searchInputRef.current?.focus();
         return false;
       }
@@ -233,6 +283,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
         (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey));
       if (!menuKey || prefsRef.current.rightClickPaste) return true;
       event.preventDefault();
+      keyboardMenu.current = true;
       const { left, top } = container.getBoundingClientRect();
       container.dispatchEvent(new MouseEvent("contextmenu", {
         bubbles: true, cancelable: true, clientX: left + 8, clientY: top + 8,
@@ -247,6 +298,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     const onSelection = xterm.onSelectionChange(() => {
       clearTimeout(copyTimer);
       copyTimer = setTimeout(() => {
+        setSelectedTime(xterm.hasSelection() ? unixTimestamp(xterm.getSelection()) : undefined);
         if (prefsRef.current.copyOnSelect && xterm.hasSelection()) {
           void writeClipboardText(xterm.getSelection()).catch(() => undefined);
         }
@@ -281,7 +333,8 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
       }
     };
     const onContextMenu = (event: MouseEvent) => {
-      if (!prefsRef.current.rightClickPaste) return;
+      // Right-clicking a link opens its menu even when right-click pastes.
+      if (!prefsRef.current.rightClickPaste || hoveredLinkRef.current) return;
       event.preventDefault();
       pasteFromClipboard();
     };
@@ -300,7 +353,12 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     container.addEventListener("contextmenu", onContextMenu);
     container.addEventListener("wheel", onZoomWheel, { capture: true, passive: false });
 
-    const detach = attachRef.current(xterm);
+    const detach = attachRef.current(xterm, links);
+    // After the backend's providers, so a path containing an address stays a path link.
+    const addressLinks = attachAddressLinks(xterm, links);
+    const wordHighlights = attachWordHighlights(xterm, { suspended: () => findingRef.current });
+    const manualHighlights = attachManualHighlights(xterm, manualHighlightColors(themeRef.current));
+    manualHighlightsRef.current = manualHighlights;
     const stopBroadcastInput = broadcast && observeBroadcastKeys(container, xterm, captureRecipients, () => applyingPaste.current);
     const unexpose = exposeTerminal(xterm);
     const observer = new ResizeObserver(fitIfVisible);
@@ -320,9 +378,15 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
       onSelection.dispose();
       onTitle.dispose();
       unexpose();
+      addressLinks.dispose();
+      wordHighlights.dispose();
+      manualHighlights.dispose();
+      manualHighlightsRef.current = null;
       detach();
       images.disposeTerminal();
       xtermRef.current = null;
+      hoveredLinkRef.current = undefined;
+      setSelectedTime(undefined);
       fitRef.current = null;
       searchRef.current = null;
       rendererRef.current = null;
@@ -334,6 +398,10 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     const xterm = xtermRef.current;
     if (xterm) xterm.options = { ...appearanceOptions(prefs), theme: xtermTheme };
   }, [prefs, xtermTheme]);
+
+  useEffect(() => {
+    manualHighlightsRef.current?.setColors(manualHighlightColors(xtermTheme));
+  }, [xtermTheme]);
 
   useEffect(() => {
     const xterm = xtermRef.current;
@@ -362,22 +430,56 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     if (!searching) xtermRef.current?.focus();
   }, [active, fitIfVisible, searching]);
 
-  const find = useCallback((query: string, direction: SearchDirection, incremental = false) => {
+  const find = useCallback((
+    query: string, direction: SearchDirection, incremental = false, options: TerminalSearchOptions = prefsRef.current,
+  ) => {
     const search = searchRef.current;
-    if (!search) return;
-    if (!query) {
+    const xterm = xtermRef.current;
+    if (!search || !xterm) return;
+    if (!query || invalidSearchQuery(query, options)) {
       search.clearDecorations();
       setResults(null);
       return;
     }
-    const options = { decorations: terminalSearchDecorations, incremental };
-    if (direction === "next") search.findNext(query, options);
-    else search.findPrevious(query, options);
+    // Matches show as ticks in the scrollbar's overview ruler, beside the Command marks.
+    ensureOverviewRuler(xterm);
+    const searchOptions = {
+      caseSensitive: options.searchCaseSensitive,
+      wholeWord: options.searchWholeWord,
+      regex: options.searchRegex,
+      decorations: terminalSearchDecorations,
+      incremental,
+    };
+    if (direction === "next") search.findNext(query, searchOptions);
+    else search.findPrevious(query, searchOptions);
   }, []);
+
+  /** Opens find, filled with the selection when it is a short single line. Once open, the selection is find's own match. */
+  const openSearch = useCallback(() => {
+    const xterm = xtermRef.current;
+    const selected = !searching && xterm?.hasSelection()
+      ? searchQueryFromSelection(xterm.getSelection(), prefsRef.current)
+      : undefined;
+    setSearching(true);
+    if (selected === undefined) return;
+    setQuery(selected);
+    // Incremental starts at the selection, so the selected text becomes the current match.
+    find(selected, "next", true);
+  }, [find, searching]);
+  useEffect(() => { openSearchRef.current = openSearch; });
+
+  const toggleSearchOption = useCallback((option: TerminalSearchOption) => {
+    const next = { ...prefsRef.current, [option]: !prefsRef.current[option] };
+    updatePrefs({ [option]: next[option] });
+    // The addon redraws its matches only for a new term.
+    searchRef.current?.clearDecorations();
+    find(query, "next", true, next);
+  }, [find, query, updatePrefs]);
 
   const closeSearch = useCallback(() => {
     searchRef.current?.clearDecorations();
     setResults(null);
+    setQuery("");
     setSearching(false);
     xtermRef.current?.focus();
   }, []);
@@ -387,71 +489,120 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
       <ContextMenu onOpenChange={(open) => {
         if (open) {
           menuFocus.current = "terminal";
-          setCanCopy(xtermRef.current?.hasSelection() ?? false);
+          setMenuLink(keyboardMenu.current ? undefined : hoveredLinkRef.current);
+          keyboardMenu.current = false;
+          const xterm = xtermRef.current;
+          setCanCopy(xterm?.hasSelection() ?? false);
+          setHighlightText(xterm?.hasSelection() ? highlightableSelection(xterm.getSelection()) : undefined);
+          setHasHighlights((manualHighlightsRef.current?.list().length ?? 0) > 0);
           xtermRef.current?.focus();
         }
       }}>
-        <ContextMenuTrigger asChild disabled={prefs.rightClickPaste}>
+        <ContextMenuTrigger asChild disabled={prefs.rightClickPaste && !linkHovered}>
           <div
             ref={containerRef}
             className={cn("h-full w-full py-2 pr-1 pl-3", !prefs.inlineImages && "[&_.xterm-image-layer]:hidden")}
             aria-label={label}
           />
         </ContextMenuTrigger>
-        {!prefs.rightClickPaste && (
+        {(!prefs.rightClickPaste || menuLink) && (
           <ContextMenuContent aria-label={t("terminal.menu.label")} onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (!active || pendingPaste) return;
             if (menuFocus.current === "search") searchInputRef.current?.focus();
             if (menuFocus.current === "terminal") xtermRef.current?.focus();
           }}>
-            <ContextMenuItem disabled={!canCopy} onSelect={() => {
-              const text = xtermRef.current?.getSelection();
-              if (text) void copyTextWithToast(text).catch(() => undefined);
-            }}>
-              <Copy />{t("macosMenu.copy")}
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={pasteFromClipboard}>
-              <ClipboardPaste />{t("macosMenu.paste")}
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={() => xtermRef.current?.selectAll()}>
-              <SquareDashed />{t("macosMenu.selectAll")}
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem onSelect={() => {
-              menuFocus.current = "search";
-              setSearching(true);
-            }}>
-              <Search />{t("terminal.search.placeholder")}
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={() => xtermRef.current?.clear()}>
-              <Eraser />{t("terminal.menu.clear")}
-            </ContextMenuItem>
-            {paneId !== undefined && <CommandFoldMenuItems paneId={paneId} />}
-            {paneMenu && (
+            {menuLink?.kind === "ip" && (
               <>
-                <ContextMenuSeparator />
-                <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
-                  menuFocus.current = "managed";
-                  paneMenu.split?.("horizontal");
-                }}>
-                  <Columns2 />{t("tabs.splitRight")}
-                </ContextMenuItem>
-                <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
-                  menuFocus.current = "managed";
-                  paneMenu.split?.("vertical");
-                }}>
-                  <Rows2 />{t("tabs.splitDown")}
+                {runAtPrompt && (
+                  <ContextMenuItem disabled={!atEmptyPrompt || !menuLink.connectable}
+                    onSelect={() => runAtPrompt(pingCommand(menuLink.address))}>
+                    <Activity />{t("terminal.address.ping", { address: menuLink.address })}
+                  </ContextMenuItem>
+                )}
+                {paneMenu?.quickConnect && (
+                  <ContextMenuItem disabled={!menuLink.connectable} onSelect={() => {
+                    menuFocus.current = "managed";
+                    paneMenu.quickConnect?.({ address: menuLink.address, port: 22 });
+                  }}>
+                    <Plug />{t("quickConnect.connectTo", { target: quickConnectLabel({ address: menuLink.address, port: 22 }) })}
+                  </ContextMenuItem>
+                )}
+                <ContextMenuItem onSelect={() => void copyTextWithToast(menuLink.address).catch(() => undefined)}>
+                  <Copy />{t("terminal.address.copy")}
                 </ContextMenuItem>
               </>
             )}
-            {paneId !== undefined && (
+            {menuLink && menuLink.kind !== "ip" && (
               <>
+                <ContextMenuItem onSelect={menuLink.open}>
+                  <ExternalLink />{t("terminal.link.openLink")}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => void copyTextWithToast(menuLink.address).catch(() => undefined)}>
+                  <Link />{t("terminal.link.copyAddress")}
+                </ContextMenuItem>
+              </>
+            )}
+            {menuLink && !prefs.rightClickPaste && <ContextMenuSeparator />}
+            {!prefs.rightClickPaste && (
+              <>
+                <ContextMenuItem disabled={!canCopy} onSelect={() => {
+                  const text = xtermRef.current?.getSelection();
+                  if (text) void copyTextWithToast(text).catch(() => undefined);
+                }}>
+                  <Copy />{t("macosMenu.copy")}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={pasteFromClipboard}>
+                  <ClipboardPaste />{t("macosMenu.paste")}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => xtermRef.current?.selectAll()}>
+                  <SquareDashed />{t("macosMenu.selectAll")}
+                </ContextMenuItem>
                 <ContextMenuSeparator />
-                {broadcast && <SnippetMenu broadcast={broadcast} paneId={paneId} hostId={paneMenu?.hostId} onRun={(snippet) => {
-                  if (snippetRunner.run(snippet)) menuFocus.current = "managed";
-                }} />}
-                <TerminalOutputMenuItems paneId={paneId} />
+                <ContextMenuItem onSelect={() => {
+                  menuFocus.current = "search";
+                  openSearch();
+                }}>
+                  <Search />{t("terminal.search.placeholder")}
+                </ContextMenuItem>
+                <ContextMenuItem disabled={highlightText === undefined} onSelect={() => {
+                  if (highlightText !== undefined) manualHighlightsRef.current?.add(highlightText);
+                }}>
+                  <Highlighter />{t("terminal.highlights.add")}
+                </ContextMenuItem>
+                <ContextMenuItem disabled={!hasHighlights} onSelect={() => manualHighlightsRef.current?.clear()}>
+                  <RemoveFormatting />{t("terminal.highlights.clear")}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => xtermRef.current?.clear()}>
+                  <Eraser />{t("terminal.menu.clear")}
+                </ContextMenuItem>
+                {paneId !== undefined && <CommandFoldMenuItems paneId={paneId} />}
+                {paneMenu && (
+                  <>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
+                      menuFocus.current = "managed";
+                      paneMenu.split?.("horizontal");
+                    }}>
+                      <Columns2 />{t("tabs.splitRight")}
+                    </ContextMenuItem>
+                    <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
+                      menuFocus.current = "managed";
+                      paneMenu.split?.("vertical");
+                    }}>
+                      <Rows2 />{t("tabs.splitDown")}
+                    </ContextMenuItem>
+                  </>
+                )}
+                {paneId !== undefined && (
+                  <>
+                    <ContextMenuSeparator />
+                    {broadcast && <SnippetMenu broadcast={broadcast} paneId={paneId} hostId={paneMenu?.hostId} onRun={(snippet) => {
+                      if (snippetRunner.run(snippet)) menuFocus.current = "managed";
+                    }} />}
+                    <TerminalOutputMenuItems paneId={paneId} />
+                  </>
+                )}
               </>
             )}
           </ContextMenuContent>
@@ -464,9 +615,29 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
           className="pointer-events-none absolute inset-x-3 bottom-2 z-10 w-fit max-w-full wrap-anywhere rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
         >
           {linkDestination}
+          {prefs.linkOpen === "modifierClick" && (
+            <span className="text-muted-foreground">
+              {" · "}{t("terminal.link.open", {
+                click: t("terminal.link.modifierClick", { modifier: linkModifier(currentPlatform() === "mac") }),
+              })}
+            </span>
+          )}
         </div>
       )}
-      {searching && <TerminalSearchBar inputRef={searchInputRef} results={results} onFind={find} onClose={closeSearch} />}
+      {selectedTime && (
+        <div
+          role="status"
+          aria-label={t("terminal.timestamp.label")}
+          className="pointer-events-none absolute right-3 bottom-2 z-10 w-fit max-w-[calc(100%-1.5rem)] rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
+        >
+          <span className="text-muted-foreground">{t("terminal.timestamp.label")} · </span>
+          {t("terminal.timestamp.value", timestampTexts(selectedTime, i18n.language))}
+        </div>
+      )}
+      {searching && (
+        <TerminalSearchBar inputRef={searchInputRef} query={query} onQueryChange={setQuery} options={prefs}
+          onToggleOption={toggleSearchOption} results={results} onFind={find} onClose={closeSearch} />
+      )}
       {snippetRunner.dialog}
       <CommandHistoryDialog
         hostId={active && historyHost === historyHostId ? historyHost : undefined}

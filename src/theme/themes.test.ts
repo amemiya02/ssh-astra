@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { commandMarkColors } from "./terminal-themes";
+import { ansiHues } from "./monogram-ink";
+import { commandMarkColors, terminalSchemes, manualHighlightColors } from "./terminal-themes";
 import { ansiColorKeys, appThemeList, appThemes, darkThemeIds, lightThemeIds } from "./themes";
 
 /** WCAG relative luminance of `#rrggbb`. */
@@ -58,5 +59,22 @@ describe("app themes", () => {
         expect.soft(contrast(color, theme.terminal.background), state).toBeGreaterThanOrEqual(3);
       }
     });
+  });
+
+  it.each(Object.entries(terminalSchemes))("keeps text on manual highlights readable in the %s scheme (WCAG AA, 4.5:1)", (_id, palette) => {
+    const colors = manualHighlightColors(palette);
+    for (const hue of ansiHues) {
+      expect.soft(colors[hue].background, hue).toBe(palette[hue]);
+      expect.soft(contrast(colors[hue].foreground, colors[hue].background), hue).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("keeps manual highlights readable on a palette that lacks a hue or uses shorthand", () => {
+    const colors = manualHighlightColors({ background: "#000", red: "#ff0000" });
+    for (const hue of ansiHues) {
+      expect.soft(colors[hue].background, hue).toMatch(hex);
+      expect.soft(contrast(colors[hue].foreground, colors[hue].background), hue).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(colors.red.background).toBe("#ff0000");
   });
 });

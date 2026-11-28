@@ -1013,6 +1013,28 @@
     "stickyCommand": {
       "goTo": "Go to command"
     },
+    "pathLink": {
+      "show": "{{click}} to show in the File panel",
+      "edit": "{{click}} to edit",
+      "reveal": "{{click}} to show in the file manager",
+      "open": "{{click}} to open",
+      "failed": "Could not open this path."
+    },
+    "link": {
+      "click": "Click",
+      "modifierClick": "{{modifier}}-click",
+      "open": "{{click}} to open",
+      "openLink": "Open link",
+      "copyAddress": "Copy link address"
+    },
+    "address": {
+      "ping": "Ping {{address}}",
+      "copy": "Copy address"
+    },
+    "timestamp": {
+      "label": "Unix time",
+      "value": "{{local}} ({{utc}} UTC)"
+    },
     "commandFix": {
       "label": "Suggested fix",
       "use": "Use",
@@ -1120,7 +1142,11 @@
       "noResults": "No results",
       "previous": "Previous match",
       "next": "Next match",
-      "close": "Close find"
+      "close": "Close find",
+      "caseSensitive": "Match case",
+      "wholeWord": "Match whole word",
+      "regex": "Use regular expression",
+      "invalidRegex": "Invalid regular expression"
     },
     "paste": {
       "title": "Paste {{count}} lines?",
@@ -1167,6 +1193,10 @@
       "rosePineDawn": "Rosé Pine Dawn",
       "rosePineMoon": "Rosé Pine Moon",
       "terafox": "Terafox"
+    },
+    "highlights": {
+      "add": "Highlight selection",
+      "clear": "Clear highlights"
     }
   },
   "proxy": {
@@ -1583,7 +1613,18 @@
         "label": "Keyword highlighting",
         "builtIn": {
           "label": "Built-in rules",
-          "description": "Colour errors, warnings, failures, successes and IPv4 addresses."
+          "description": "Colour the patterns ticked below. Later ones take priority where they overlap.",
+          "rules": {
+            "errors": "Errors",
+            "warnings": "Warnings",
+            "failures": "Failures",
+            "successes": "Successes",
+            "info": "Info",
+            "debug": "Debug",
+            "ipv4": "IPv4 addresses",
+            "mac": "MAC addresses",
+            "url": "Web addresses"
+          }
         },
         "description": "Add up to {{max}} custom rules. Patterns ignore case and later rules take priority.",
         "custom": "Custom highlight rules",
@@ -1620,6 +1661,14 @@
         "choose": "Choose folder",
         "reset": "Use default",
         "failed": "Could not choose a Terminal output folder. {{message}}"
+      },
+      "linkOpen": {
+        "label": "Open links with",
+        "description": "Choose whether a click opens a link in a Terminal, or only a click with {{modifier}} held, so a stray click opens nothing. With {{modifier}} held, Shift picks a path's other action.",
+        "options": {
+          "click": "Click",
+          "modifierClick": "{{modifier}}-click"
+        }
       },
       "rightClickPaste": {
         "label": "Right-click action",
@@ -1673,6 +1722,18 @@
       "shellIntegration": {
         "label": "Shell integration",
         "description": "Remote bash and zsh Terminals opened from now on tell the File panel when you cd, so it follows. Turning it off stops every File panel following at once and types nothing into new shells; Sync to Terminal folder still works."
+      },
+      "searchCaseSensitive": {
+        "label": "Find: match case",
+        "description": "Find in a Terminal tells upper from lower case. The find bar toggles it too."
+      },
+      "searchWholeWord": {
+        "label": "Find: match whole word",
+        "description": "Find in a Terminal matches only whole words. The find bar toggles it too."
+      },
+      "searchRegex": {
+        "label": "Find: regular expression",
+        "description": "Find in a Terminal reads the query as a regular expression. The find bar toggles it too."
       }
     },
     "files": {

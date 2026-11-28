@@ -14,8 +14,12 @@ import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeContext } from "@/theme/theme-context";
 import { appearanceSetting } from "@/theme/theme";
 import { appThemes } from "@/theme/themes";
+import { terminalSearchDecorations, manualHighlightColors } from "@/theme/terminal-themes";
+import { attachCommandDecorations } from "./command-decorations";
 import { attachCommandMarks } from "./command-marks";
 import { commandOutlines } from "./command-outline";
+import { TerminalPaneMenuContext } from "./terminal-pane-menu";
+import type { QuickConnectTarget } from "@/lib/ipc/hosts";
 import { XtermView } from "./XtermView";
 import { terminalSetting } from "./terminal-prefs";
 
@@ -38,16 +42,36 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 beforeAll(startI18n);
 
+/** The colours the scrollbar's overview ruler painted on its last draw. */
+const ruler: string[] = [];
+
+interface MountOptions {
+  atEmptyPrompt?: boolean;
+  runAtPrompt?(commandLine: string): boolean;
+  quickConnect?(target: QuickConnectTarget): void;
+}
+
 function mountTerminal(
   broadcast?: ReturnType<typeof createBroadcast>,
   pasteImage?: () => Promise<void>,
   historyHostId?: string,
+  options: MountOptions = {},
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = () => {};
   vi.stubGlobal("matchMedia", () => ({ addListener() {}, removeListener() {} }));
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  // jsdom has no canvas; give the scrollbar's overview ruler a context that records what it fills.
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+    if (!this.classList.contains("xterm-decoration-overview-ruler")) return null;
+    const context = {
+      fillStyle: "",
+      lineWidth: 1,
+      clearRect: () => { ruler.length = 0; },
+      fillRect: () => { ruler.push(context.fillStyle); },
+    };
+    return context as unknown as CanvasRenderingContext2D;
+  } as never);
   // jsdom has no layout. Give xterm an 8×10 character measurement so it can hit-test real buffer cells.
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(32 * 8);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(10);
@@ -56,7 +80,8 @@ function mountTerminal(
   const root = createRoot(container);
   let terminal!: Terminal;
   const input: string[] = [];
-  act(() => root.render(
+  const imagePasteRef = { current: pasteImage ?? null };
+  const render = ({ atEmptyPrompt, runAtPrompt, quickConnect }: MountOptions) => act(() => root.render(
     <ThemeContext.Provider value={{
       theme: appThemes.light,
       settings: appearanceSetting.defaults,
@@ -68,20 +93,25 @@ function mountTerminal(
       preview() {},
     }}>
       <BroadcastPaneContext.Provider value={broadcast && { broadcast, tabId: "work", paneId: "source" }}>
-        <TooltipProvider>
-          <XtermView active imagePasteRef={{ current: pasteImage ?? null }} historyHostId={historyHostId} canPasteHistory={() => true} attach={(xterm) => {
-            terminal = xterm;
-            const subscription = xterm.onData((data) => input.push(data));
-            return () => subscription.dispose();
-          }} />
-        </TooltipProvider>
+        <TerminalPaneMenuContext.Provider value={quickConnect && { quickConnect }}>
+          <TooltipProvider>
+            <XtermView active imagePasteRef={imagePasteRef} historyHostId={historyHostId} canPasteHistory={() => true}
+              atEmptyPrompt={atEmptyPrompt} runAtPrompt={runAtPrompt} attach={(xterm) => {
+                terminal = xterm;
+                const subscription = xterm.onData((data) => input.push(data));
+                return () => subscription.dispose();
+              }} />
+          </TooltipProvider>
+        </TerminalPaneMenuContext.Provider>
       </BroadcastPaneContext.Provider>
     </ThemeContext.Provider>,
   ));
+  render(options);
   return {
     container,
     terminal,
     input,
+    rerender: (next: MountOptions) => render({ ...options, ...next }),
     cleanup() {
       act(() => root.unmount());
       container.remove();
@@ -129,6 +159,34 @@ it("selects all Terminal output and copies the xterm selection from the right-cl
     cleanup();
     vi.mocked(writeText).mockReset();
     setSetting(terminalSetting, original);
+  }
+});
+
+it("highlights every copy of the selection from the right-click menu in the theme's colour and clears them", async () => {
+  const { terminal, cleanup } = mountTerminal();
+  const decorate = vi.spyOn(terminal, "registerDecoration");
+  const highlights = () => decorate.mock.calls.flatMap(([options], index) =>
+    decorate.mock.results[index]?.value && !options.marker.isDisposed && options.backgroundColor
+      ? [{ row: options.marker.line, x: options.x, background: options.backgroundColor }]
+      : []);
+  const yellow = manualHighlightColors(appThemes.light.terminal).yellow.background;
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("timeout a\r\nb timeout", resolve)));
+    await openContextMenu(terminal);
+    expect(menuItem("Highlight selection")?.getAttribute("aria-disabled")).toBe("true");
+    expect(menuItem("Clear highlights")?.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+    act(() => terminal.select(0, 0, 7));
+    await openContextMenu(terminal);
+    await chooseMenuItem("Highlight selection");
+    await vi.waitFor(() => expect(highlights()).toEqual([{ row: 0, x: 0, background: yellow }, { row: 1, x: 2, background: yellow }]));
+
+    await openContextMenu(terminal);
+    await chooseMenuItem("Clear highlights");
+    expect(highlights()).toEqual([]);
+  } finally {
+    cleanup();
   }
 });
 
@@ -410,6 +468,7 @@ it("shows and opens the OSC 8 destination with the same click as a plain link", 
     await write(link("https://example.com/a\u202Eb", "Direction control"));
 
     hover(0);
+    expect(tooltip()).toBe("https://example.com/plain");
     click(0);
     expect(openUrl).toHaveBeenLastCalledWith("https://example.com/plain");
 
@@ -435,6 +494,209 @@ it("shows and opens the OSC 8 destination with the same click as a plain link", 
     expect(openUrl).toHaveBeenCalledTimes(3);
   } finally {
     cleanup();
+  }
+});
+
+/** Pointer events on the screen of `mountTerminal`'s Terminal, at column 1 of a row. */
+function linkScreen({ container, terminal }: { container: HTMLElement; terminal: Terminal }) {
+  const surface = terminal.element!.querySelector<HTMLElement>(".xterm-screen")!;
+  surface.style.padding = "0px";
+  const mouse = (type: string, row: number, init: MouseEventInit = {}) =>
+    surface.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 4, clientY: 2 + row * 12, ...init }));
+  return {
+    write: (text: string) => act(async () => new Promise<void>((resolve) => terminal.write(text, resolve))),
+    tooltip: () => container.querySelector('[role="tooltip"]')?.textContent,
+    hover: (row: number) => act(() => { mouse("mousemove", row); }),
+    click: (row: number, init: MouseEventInit = {}) => act(() => {
+      mouse("mousedown", row, init);
+      mouse("mouseup", row, init);
+    }),
+    rightClick: (row: number) => act(async () => {
+      mouse("mousedown", row, { button: 2 });
+      mouse("mouseup", row, { button: 2 });
+      mouse("contextmenu", row, { button: 2 });
+    }),
+  };
+}
+
+const osc8 = (uri: string, name: string) => `\x1b]8;id=link;${uri}\x1b\\${name}\x1b]8;;\x1b\\\r\n`;
+
+it("opens a link only with Cmd or Ctrl held when the setting asks for it, and says so when pointed at", async () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, linkOpen: "modifierClick" });
+  const mounted = mountTerminal();
+  const { write, tooltip, hover, click } = linkScreen(mounted);
+  vi.mocked(openUrl).mockClear();
+  const mac = currentPlatform() === "mac";
+  const modifier = mac ? { metaKey: true } : { ctrlKey: true };
+  try {
+    await write("https://example.com/plain\r\n");
+    await write(osc8("https://example.com/real?item=2", "Build report"));
+
+    hover(0);
+    expect(tooltip()).toBe(`https://example.com/plain · ${mac ? "⌘" : "Ctrl"}-click to open`);
+    click(0);
+    click(0, { ...modifier, button: 1 });
+    expect(openUrl).not.toHaveBeenCalled();
+    click(0, modifier);
+    expect(openUrl).toHaveBeenLastCalledWith("https://example.com/plain");
+
+    hover(1);
+    expect(tooltip()).toBe(`https://example.com/real?item=2 · ${mac ? "⌘" : "Ctrl"}-click to open`);
+    click(1);
+    expect(openUrl).toHaveBeenCalledTimes(1);
+    click(1, modifier);
+    expect(openUrl).toHaveBeenLastCalledWith("https://example.com/real?item=2");
+  } finally {
+    mounted.cleanup();
+    setSetting(terminalSetting, original);
+  }
+});
+
+it("opens a link or copies its address from the right-click menu, without the right-click opening it", async () => {
+  const mounted = mountTerminal();
+  const { write, hover, rightClick } = linkScreen(mounted);
+  vi.mocked(openUrl).mockClear();
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  try {
+    await write(osc8("https://example.com/real?item=2", "Build report"));
+    await write("no link here\r\n");
+
+    hover(0);
+    await rightClick(0);
+    expect(openUrl).not.toHaveBeenCalled();
+    await chooseMenuItem("Open link");
+    expect(openUrl).toHaveBeenCalledExactlyOnceWith("https://example.com/real?item=2");
+
+    hover(0);
+    await rightClick(0);
+    await chooseMenuItem("Copy link address");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("https://example.com/real?item=2");
+
+    hover(1);
+    await rightClick(1);
+    expect(menuItem("Paste")).toBeDefined();
+    expect(menuItem("Open link")).toBeUndefined();
+    expect(menuItem("Copy link address")).toBeUndefined();
+  } finally {
+    mounted.cleanup();
+    vi.mocked(writeText).mockReset();
+  }
+});
+
+it("offers the link menu on a link even when right-click pastes", async () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, rightClickPaste: true });
+  const mounted = mountTerminal();
+  const { write, hover, rightClick } = linkScreen(mounted);
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  vi.mocked(readText).mockResolvedValue("pasted");
+  try {
+    await write(osc8("mailto:help@example.com", "Support"));
+    await write("no link here\r\n");
+
+    hover(0);
+    await rightClick(0);
+    expect(menuItem("Paste")).toBeUndefined();
+    await chooseMenuItem("Copy link address");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("mailto:help@example.com");
+    expect(readText).not.toHaveBeenCalled();
+
+    hover(1);
+    await rightClick(1);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(readText).toHaveBeenCalled();
+    await vi.waitFor(() => expect(mounted.input).toEqual(["pasted"]));
+  } finally {
+    mounted.cleanup();
+    vi.mocked(writeText).mockReset();
+    vi.mocked(readText).mockReset();
+    setSetting(terminalSetting, original);
+  }
+});
+
+it("pings an IP address at an empty prompt and opens a Quick connect to it from the right-click menu", async () => {
+  const runAtPrompt = vi.fn(() => true);
+  const quickConnect = vi.fn();
+  const mounted = mountTerminal(undefined, undefined, undefined, { atEmptyPrompt: false, runAtPrompt, quickConnect });
+  const { write, hover, rightClick } = linkScreen(mounted);
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  const disabled = (label: string) => menuItem(label)?.getAttribute("aria-disabled") === "true";
+  try {
+    await write("192.0.2.10 is up\r\n");
+    await write("2001:db8::7 is up\r\n");
+    await write("0.0.0.0:22 LISTEN\r\n");
+    await write("no address here\r\n");
+
+    // A command is running or typed: Ping would type into it.
+    hover(0);
+    await rightClick(0);
+    expect(disabled("Ping 192.0.2.10")).toBe(true);
+    await chooseMenuItem("Connect to 192.0.2.10");
+    expect(quickConnect).toHaveBeenCalledExactlyOnceWith({ address: "192.0.2.10", port: 22 });
+
+    mounted.rerender({ atEmptyPrompt: true });
+    hover(1);
+    hover(0);
+    await rightClick(0);
+    expect(disabled("Ping 192.0.2.10")).toBe(false);
+    await chooseMenuItem("Ping 192.0.2.10");
+    expect(runAtPrompt).toHaveBeenCalledExactlyOnceWith("ping 192.0.2.10");
+
+    hover(1);
+    await rightClick(1);
+    await chooseMenuItem("Copy address");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("2001:db8::7");
+
+    // Nothing answers at the unspecified address.
+    hover(2);
+    await rightClick(2);
+    expect(disabled("Ping 0.0.0.0")).toBe(true);
+    expect(disabled("Connect to 0.0.0.0")).toBe(true);
+    await chooseMenuItem("Copy address");
+    expect(writeText).toHaveBeenLastCalledWith("0.0.0.0");
+
+    hover(3);
+    await rightClick(3);
+    expect(menuItem("Paste")).toBeDefined();
+    expect(menuItem("Copy address")).toBeUndefined();
+    expect(runAtPrompt).toHaveBeenCalledTimes(1);
+    expect(quickConnect).toHaveBeenCalledTimes(1);
+  } finally {
+    mounted.cleanup();
+    vi.mocked(writeText).mockReset();
+  }
+});
+
+it("offers no Ping where the Terminal cannot tell an empty prompt", async () => {
+  const mounted = mountTerminal();
+  const { write, hover, rightClick } = linkScreen(mounted);
+  try {
+    await write("192.0.2.10 is up\r\n");
+    hover(0);
+    await rightClick(0);
+    expect(menuItem("Copy address")).toBeDefined();
+    expect(menuItem("Ping 192.0.2.10")).toBeUndefined();
+    expect(menuItem("Connect to 192.0.2.10")).toBeUndefined();
+  } finally {
+    mounted.cleanup();
+  }
+});
+
+it("shows the date and time of a selected Unix timestamp", async () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, copyOnSelect: false });
+  const { container, terminal, cleanup } = mountTerminal();
+  const timestamp = () => container.querySelector('[aria-label="Unix time"]')?.textContent;
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("at 1700000000123 ms\r\nid 12345\r\n", resolve)));
+    act(() => terminal.select(3, 0, 13));
+    await vi.waitFor(() => expect(timestamp()).toContain("2023-11-14 22:13:20.123 UTC"));
+    act(() => terminal.select(3, 1, 5));
+    await vi.waitFor(() => expect(timestamp()).toBeUndefined());
+  } finally {
+    cleanup();
+    setSetting(terminalSetting, original);
   }
 });
 
@@ -688,6 +950,121 @@ it("skips a long logical line even if its first screen row contains a keyword", 
     })]));
     expect(decorate.mock.calls.every(([{ foregroundColor }]) => foregroundColor !== appThemes.light.terminal.red)).toBe(true);
   } finally {
+    cleanup();
+  }
+});
+
+async function openFind(terminal: Terminal) {
+  // A found match is selected, which copies it.
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  const mac = currentPlatform() === "mac";
+  await act(async () => terminal.textarea!.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "f", code: "KeyF", bubbles: true, cancelable: true, ...(mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true }),
+  })));
+  return document.querySelector<HTMLInputElement>('[aria-label="Find in Terminal"]')!;
+}
+
+async function typeQuery(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const findStatus = (container: HTMLElement) => container.querySelector('[role="search"] [aria-live]')?.textContent;
+const findOption = (label: string) => document.querySelector<HTMLButtonElement>(`[role="search"] button[aria-label="${label}"]`)!;
+
+it("finds matches with each search option and remembers the options in Terminal settings", async () => {
+  const original = getSetting(terminalSetting);
+  const { container, terminal, cleanup } = mountTerminal();
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("error Error errors\r\nterror", resolve)));
+    const input = await openFind(terminal);
+    await typeQuery(input, "error");
+    await vi.waitFor(() => expect(findStatus(container)).toBe("1 of 4"));
+
+    await act(async () => findOption("Match case").click());
+    expect(findOption("Match case").getAttribute("aria-pressed")).toBe("true");
+    await vi.waitFor(() => expect(findStatus(container)).toMatch(/ of 3$/));
+    expect(getSetting(terminalSetting).searchCaseSensitive).toBe(true);
+    await act(async () => findOption("Match case").click());
+
+    await act(async () => findOption("Match whole word").click());
+    await vi.waitFor(() => expect(findStatus(container)).toMatch(/ of 2$/));
+    expect(getSetting(terminalSetting).searchWholeWord).toBe(true);
+    await act(async () => findOption("Match whole word").click());
+
+    await typeQuery(input, "e\\w+s");
+    await vi.waitFor(() => expect(findStatus(container)).toBe("No results"));
+    await act(async () => findOption("Use regular expression").click());
+    await vi.waitFor(() => expect(findStatus(container)).toBe("1 of 1"));
+    expect(getSetting(terminalSetting).searchRegex).toBe(true);
+  } finally {
+    cleanup();
+    setSetting(terminalSetting, original);
+  }
+});
+
+it("reports an invalid regular expression in the find bar instead of failing", async () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, searchRegex: true });
+  const { container, terminal, cleanup } = mountTerminal();
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("error(1)", resolve)));
+    const input = await openFind(terminal);
+    expect(findOption("Use regular expression").getAttribute("aria-pressed")).toBe("true");
+    await typeQuery(input, "error(");
+    expect(findStatus(container)).toBe("Invalid regular expression");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    expect(findStatus(container)).toBe("Invalid regular expression");
+
+    await typeQuery(input, "error\\(");
+    await vi.waitFor(() => expect(findStatus(container)).toBe("1 of 1"));
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+  } finally {
+    cleanup();
+    setSetting(terminalSetting, original);
+  }
+});
+
+it("fills the find bar with the selected text when it opens", async () => {
+  const { container, terminal, cleanup } = mountTerminal();
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("alpha beta alpha", resolve)));
+    act(() => terminal.select(0, 0, 5));
+    const input = await openFind(terminal);
+    expect(input.value).toBe("alpha");
+    await vi.waitFor(() => expect(findStatus(container)).toBe("1 of 2"));
+    // With no Command marks yet, find turns the scrollbar's ruler on for its matches.
+    await vi.waitFor(() => expect(ruler).toContain(terminalSearchDecorations.matchOverviewRuler));
+  } finally {
+    cleanup();
+  }
+});
+
+it("marks every match in the scrollbar beside the Command mark ticks", async () => {
+  const { terminal, cleanup } = mountTerminal();
+  const marks = attachCommandMarks(terminal);
+  const colors = { running: "#2050e0", success: "#109040", failure: "#d02020", interrupted: "#707070" };
+  const decorations = attachCommandDecorations(terminal, marks, { colors, enabled: true });
+  const write = (text: string) => act(async () => new Promise<void>((resolve) => terminal.write(text, resolve)));
+  try {
+    await write("\x1b]6973;prompt\x07$ ");
+    marks.event({ type: "promptStart", promptId: 1 });
+    await write("grep -c needle\r\n\x1b]6973;start;1;grep -c needle\x07");
+    marks.event({ type: "commandStart", commandLine: "grep -c needle" });
+    await write("needle\r\nhay\r\nneedle\r\n\x1b]6973;end;0\x07");
+    marks.event({ type: "commandEnd", exitCode: 0 });
+    await vi.waitFor(() => expect(ruler).toContain(colors.success));
+
+    await typeQuery(await openFind(terminal), "needle");
+    await vi.waitFor(() => expect(ruler).toEqual(expect.arrayContaining([
+      colors.success, terminalSearchDecorations.matchOverviewRuler,
+    ])));
+  } finally {
+    decorations.dispose();
+    marks.dispose();
     cleanup();
   }
 });
