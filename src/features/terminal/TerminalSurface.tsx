@@ -56,6 +56,7 @@ import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
 import { mergeOutput } from "./output-merge";
+import { coalesceResizes } from "./terminal-resize";
 import { notifyCommandFinished, notifyNewOutput, notifyTrigger, watchTerminalBell, watchTerminalNotifications } from "./terminal-notifications";
 import { watchTerminalProgress } from "./terminal-progress";
 import { TerminalCompletionList } from "./TerminalCompletionList";
@@ -229,7 +230,7 @@ export function TerminalSurface({
     let exited = false;
     let connected = true;
     const moved = incomingPane(paneId);
-    let canResize = moved === undefined;
+    const resizes = coalesceResizes(resizeTerminal);
     let generation = moved?.generation ?? 0;
     let cwd = moved?.cwd;
     let reportedCwd: string | undefined;
@@ -568,6 +569,7 @@ export function TerminalSurface({
       unregisterMove?.();
       if (id !== undefined) void closeTerminal(id).catch(() => undefined);
       id = undefined;
+      resizes.detach();
       acks.detach();
       shellIntegration.close(paneId);
       const message =
@@ -614,8 +616,7 @@ export function TerminalSurface({
         // Catch up on any resize that happened while connecting or reattaching.
         const resize = () => {
           if (lifetime.signal.aborted || id !== opened) return;
-          canResize = true;
-          void resizeTerminal(opened, size());
+          resizes.attach(opened, size());
         };
         if (moved) void movedTerminalReady(paneId)?.then(resize);
         else resize();
@@ -636,9 +637,7 @@ export function TerminalSurface({
       if (buffer.type === "alternate") shellIntegration.invalidatePrompt(paneId);
       paneSignals.alternateScreen(paneId, buffer.type === "alternate");
     });
-    const onResize = xterm.onResize((next) => {
-      if (id !== undefined && canResize) void resizeTerminal(id, next);
-    });
+    const onResize = xterm.onResize(({ cols, rows }) => resizes.request({ cols, rows }));
     const stopBell = watchTerminalBell(xterm, () => {
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
@@ -684,6 +683,7 @@ export function TerminalSurface({
       unregisterMove?.();
       onData.dispose();
       onResize.dispose();
+      resizes.detach();
       onBufferChange.dispose();
       stopBell();
       shellIntegration.close(paneId);

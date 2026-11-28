@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { BroadcastPaneContext, createBroadcast } from "@/features/workspace/broadcast";
 import { restoreTerminalScreen } from "@/features/workspace/tab-window-move";
 import { currentPlatform } from "@/features/workspace/shortcuts";
+import { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -44,6 +45,9 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 beforeAll(startI18n);
 
+/** The callbacks of every ResizeObserver the mounted views created. */
+const resizeObservers: (() => void)[] = [];
+
 /** The colours the scrollbar's overview ruler painted on its last draw. */
 const ruler: string[] = [];
 
@@ -60,7 +64,10 @@ function mountTerminal(
   options: MountOptions = {},
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resizeObservers.push(callback); }
+    observe() {} unobserve() {} disconnect() {}
+  });
   Element.prototype.scrollIntoView = () => {};
   vi.stubGlobal("matchMedia", () => ({ addListener() {}, removeListener() {} }));
   // jsdom has no canvas; give the scrollbar's overview ruler a context that records what it fills.
@@ -117,6 +124,7 @@ function mountTerminal(
     cleanup() {
       act(() => root.unmount());
       container.remove();
+      resizeObservers.length = 0;
       Reflect.deleteProperty(Element.prototype, "scrollIntoView");
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
@@ -1224,4 +1232,22 @@ describe("programs writing the clipboard (OSC 52)", () => {
       cleanup();
     }
   });
+});
+
+it("measures a Terminal for its size only while it is shown", () => {
+  const propose = vi.spyOn(FitAddon.prototype, "proposeDimensions");
+  const { terminal, cleanup } = mountTerminal();
+  try {
+    // jsdom lays nothing out: every element measures 0×0, like a pane in a hidden tab.
+    propose.mockClear();
+    act(() => resizeObservers.forEach((observed) => observed()));
+    expect(propose).not.toHaveBeenCalled();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    propose.mockReturnValue({ cols: 100, rows: 40 });
+    act(() => resizeObservers.forEach((observed) => observed()));
+    expect(propose).toHaveBeenCalled();
+    // A short screen history takes both at once.
+    expect([terminal.cols, terminal.rows]).toEqual([100, 40]);
+  } finally { cleanup(); }
 });

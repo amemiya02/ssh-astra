@@ -39,6 +39,7 @@ import { ensureOverviewRuler } from "./command-decorations";
 import { zoomTerminalFont, type TerminalPrefs } from "./terminal-prefs";
 import { useTerminalPrefs } from "./terminal-prefs-context";
 import { invalidSearchQuery, searchQueryFromSelection, type TerminalSearchOption, type TerminalSearchOptions } from "./terminal-search";
+import { createScreenResizer } from "./terminal-resize";
 import { pingCommand, timestampTexts, unixTimestamp, type UnixTimestamp } from "./terminal-addresses";
 import { attachAddressLinks } from "./xterm-address-links";
 import { attachClipboardWrites } from "./xterm-clipboard";
@@ -101,7 +102,7 @@ export function XtermView({
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const applyingPaste = useRef(false);
-  const fitRef = useRef<FitAddon | null>(null);
+  const resizerRef = useRef<ReturnType<typeof createScreenResizer> | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuFocus = useRef<"terminal" | "search" | "managed">("terminal");
   const searchRef = useRef<SearchAddon | null>(null);
@@ -205,11 +206,7 @@ export function XtermView({
     });
   }, [captureRecipients, imagePasteRef, pasteImage, requestPaste]);
 
-  const fitIfVisible = useCallback(() => {
-    // A hidden pane has no size. Fitting it would shrink the shell to a sliver.
-    const container = containerRef.current;
-    if (container && container.clientWidth > 0 && container.clientHeight > 0) fitRef.current?.fit();
-  }, []);
+  const fitIfVisible = useCallback(() => resizerRef.current?.fit(), []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -259,7 +256,13 @@ export function XtermView({
     xterm.loadAddon(new WebLinksAddon(activateLink, { hover: hoverLink, leave: leaveLink }));
     xterm.open(container);
     xtermRef.current = xterm;
-    fitRef.current = fit;
+    const resizer = createScreenResizer(xterm, () => {
+      // A hidden pane has no size: measure nothing, rather than shrink the shell to a sliver.
+      if (container.clientWidth === 0 || container.clientHeight === 0) return;
+      const proposed = fit.proposeDimensions();
+      return proposed && Number.isFinite(proposed.cols) && Number.isFinite(proposed.rows) ? proposed : undefined;
+    });
+    resizerRef.current = resizer;
     searchRef.current = search;
     const renderer = loadRenderer(xterm, initial.ligatures);
     rendererRef.current = renderer;
@@ -382,6 +385,7 @@ export function XtermView({
 
     return () => {
       observer.disconnect();
+      resizer.dispose();
       clearTimeout(copyTimer);
       stopBroadcastInput?.();
       container.removeEventListener("copy", onCopy);
@@ -408,7 +412,7 @@ export function XtermView({
       xtermRef.current = null;
       hoveredLinkRef.current = undefined;
       setSelectedTime(undefined);
-      fitRef.current = null;
+      resizerRef.current = null;
       searchRef.current = null;
       rendererRef.current = null;
       imagesRef.current = null;

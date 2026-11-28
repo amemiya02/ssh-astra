@@ -7,13 +7,14 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
 import { listCommandHistory, watchCommandHistory } from "@/lib/ipc/command-history";
 import { openExternalUrl, writeClipboardText } from "@/lib/ipc/system";
-import type { TerminalEvent } from "@/lib/ipc/terminal";
+import type { TerminalEvent, TerminalSize } from "@/lib/ipc/terminal";
 import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeContext } from "@/theme/theme-context";
 import { appearanceSetting } from "@/theme/theme";
 import { appThemes } from "@/theme/themes";
 import { CommandOutline } from "./CommandOutline";
 import { OUTPUT_MERGE_MS } from "./output-merge";
+import { RESIZE_SEND_MS } from "./terminal-resize";
 import { TerminalSurface } from "./TerminalSurface";
 import { terminalSetting } from "./terminal-prefs";
 
@@ -33,7 +34,12 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 beforeAll(startI18n);
 
-async function mount(history = Promise.resolve(["echo saved command"]), completionList = false, beside?: ReactNode) {
+type Open = (size: TerminalSize, onEvent: (event: TerminalEvent) => void) => Promise<number>;
+
+async function mount(
+  history = Promise.resolve(["echo saved command"]), completionList = false, beside?: ReactNode,
+  open: Open = async () => 42,
+) {
   const original = getSetting(terminalSetting);
   setSetting(terminalSetting, { ...original, commandHistory: !completionList, completionList });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -67,7 +73,7 @@ async function mount(history = Promise.resolve(["echo saved command"]), completi
     }}>
       <TooltipProvider>
         <TerminalSurface paneId="pane" host={{ id: "host", name: "Test Host" }} label="Test Host" historyHostId="host"
-          open={async (_size, onEvent) => { emit = onEvent; return 42; }} />
+          open={(size, onEvent) => { emit = onEvent; return open(size, onEvent); }} />
         {beside}
       </TooltipProvider>
     </ThemeContext.Provider>,
@@ -96,8 +102,9 @@ async function mount(history = Promise.resolve(["echo saved command"]), completi
     emit({ type: "shellIntegration", event: { type: "promptStart", promptId: 1 } });
     await new Promise<void>((resolve) => terminal.write("", resolve));
   });
+  const resizes = () => vi.mocked(invoke).mock.calls.flatMap(([command, args]) => command === "terminal_resize" ? [args] : []);
   return {
-    container, bytes, emit, ghost, historyChanged: () => historyChanged?.(), key, prompt, receive, shellText,
+    container, bytes, emit, ghost, resizes, terminal, historyChanged: () => historyChanged?.(), key, prompt, receive, shellText,
     paste: (text: string) => act(() => terminal.paste(text)),
     close() {
       act(() => root.unmount());
@@ -703,4 +710,37 @@ it("pings an address in the output by typing the command at the empty prompt", a
     await act(async () => ping.click());
     expect(bytes().slice(typed)).toEqual([{ id: 42, data: "\x1b[200~ping 192.0.2.10\x1b[201~\r", generation: 0 }]);
   } finally { close(); }
+});
+
+describe("resizing", () => {
+  it("sends a burst of size changes to the backend merged, always ending with the last", async () => {
+    const { resizes, terminal, close } = await mount();
+    try {
+      await vi.waitFor(() => expect(resizes()).toEqual([{ id: 42, size: { cols: terminal.cols, rows: terminal.rows } }]));
+      act(() => {
+        for (let rows = 25; rows <= 40; rows++) terminal.resize(terminal.cols, rows);
+      });
+      await vi.waitFor(() => expect(resizes().at(-1)).toEqual({ id: 42, size: { cols: terminal.cols, rows: 40 } }));
+      expect(resizes().length).toBeLessThanOrEqual(3);
+      await new Promise((resolve) => setTimeout(resolve, RESIZE_SEND_MS * 2));
+      expect(resizes().at(-1)).toEqual({ id: 42, size: { cols: terminal.cols, rows: 40 } });
+    } finally { close(); }
+  });
+
+  it("gives the remote the size the screen reached while it was connecting", async () => {
+    let connected!: (id: number) => void;
+    let openedWith: TerminalSize | undefined;
+    const { resizes, terminal, close } = await mount(undefined, false, undefined, (size) => {
+      openedWith = size;
+      return new Promise<number>((resolve) => { connected = resolve; });
+    });
+    try {
+      expect(openedWith).toEqual({ cols: 80, rows: 24 });
+      act(() => terminal.resize(100, 30));
+      act(() => terminal.resize(120, 40));
+      expect(resizes()).toEqual([]);
+      await act(async () => connected(42));
+      await vi.waitFor(() => expect(resizes()).toEqual([{ id: 42, size: { cols: 120, rows: 40 } }]));
+    } finally { close(); }
+  });
 });
