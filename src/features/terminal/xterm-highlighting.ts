@@ -1,7 +1,7 @@
 import type { IBuffer, IMarker, ITheme, Terminal } from "@xterm/xterm";
 import { requestHighlightMatches } from "./terminal-highlight-jobs";
 import {
-  builtInHighlightRules,
+  activeBuiltInRules,
   compileHighlightRules,
   isHighlightableLine,
   matchHighlightLines,
@@ -110,7 +110,7 @@ function decorateRow(
 }
 
 export function attachTerminalHighlighting(xterm: Terminal, config: TerminalHighlighting, palette: ITheme): () => void {
-  const builtIn = config.builtIn ? builtInHighlightRules : [];
+  const builtIn = activeBuiltInRules(config);
   const customText = config.rules.filter((rule) => rule.enabled && rule.pattern && rule.kind === "text");
   const plainMatchers = compileHighlightRules([...builtIn, ...customText]);
   const customRules = config.rules.filter((rule) => rule.enabled && rule.pattern);

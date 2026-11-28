@@ -1193,6 +1193,10 @@
       "rosePineDawn": "Rosé Pine Dawn",
       "rosePineMoon": "Rosé Pine Moon",
       "terafox": "Terafox"
+    },
+    "highlights": {
+      "add": "醒目提示選取內容",
+      "clear": "清除醒目提示"
     }
   },
   "proxy": {
@@ -1609,7 +1613,18 @@
         "label": "關鍵字醒目提示",
         "builtIn": {
           "label": "內置規則",
-          "description": "為錯誤、警告、失敗、成功和 IPv4 位址上色。"
+          "description": "為下方勾選的內容上色。重疊時，較後的規則優先。",
+          "rules": {
+            "errors": "錯誤",
+            "warnings": "警告",
+            "failures": "失敗",
+            "successes": "成功",
+            "info": "Info",
+            "debug": "Debug",
+            "ipv4": "IPv4 位址",
+            "mac": "MAC 位址",
+            "url": "網址"
+          }
         },
         "description": "最多可新增 {{max}} 條自訂規則。比對時不區分大小寫，清單中較後面的規則優先。",
         "custom": "自訂醒目提示規則",

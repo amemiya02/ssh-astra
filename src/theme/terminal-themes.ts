@@ -1,6 +1,7 @@
 import type { ITheme } from "@xterm/xterm";
 import { requiredPaletteKeys, type ItermPalette } from "./iterm-colors";
 import { iterm2ColorSchemes } from "./iterm2-color-schemes";
+import { ansiHues, contrast, type AnsiHue } from "./monogram-ink";
 import { appThemeList, type AppTheme, type AppThemeId } from "./themes";
 
 /**
@@ -51,6 +52,25 @@ export const terminalSearchDecorations = {
   activeMatchBorder: "#3b6fe0",
   activeMatchColorOverviewRuler: "#3b6fe0",
 };
+
+export type ManualHighlightColors = Record<AnsiHue, { background: string; foreground: string }>;
+
+const hexColor = /^#[0-9a-f]{6}$/i;
+
+/**
+ * Manual highlights (`xterm-manual-highlights.ts`), like a highlighter pen: the Terminal palette's own hue
+ * behind the text, and over it the palette's background where that reads at AA, else black or
+ * white (one of which always reaches 4.58:1). `themes.test.ts` holds every scheme to 4.5:1.
+ */
+export function manualHighlightColors(palette: ITheme): ManualHighlightColors {
+  const ground = palette.background && hexColor.test(palette.background) ? palette.background : undefined;
+  return Object.fromEntries(ansiHues.map((hue) => {
+    const own = palette[hue];
+    const background = own && hexColor.test(own) ? own : terminalSchemes.dark[hue]!;
+    const ink = [ground, "#000000", "#ffffff"].find((color) => color && contrast(color, background) >= 4.5)!;
+    return [hue, { background, foreground: ink }];
+  })) as ManualHighlightColors;
+}
 
 export type CommandMarkState = "running" | "success" | "failure" | "interrupted";
 export type CommandMarkColors = Record<CommandMarkState, string>;

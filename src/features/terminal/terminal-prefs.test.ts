@@ -73,6 +73,9 @@ describe("terminal preferences", () => {
       importedSchemes: [{ id: "imported:sample" as const, name: "Sample", palette }],
       highlighting: {
         builtIn: false,
+        builtInRules: {
+          errors: true, warnings: false, failures: true, successes: true, info: true, debug: false, ipv4: true, mac: true, url: false,
+        },
         rules: [{ id: "job", pattern: "job \\d+", kind: "regex" as const, hue: "magenta" as const, enabled: true }],
       },
       copyOnSelect: false,

@@ -1193,6 +1193,10 @@
       "rosePineDawn": "Rosé Pine Dawn",
       "rosePineMoon": "Rosé Pine Moon",
       "terafox": "Terafox"
+    },
+    "highlights": {
+      "add": "Highlight selection",
+      "clear": "Clear highlights"
     }
   },
   "proxy": {
@@ -1609,7 +1613,18 @@
         "label": "Keyword highlighting",
         "builtIn": {
           "label": "Built-in rules",
-          "description": "Colour errors, warnings, failures, successes and IPv4 addresses."
+          "description": "Colour the patterns ticked below. Later ones take priority where they overlap.",
+          "rules": {
+            "errors": "Errors",
+            "warnings": "Warnings",
+            "failures": "Failures",
+            "successes": "Successes",
+            "info": "Info",
+            "debug": "Debug",
+            "ipv4": "IPv4 addresses",
+            "mac": "MAC addresses",
+            "url": "Web addresses"
+          }
         },
         "description": "Add up to {{max}} custom rules. Patterns ignore case and later rules take priority.",
         "custom": "Custom highlight rules",

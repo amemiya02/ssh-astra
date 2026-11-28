@@ -6,8 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
+  builtInHighlightRules,
   isValidHighlightPattern,
   maxCustomHighlightRules,
+  type BuiltInHighlightId,
   type CustomHighlightRule,
   type TerminalHighlighting,
 } from "@/features/terminal/terminal-highlighting";
@@ -153,6 +155,29 @@ function CustomHighlightRules({ rules, updateRules }: {
   );
 }
 
+function BuiltInRuleChoices({ chosen, onChange }: {
+  chosen: TerminalHighlighting["builtInRules"];
+  onChange(id: BuiltInHighlightId, enabled: boolean): void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ul className="mb-3 grid gap-x-4 gap-y-1.5 sm:grid-cols-3" aria-label={t("settings.terminal.highlighting.builtIn.label")}>
+      {builtInHighlightRules.map(({ id, hue }) => {
+        const label = t(`settings.terminal.highlighting.builtIn.rules.${id}`);
+        return (
+          <li key={id}>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox aria-label={label} checked={chosen[id]} onCheckedChange={(checked) => onChange(id, checked === true)} />
+              <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: `var(--ansi-${hue})` }} />
+              <span aria-hidden="true">{label}</span>
+            </label>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function TerminalHighlightingSettings({ config, updatePrefs }: {
   config: TerminalHighlighting;
   updatePrefs(patch: Partial<TerminalPrefs>): void;
@@ -185,6 +210,12 @@ export function TerminalHighlightingSettings({ config, updatePrefs }: {
           onChange={(next) => update((current) => ({ ...current, builtIn: next === "on" }))}
         />
       </SettingRow>
+      {showBuiltIn && config.builtIn && (
+        <BuiltInRuleChoices
+          chosen={config.builtInRules}
+          onChange={(id, enabled) => update((current) => ({ ...current, builtInRules: { ...current.builtInRules, [id]: enabled } }))}
+        />
+      )}
       {showCustom && <CustomHighlightRules rules={config.rules} updateRules={updateRules} />}
     </div>
   );

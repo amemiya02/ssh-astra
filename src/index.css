@@ -213,6 +213,11 @@
   display: none;
 }
 
+/* Manual highlights (`xterm-manual-highlights.ts`) paint the cells themselves; the empty element must not catch the pointer. */
+.xterm .terminal-manual-highlight {
+  pointer-events: none;
+}
+
 /* A command revealed from the Command outline: its prompt and command line, for a moment. */
 .xterm .terminal-command-highlight {
   pointer-events: none;

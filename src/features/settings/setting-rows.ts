@@ -185,7 +185,7 @@ export const settingRows = {
     { en: "inline image graphics SIXEL iTerm2", zh: "行内图片 图像 图形 SIXEL iTerm2", "zh-Hant": "行內圖片 影像 圖形 SIXEL iTerm2" }, "settings.terminal.inlineImages.description",
   ),
   builtInHighlighting: row("terminal", "settings.terminal.highlighting.builtIn.label",
-    { en: "highlighting syntax colour color errors warnings IP address", zh: "关键词 高亮 语法 颜色 错误 警告 IP 地址", "zh-Hant": "關鍵字 醒目提示 語法 顏色 錯誤 警告 IP 位址" }, "settings.terminal.highlighting.builtIn.description",
+    { en: "highlighting syntax colour color errors warnings IP address info debug MAC URL web link", zh: "关键词 高亮 语法 颜色 错误 警告 IP 地址 信息 调试 MAC 网址 链接", "zh-Hant": "關鍵字 醒目提示 語法 顏色 錯誤 警告 IP 位址 資訊 除錯 MAC 網址 連結" }, "settings.terminal.highlighting.builtIn.description",
   ),
   customHighlighting: row("terminal", "settings.terminal.highlighting.custom",
     { en: "keyword highlighting syntax regex regular expression pattern colour color", zh: "关键词 高亮 语法 正则表达式 模式 颜色 着色", "zh-Hant": "關鍵字 醒目提示 語法 規則運算式 模式 顏色 上色" }, "settings.terminal.highlighting.description",
