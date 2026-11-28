@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::Metadata;
-use russh_sftp::client::{RawSftpSession, SftpSession};
+use russh_sftp::client::{Config, RawSftpSession, SftpSession};
 use russh_sftp::protocol::{File, FileAttributes, OpenFlags, Packet, StatusCode};
 use tokio::io::AsyncSeekExt;
 use tokio::sync::{oneshot, OnceCell};
@@ -27,6 +27,12 @@ const POSIX_RENAME: &str = "posix-rename@openssh.com";
 const LIMITS: &str = "limits@openssh.com";
 const NAME_SEARCH_LIMIT: usize = 1_000;
 const SFTP_READ_CHUNK: usize = 32 * 1024;
+/// Write requests an upload keeps in flight. Each carries at most 32 KiB, the
+/// write size every SFTP server must accept, so 128 of them keep about 4 MiB
+/// in flight: more than the 2 MiB channel window of an OpenSSH server, which
+/// then sets the pace on a slow link. russh-sftp's default of 16 ran an upload
+/// over a 100 ms link at 4 MiB/s, 40% of `scp`.
+const WRITES_IN_FLIGHT: usize = 128;
 
 /// A Host's files over SFTP. Keeps its Connection open while it lives;
 /// dropping it closes the SFTP channel (not the Connection, which Terminals
@@ -39,6 +45,14 @@ pub struct SftpFs {
 }
 
 impl SftpFs {
+    /// The settings of every [`SftpFs`] session.
+    pub fn session_config() -> Config {
+        Config {
+            max_concurrent_writes: WRITES_IN_FLIGHT,
+            ..Config::default()
+        }
+    }
+
     /// Opens the file promised by a listing. SFTP v3 has no no-follow open flag,
     /// so verify both the open handle and the current path before returning any bytes.
     pub async fn open_regular_read_at(
@@ -281,7 +295,7 @@ impl SftpFs {
         connection: Arc<Connection>,
         stream: russh::ChannelStream<russh::client::Msg>,
     ) -> FsResult<Self> {
-        let session = SftpSession::new(stream)
+        let session = SftpSession::new_with_config(stream, Self::session_config())
             .await
             .map_err(|e| connection_error(&connection, "", e))?;
         session.set_timeout(REQUEST_TIMEOUT_SECS);
