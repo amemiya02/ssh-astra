@@ -97,6 +97,10 @@ _Avoid_: Favorite, pinned folder
 A file from a Host opened in the local editor with automatic upload on save. File panels editing the same path on that Host share the Remote edit until the last one closes it. When the remote file changes before an upload, the user can open the remote version as a separate Remote edit while keeping the local changes.
 _Avoid_: Download, transfer
 
+**Elevated file access**:
+Reading and writing a Host's files as another user, usually root, with `sudo` on that Host granting the access. It applies either to a whole File panel or to one Remote edit save. The user enters the `sudo` password every time Elevated file access starts, and the app never keeps it. Agent access never uses Elevated file access.
+_Avoid_: Root mode, sudo SFTP
+
 **Port forward**:
 A saved rule on a Host that tunnels traffic through its Connection. The available kinds are local, remote, SOCKS5, and HTTP CONNECT. A rule marked "start when connected" (auto-start) runs whenever its Host connects.
 _Avoid_: Tunnel, port mapping
