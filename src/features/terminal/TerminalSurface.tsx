@@ -39,7 +39,7 @@ import { shellIntegration, useShellIntegration } from "./shellIntegration";
 import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
-import { notifyCommandFinished, watchTerminalNotifications } from "./terminal-notifications";
+import { notifyCommandFinished, notifyNewOutput, watchTerminalNotifications } from "./terminal-notifications";
 import { watchTerminalProgress } from "./terminal-progress";
 import { TerminalCompletionList } from "./TerminalCompletionList";
 import { trackTerminalCompletion, type CompletionView } from "./terminal-completion";
@@ -172,7 +172,7 @@ export function TerminalSurface({
       notifySystem({ category: "terminal", terminal: lifetime.signal }, (t) => ({
         title: t("notifications.terminal.title"),
         body,
-      }));
+      }), activityTabId);
     });
     const stopProgress = watchTerminalProgress(xterm, (progress) => paneSignals.progress(paneId, progress));
     let exited = false;
@@ -344,7 +344,10 @@ export function TerminalSurface({
         return;
       }
       if (event.type === "output") {
-        if (activityTabId !== undefined && event.data.length > 0) activity?.output(activityTabId);
+        if (activity && activityTabId !== undefined && event.data.length > 0) {
+          activity.output(activityTabId);
+          if (activity.claimOutputNotice(activityTabId)) notifyNewOutput(labelRef.current, activityTabId);
+        }
         promptInput.beforeWrite();
         suggestions.hide();
         const bytes = event.data.byteLength;
@@ -373,7 +376,11 @@ export function TerminalSurface({
         const finished = shellIntegration.event(paneId, event.event, xterm.buffer.active.type === "normal");
         if (event.event.type === "availability") marks.interrupt();
         else if (shellIntegration.get(paneId).status === "available") marks.event(event.event, cwd);
-        if (finished) notifyCommandFinished(labelRef.current, finished);
+        if (finished) {
+          notifyCommandFinished(labelRef.current, finished, activity && activityTabId !== undefined
+            ? { id: activityTabId, ...activity.notification(activityTabId) }
+            : undefined);
+        }
         suggestions.refresh();
         completion.refresh();
         return;

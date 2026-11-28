@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { startI18n } from "@/i18n";
 import { localStorageBackend, setSetting, startSettings } from "@/lib/storage";
 import { notificationSetting } from "./notification-settings";
-import { notifySystem } from "./system-notifications";
+import { notifySystem, notifyTab } from "./system-notifications";
 
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
@@ -43,5 +43,25 @@ it("suppresses foreground and disabled notifications and keeps each Terminal's l
   } finally {
     focus.mockRestore();
     clock.mockRestore();
+  }
+});
+
+it("points a notification at its tab, and shows a tab's own one while the window has focus", async () => {
+  await startSettings(localStorageBackend(undefined));
+  startI18n();
+  vi.mocked(invoke).mockClear();
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  try {
+    notifySystem({ category: "reconnect" }, () => ({ title: "Lost", body: "Production" }), "work");
+    focus.mockReturnValue(true);
+    notifySystem({ category: "reconnect" }, () => ({ title: "Lost", body: "In front" }), "work");
+    notifyTab("work", () => ({ title: "Finished", body: "ls" }));
+
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["notification_show", { title: "Lost", body: "Production", tab: "work" }],
+      ["notification_show", { title: "Finished", body: "ls", tab: "work", whileFocused: true }],
+    ]);
+  } finally {
+    focus.mockRestore();
   }
 });

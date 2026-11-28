@@ -20,7 +20,7 @@ import { TerminalOutputMenuItems } from "@/features/terminal/TerminalOutputMenuI
 import { isTemporaryHost, type TemporaryHost } from "@/lib/ipc/hosts";
 import { ansiHues } from "@/theme/monogram-ink";
 import { canMoveToWindow, liveMoveTerminals } from "./tab-window-move";
-import { activePane, canDuplicateTab, tabId, tabPanes, type Tab, type TabMenuAction } from "./tabs";
+import { activePane, canDuplicateTab, hasTerminal, tabId, tabPanes, type Tab, type TabMenuAction } from "./tabs";
 
 export function TabMenu({ tab, title, vertical, onAction, onSaveTemporaryHost, onMoveToWindow }: {
   tab: Tab;
@@ -71,6 +71,20 @@ export function TabMenu({ tab, title, vertical, onAction, onSaveTemporaryHost, o
         }}>
           {t("tabs.lock")}
         </ContextMenuCheckboxItem>
+        {hasTerminal(tab) && (
+          <>
+            <ContextMenuCheckboxItem checked={tab.notify?.finish ?? false} onCheckedChange={(on) => {
+              onAction({ type: "setTabNotify", id: tab.id, event: "finish", on });
+            }}>
+              {t("tabs.notifyOnFinish")}
+            </ContextMenuCheckboxItem>
+            <ContextMenuCheckboxItem checked={tab.notify?.output ?? false} onCheckedChange={(on) => {
+              onAction({ type: "setTabNotify", id: tab.id, event: "output", on });
+            }}>
+              {t("tabs.notifyOnOutput")}
+            </ContextMenuCheckboxItem>
+          </>
+        )}
         <ContextMenuItem disabled={!canDuplicateTab(tab)} onSelect={() => onAction({
           type: "duplicateTab",
           id: tab.id,

@@ -210,6 +210,22 @@ describe("tabsReducer: tabs", () => {
     expect(tabHue(cleared.tabs[0]!)).toBe("green");
   });
 
+  it("turns a tab's notifications on and off one at a time, and copies them to a duplicate", () => {
+    const state = withTabs(["a", "b"], "a");
+    const finish = tabsReducer(state, { type: "setTabNotify", id: "a", event: "finish", on: true });
+    const both = tabsReducer(finish, { type: "setTabNotify", id: "a", event: "output", on: true });
+    expect(both.tabs[0]!.notify).toEqual({ finish: true, output: true });
+    expect(both.tabs[1]!.notify).toBeUndefined();
+
+    const outputOnly = tabsReducer(both, { type: "setTabNotify", id: "a", event: "finish", on: false });
+    expect(outputOnly.tabs[0]!.notify).toEqual({ output: true });
+    const none = tabsReducer(outputOnly, { type: "setTabNotify", id: "a", event: "output", on: false });
+    expect(none.tabs[0]!.notify).toBeUndefined();
+
+    const copied = tabsReducer(outputOnly, { type: "duplicateTab", id: "a", tabId: "copy", paneIds: ["copy.1"] });
+    expect(copied.tabs.find((tab) => tab.id === "copy")!.notify).toEqual({ output: true });
+  });
+
   it("takes the current saved Host hue, including when it is cleared", () => {
     const web = host("web");
     const webTab = tab("web", [remote("web.1", { ...web, color: "cyan" })]);
