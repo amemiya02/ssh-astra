@@ -442,6 +442,8 @@
     "save": "儲存",
     "cancel": "取消",
     "lock": "鎖定分頁",
+    "notifyOnFinish": "指令結束時通知",
+    "notifyOnOutput": "有新輸出時通知",
     "locked": "已鎖定",
     "unreadOutput": "終端機有未讀輸出",
     "terminalBell": "終端機提示音",
@@ -952,6 +954,10 @@
       "title": "{{host}} 上的指令已結束",
       "body": "{{command}} · 結束代碼 {{exitCode}}",
       "exitCode": "結束代碼 {{exitCode}}"
+    },
+    "tabOutput": {
+      "title": "{{host}} 有新輸出",
+      "body": "你離開這個分頁時有新的輸出。"
     },
     "terminal": {
       "title": "終端機通知"

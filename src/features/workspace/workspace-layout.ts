@@ -1,3 +1,4 @@
+import type { TabNotify } from "@/features/notifications/notification-policy";
 import { defineSection } from "@/lib/storage";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import { ansiHues } from "@/theme/monogram-ink";
@@ -20,12 +21,12 @@ export interface WorkspaceLayout {
 
 /** Persists layout, pane identities, and Local terminal directories. */
 export function serializeWorkspaceLayout(state: TabsState): WorkspaceLayout {
-  const tabs = state.tabs.flatMap(({ id, activePaneId, layout, customTitle, color, locked }) => {
+  const tabs = state.tabs.flatMap(({ id, activePaneId, layout, customTitle, color, locked, notify }) => {
     const saved = serializeLayout(layout);
     if (!saved) return [];
     const panes = layoutPanes(saved);
     const active = panes.find((pane) => pane.id === activePaneId) ?? panes[0]!;
-    return [{ id, activePaneId: active.id, layout: saved, customTitle, color, locked }];
+    return [{ id, activePaneId: active.id, layout: saved, customTitle, color, locked, notify }];
   });
   const activeId = tabs.some((tab) => tab.id === state.activeId) ? state.activeId : tabs[0]?.id ?? null;
   return { tabs, activeId };
@@ -83,12 +84,21 @@ export const workspaceLayoutSetting = defineSection<WorkspaceLayout>("workspace"
     const customTitle = typeof tab.customTitle === "string" ? tab.customTitle.trim() || undefined : undefined;
     const color = ansiHues.find((hue) => hue === tab.color);
     const locked = typeof tab.locked === "boolean" ? tab.locked : undefined;
-    tabs.push({ id: tab.id, activePaneId, layout, customTitle, color, locked });
+    const notify = parseNotify(tab.notify);
+    tabs.push({ id: tab.id, activePaneId, layout, customTitle, color, locked, notify });
     tabIds.add(tab.id);
   }
   const activeId = isId(raw.activeId) && tabIds.has(raw.activeId) ? raw.activeId : tabs[0]?.id ?? null;
   return { tabs, activeId };
 });
+
+function parseNotify(raw: unknown): TabNotify | undefined {
+  if (!isRecord(raw)) return undefined;
+  const notify: TabNotify = {};
+  if (raw.finish === true) notify.finish = true;
+  if (raw.output === true) notify.output = true;
+  return Object.keys(notify).length ? notify : undefined;
+}
 
 type ReadPane = (raw: unknown) => PaneLayout<SavedPane> | undefined;
 type LayoutChild<P> = { layout: PaneLayout<P>; ratio: number };

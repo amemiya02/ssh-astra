@@ -58,3 +58,61 @@ describe("tab activity", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("tab notifications", () => {
+  const output = new Map([["b", { output: true }]]);
+
+  it("gives a tab's notification settings and whether the user is looking at it", () => {
+    let focused = true;
+    const activity = createTabActivity({ windowFocused: () => focused });
+    activity.updateWorkspace("a", ["a", "b"], new Map([["a", { finish: true }]]));
+
+    expect(activity.notification("a")).toEqual({ notify: { finish: true }, attention: { windowFocused: true, tabVisible: true } });
+    expect(activity.notification("b")).toEqual({ notify: {}, attention: { windowFocused: true, tabVisible: false } });
+    focused = false;
+    expect(activity.notification("a").attention).toEqual({ windowFocused: false, tabVisible: true });
+  });
+
+  it("tells about new output once until the tab is shown in the focused window again", () => {
+    const activity = createTabActivity({ windowFocused: () => true });
+    activity.updateWorkspace("a", ["a", "b"], output);
+
+    expect(activity.claimOutputNotice("b")).toBe(true);
+    expect(activity.claimOutputNotice("b")).toBe(false);
+    expect(activity.claimOutputNotice("a")).toBe(false);
+
+    activity.updateWorkspace("b", ["a", "b"], output);
+    expect(activity.claimOutputNotice("b")).toBe(false);
+    activity.updateWorkspace("a", ["a", "b"], output);
+    expect(activity.claimOutputNotice("b")).toBe(true);
+  });
+
+  it("counts the shown tab as seen again when its window regains focus", () => {
+    let focused = false;
+    const activity = createTabActivity({ windowFocused: () => focused });
+    const stop = activity.listen();
+    activity.updateWorkspace("b", ["a", "b"], output);
+
+    expect(activity.claimOutputNotice("b")).toBe(true);
+    expect(activity.claimOutputNotice("b")).toBe(false);
+    activity.updateWorkspace("b", ["a", "b"], output);
+    expect(activity.claimOutputNotice("b")).toBe(false);
+
+    focused = true;
+    window.dispatchEvent(new FocusEvent("focus"));
+    focused = false;
+    expect(activity.claimOutputNotice("b")).toBe(true);
+    stop();
+  });
+
+  it("forgets the settings of closed tabs and of tabs that turned them off", () => {
+    const activity = createTabActivity({ windowFocused: () => false });
+    activity.updateWorkspace("a", ["a", "b"], output);
+    expect(activity.claimOutputNotice("b")).toBe(true);
+
+    activity.updateWorkspace("a", ["a", "b"]);
+    expect(activity.claimOutputNotice("b")).toBe(false);
+    activity.updateWorkspace("a", ["a", "b"], output);
+    expect(activity.claimOutputNotice("b")).toBe(true);
+  });
+});

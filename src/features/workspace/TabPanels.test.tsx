@@ -12,7 +12,7 @@ import type { Host } from "@/lib/ipc/hosts";
 import { TabPanels } from "./TabPanels";
 import { TabStrip } from "./TabStrip";
 import { createTabActivity, statusClearDelay } from "./tab-activity";
-import { emptyTabs, newPane, tabsReducer, type Pane, type TabsAction } from "./tabs";
+import { emptyTabs, newPane, tabNotifySettings, tabsReducer, type Pane, type TabsAction } from "./tabs";
 import { workspaceSetting } from "./workspace-prefs";
 
 const { testTerminals } = vi.hoisted(() => ({ testTerminals: new Set<Terminal>() }));
@@ -80,7 +80,7 @@ function renderWorkspace(initialPane: Pane = local("a")) {
   const activity = createTabActivity();
   function dispatch(action: TabsAction) {
     state = tabsReducer(state, action);
-    activity.updateWorkspace(state.activeId, state.tabs.map((tab) => tab.id));
+    activity.updateWorkspace(state.activeId, state.tabs.map((tab) => tab.id), tabNotifySettings(state.tabs));
     root!.render(
       <TooltipProvider>
         <TabStrip
@@ -117,7 +117,7 @@ function renderWorkspace(initialPane: Pane = local("a")) {
   }
   const send = (action: TabsAction) => act(() => dispatch(action));
   send({ type: "open", tabId: "work", pane: initialPane });
-  return { container, send, activity };
+  return { container, send, activity, state: () => state };
 }
 
 function selectTabMenu(tabId: string, label: string) {
@@ -142,6 +142,29 @@ describe("TabPanels", () => {
 
     expect([...container.querySelectorAll('[role="tab"][id^="tab-"]')].map((tab) => tab.id)).toEqual(survivors);
     expect(container.querySelector('[role="tab"][id^="tab-"][aria-selected="true"]')?.id).toBe("tab-anchor");
+  });
+
+  it("turns a Terminal tab's notifications on from its menu and tells the window's activity", () => {
+    const { send, activity, state } = renderWorkspace();
+    send({ type: "open", tabId: "transfers", pane: newPane({ kind: "transfers" }, "transfers-pane") });
+    const openMenu = (tabId: string) => {
+      act(() => document.getElementById(`tab-${tabId}`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
+    };
+    const item = (items: HTMLElement[], label: string) => items.find((item) => item.textContent === label);
+
+    expect(item(openMenu("transfers"), "Notify when a command finishes")).toBeUndefined();
+    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+    const finish = item(openMenu("work"), "Notify when a command finishes")!;
+    expect(finish.getAttribute("aria-checked")).toBe("false");
+    act(() => finish.click());
+    const items = openMenu("work");
+    expect(item(items, "Notify when a command finishes")!.getAttribute("aria-checked")).toBe("true");
+    act(() => item(items, "Notify on new output")!.click());
+
+    expect(state().tabs.find((tab) => tab.id === "work")!.notify).toEqual({ finish: true, output: true });
+    expect(activity.notification("work").notify).toEqual({ finish: true, output: true });
   });
 
   it("folds Host groups while keeping activity and navigates tabs in their displayed order", () => {

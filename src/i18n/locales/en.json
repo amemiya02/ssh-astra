@@ -442,6 +442,8 @@
     "save": "Save",
     "cancel": "Cancel",
     "lock": "Lock tab",
+    "notifyOnFinish": "Notify when a command finishes",
+    "notifyOnOutput": "Notify on new output",
     "locked": "Locked",
     "unreadOutput": "Unread Terminal output",
     "terminalBell": "Terminal bell",
@@ -952,6 +954,10 @@
       "title": "Command finished on {{host}}",
       "body": "{{command}} · Exit code {{exitCode}}",
       "exitCode": "Exit code {{exitCode}}"
+    },
+    "tabOutput": {
+      "title": "New output on {{host}}",
+      "body": "Output arrived while you were away from this tab."
     },
     "terminal": {
       "title": "Terminal notification"
