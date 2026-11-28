@@ -382,9 +382,9 @@ Compact and native-feeling; controls recede until hovered, pressed or focused.
 
 ### Terminal completion list
 
-Settings → Terminal enables the completion list, which is off by default. Ctrl+Space opens it in the focused remote Terminal at the end of a Shell integration prompt. The list uses the popover surface and monospaced candidate names. Up and Down change the selection, Enter or a click inserts it, and Esc dismisses it. Tab goes to the shell. When the shortcut is enabled but Shell integration or a verified prompt is unavailable, a short message appears in the same area.
+Settings → Terminal enables the completion list, which is off by default. Ctrl+Space opens it in the focused remote Terminal at the end of a Shell integration prompt. The list uses the popover surface and monospaced candidate names. It opens at the cursor, under the cursor's cell, or above it when the space below is too short and there is more above. It keeps clear of the pinned command line, and the fix suggestion hides while it is open. Up and Down change the selection, Enter or a click inserts it, and Esc dismisses it. Tab goes to the shell. When the shortcut is enabled but Shell integration or a verified prompt is unavailable, a short message appears in the same area.
 
-The bundled catalog supplies command names, subcommands and options. A path argument lists a single directory through SFTP on the Terminal's existing Connection, using the shell's reported working directory. Picking a completion inserts it in the command line for the user to review and run. See [catalog generation](docs/completion-catalog.md).
+The bundled catalog supplies command names, subcommands and options. A path argument lists a single directory through SFTP on the Terminal's existing Connection, using the shell's reported working directory. Candidates match the typed part of the word in any case, with same-case matches first. Picking one deletes what was typed of the word and types the whole candidate, so the command line holds the candidate's own spelling. The user then reviews and runs the command. See [catalog generation](docs/completion-catalog.md).
 
 ### Command marks
 
@@ -612,6 +612,8 @@ A remote Terminal pane shows a scrollable Connection view on the workspace surfa
 Rows pair a status icon and explicit status text with the current authentication method and right-aligned elapsed time. The active icon uses `warning`, completed icons use `success`, and the failed row uses `destructive`. The existing Connection error panel explains the failure. Retry is the primary action and starts a new attempt in the same pane. Edit Host opens the Host editor, and Close closes the pane.
 
 If the Connection drops, a scrollable overlay covers the Terminal and shows the attempt count and the same progress list for the current attempt. After the final failure, the overlay keeps that attempt's steps and the error text with the Reconnect button.
+
+Both the Connection view and the overlay offer a ghost Connection details button. It opens a dialog with the Connection details as selectable mono text in a `muted` block and a Copy button; the text follows steps still coming in. In privacy mode it leaves out the target line and shows `[address hidden]` for every address.
 
 ### Security surfaces
 - **Fingerprint block:** `muted` fill, 1px border, 10px radius, 12px by 14px padding; a `text-xs` muted label above the fingerprint in mono, breaking anywhere, selectable.

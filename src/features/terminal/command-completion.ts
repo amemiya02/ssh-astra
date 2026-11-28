@@ -24,6 +24,7 @@ interface Command {
 
 export interface CompletionCandidate {
   label: string;
+  /** The whole word that replaces the plan's `fragment`. */
   insert: string;
 }
 
@@ -32,17 +33,20 @@ interface PathQuery {
   directoriesOnly: boolean;
   prefix: string;
   typedDirectory: string;
-  closeQuote: Quote;
+  /** The word starts with an unquoted `~/`, which must stay unquoted. */
+  tilde: boolean;
 }
 
 export interface CompletionPlan {
+  /** What the user typed of the word being completed, as typed (quotes and escapes included). */
+  fragment: string;
   candidates: CompletionCandidate[];
   paths?: PathQuery;
   missingDirectory?: boolean;
 }
 
 type Quote = "" | "'" | '"';
-type Word = { value: string; quote: Quote; tilde: boolean };
+type Word = { value: string; quote: Quote; tilde: boolean; start: number };
 
 export const completionLimit = 40;
 const filename = /^[^/\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]+$/u;
@@ -56,8 +60,8 @@ function compare(left: string, right: string): number {
 function readWords(line: string): { previous: Word[]; current: Word } | undefined {
   if (!isPlainCommandText(line)) return;
   const previous: Word[] = [];
-  const empty = (): Word => ({ value: "", quote: "", tilde: false });
-  let current = empty();
+  const empty = (start: number): Word => ({ value: "", quote: "", tilde: false, start });
+  let current = empty(0);
   let started = false;
   for (let i = 0; i < line.length; i++) {
     const char = line[i]!;
@@ -77,7 +81,7 @@ function readWords(line: string): { previous: Word[]; current: Word } | undefine
       current.quote = char;
     } else if (char === " ") {
       if (started) previous.push(current);
-      current = empty();
+      current = empty(i + 1);
       started = false;
       continue;
     } else {
@@ -93,50 +97,70 @@ function readWords(line: string): { previous: Word[]; current: Word } | undefine
   return { previous, current };
 }
 
-function names(entries: readonly (Command | Option)[], current: Word): CompletionCandidate[] {
-  const candidates = new Map<string, CompletionCandidate>();
-  for (const entry of entries) {
-    for (const name of entry.names) {
-      if (!name.startsWith(current.value)) continue;
-      const separator = "equals" in entry && entry.equals ? "=" : " ";
-      candidates.set(name, { label: name, insert: name.slice(current.value.length) + current.quote + separator });
-    }
-  }
-  return [...candidates.values()].sort((a, b) => compare(a.label, b.label)).slice(0, completionLimit);
+type Match = CompletionCandidate & { exact: boolean };
+
+/** Matches whatever the case; the names typed in the same case come first. */
+function byPrefix(found: Map<string, Match>): CompletionCandidate[] {
+  return [...found.values()]
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || compare(a.label, b.label))
+    .slice(0, completionLimit)
+    .map(({ label, insert }) => ({ label, insert }));
 }
 
-function planPath(current: Word, argument: Argument | undefined, cwd: string | undefined, candidates: CompletionCandidate[] = []): CompletionPlan {
-  if (!argument?.path) return { candidates };
+const startsWithAnyCase = (text: string, prefix: string) => text.toLowerCase().startsWith(prefix.toLowerCase());
+
+/** Catalog names are plain words, so each replaces the fragment unquoted. */
+function names(entries: readonly (Command | Option)[], current: Word): CompletionCandidate[] {
+  const candidates = new Map<string, Match>();
+  for (const entry of entries) {
+    for (const name of entry.names) {
+      if (!startsWithAnyCase(name, current.value)) continue;
+      const separator = "equals" in entry && entry.equals ? "=" : " ";
+      candidates.set(name, { label: name, insert: name + separator, exact: name.startsWith(current.value) });
+    }
+  }
+  return byPrefix(candidates);
+}
+
+function planPath(
+  current: Word, fragment: string, argument: Argument | undefined, cwd: string | undefined, candidates: CompletionCandidate[] = [],
+): CompletionPlan {
+  if (!argument?.path) return { fragment, candidates };
   // Tilde expansion only applies to an unquoted leading tilde. Named-user homes
   // and bare tilde expand according to the shell, so they are left to the shell.
-  if (current.tilde && !current.value.startsWith("~/")) return { candidates };
-  if (!cwd?.startsWith("/") || /[\p{Cc}\p{Cs}]/u.test(cwd)) return { candidates, missingDirectory: true };
+  if (current.tilde && !current.value.startsWith("~/")) return { fragment, candidates };
+  if (!cwd?.startsWith("/") || /[\p{Cc}\p{Cs}]/u.test(cwd)) return { fragment, candidates, missingDirectory: true };
   const boundary = current.value.lastIndexOf("/") + 1;
   const typedDirectory = current.value.slice(0, boundary);
   const directory = current.value.startsWith("/") || current.tilde
     ? typedDirectory
     : cwd.endsWith("/") ? cwd + typedDirectory : cwd + "/" + typedDirectory;
   return {
+    fragment,
     candidates,
     paths: {
       directory,
       directoriesOnly: argument.path === "directory",
       prefix: current.value.slice(boundary),
       typedDirectory,
-      closeQuote: current.quote,
+      tilde: current.tilde,
     },
   };
 }
 
-/** Computes static candidates and the one directory needed for a path argument. */
+/**
+ * Computes static candidates and the one directory needed for a path argument.
+ * Accepting a candidate deletes `fragment` and types the candidate's `insert`.
+ */
 export function planCompletion(catalog: readonly Command[], line: string, cwd?: string): CompletionPlan {
   const words = readWords(line);
-  if (!words) return { candidates: [] };
+  if (!words) return { fragment: "", candidates: [] };
   const { previous, current } = words;
+  const fragment = line.slice(current.start);
   const command = previous.shift();
-  if (!command) return { candidates: names(catalog, current) };
+  if (!command) return { fragment, candidates: names(catalog, current) };
   const root = catalog.find((entry) => entry.names.includes(command.value));
-  if (!root) return { candidates: [] };
+  if (!root) return { fragment, candidates: [] };
   let node: Command = root;
   let options = node.options ?? [];
   let endOptions = false;
@@ -158,7 +182,7 @@ export function planCompletion(catalog: readonly Command[], line: string, cwd?: 
       const flag = value.split("=", 1)[0];
       const option = options.find(({ names }) => names.some((name) => name === flag));
       // An unknown flag can take a value and shift every subsequent argument.
-      if (!option) return { candidates: [] };
+      if (!option) return { fragment, candidates: [] };
       optionArgs = option.args ?? [];
       if (value.includes("=") && !optionArgs[0]?.variadic) optionArgs = optionArgs.slice(1);
       continue;
@@ -178,44 +202,47 @@ export function planCompletion(catalog: readonly Command[], line: string, cwd?: 
   const mayStartOption = !endOptions && (!argument || argument.optional || argument.variadic);
   if (mayStartOption && current.value.startsWith("-")) {
     const separator = current.value.indexOf("=");
-    if (separator < 0) return { candidates: names(options, current) };
+    if (separator < 0) return { fragment, candidates: names(options, current) };
     const key = current.value.slice(0, separator);
+    // Only the value after a plainly typed `--option=` is replaced.
+    if (!fragment.startsWith(key + "=")) return { fragment, candidates: [] };
     const option = options.find(({ names }) => names.includes(key));
-    return planPath({ ...current, value: current.value.slice(separator + 1), tilde: false }, option?.args?.[0], cwd);
+    const value = { ...current, value: current.value.slice(separator + 1), tilde: false };
+    return planPath(value, fragment.slice(separator + 1), option?.args?.[0], cwd);
   }
-  if (argument) return planPath(current, argument, cwd);
+  if (argument) return planPath(current, fragment, argument, cwd);
   const candidates = positional === 0 && !endOptions ? names(node.subcommands ?? [], current) : [];
-  const plan = planPath(current, node.args?.[positional], cwd, candidates);
+  const plan = planPath(current, fragment, node.args?.[positional], cwd, candidates);
   return !endOptions && !current.value && candidates.length === 0 && !plan.paths && !plan.missingDirectory
-    ? { candidates: names(options, current) }
+    ? { fragment, candidates: names(options, current) }
     : plan;
 }
 
-/** Directory results are untrusted. Only a literal, visible basename can reach the terminal. */
+/**
+ * Directory results are untrusted. Only a literal, visible basename can reach the terminal, and
+ * it replaces the whole typed word, so a name in another case than the typed prefix is spelt right.
+ */
 export function completePaths(query: PathQuery, entries: readonly Pick<FileEntry, "name" | "kind" | "linkTarget">[]): CompletionCandidate[] {
-  const candidates = new Map<string, CompletionCandidate>();
+  const candidates = new Map<string, Match>();
   for (const { name, kind, linkTarget } of entries) {
-    if (!filename.test(name) || name === "." || name === ".." || !name.startsWith(query.prefix) ||
+    if (!filename.test(name) || name === "." || name === ".." || !startsWithAnyCase(name, query.prefix) ||
       (name.startsWith(".") && !query.prefix.startsWith("."))) continue;
     const directory = kind === "dir" || linkTarget === "dir";
     if (query.directoriesOnly && !directory) continue;
     // At the start of a word, a leading dash could be read as an option.
     if (!query.typedDirectory && query.prefix.startsWith("-")) continue;
     const dotSlash = !query.typedDirectory && name.startsWith("-") ? "./" : "";
-    const suffix = dotSlash + name.slice(query.prefix.length);
-    const literal = literalSuffix(suffix, query.closeQuote);
-    if (literal === null) continue;
-    const label = query.typedDirectory + dotSlash + name + (directory ? "/" : "");
-    const insert = literal + (directory ? "/" : " ");
-    candidates.set(label, { label, insert });
+    const path = query.typedDirectory + dotSlash + name;
+    const word = query.tilde ? literalWord(path.slice(2), "~/") : literalWord(path);
+    if (word === null) continue;
+    const label = path + (directory ? "/" : "");
+    candidates.set(label, { label, insert: word + (directory ? "/" : " "), exact: name.startsWith(query.prefix) });
   }
-  return [...candidates.values()].sort((a, b) => compare(a.label, b.label)).slice(0, completionLimit);
+  return byPrefix(candidates);
 }
 
-function literalSuffix(suffix: string, quote: Quote): string | null {
-  if (!suffix) return quote;
-  if (quote !== "'" && ordinaryPath.test(suffix)) return quote + suffix;
-  const escaped = quoteDroppedPaths("sh", [suffix]);
-  if (escaped === null) return null;
-  return quote === "'" ? escaped.slice(1) : quote + escaped;
+function literalWord(path: string, unquoted = ""): string | null {
+  if (!path || ordinaryPath.test(path)) return unquoted + path;
+  const quoted = quoteDroppedPaths("sh", [path]);
+  return quoted === null ? null : unquoted + quoted;
 }

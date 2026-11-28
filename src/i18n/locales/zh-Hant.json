@@ -1448,6 +1448,12 @@
     },
     "inTerminalTransfer": {
       "downloadTitle": "下載的檔案儲存到"
+    },
+    "saveScreen": {
+      "action": "將內容另存為文字…",
+      "title": "儲存終端機內容",
+      "saved": "已儲存到 {{path}}",
+      "failed": "無法儲存終端機內容：{{message}}"
     }
   },
   "proxy": {
@@ -1589,6 +1595,36 @@
       "failed": "無法重新連線。",
       "reconnect": "重新連線",
       "newShell": "重新連線會啟動新的 shell，先前執行的程式無法復原。"
+    },
+    "details": {
+      "open": "連線詳情",
+      "title": "連線詳情",
+      "description": "這次連線的每一步及其結果。不含密碼和任何回答內容。",
+      "copy": "複製",
+      "heading": "連線詳情：{{host}}",
+      "target": "目標：{{target}}",
+      "hiddenAddress": "[位址已隱藏]",
+      "prompt": {
+        "hostKey": "詢問是否信任 {{host}} 的主機金鑰（{{algorithm}} {{fingerprint}}）",
+        "password": "詢問 {{target}} 的密碼",
+        "passwordAgain": "再次詢問 {{target}} 的密碼",
+        "passphrase": "詢問 {{path}} 的密碼片語",
+        "passphraseAgain": "再次詢問 {{path}} 的密碼片語",
+        "keyboardInteractive": "伺服器提問：{{prompts}}"
+      },
+      "answer": {
+        "trusted": "已信任並儲存主機金鑰",
+        "trustedForRun": "已信任主機金鑰，直到應用程式結束",
+        "rejected": "已拒絕主機金鑰",
+        "answered": "已回答",
+        "answeredToSave": "已回答，將儲存到系統鑰匙圈",
+        "cancelled": "已取消"
+      },
+      "reconnecting": "連線已中斷。正在重新連線，第 {{attempt}} 次，共 {{attempts}} 次",
+      "disconnected": "已中斷：{{reason}}",
+      "connected": "已重新連線",
+      "resumed": "已重新連線，沿用原本的 shell",
+      "failed": "失敗（{{kind}}）：{{message}}"
     }
   },
   "settings": {

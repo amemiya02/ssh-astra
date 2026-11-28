@@ -700,6 +700,15 @@ async fn terminal_path_completion_lists_matching_entries_on_a_live_connection() 
     assert_eq!(listing["entries"][0]["kind"], "dir");
     assert_eq!(listing["truncated"], false);
 
+    // A prefix typed in another case still matches.
+    let (_stop, stopped) = tokio::sync::oneshot::channel();
+    let result = SftpFs::completion_paths(&connection, "/srv/files/", "DO", true, stopped)
+        .await
+        .unwrap()
+        .unwrap();
+    let listing = serde_json::to_value(&result).unwrap();
+    assert_eq!(listing["entries"][0]["name"], "docs");
+
     let (_stop, stopped) = tokio::sync::oneshot::channel();
     let result = SftpFs::completion_paths(&connection, "/srv/files/many", "f", false, stopped)
         .await

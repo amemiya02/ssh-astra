@@ -1448,6 +1448,12 @@
     },
     "inTerminalTransfer": {
       "downloadTitle": "下载的文件保存到"
+    },
+    "saveScreen": {
+      "action": "将内容另存为文本…",
+      "title": "保存终端内容",
+      "saved": "已保存到 {{path}}",
+      "failed": "无法保存终端内容：{{message}}"
     }
   },
   "proxy": {
@@ -1589,6 +1595,36 @@
       "failed": "无法重新连接。",
       "reconnect": "重新连接",
       "newShell": "重新连接会启动新的 shell，之前运行的程序已无法恢复。"
+    },
+    "details": {
+      "open": "连接详情",
+      "title": "连接详情",
+      "description": "这次连接的每一步及其结果。不含密码和任何回答内容。",
+      "copy": "复制",
+      "heading": "连接详情：{{host}}",
+      "target": "目标：{{target}}",
+      "hiddenAddress": "[地址已隐藏]",
+      "prompt": {
+        "hostKey": "询问是否信任 {{host}} 的主机密钥（{{algorithm}} {{fingerprint}}）",
+        "password": "询问 {{target}} 的密码",
+        "passwordAgain": "再次询问 {{target}} 的密码",
+        "passphrase": "询问 {{path}} 的口令",
+        "passphraseAgain": "再次询问 {{path}} 的口令",
+        "keyboardInteractive": "服务器提问：{{prompts}}"
+      },
+      "answer": {
+        "trusted": "已信任并保存主机密钥",
+        "trustedForRun": "已信任主机密钥，直到应用退出",
+        "rejected": "已拒绝主机密钥",
+        "answered": "已回答",
+        "answeredToSave": "已回答，将保存到系统钥匙串",
+        "cancelled": "已取消"
+      },
+      "reconnecting": "连接已断开。正在重连，第 {{attempt}} 次，共 {{attempts}} 次",
+      "disconnected": "已断开：{{reason}}",
+      "connected": "已重新连接",
+      "resumed": "已重新连接，沿用原来的 shell",
+      "failed": "失败（{{kind}}）：{{message}}"
     }
   },
   "settings": {

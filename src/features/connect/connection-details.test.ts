@@ -1,0 +1,156 @@
+import i18n from "i18next";
+import { beforeAll, expect, it } from "vitest";
+import { startI18n } from "@/i18n";
+import type { ConnectProgress, ConnectPrompt, PromptAnswer } from "@/lib/ipc/connect";
+import { hideAddresses } from "@/features/workspace/privacy-mode";
+import {
+  addConnectionDetail,
+  formatConnectionDetails,
+  promptAnswered,
+  type ConnectionDetail,
+} from "./connection-details";
+
+beforeAll(() => {
+  startI18n();
+  void i18n.changeLanguage("en");
+});
+
+const at = (seconds: number, ms = 0) => new Date(2026, 10, 29, 10, 0, seconds, ms).getTime();
+
+const host = { id: "h1", name: "web-01", address: "web.example.com", port: 2222, user: "tester" };
+const jump = { id: "j1", name: "198.51.100.7", address: "198.51.100.7" };
+
+const step = (
+  hostId: string,
+  stage: ConnectProgress["stage"],
+  status: ConnectProgress["status"],
+  elapsedMs = 0,
+  method: ConnectProgress["method"] = null,
+): ConnectProgress => ({
+  hostId,
+  hostName: hostId === host.id ? host.name : jump.name,
+  jumpHost: hostId !== host.id,
+  stage,
+  status,
+  elapsedMs,
+  method,
+});
+
+const hostKey: ConnectPrompt = {
+  type: "hostKey", id: 1, host: "web.example.com", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:abc",
+};
+const password: ConnectPrompt = { type: "password", id: 2, host: "web.example.com", user: "tester", retry: false, canSave: true };
+
+function connectThroughJump(): ConnectionDetail[] {
+  let details: ConnectionDetail[] = [];
+  const add = (detail: ConnectionDetail) => { details = addConnectionDetail(details, detail); };
+  add({ at: at(1), type: "progress", progress: step(jump.id, "reach", "running") });
+  add({ at: at(1, 200), type: "progress", progress: step(jump.id, "reach", "succeeded", 200) });
+  add({ at: at(1, 300), type: "progress", progress: step(jump.id, "authenticate", "running", 0, "agent") });
+  add({ at: at(1, 900), type: "progress", progress: step(jump.id, "authenticate", "succeeded", 600, "agent") });
+  add({ at: at(2), type: "progress", progress: step(host.id, "hostKey", "running") });
+  add({ at: at(2, 10), type: "prompt", prompt: hostKey });
+  add(promptAnswered(hostKey, { type: "hostKey", decision: "saveAndTrust" }, at(4)));
+  add({ at: at(4, 5), type: "progress", progress: step(host.id, "hostKey", "succeeded", 2005) });
+  add({ at: at(4, 10), type: "progress", progress: step(host.id, "authenticate", "running", 0, "password") });
+  add({ at: at(4, 20), type: "prompt", prompt: password });
+  add(promptAnswered(password, { type: "password", password: "hunter2", save: true }, at(6)));
+  add({ at: at(6, 500), type: "progress", progress: step(host.id, "authenticate", "failed", 2490, "password") });
+  add({
+    at: at(6, 510),
+    type: "error",
+    error: { kind: "authenticationFailed", message: "tester@web.example.com (198.51.100.7) rejected the password" },
+  });
+  return details;
+}
+
+it("lists every step of every hop with its result, in order, and the error it ended with", () => {
+  const text = formatConnectionDetails(connectThroughJump(), { host, privacyMode: false, t: i18n.t });
+
+  expect(text.split("\n")).toEqual([
+    "Connection details: web-01",
+    "Target: tester@web.example.com:2222",
+    "",
+    "10:00:01.000  Jump host: 198.51.100.7 · Reach server: In progress",
+    "10:00:01.200  Jump host: 198.51.100.7 · Reach server: Complete (0.2 s)",
+    "10:00:01.300  Jump host: 198.51.100.7 · Log in (SSH agent): In progress",
+    "10:00:01.900  Jump host: 198.51.100.7 · Log in (SSH agent): Complete (0.6 s)",
+    "10:00:02.000  web-01 · Verify host key: In progress",
+    "10:00:02.010  web-01 · Asked to trust the host key of web.example.com:2222 (ssh-ed25519 SHA256:abc)",
+    "10:00:04.000  web-01 · Trusted and saved the host key",
+    "10:00:04.005  web-01 · Verify host key: Complete (2.0 s)",
+    "10:00:04.010  web-01 · Log in (password): In progress",
+    "10:00:04.020  web-01 · Asked for the password of tester@web.example.com",
+    "10:00:06.000  web-01 · Answered, to be saved in the system keychain",
+    "10:00:06.500  web-01 · Log in (password): Failed (2.5 s)",
+    "10:00:06.510  Failed (authenticationFailed): tester@web.example.com (198.51.100.7) rejected the password",
+    "",
+  ]);
+});
+
+it("never keeps a typed password, passphrase or answer, even in memory", () => {
+  const kbd: ConnectPrompt = {
+    type: "keyboardInteractive", id: 3, host: "web.example.com", user: "tester", name: "", instructions: "",
+    prompts: [{ text: "Verification code:", echo: false }],
+  };
+  const passphrase: ConnectPrompt = { type: "passphrase", id: 4, keyPath: "/home/me/.ssh/id_ed25519", retry: true, canSave: false };
+  const answers: [ConnectPrompt, PromptAnswer][] = [
+    [password, { type: "password", password: "hunter2" }],
+    [passphrase, { type: "passphrase", passphrase: "correct horse" }],
+    [kbd, { type: "keyboardInteractive", answers: ["123456"] }],
+    [kbd, { type: "keyboardInteractive", answers: null }],
+  ];
+  const details = answers.flatMap(([prompt, answer], i) => [
+    { at: at(i), type: "prompt", prompt } as const,
+    promptAnswered(prompt, answer, at(i, 1)),
+  ]);
+
+  const kept = JSON.stringify(details);
+  for (const secret of ["hunter2", "correct horse", "123456"]) expect(kept).not.toContain(secret);
+  const text = formatConnectionDetails(details, { host, privacyMode: false, t: i18n.t });
+  for (const secret of ["hunter2", "correct horse", "123456"]) expect(text).not.toContain(secret);
+  expect(text).toContain("Asked for the passphrase of /home/me/.ssh/id_ed25519 again");
+  expect(text).toContain("The server asked: Verification code:");
+  expect(text).toContain("Cancelled");
+});
+
+it("hides every address in privacy mode: the target, prompts, Host names that are addresses and error messages", () => {
+  const text = formatConnectionDetails(connectThroughJump(), {
+    host, privacyMode: true, t: i18n.t, addresses: [jump.address],
+  });
+
+  expect(text).not.toContain("Target:");
+  expect(text).not.toContain("web.example.com");
+  expect(text).not.toContain("198.51.100.7");
+  expect(text).toContain("Jump host: [address hidden] · Reach server: In progress");
+  expect(text).toContain("Asked to trust the host key of [address hidden]:2222");
+  expect(text).toContain("Failed (authenticationFailed): tester@[address hidden] ([address hidden]) rejected the password");
+});
+
+it("hides known addresses and IP literals, leaving other words alone", () => {
+  const hidden = (text: string) => hideAddresses(text, ["db.lan", "10.0.0.5"], "•");
+  expect(hidden("connect to db.lan:22 failed")).toBe("connect to •:22 failed");
+  expect(hidden("db.lanes and mydb.lan stay")).toBe("db.lanes and mydb.lan stay");
+  expect(hidden("from 192.168.1.20 and 10.0.0.5")).toBe("from • and •");
+  expect(hidden("[2001:db8::1]:22 and fe80::1%en0 and 2001:db8:0:0:0:0:0:2")).toBe("[•]:22 and • and •");
+  expect(hidden("at 10:00:01, 1.2.3 and v1.2.3.4.5")).toBe("at 10:00:01, 1.2.3 and v1.2.3.4.5");
+});
+
+it("starts over at a dropped Connection and keeps at most the newest entries", () => {
+  let details: ConnectionDetail[] = [];
+  for (let i = 0; i < 600; i++) {
+    details = addConnectionDetail(details, { at: at(0, i), type: "progress", progress: step(host.id, "reach", "running") });
+  }
+  expect(details).toHaveLength(500);
+  expect(details[0]!.at).toBe(at(0, 100));
+
+  details = addConnectionDetail(details, { at: at(5), type: "connection", state: { state: "reconnecting", attempt: 1, attempts: 3 } }, { dropped: true });
+  details = addConnectionDetail(details, {
+    at: at(6), type: "connection", state: { state: "disconnected", reason: "connection reset by 10.0.0.5", reportReconnectFailure: false },
+  });
+  expect(formatConnectionDetails(details, { host, privacyMode: true, t: i18n.t }).split("\n").slice(2)).toEqual([
+    "10:00:05.000  Connection lost. Reconnecting, try 1 of 3",
+    "10:00:06.000  Disconnected: connection reset by [address hidden]",
+    "",
+  ]);
+});

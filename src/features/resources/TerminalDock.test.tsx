@@ -126,7 +126,7 @@ it("keeps the Command outline unmounted until it is the shown tab, and opens it 
   const unregister = commandOutlines.register("pane", {
     marks: {
       commands: () => [], subscribe, outputText: () => undefined,
-      canFold: () => false, folded: () => undefined, fold: () => false, unfold: () => false, foldAll: () => false, unfoldAll: () => false,
+      canFold: () => false, folded: () => undefined, fold: () => false, unfold: () => false, foldAll: () => false, unfoldAll: () => false, screenText: () => "",
     },
     reveal: () => false,
     rerun: () => false,

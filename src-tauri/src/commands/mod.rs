@@ -23,5 +23,6 @@ pub mod settings;
 pub mod snippets;
 pub mod ssh_config_export;
 pub mod terminal;
+pub mod text_file;
 pub mod transfers;
 mod watch;
