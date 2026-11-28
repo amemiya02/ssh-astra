@@ -2,14 +2,18 @@
 //!
 //! ```text
 //! sshastra-terminal start <id> <cols> <rows>
+//! sshastra-terminal attach <id>
 //! ```
 //!
-//! prints `ready <socket path> <shell pid>` once the socket listens, or exits
-//! non-zero with the reason on stderr. Hidden options for tests only:
+//! `start` prints `ready <socket path> <shell pid>` once the socket listens,
+//! or exits non-zero with the reason on stderr. `attach` relays its stdin and
+//! stdout to that socket until either side closes (the exec fallback for
+//! Hosts that refuse `direct-streamlocal`). Hidden options for tests only:
 //! `--dir <path>` instead of `~/.sshastra`, `--ring <bytes>` instead of
 //! [`RING_BYTES`], `--watch-ms <ms>` instead of a minute between socket
 //! checks.
 
+mod attach;
 mod daemon;
 mod dirs;
 mod start;
@@ -41,7 +45,8 @@ pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("start") => parse_start(&args[1..]).and_then(start::run),
-        _ => Err("usage: sshastra-terminal start <id> <cols> <rows>".to_owned()),
+        Some("attach") => parse_attach(&args[1..]).and_then(|(id, dir)| attach::run(&id, dir)),
+        _ => Err(USAGE.to_owned()),
     };
     match result {
         Ok(()) => 0,
@@ -52,15 +57,34 @@ pub fn main() -> i32 {
     }
 }
 
-fn parse_start(args: &[String]) -> Result<Options, String> {
-    let [id, cols, rows, rest @ ..] = args else {
-        return Err("usage: sshastra-terminal start <id> <cols> <rows>".to_owned());
-    };
+const USAGE: &str = "usage: sshastra-terminal start <id> <cols> <rows> | attach <id>";
+
+fn check_id(id: &str) -> Result<(), String> {
     if id.len() != 16 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err(format!(
             "invalid id {id:?}: expected 16 lowercase hex digits"
         ));
     }
+    Ok(())
+}
+
+fn parse_attach(args: &[String]) -> Result<(String, Option<PathBuf>), String> {
+    match args {
+        [id] => check_id(id).map(|()| (id.clone(), None)),
+        [id, flag, dir] if flag == "--dir" => {
+            check_id(id)?;
+            let dir = std::path::absolute(dir).map_err(|e| format!("{dir}: {e}"))?;
+            Ok((id.clone(), Some(dir)))
+        }
+        _ => Err(USAGE.to_owned()),
+    }
+}
+
+fn parse_start(args: &[String]) -> Result<Options, String> {
+    let [id, cols, rows, rest @ ..] = args else {
+        return Err(USAGE.to_owned());
+    };
+    check_id(id)?;
     let cells = |text: &str| match text.parse::<u16>() {
         Ok(n) if n > 0 => Ok(n),
         _ => Err(format!("invalid size {text:?}")),
