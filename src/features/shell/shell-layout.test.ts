@@ -21,8 +21,18 @@ describe("layout settings", () => {
   });
 
   it("restores the dock and panel sizes saved before a restart", () => {
-    const saved = { dock: "bottom", sidebarView: "forwards", groups: { shell: { sidebar: 22, main: 78 } } };
+    const saved = {
+      dock: "bottom", sidebarView: "forwards", groups: { shell: { sidebar: 22, main: 78 } },
+      snippetBar: { shown: true, snippetIds: ["deploy", "logs"] },
+    };
     expect(layoutSetting.parse(saved)).toEqual(saved);
+  });
+
+  it("keeps the Snippet bar hidden and empty until it is set up, and repairs a damaged one", () => {
+    expect(defaultShellLayout.snippetBar).toEqual({ shown: false, snippetIds: [] });
+    expect(layoutSetting.parse({ dock: "right", groups: {} }).snippetBar).toEqual({ shown: false, snippetIds: [] });
+    expect(layoutSetting.parse({ snippetBar: { shown: 1, snippetIds: ["a", 2, "a"] } }).snippetBar)
+      .toEqual({ shown: false, snippetIds: ["a"] });
   });
 
   it("shows the Host list unless the saved sidebar view is a known one", () => {
@@ -53,6 +63,7 @@ describe("layout settings", () => {
       dock: "right",
       sidebarView: "hosts",
       groups: { shell: { sidebar: 30, main: 70 } },
+      snippetBar: { shown: false, snippetIds: [] },
     });
   });
 });

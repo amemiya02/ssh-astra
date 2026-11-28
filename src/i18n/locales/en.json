@@ -187,6 +187,16 @@
         "noCommands": "{{name}} stopped at step {{step}}: this Terminal does not report when commands finish (Shell integration is off or unavailable).",
         "noOutput": "{{name}} stopped at step {{step}}: this Terminal does not report its output."
       }
+    },
+    "bar": {
+      "label": "Snippet bar",
+      "show": "Show Snippet bar",
+      "hide": "Hide Snippet bar",
+      "choose": "Choose Snippets for the bar",
+      "empty": "Choose Snippets for the bar with the button on the right.",
+      "moveLeft": "Move left",
+      "moveRight": "Move right",
+      "remove": "Remove from bar"
     }
   },
   "hosts": {

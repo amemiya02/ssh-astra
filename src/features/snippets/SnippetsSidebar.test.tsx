@@ -2,6 +2,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { paletteActions } from "@/features/palette/palette-actions";
+import { layoutSetting } from "@/features/shell/shell-layout";
 import { browseModes } from "@/features/terminal/browse-mode";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import { timedSends } from "@/features/terminal/timed-send-runs";
@@ -388,4 +390,20 @@ describe("steps", () => {
     expect(write).toHaveBeenLastCalledWith("rm -rf build\r");
     expect(peer).not.toHaveBeenCalled();
   });
+});
+
+it("shows and hides the Snippet bar from its header button and the command palette", async () => {
+  const { render } = fixture();
+  await render();
+  const toggle = () => button("Show Snippet bar") ?? button("Hide Snippet bar");
+  expect(toggle()?.getAttribute("aria-pressed")).toBe("false");
+  const action = () => paletteActions.list().find(({ id }) => id === "snippets.toggleBar");
+  expect(action()?.title).toBe("Show Snippet bar");
+  await act(async () => toggle()!.click());
+  expect(getSetting(layoutSetting).snippetBar.shown).toBe(true);
+  expect(toggle()?.getAttribute("aria-pressed")).toBe("true");
+  expect(action()?.title).toBe("Hide Snippet bar");
+  await act(async () => action()!.run());
+  expect(getSetting(layoutSetting).snippetBar.shown).toBe(false);
+  setSetting(layoutSetting, layoutSetting.defaults);
 });

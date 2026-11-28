@@ -187,6 +187,16 @@
         "noCommands": "{{name}} 在第 {{step}} 步停止：這個 Terminal 不回報命令何時結束（Shell 整合已關閉或無法使用）。",
         "noOutput": "{{name}} 在第 {{step}} 步停止：這個 Terminal 不回報它的輸出。"
       }
+    },
+    "bar": {
+      "label": "命令片段按鈕列",
+      "show": "顯示命令片段按鈕列",
+      "hide": "隱藏命令片段按鈕列",
+      "choose": "選擇按鈕列上的命令片段",
+      "empty": "用右側的按鈕選擇按鈕列上的命令片段。",
+      "moveLeft": "左移",
+      "moveRight": "右移",
+      "remove": "從按鈕列移除"
     }
   },
   "hosts": {

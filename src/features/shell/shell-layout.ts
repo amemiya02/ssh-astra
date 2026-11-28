@@ -1,3 +1,4 @@
+import { defaultSnippetBar, parseSnippetBar, type SnippetBarLayout } from "@/features/snippets/snippet-bar";
 import { defineSection } from "@/lib/storage";
 
 /** Where the File panel sits relative to the Terminal area. */
@@ -16,9 +17,11 @@ export interface ShellLayout {
   sidebarView: SidebarView;
   /** Saved sizes per resizable group id; a group with no entry uses its default sizes. */
   groups: Record<string, GroupLayout>;
+  /** The Snippet bar below this Window's Terminals. */
+  snippetBar: SnippetBarLayout;
 }
 
-export const defaultShellLayout: ShellLayout = { dock: "right", sidebarView: "hosts", groups: {} };
+export const defaultShellLayout: ShellLayout = { dock: "right", sidebarView: "hosts", groups: {}, snippetBar: defaultSnippetBar };
 
 /** The `layout` section of the settings file. The window's own size and position are kept by Tauri. */
 export const layoutSetting = defineSection<ShellLayout>("layout", defaultShellLayout, (raw) => {
@@ -32,7 +35,7 @@ export const layoutSetting = defineSection<ShellLayout>("layout", defaultShellLa
       if (isGroupLayout(layout)) groups[id] = layout;
     }
   }
-  return { dock, sidebarView, groups };
+  return { dock, sidebarView, groups, snippetBar: parseSnippetBar(raw.snippetBar) };
 });
 
 /** Collapsible panels collapse to 0%; sub-percent leftovers from rounding count as collapsed too. */

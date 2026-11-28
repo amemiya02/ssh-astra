@@ -157,7 +157,7 @@ Portability is declared in one table, `src-tauri/crates/sshastra-core/src/settin
 | `hostSort` | portable | | |
 | `homeLayout` | portable | | |
 | `triggers` | portable | | Its `rules` travel as `trigger` items by id, not as one setting |
-| `layout` | local | | Panel sizes and sidebar state |
+| `layout` | local | | Panel sizes, sidebar state and the Snippet bar |
 | `workspace` | local | | Open tabs |
 | `recentHosts` | local | | Recent use |
 | `hostList` | local | | Collapsed Groups |

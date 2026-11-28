@@ -27,6 +27,9 @@ import { SIZE_OVERLAY_MS, XtermView } from "./XtermView";
 import { defaultTerminalPrefs, terminalSetting, type TerminalPrefs } from "./terminal-prefs";
 import { maxClipboardWriteBytes } from "./xterm-clipboard";
 import { timedSendSetting, timedSends } from "./timed-send-runs";
+import { layoutSetting } from "@/features/shell/shell-layout";
+import type { Snippet } from "@/lib/ipc/snippets";
+import { browseModes } from "./browse-mode";
 
 vi.hoisted(() => {
   // xterm checks for a canvas while its module loads.
@@ -2295,5 +2298,97 @@ describe("Browse mode", () => {
       stopWatching();
       cleanup();
     }
+  });
+});
+
+describe("Snippet bar", () => {
+  const library: Snippet[] = [
+    { id: "status", name: "Status", command: "git status", group: null, hostIds: [], sendEnter: true },
+    { id: "grep", name: "Find", command: "grep ${pattern:TODO} .", group: null, hostIds: [], sendEnter: true },
+    { id: "wipe", name: "Wipe", command: "rm -rf build", group: null, hostIds: [], sendEnter: true },
+  ];
+  const toolbar = () => document.querySelector<HTMLElement>('[role="toolbar"][aria-label="Snippet bar"]');
+  const barButton = (name: string) =>
+    [...toolbar()!.querySelectorAll<HTMLButtonElement>("button[data-snippet]")].find((button) => button.textContent === name)!;
+  const showBar = (shown: boolean) => act(() => setSetting(layoutSetting, {
+    ...layoutSetting.defaults, snippetBar: { shown, snippetIds: library.map(({ id }) => id) },
+  }));
+  async function barFixture() {
+    vi.mocked(invoke).mockImplementation(async (command) => command === "snippets_list" ? library : undefined);
+    const fixture = broadcastFixture();
+    showBar(true);
+    // The library loads.
+    await act(async () => {});
+    return fixture;
+  }
+  const finish = (cleanup: () => void) => {
+    cleanup();
+    setSetting(layoutSetting, layoutSetting.defaults);
+    vi.mocked(invoke).mockReset();
+  };
+
+  it("is hidden until it is turned on from the Terminal menu, and saved with the Window's layout", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => command === "snippets_list" ? library : undefined);
+    const { terminal, cleanup } = broadcastFixture();
+    try {
+      expect(toolbar()).toBeNull();
+      await openContextMenu(terminal);
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((entry) => entry.textContent === "Snippet bar");
+      expect(item?.getAttribute("aria-checked")).toBe("false");
+      await act(async () => item!.click());
+      expect(getSetting(layoutSetting).snippetBar.shown).toBe(true);
+      expect(toolbar()).not.toBeNull();
+    } finally { finish(cleanup); }
+  });
+
+  it("runs a Snippet through the Terminal's runner: to its Broadcast audience, with its variables asked first", async () => {
+    const { sourceWrite, inTab, cleanup } = await barFixture();
+    try {
+      await act(async () => barButton("Status").click());
+      expect(sourceWrite.mock.calls).toEqual([["git status\r"]]);
+      expect(inTab.mock.calls).toEqual([["git status\r"]]);
+      await act(async () => barButton("Find").click());
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain("pattern");
+      expect(sourceWrite).toHaveBeenCalledTimes(1);
+    } finally { finish(cleanup); }
+  });
+
+  it("asks before a dangerous command, and refuses while the Terminal is in browse mode", async () => {
+    const { sourceWrite, cleanup } = await barFixture();
+    try {
+      await act(async () => barButton("Wipe").click());
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain("rm -rf");
+      expect(sourceWrite).not.toHaveBeenCalled();
+      act(() => (document.activeElement as HTMLElement | null)?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" })));
+      browseModes.set("source", () => {});
+      await act(async () => barButton("Status").click());
+      expect(sourceWrite).not.toHaveBeenCalled();
+      expect(toastStore.getState().visible.map(({ message }) => message(i18n.t))).toContain(i18n.t("terminal.browse.inputBlocked"));
+    } finally {
+      browseModes.set("source", null);
+      finish(cleanup);
+    }
+  });
+
+  it("fits the Terminal to the height it leaves at once, with no size overlay", async () => {
+    const propose = vi.spyOn(FitAddon.prototype, "proposeDimensions");
+    const { container, terminal, cleanup } = broadcastFixture();
+    try {
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+      propose.mockReturnValue({ cols: 100, rows: 40 });
+      act(() => resizeObservers.forEach((observed) => observed()));
+      expect([terminal.cols, terminal.rows]).toEqual([100, 40]);
+      // The bar takes its rows before the browser paints, so the screen never sits under it.
+      propose.mockReturnValue({ cols: 100, rows: 37 });
+      showBar(true);
+      expect([terminal.cols, terminal.rows]).toEqual([100, 37]);
+      act(() => resizeObservers.forEach((observed) => observed()));
+      expect(container.querySelector("[data-terminal-size]")).toBeNull();
+      propose.mockReturnValue({ cols: 100, rows: 40 });
+      showBar(false);
+      expect([terminal.cols, terminal.rows]).toEqual([100, 40]);
+      expect(container.querySelector("[data-terminal-size]")).toBeNull();
+    } finally { finish(cleanup); }
   });
 });

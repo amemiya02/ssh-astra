@@ -1,4 +1,4 @@
-import { Download, Pencil, Play, Plus, Trash2, Upload } from "lucide-react";
+import { Download, PanelBottom, Pencil, Play, Plus, Trash2, Upload } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
@@ -12,8 +12,10 @@ import { readCommandError } from "@/lib/ipc/connect";
 import type { Host, HostId } from "@/lib/ipc/hosts";
 import { deleteSnippet, exportSnippets, importSnippets, saveSnippet, type Snippet, type SnippetImportReport } from "@/lib/ipc/snippets";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
+import { cn } from "@/lib/utils";
 import { DeleteSnippetDialog, SnippetEditor, SnippetImportDialog } from "./SnippetDialogs";
 import { useSnippetLibrary, visibleOnHost } from "./snippet-library";
+import { useSnippetBar } from "./use-snippet-bar";
 import { useSnippetRunner } from "./use-snippet-runner";
 
 type SnippetDialog =
@@ -40,6 +42,12 @@ export function SnippetsSidebar({ broadcast, paneId, hostId, host, hosts }: {
   const [busy, setBusy] = useState(false);
   const operationPending = useRef(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
+
+  const { bar, setShown: showBar } = useSnippetBar();
+  const barLabel = t(bar.shown ? "snippets.bar.hide" : "snippets.bar.show");
+  usePaletteActions(useMemo((): PaletteAction[] => [
+    { id: "snippets.toggleBar", title: barLabel, keywords: [t("snippets.title")], run: () => showBar(!bar.shown) },
+  ], [bar.shown, barLabel, showBar, t]));
 
   const { run, dialog: runDialog } = useSnippetRunner({ broadcast, hostId, host, paneId, reportError: reportRunError });
   const visibleSnippets = useMemo(() => library.status === "ready"
@@ -131,6 +139,10 @@ export function SnippetsSidebar({ broadcast, paneId, hostId, host, hosts }: {
   return (
     <section aria-label={t("snippets.title")} className="flex h-full min-h-0 flex-col pr-1 pl-2.5">
       <SidebarHeader title={t("snippets.title")}>
+        <IconButton label={barLabel} aria-pressed={bar.shown} className={cn(bar.shown && "bg-accent text-foreground")}
+          onClick={() => showBar(!bar.shown)}>
+          <PanelBottom />
+        </IconButton>
         <IconButton label={t("snippets.transfer.import")} disabled={!ready} onClick={transfer.importFile}>
           <Upload />
         </IconButton>
