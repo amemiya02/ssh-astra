@@ -72,7 +72,7 @@ import { coalesceResizes } from "./terminal-resize";
 import { notifyCommandFinished, notifyNewOutput, notifyTrigger, watchTerminalBell, watchTerminalNotifications } from "./terminal-notifications";
 import { watchTerminalProgress } from "./terminal-progress";
 import { TerminalCompletionList } from "./TerminalCompletionList";
-import { trackTerminalCompletion, type CompletionView } from "./terminal-completion";
+import { cursorCell, trackTerminalCompletion, type CellRect, type CompletionView } from "./terminal-completion";
 import { terminalSetting } from "./terminal-prefs";
 import { looksLikeSecretPrompt, triggerSendApprovals, triggerSendInput } from "./trigger-send";
 import { registerBroadcastWriter } from "./xterm-broadcast";
@@ -192,7 +192,9 @@ export function TerminalSurface({
   }
   const [fix, setFix] = useState<CommandFix>();
   const [pathLink, setPathLink] = useState<PathLinkTarget>();
-  const [completionView, setCompletionView] = useState<{ view: CompletionView; textarea: HTMLTextAreaElement | undefined }>();
+  const [completionView, setCompletionView] = useState<{
+    view: CompletionView; textarea: HTMLTextAreaElement | undefined; cursor: CellRect | undefined;
+  }>();
   const tRef = useRef(t);
 
   useEffect(() => {
@@ -404,7 +406,7 @@ export function TerminalSurface({
       },
     });
     const completion = trackTerminalCompletion(xterm, {
-      enabled: () => getSetting(terminalSetting).completionList && activeRef.current && !lifetime.signal.aborted,
+      enabled: () => getSetting(terminalSetting).completionList && activeRef.current && !lifetime.signal.aborted && !browse.active,
       source: () => {
         if (!getSetting(terminalSetting).shellIntegration) return "integrationOff";
         if (id === undefined || !connected || exited || movingSourcePane(paneId) ||
@@ -412,10 +414,12 @@ export function TerminalSurface({
         const input = shellIntegration.canPasteAtPrompt(paneId) && promptInput.read();
         return input && input.atEnd ? { id, generation, cwd, input } : "promptUnavailable";
       },
-      show: (view) => setCompletionView(view && { view, textarea: xterm.textarea }),
-      insert: (source, text) => {
+      show: (view) => setCompletionView(view && { view, textarea: xterm.textarea, cursor: cursorCell(xterm) }),
+      insert: (source, fragment, text) => {
         const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
-        void sendInput(source.id, terminalPasteInput(text, bracketed, false), source.generation).catch(() => undefined);
+        // One Backspace per character typed, then the whole word.
+        const erase = "\x7f".repeat([...fragment].length);
+        void sendInput(source.id, erase + terminalPasteInput(text, bracketed, false), source.generation).catch(() => undefined);
       },
     });
     completionRef.current = completion;
@@ -765,6 +769,7 @@ export function TerminalSurface({
     const onBrowse = browse.onChange(() => {
       invalidateAgentReview(paneId);
       localEcho?.reset();
+      completion.refresh();
     });
     const onBufferChange = xterm.buffer.onBufferChange((buffer) => {
       localEcho?.reset();
@@ -848,7 +853,7 @@ export function TerminalSurface({
             accept={(candidate) => { completionRef.current?.accept(candidate); }} />}
           {hoveredMark && active && !markMenu && <CommandMarkTooltip {...hoveredMark} />}
           {pathLink && active && <PathLinkTooltip target={pathLink} remote mac={currentPlatform() === "mac"} />}
-          {fix && active && atEmptyPrompt && !markMenu && <CommandFixPrompt fix={fix}
+          {fix && active && atEmptyPrompt && !markMenu && !completionView && <CommandFixPrompt fix={fix}
             onUse={() => {
               if (fix.kind === "link") void openExternalUrl(fix.text).catch(() => undefined);
               else if (!fillRef.current?.(fix.text)) return;

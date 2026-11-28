@@ -261,7 +261,8 @@ it("opens the opt-in list with Ctrl+Space, inserts a choice once and leaves Tab 
     expect(container.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe("checkout");
     key("Enter", 13);
     key("Enter", 13, { repeat: true });
-    expect(bytes().at(-1)).toEqual({ id: 42, generation: 0, data: "\x1b[200~ckout \x1b[201~" });
+    // The typed "che" is deleted and the whole word written.
+    expect(bytes().at(-1)).toEqual({ id: 42, generation: 0, data: "\x7f\x7f\x7f\x1b[200~checkout \x1b[201~" });
     expect(bytes()).toHaveLength(2);
     expect(container.querySelector('[role="listbox"]')).toBeNull();
   } finally { close(); }
@@ -330,8 +331,102 @@ it("lists paths on the current Connection and discards a completion from a previ
     const candidate = container.querySelector<HTMLButtonElement>('[role="option"]');
     expect(candidate?.textContent).toBe("report $HOME");
     act(() => candidate?.click());
-    expect(bytes()).toEqual([{ id: 42, generation: 1, data: "\x1b[200~'port $HOME' \x1b[201~" }]);
+    expect(bytes()).toEqual([{ id: 42, generation: 1, data: "\x7f\x7f\x1b[200~'report $HOME' \x1b[201~" }]);
   } finally { close(); }
+});
+
+describe("the completion list", () => {
+  const openList = async (key: (key: string, number: number, init?: KeyboardEventInit) => void, container: HTMLElement) => {
+    await act(async () => {
+      key(" ", 32, { code: "Space", ctrlKey: true });
+      await import("./completion-catalog.json");
+    });
+    await vi.waitFor(() => expect(container.querySelector('[role="listbox"]')).not.toBeNull());
+    return container.querySelector<HTMLElement>('[role="listbox"]')!;
+  };
+
+  it("replaces a fragment typed in another case and keeps reading the line afterwards", async () => {
+    const { bytes, container, key, prompt, receive, shellText, close } = await mount(undefined, true);
+    try {
+      await prompt(true, "/work");
+      await receive("git CH");
+      await openList(key, container);
+      expect(container.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe("checkout");
+      key("Enter", 13);
+      expect(bytes()).toEqual([{ id: 42, generation: 0, data: "\x7f\x7f\x1b[200~checkout \x1b[201~" }]);
+      // The shell erases the fragment and echoes the pasted word.
+      await receive("\b \b\b \bcheckout ");
+      expect(shellText()).toBe("$ git checkout ");
+      // The line is still read: the next list asks for the paths of the next word.
+      await act(async () => {
+        key(" ", 32, { code: "Space", ctrlKey: true });
+        await import("./completion-catalog.json");
+      });
+      await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("terminal_completion_paths", expect.objectContaining({
+        query: { directory: "/work/", prefix: "", directoriesOnly: false },
+      })));
+    } finally { close(); }
+  });
+
+  it("opens at the cursor's cell and above it near the bottom of the Terminal", async () => {
+    const { container, key, prompt, receive, terminal, close } = await mount(undefined, true);
+    const cell = { width: 8, height: 16 };
+    const screen = { left: 12, top: 8, width: terminal.cols * cell.width, height: terminal.rows * cell.height };
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const rect = this.classList.contains("xterm-screen")
+        ? screen
+        : { left: 0, top: 0, width: screen.width + 16, height: screen.height + 16 };
+      return { ...rect, x: rect.left, y: rect.top, right: rect.left + rect.width, bottom: rect.top + rect.height, toJSON() {} };
+    });
+    const listHeight = 5 * cell.height;
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "listbox" ? listHeight : 10;
+    });
+    try {
+      await prompt();
+      await receive("git ch");
+      let list = await openList(key, container);
+      // "$ git ch" leaves the cursor in column 8 of the first row; the list hangs under that cell.
+      expect(list.style.left).toBe(`${screen.left + 8 * cell.width}px`);
+      expect(list.style.top).toBe(`${screen.top + cell.height}px`);
+      key("Escape", 27);
+
+      await receive("\r\n".repeat(terminal.rows));
+      await prompt();
+      await receive("git ch");
+      list = await openList(key, container);
+      const cursorTop = screen.top + (terminal.rows - 1) * cell.height;
+      expect(list.style.top).toBe(`${cursorTop - listHeight}px`);
+      expect(list.style.left).toBe(`${screen.left + 8 * cell.width}px`);
+    } finally { close(); }
+  });
+
+  it("hides the fix suggestion while it is open and closes when browse mode starts", async () => {
+    const { container, emit, key, prompt, receive, close } = await mount(undefined, true);
+    const fix = () => container.querySelector('[role="group"][aria-label="Suggested fix"]');
+    try {
+      await prompt();
+      const line = "git push";
+      await act(async () => {
+        emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07` +
+          "fatal: The current branch main has no upstream branch.\r\n\r\n    git push --set-upstream origin main\r\n\x1b]6973;end;128\x07") });
+        emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+        emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: 128 } });
+      });
+      await prompt();
+      await receive("");
+      await vi.waitFor(() => expect(fix()).not.toBeNull());
+      await openList(key, container);
+      expect(fix()).toBeNull();
+      key("Escape", 27);
+      expect(container.querySelector('[role="listbox"]')).toBeNull();
+      expect(fix()).not.toBeNull();
+
+      await openList(key, container);
+      key("M", 77, { code: "KeyM", ctrlKey: true, shiftKey: true });
+      expect(container.querySelector('[role="listbox"]')).toBeNull();
+    } finally { close(); }
+  });
 });
 
 it("copies the last command's output and jumps to its prompt from the keyboard", async () => {

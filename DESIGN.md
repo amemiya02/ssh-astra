@@ -382,9 +382,9 @@ Compact and native-feeling; controls recede until hovered, pressed or focused.
 
 ### Terminal completion list
 
-Settings → Terminal enables the completion list, which is off by default. Ctrl+Space opens it in the focused remote Terminal at the end of a Shell integration prompt. The list uses the popover surface and monospaced candidate names. Up and Down change the selection, Enter or a click inserts it, and Esc dismisses it. Tab goes to the shell. When the shortcut is enabled but Shell integration or a verified prompt is unavailable, a short message appears in the same area.
+Settings → Terminal enables the completion list, which is off by default. Ctrl+Space opens it in the focused remote Terminal at the end of a Shell integration prompt. The list uses the popover surface and monospaced candidate names. It opens at the cursor, under the cursor's cell, or above it when the space below is too short and there is more above. It keeps clear of the pinned command line, and the fix suggestion hides while it is open. Up and Down change the selection, Enter or a click inserts it, and Esc dismisses it. Tab goes to the shell. When the shortcut is enabled but Shell integration or a verified prompt is unavailable, a short message appears in the same area.
 
-The bundled catalog supplies command names, subcommands and options. A path argument lists a single directory through SFTP on the Terminal's existing Connection, using the shell's reported working directory. Picking a completion inserts it in the command line for the user to review and run. See [catalog generation](docs/completion-catalog.md).
+The bundled catalog supplies command names, subcommands and options. A path argument lists a single directory through SFTP on the Terminal's existing Connection, using the shell's reported working directory. Candidates match the typed part of the word in any case, with same-case matches first. Picking one deletes what was typed of the word and types the whole candidate, so the command line holds the candidate's own spelling. The user then reviews and runs the command. See [catalog generation](docs/completion-catalog.md).
 
 ### Command marks
 
