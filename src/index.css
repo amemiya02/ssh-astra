@@ -187,7 +187,7 @@
 .xterm .terminal-command-mark {
   left: -10px !important;
   width: 7px !important;
-  cursor: default;
+  cursor: pointer;
 }
 
 .xterm .terminal-command-mark::before {

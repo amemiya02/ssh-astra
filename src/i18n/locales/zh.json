@@ -978,7 +978,12 @@
       "took": "耗时 {{duration}}",
       "running": "运行中",
       "exitCode": "退出码 {{code}}",
-      "noExitCode": "结束时没有退出码"
+      "noExitCode": "结束时没有退出码",
+      "menu": "命令",
+      "copyCommand": "复制命令",
+      "copyOutput": "复制输出",
+      "copyCommandAndOutput": "复制命令和输出",
+      "rerun": "重新执行"
     },
     "imagePaste": {
       "failed": "无法保存或粘贴剪贴板图片。"

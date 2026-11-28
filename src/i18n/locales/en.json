@@ -978,7 +978,12 @@
       "took": "Took {{duration}}",
       "running": "Running",
       "exitCode": "Exit code {{code}}",
-      "noExitCode": "Ended without an exit code"
+      "noExitCode": "Ended without an exit code",
+      "menu": "Command",
+      "copyCommand": "Copy command",
+      "copyOutput": "Copy output",
+      "copyCommandAndOutput": "Copy command and output",
+      "rerun": "Run again"
     },
     "imagePaste": {
       "failed": "Could not save or paste the clipboard image."

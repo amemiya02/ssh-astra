@@ -978,7 +978,12 @@
       "took": "耗時 {{duration}}",
       "running": "執行中",
       "exitCode": "結束代碼 {{code}}",
-      "noExitCode": "結束時沒有結束代碼"
+      "noExitCode": "結束時沒有結束代碼",
+      "menu": "命令",
+      "copyCommand": "複製命令",
+      "copyOutput": "複製輸出",
+      "copyCommandAndOutput": "複製命令和輸出",
+      "rerun": "重新執行"
     },
     "imagePaste": {
       "failed": "無法儲存或貼上剪貼簿圖片。"

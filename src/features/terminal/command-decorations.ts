@@ -31,12 +31,16 @@ const rulerWidth = 14;
 /**
  * Draws each Command mark as a bar left of its prompt line and a tick in the
  * scrollbar's overview ruler, coloured by its state. `onHover` reports the
- * command under the pointer, and `undefined` once it leaves.
+ * command under the pointer, and `undefined` once it leaves; `onClick` reports
+ * a click on a mark.
  */
 export function attachCommandDecorations(
   xterm: Terminal,
   marks: CommandMarks,
-  options: Options & { onHover?(mark: CommandMark | undefined, element?: HTMLElement): void },
+  options: Options & {
+    onHover?(mark: CommandMark | undefined, element?: HTMLElement): void;
+    onClick?(mark: CommandMark, element: HTMLElement): void;
+  },
 ) {
   let { colors, enabled } = options;
   const shown = new Map<CommandMark, { decoration: IDecoration; state: CommandMarkState }>();
@@ -81,6 +85,10 @@ export function attachCommandDecorations(
       element.addEventListener("mouseleave", () => leave(view));
       // Keep a press on the mark from starting a selection in the line beside it.
       element.addEventListener("mousedown", (event) => event.stopPropagation());
+      element.addEventListener("click", (event) => {
+        event.stopPropagation();
+        options.onClick?.(view, element);
+      });
     });
     decoration.onDispose(() => {
       if (shown.get(view)?.decoration === decoration) shown.delete(view);
