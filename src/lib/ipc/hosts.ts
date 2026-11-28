@@ -87,7 +87,13 @@ export interface HostDraft {
   defaultDirectory?: string | null;
   /** New Terminals run under the helper in `~/.sshastra` on the Host (ADR 0004). Off when absent. */
   durableTerminal?: boolean;
+  /** The answer kept for files a program on the Host offers through the Terminal (`tsz`); absent asks. */
+  inTerminalDownloads?: InTerminalDownloads;
 }
+
+/** What happens when a program on a Host offers files through the Terminal (`sshastra_core::hosts::InTerminalDownloads`). */
+export const inTerminalDownloadAnswers = ["ask", "accept", "decline"] as const;
+export type InTerminalDownloads = (typeof inTerminalDownloadAnswers)[number];
 
 /** A saved remote folder (`sshastra_core::hosts::Bookmark`). */
 export interface Bookmark {

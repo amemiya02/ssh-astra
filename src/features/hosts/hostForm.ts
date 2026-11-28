@@ -1,5 +1,5 @@
 import { parseProxyForm, proxyFormFrom, type ProxyField, type ProxyFormValues } from "@/features/connect/proxy-form";
-import type { AgentPermission, Host, HostAuth, HostDraft, HostIcon, TerminalBackspace, TerminalCharset } from "@/lib/ipc/hosts";
+import type { AgentPermission, Host, HostAuth, HostDraft, HostIcon, InTerminalDownloads, TerminalBackspace, TerminalCharset } from "@/lib/ipc/hosts";
 import type { AnsiHue } from "@/theme/monogram-ink";
 import { isTerminalColorScheme, type ImportedTerminalScheme, type TerminalColorScheme } from "@/theme/terminal-themes";
 
@@ -24,6 +24,8 @@ export interface HostFormValues {
   /** New Terminals run as Durable Terminals. */
   durableTerminal: boolean;
   agentAccess: AgentPermission;
+  /** The kept answer for In-terminal downloads. */
+  inTerminalDownloads: InTerminalDownloads;
   proxy?: ProxyFormValues;
   /** Blank follows the global keepalive interval. */
   keepaliveSeconds?: string;
@@ -41,7 +43,7 @@ export interface HostFormValues {
 type HostInputField = Exclude<
   keyof HostFormValues,
   "jumpHost" | "authType" | "identitiesOnly" | "forwardAgent" | "allowLegacyAlgorithms" | "terminalScheme" | "defaultDirectory" |
-  "postLoginCommand" | "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "agentAccess"
+  "postLoginCommand" | "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "agentAccess" | "inTerminalDownloads"
 >;
 /** Error codes; the UI maps them to copy under `hosts.errors.*`. */
 export type HostFormError = "required" | "port" | "keepaliveSeconds";
@@ -67,6 +69,7 @@ export const emptyHostForm: HostFormValues = {
   openOnStartup: false,
   durableTerminal: false,
   agentAccess: "off",
+  inTerminalDownloads: "ask",
   terminalCharset: "utf8",
   terminalBackspace: "del",
 };
@@ -89,6 +92,7 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
     openOnStartup: host.openOnStartup ?? false,
     durableTerminal: host.durableTerminal ?? false,
     agentAccess: host.agentAccess ?? "off",
+    inTerminalDownloads: host.inTerminalDownloads ?? "ask",
     terminalCharset: host.terminalCharset ?? emptyHostForm.terminalCharset,
     terminalBackspace: host.terminalBackspace ?? emptyHostForm.terminalBackspace,
   };
@@ -135,6 +139,7 @@ export function parseHostForm(values: HostFormValues, purpose: "save" | "test" =
   };
   if (values.agentAccess !== "off") draft.agentAccess = values.agentAccess;
   if (values.durableTerminal) draft.durableTerminal = true;
+  if (values.inTerminalDownloads !== "ask") draft.inTerminalDownloads = values.inTerminalDownloads;
   if (values.tags.length > 0) draft.tags = values.tags;
   if (values.icon) draft.icon = values.icon;
   if (values.color) draft.color = values.color;

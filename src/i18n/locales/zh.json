@@ -257,7 +257,8 @@
       "terminalCharset": "终端字符集",
       "terminalBackspace": "退格键发送",
       "terminalScheme": "终端配色",
-      "defaultDirectory": "文件面板目录"
+      "defaultDirectory": "文件面板目录",
+      "inTerminalDownloads": "经终端下载"
     },
     "noJumpHost": "无（直接连接）",
     "icons": {
@@ -299,6 +300,12 @@
     "allowLegacyAlgorithmsHint": "较旧的 SSH 算法提供的保护较弱。仅在此主机需要时开启。更改后需重新连接。",
     "openOnStartupHint": "如果应用启动时没有为此 Host 恢复标签，则打开终端并连接。",
     "durableTerminalHint": "Connection 断开或退出应用后，新开的终端仍在 Host 上继续运行。为此 SSH Astra 会在 Host 的 ~/.sshastra 中放置一个小型辅助程序。对之后打开的终端生效。",
+    "inTerminalDownloadsHint": "这个 Host 上的程序用 tsz 发送文件时的处理方式。用 cat 显示的文件也可能看起来一样，所以每次询问最安全。",
+    "inTerminalDownloads": {
+      "ask": "每次询问",
+      "accept": "不询问，直接接受",
+      "decline": "不询问，直接拒绝"
+    },
     "durableTerminalUnavailable": {
       "notIncluded": "不可用：此版本的 SSH Astra 未包含辅助程序。",
       "linuxOnly": "此 Host 不可用：Durable Terminal 仅支持 x86-64 和 arm64 的 Linux。",
@@ -1465,6 +1472,12 @@
       "downloadTitle": "下载的文件保存到",
       "uploadFilesTitle": "选择要上传的文件",
       "uploadFoldersTitle": "选择要上传的文件夹",
+      "acceptTitle": "保存来自 {{host}} 的文件？",
+      "acceptDescription": "{{host}} 上的程序要经终端向这台电脑发送文件。只有在你自己启动了它（例如运行了 tsz）时才接受。",
+      "acceptButton": "接受",
+      "declineButton": "拒绝",
+      "remember": "对这个 Host 记住",
+      "rememberHint": "之后可以在 Host 编辑器的“高级”中更改。",
       "progress": "{{name}}  {{percent}}%  {{done}} / {{total}}  {{speed}}/s",
       "saved_one": "已保存 {{count}} 个文件到 {{folder}}",
       "saved_other": "已保存 {{count}} 个文件到 {{folder}}",
@@ -1473,6 +1486,7 @@
       "stopped": "已停止",
       "interrupted": "已中断：连接断开",
       "duringBroadcast": "未传输：广播正在向这个终端输入",
+      "downloadsDeclined": "未保存：这个 Host 的设置拒绝了下载",
       "failed": "传输失败：{{reason}}",
       "failures": {
         "notFound": "{{path}} 不存在",

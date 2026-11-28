@@ -371,6 +371,7 @@ pub fn run() {
             commands::durable::durable_host_files_clear,
             commands::terminal::prompt_answer,
             commands::in_terminal_transfer::terminal_transfer_answer,
+            commands::in_terminal_transfer::terminal_transfer_accept,
             commands::in_terminal_transfer::terminal_set_broadcasting,
             commands::in_terminal_transfer::terminal_upload_at_prompt,
             commands::in_terminal_transfer::terminal_in_terminal_upload_available,
