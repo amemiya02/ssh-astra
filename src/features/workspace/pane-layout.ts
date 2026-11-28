@@ -102,38 +102,76 @@ export function positionPanes(layout: PaneLayout) {
 
 export type PaneDirection = "left" | "right" | "up" | "down";
 
-/** Find panes sharing an edge with the focused pane. Prefer the longest shared edge in each direction. */
-export function paneNeighbors(layout: PaneLayout, paneId: string): Partial<Record<PaneDirection, Pane>> {
-  const neighbors: Partial<Record<PaneDirection, Pane>> = {};
-  if (layout.type === "pane") return neighbors;
+export const paneDirections = ["left", "right", "up", "down"] as const satisfies readonly PaneDirection[];
 
+// Nested proportions can place the same edge a few floating-point steps apart.
+const tolerance = 8 * Number.EPSILON;
+
+/**
+ * The pane next to `paneId` in `direction`: of the panes across the edge on that side, the one
+ * nearest the focused pane's middle (the one straight across, when there is one); an even tie
+ * goes to the pane earliest in `recent` (most recently focused first), then to the one sharing
+ * more edge, then to the first in layout order. `undefined` at the tab's edge.
+ */
+export function paneInDirection(
+  layout: PaneLayout,
+  paneId: string,
+  direction: PaneDirection,
+  recent: readonly string[] = [],
+): Pane | undefined {
+  if (layout.type === "pane") return undefined;
   const { panes } = positionPanes(layout);
   const focused = panes.find((entry) => entry.pane.id === paneId);
-  if (!focused) return neighbors;
+  if (!focused) return undefined;
 
-  const { left, top, width, height } = focused.bounds;
-  const right = left + width;
-  const bottom = top + height;
-  const bestOverlap = { left: 0, right: 0, up: 0, down: 0 };
-  // Nested proportions can place the same edge a few floating-point steps apart.
-  const tolerance = 8 * Number.EPSILON;
-  for (const { pane, bounds } of panes) {
-    if (pane.id === paneId) continue;
-    const candidateRight = bounds.left + bounds.width;
-    const candidateBottom = bounds.top + bounds.height;
-    const verticalOverlap = Math.min(bottom, candidateBottom) - Math.max(top, bounds.top);
-    const horizontalOverlap = Math.min(right, candidateRight) - Math.max(left, bounds.left);
-    const edges = [
-      ["left", left, candidateRight, verticalOverlap],
-      ["right", right, bounds.left, verticalOverlap],
-      ["up", top, candidateBottom, horizontalOverlap],
-      ["down", bottom, bounds.top, horizontalOverlap],
-    ] as const;
-    for (const [direction, edge, candidateEdge, overlap] of edges) {
-      if (Math.abs(edge - candidateEdge) > tolerance || overlap <= bestOverlap[direction] + tolerance) continue;
-      bestOverlap[direction] = overlap;
-      neighbors[direction] = pane;
+  const horizontal = direction === "left" || direction === "right";
+  const across = (bounds: PaneBounds) => horizontal
+    ? { start: bounds.top, end: bounds.top + bounds.height }
+    : { start: bounds.left, end: bounds.left + bounds.width };
+  const edge = (bounds: PaneBounds, side: PaneDirection) => {
+    switch (side) {
+      case "left": return bounds.left;
+      case "right": return bounds.left + bounds.width;
+      case "up": return bounds.top;
+      case "down": return bounds.top + bounds.height;
     }
+  };
+  const opposite = ({ left: "right", right: "left", up: "down", down: "up" } as const)[direction];
+  const span = across(focused.bounds);
+  const middle = (span.start + span.end) / 2;
+  const line = edge(focused.bounds, direction);
+  const rank = (id: string) => {
+    const at = recent.indexOf(id);
+    return at === -1 ? Infinity : at;
+  };
+
+  let best: { pane: Pane; distance: number; rank: number; overlap: number } | undefined;
+  for (const { pane, bounds } of panes) {
+    if (pane.id === paneId || Math.abs(edge(bounds, opposite) - line) > tolerance) continue;
+    const other = across(bounds);
+    const overlap = Math.min(span.end, other.end) - Math.max(span.start, other.start);
+    if (overlap <= tolerance) continue;
+    const candidate = { pane, distance: Math.max(0, other.start - middle, middle - other.end), rank: rank(pane.id), overlap };
+    if (!best || closer(candidate, best)) best = candidate;
+  }
+  return best?.pane;
+}
+
+function closer(
+  candidate: { distance: number; rank: number; overlap: number },
+  best: { distance: number; rank: number; overlap: number },
+): boolean {
+  if (Math.abs(candidate.distance - best.distance) > tolerance) return candidate.distance < best.distance;
+  if (candidate.rank !== best.rank) return candidate.rank < best.rank;
+  return candidate.overlap > best.overlap + tolerance;
+}
+
+/** The pane next to `paneId` on each side (`paneInDirection`), for swaps and the palette. */
+export function paneNeighbors(layout: PaneLayout, paneId: string): Partial<Record<PaneDirection, Pane>> {
+  const neighbors: Partial<Record<PaneDirection, Pane>> = {};
+  for (const direction of paneDirections) {
+    const pane = paneInDirection(layout, paneId, direction);
+    if (pane) neighbors[direction] = pane;
   }
   return neighbors;
 }
