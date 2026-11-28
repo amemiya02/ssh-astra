@@ -6,6 +6,7 @@ import {
   shortcutsUnderGlobal,
   editShortcut,
   matchFileHistoryShortcut,
+  matchFileTerminalShortcut,
   matchShortcut,
   matchUnclaimedShortcut,
   matchTerminalShortcut,
@@ -352,6 +353,26 @@ describe("File panel history shortcuts", () => {
     }
     expect(shortcutLabel("fileBack", "mac")).toBe("⌥←");
     expect(shortcutLabel("fileForward", "other")).toBe("Alt+→");
+  });
+});
+
+describe("File panel Terminal path shortcuts", () => {
+  it("inserts the selection's paths with Cmd/Ctrl+Enter and cds with Cmd/Ctrl+Alt+Enter, no window shortcut taking them", () => {
+    const cases = [["mac", { metaKey: true }, "⌘Enter", "⌥⌘Enter"], ["other", { ctrlKey: true }, "Ctrl+Enter", "Ctrl+Alt+Enter"]] as const;
+    for (const [platform, mod, insertLabel, cdLabel] of cases) {
+      const insert = chord("Enter", mod);
+      const cd = chord("Enter", { ...mod, altKey: true });
+      expect(matchFileTerminalShortcut(insert, platform)).toBe("fileInsertPath");
+      expect(matchFileTerminalShortcut(cd, platform)).toBe("fileTerminalCd");
+      expect(matchFileTerminalShortcut(chord("Enter"), platform)).toBeNull();
+      expect(matchFileTerminalShortcut(chord("Enter", { ...mod, shiftKey: true }), platform)).toBeNull();
+      for (const key of [insert, cd]) {
+        expect(matchShortcut(key, platform, "app")).toBeNull();
+        expect(matchTerminalShortcut(key, platform)).toBeNull();
+      }
+      expect(shortcutLabel("fileInsertPath", platform)).toBe(insertLabel);
+      expect(shortcutLabel("fileTerminalCd", platform)).toBe(cdLabel);
+    }
   });
 });
 

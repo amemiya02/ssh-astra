@@ -15,6 +15,7 @@ import { createFileBrowserStore, type FilesApi } from "./fileBrowserStore";
 import { filesSetting } from "./file-prefs";
 import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import { recentDirectoriesSetting } from "./recent-directories";
+import type { FileTerminal } from "./terminalPaths";
 
 vi.mock("@/lib/ipc/files", async (original) => ({
   ...(await original<typeof import("@/lib/ipc/files")>()),
@@ -104,8 +105,9 @@ afterEach(() => {
   container.remove();
 });
 
-async function render({ showSettings, exchange, startPath, enableMove, bookmarkHostId, onNavigate, files = api }: {
+async function render({ showSettings, exchange, startPath, enableMove, bookmarkHostId, onNavigate, terminal, files = api }: {
   files?: FilesApi;
+  terminal?: FileTerminal;
   showSettings?: boolean;
   exchange?: FileExchange;
   startPath?: string;
@@ -122,7 +124,7 @@ async function render({ showSettings, exchange, startPath, enableMove, bookmarkH
   await act(async () =>
     root!.render(
       <TooltipProvider>
-        <FileBrowser store={store} hostName="web-1" exchange={exchange} enableMove={enableMove} bookmarkHostId={bookmarkHostId} />
+        <FileBrowser store={store} hostName="web-1" exchange={exchange} enableMove={enableMove} bookmarkHostId={bookmarkHostId} terminal={terminal} />
         {showSettings && FilesSection && <FilesSection />}
       </TooltipProvider>,
     ),
@@ -964,3 +966,65 @@ describe("FileBrowser typing and the path bar", () => {
   });
 });
 
+
+describe("FileBrowser and its Terminal", () => {
+  const grid = () => container.querySelector<HTMLElement>('[role="grid"]')!;
+  const key = (key: string, init: KeyboardEventInit = {}) =>
+    act(() => { grid().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })); });
+  const terminal = () => ({ insertPaths: vi.fn(), cd: vi.fn() }) satisfies FileTerminal;
+  const openMenu = (target: Element) => act(async () => {
+    target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+  });
+  const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((item) => item.textContent?.startsWith(label));
+
+  it("inserts the selected paths with Ctrl+Enter, whatever the filter shows, and opens nothing", async () => {
+    const fake = terminal();
+    const { rows, store } = await render({ startPath: "/move", terminal: fake });
+    act(() => rows()[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    act(() => rows()[2]!.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })));
+    act(() => grid().focus());
+    await key("c");
+    await key("Enter", { ctrlKey: true, code: "Enter" });
+
+    expect(fake.insertPaths).toHaveBeenCalledExactlyOnceWith(["/move/a.txt", "/move/b.txt"]);
+    expect(store.getState().path).toBe("/move");
+    expect(api.openRemoteEdit).not.toHaveBeenCalled();
+  });
+
+  it("offers Insert path on a row and Go to folder on a folder's row", async () => {
+    const fake = terminal();
+    const { rows } = await render({ startPath: "/move", terminal: fake });
+    await openMenu(rows()[1]!);
+    expect(menuItem("Go to folder in Terminal")).toBeUndefined();
+    expect(menuItem("Insert path into Terminal")?.textContent).toContain("Ctrl+Enter");
+    await act(async () => menuItem("Insert path into Terminal")!.click());
+    expect(fake.insertPaths).toHaveBeenCalledExactlyOnceWith(["/move/a.txt"]);
+
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    await openMenu(rows()[0]!);
+    await act(async () => menuItem("Go to folder in Terminal")!.click());
+    expect(fake.cd).toHaveBeenCalledExactlyOnceWith("/move/sub");
+  });
+
+  it("takes the Terminal to the folder shown with Ctrl+Alt+Enter or the list's menu", async () => {
+    const fake = terminal();
+    await render({ startPath: "/move", terminal: fake });
+    act(() => grid().focus());
+    await key("Enter", { ctrlKey: true, altKey: true, code: "Enter" });
+    expect(fake.cd).toHaveBeenCalledExactlyOnceWith("/move");
+    expect(fake.insertPaths).not.toHaveBeenCalled();
+
+    await openMenu(grid());
+    expect(menuItem("Go to this folder in Terminal")?.textContent).toContain("Ctrl+Alt+Enter");
+    await act(async () => menuItem("Go to this folder in Terminal")!.click());
+    expect(fake.cd).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers no Terminal entries in a browser without a Terminal", async () => {
+    const { rows } = await render({ startPath: "/move" });
+    await openMenu(rows()[0]!);
+    expect(menuItem("Insert path into Terminal")).toBeUndefined();
+    expect(menuItem("Go to folder in Terminal")).toBeUndefined();
+  });
+});

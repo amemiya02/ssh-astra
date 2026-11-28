@@ -753,6 +753,14 @@
       "save": "儲存",
       "saveFailed": "無法儲存書籤變更。"
     },
+    "terminal": {
+      "insertPath": "將路徑插入終端機",
+      "cd": "在終端機中進入此資料夾",
+      "cdFolder": "在終端機中進入該資料夾",
+      "cdNotRun": "終端機不在空的提示字元處，cd 命令已輸入但沒有執行。在終端機裡按 Enter 即可執行。",
+      "refused": "沒有輸入任何內容：終端機未連線、正在顯示 tmux 檢視或執行著全螢幕程式。",
+      "unquotable": "沒有輸入任何內容：這個名稱含有換行或控制字元，shell 無法原樣讀回。"
+    },
     "recentDirectories": {
       "menu": "最近目錄",
       "empty": "此 Host 暫無最近目錄"
@@ -1846,7 +1854,9 @@
         "fileForward": "在檔案面板中前進",
         "fileCopy": "在檔案面板中複製",
         "fileCut": "在檔案面板中剪下",
-        "filePaste": "在檔案面板中貼上"
+        "filePaste": "在檔案面板中貼上",
+        "fileInsertPath": "從檔案面板向終端機插入路徑",
+        "fileTerminalCd": "在終端機中進入檔案面板的資料夾"
       }
     },
     "confirmClose": {
