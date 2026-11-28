@@ -1707,12 +1707,14 @@
           "modifierClick": "{{modifier}}+點按"
         }
       },
-      "rightClickPaste": {
+      "rightClick": {
         "label": "右鍵操作",
-        "description": "選擇在終端機中按下滑鼠右鍵時執行的操作。",
+        "description": "選擇在終端機中按下滑鼠右鍵時執行的操作。「複製或貼上」在有選取範圍時複製，否則貼上。使用滑鼠的程式（滑鼠回報）會收到右鍵、點按和滾輪；按住 Shift 則由應用程式處理。Shift+F10 或選單鍵一律可開啟終端機選單。",
         "options": {
           "menu": "開啟選單",
-          "paste": "直接貼上"
+          "paste": "貼上",
+          "copyOrPaste": "複製或貼上",
+          "none": "不處理"
         }
       },
       "commandDecorations": {

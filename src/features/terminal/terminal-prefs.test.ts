@@ -27,7 +27,7 @@ describe("terminal preferences", () => {
     expect(prefs.colorScheme).toBe("app");
     expect(prefs.bell).toBe("none");
     expect(prefs.copyOnSelect).toBe(true);
-    expect(prefs.rightClickPaste).toBe(false);
+    expect(prefs.rightClick).toBe("menu");
     expect(prefs.linkOpen).toBe("click");
     expect(prefs.clipboardWrites).toBe("focused");
     expect(prefs.pasteImages).toBe(false);
@@ -49,9 +49,23 @@ describe("terminal preferences", () => {
     expect(prefs.stickyCommandExclude).toEqual(expect.arrayContaining(["clear", "less", "man", "vim"]));
   });
 
-  it.each([false, true])("preserves an explicit right-click paste preference of %s", async (rightClickPaste) => {
-    const backend = memoryBackend({ terminal: { rightClickPaste } });
-    expect((await openSettings(backend)).get(terminalSetting).rightClickPaste).toBe(rightClickPaste);
+  it.each([[false, "menu"], [true, "paste"]] as const)(
+    "turns the old right-click paste switch %s into the %s right-click action",
+    async (rightClickPaste, rightClick) => {
+      const backend = memoryBackend({ terminal: { rightClickPaste } });
+      const prefs = (await openSettings(backend)).get(terminalSetting);
+      expect(prefs.rightClick).toBe(rightClick);
+      expect(prefs).not.toHaveProperty("rightClickPaste");
+    },
+  );
+
+  it.each(["menu", "paste", "copyOrPaste", "none"] as const)("keeps the %s right-click action over the old switch", async (rightClick) => {
+    const backend = memoryBackend({ terminal: { rightClick, rightClickPaste: true } });
+    expect((await openSettings(backend)).get(terminalSetting).rightClick).toBe(rightClick);
+  });
+
+  it("repairs an unknown right-click action", async () => {
+    expect((await openSettings(memoryBackend({ terminal: { rightClick: "open" } }))).get(terminalSetting).rightClick).toBe("menu");
   });
 
   it("keeps Option as Meta when it was turned on and repairs a damaged value", async () => {
@@ -87,7 +101,7 @@ describe("terminal preferences", () => {
       },
       copyOnSelect: false,
       optionAsMeta: true,
-      rightClickPaste: false,
+      rightClick: "copyOrPaste" as const,
       linkOpen: "modifierClick" as const,
       clipboardWrites: "always" as const,
       pasteImages: true,

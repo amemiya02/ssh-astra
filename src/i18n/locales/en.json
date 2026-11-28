@@ -1707,12 +1707,14 @@
           "modifierClick": "{{modifier}}-click"
         }
       },
-      "rightClickPaste": {
+      "rightClick": {
         "label": "Right-click action",
-        "description": "Choose what right-clicking in a Terminal does.",
+        "description": "Choose what right-clicking in a Terminal does. A program that uses the mouse gets right-clicks, clicks and the wheel; hold Shift to keep them in the app. Shift+F10 or the menu key always opens the Terminal menu.",
         "options": {
           "menu": "Open menu",
-          "paste": "Paste directly"
+          "paste": "Paste",
+          "copyOrPaste": "Copy or paste",
+          "none": "Nothing"
         }
       },
       "commandDecorations": {
