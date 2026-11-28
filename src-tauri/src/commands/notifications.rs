@@ -1,34 +1,65 @@
-//! App-local desktop notifications, with native window activation on a click.
+//! App-local desktop notifications, with native window activation on a click. A notification
+//! that points at a tab brings back its Window and that tab.
 
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter, EventTarget};
 use tauri::{Manager, WebviewWindow};
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use tauri_plugin_notification::NotificationExt;
+
+/// The `extra` keys of a notification that points at a tab: its Window's label and the tab id.
+const TARGET_WINDOW: &str = "window";
+const TARGET_TAB: &str = "tab";
+
+/// The event a Window receives when a notification pointing at one of its tabs is clicked.
+const OPEN_TAB: &str = "notification-open-tab";
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn listen(app: &AppHandle) -> tauri_plugin_notification::Result<()> {
     let app_handle = app.clone();
     app.notification().on_action(move |action| {
         if action.action_id() == "tap" {
-            focus_active_window(&app_handle);
+            let extra = action
+                .notification()
+                .map(|notification| notification.extra());
+            let (window, tab) = extra.map_or((None, None), |extra| target(extra));
+            open_target(&app_handle, window, tab);
         }
     })
 }
 
+/// The Window label and tab id a notification was shown with, if it points at a tab.
+fn target(extra: &HashMap<String, Value>) -> (Option<&str>, Option<&str>) {
+    let read = |key| extra.get(key).and_then(Value::as_str);
+    (read(TARGET_WINDOW), read(TARGET_TAB))
+}
+
+/// Brings the notification's Window (or else the active one) to the front and shows its tab.
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-fn focus_active_window(app: &AppHandle) {
-    if let Some(window) = crate::windows::active(app) {
-        if let Err(error) = window
-            .show()
-            .and_then(|()| window.unminimize())
-            .and_then(|()| window.set_focus())
+fn open_target(app: &AppHandle, label: Option<&str>, tab: Option<&str>) {
+    let target = label.and_then(|label| app.get_webview_window(label));
+    let pointed = target.is_some();
+    let Some(window) = target.or_else(|| crate::windows::active(app)) else {
+        return;
+    };
+    if let Err(error) = window
+        .show()
+        .and_then(|()| window.unminimize())
+        .and_then(|()| window.set_focus())
+    {
+        log::debug!("could not focus window after a notification click: {error}");
+    }
+    // The tab id means something only in the Window that showed it.
+    if let (true, Some(tab)) = (pointed, tab) {
+        if let Err(error) =
+            window.emit_to(EventTarget::webview_window(window.label()), OPEN_TAB, tab)
         {
-            log::debug!("could not focus window after a notification click: {error}");
+            log::debug!("could not show the tab of a clicked notification: {error}");
         }
     }
 }
@@ -54,17 +85,35 @@ pub async fn notification_request_attention(window: WebviewWindow) {
     }
 }
 
+/// Shows a notification while every app Window is in the background. With a `tab`, a click
+/// goes back to that tab of this Window; `while_focused` shows it even while a Window has
+/// focus, for a tab the front end found hidden.
 #[tauri::command]
-pub async fn notification_show(window: WebviewWindow, title: String, body: String) {
-    show_in_background(window, title, body);
+pub async fn notification_show(
+    window: WebviewWindow,
+    title: String,
+    body: String,
+    tab: Option<String>,
+    while_focused: Option<bool>,
+) {
+    if while_focused != Some(true) && !is_background(&window) {
+        return;
+    }
+    show_notification(window, title, body, tab);
 }
 
 pub(super) fn show_in_background(window: WebviewWindow, title: String, body: String) {
+    if is_background(&window) {
+        show_notification(window, title, body, None);
+    }
+}
+
+fn show_notification(window: WebviewWindow, title: String, body: String, tab: Option<String>) {
     // Never put notifications on a desktop running the automated E2E smoke tests.
-    if cfg!(feature = "e2e") || !is_background(&window) {
+    if cfg!(feature = "e2e") {
         return;
     }
-    if let Err(error) = show(window, title, body) {
+    if let Err(error) = show(window, title, body, tab) {
         log::debug!("could not show desktop notification: {error}");
     }
 }
@@ -74,6 +123,7 @@ fn show(
     window: WebviewWindow,
     title: String,
     body: String,
+    tab: Option<String>,
 ) -> tauri_plugin_notification::Result<()> {
     // The freedesktop specification permits markup in the body. Keep Terminal
     // output and Host names as plain text when the notification server renders it.
@@ -82,17 +132,22 @@ fn show(
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    window
+    let mut builder = window
         .app_handle()
         .notification()
         .builder()
         .title(title)
-        .body(body)
-        .show()
+        .body(body);
+    if let Some(tab) = tab {
+        builder = builder
+            .extra(TARGET_WINDOW, window.label())
+            .extra(TARGET_TAB, tab);
+    }
+    builder.show()
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-fn show(_: WebviewWindow, _: String, _: String) -> Result<(), &'static str> {
+fn show(_: WebviewWindow, _: String, _: String, _: Option<String>) -> Result<(), &'static str> {
     Ok(())
 }
 
@@ -151,4 +206,21 @@ impl NotificationLocale {
 fn locale(source: &str) -> Value {
     let mut messages: Value = serde_json::from_str(source).expect("bundled UI messages are JSON");
     messages["notifications"]["transfers"].take()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_the_tab_a_notification_points_at() {
+        let extra: HashMap<String, Value> =
+            serde_json::from_value(json!({ "window": "window-2", "tab": "work" })).unwrap();
+        assert_eq!(target(&extra), (Some("window-2"), Some("work")));
+        assert_eq!(target(&HashMap::new()), (None, None));
+        let odd: HashMap<String, Value> =
+            serde_json::from_value(json!({ "window": 3, "tab": null })).unwrap();
+        assert_eq!(target(&odd), (None, None));
+    }
 }
