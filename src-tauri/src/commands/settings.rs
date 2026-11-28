@@ -20,9 +20,9 @@ use super::watch::Watcher;
 
 use crate::agent_transport::AgentService;
 use crate::error::{CommandError, CommandResult};
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-use crate::login_launch;
 use crate::windows::{is_window_section, save_window_setting, window_settings, SESSION};
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+use crate::{global_hotkey, login_launch};
 
 /// The SettingsStore, or why it could not be loaded at startup (a damaged or
 /// newer file, which is left untouched rather than overwritten).
@@ -105,6 +105,11 @@ fn snapshot(
         login_launch::SECTION.into(),
         login_launch::status(window.app_handle()),
     );
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    sections.insert(
+        global_hotkey::SECTION.into(),
+        global_hotkey::status(window.app_handle()),
+    );
     sections
 }
 
@@ -156,6 +161,12 @@ pub fn settings_set(
     section: String,
     mut value: Value,
 ) -> CommandResult<SettingsChange> {
+    // Registered on the main thread outside the store's lock, then saved.
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    if section == global_hotkey::SECTION {
+        let value = global_hotkey::set(window.app_handle(), &value)?;
+        return Ok(settings.changes.publish(section, value, None));
+    }
     settings.with(|store| {
         let window_local = is_window_section(&section);
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

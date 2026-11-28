@@ -9,6 +9,8 @@ mod error;
 #[cfg(any(windows, target_os = "macos", test))]
 mod file_drag;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod global_hotkey;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod launch;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod login_launch;
@@ -233,6 +235,8 @@ pub fn run() {
                 SnippetStore::open(config_dir.join("snippets.json")).map_err(Into::into),
             ));
             app.manage(settings);
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            global_hotkey::start(app.handle());
             let transfers = app.state::<TransfersState>().queue();
             app.manage(
                 ConnectionManager::new(known_hosts)

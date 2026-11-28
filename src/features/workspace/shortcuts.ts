@@ -430,6 +430,37 @@ export function takesSecondStroke(name: ShortcutName, platform: Platform): boole
   return defaults[platform].some((binding) => binding.name === name && binding.scope === "window");
 }
 
+export type GlobalShortcutIssue = "globalMissingModifier" | "globalTypingKey" | "unsupportedKey";
+
+/**
+ * The global hotkey's keys (`globalHotkey` settings section, registered by the core): one
+ * chord, never two strokes, since it fires in every app. It needs Ctrl, Alt or the system
+ * key, and one of those alone on a letter or digit is refused: other apps type with it or
+ * run their own commands on it.
+ */
+export function captureGlobalShortcut(event: KeyChord):
+  { chord: CapturedStroke } | { issue: GlobalShortcutIssue } | null {
+  if (isModifierKey(event)) return null;
+  const mods = modifiers.filter((mod) => pressed(event, mod));
+  const chord = { code: event.code, key: event.key, mods };
+  if (!event.code || !event.key || ["Unidentified", "Dead", "Process"].includes(event.key) || event.code === "Unidentified") {
+    return { issue: "unsupportedKey" };
+  }
+  if (!mods.some((mod) => mod !== "shift")) return { issue: "globalMissingModifier" };
+  if (mods.length === 1 && /^(Key[A-Z]|Digit[0-9])$/.test(event.code)) return { issue: "globalTypingKey" };
+  return { chord };
+}
+
+/** The saved global hotkey, or `null` for none or one this build can't read. */
+export function parseGlobalShortcut(raw: unknown): CapturedStroke | null {
+  return parseStroke(raw) ?? null;
+}
+
+/** In-app shortcuts on the same keys, which stop working while the global hotkey takes them. */
+export function shortcutsUnderGlobal(chord: CapturedStroke, source: ResolvedShortcuts): ShortcutName[] {
+  return [...new Set(source.bindings.filter((binding) => overlaps(binding, chord)).map((binding) => binding.name))];
+}
+
 function parseStroke(entry: unknown): CapturedStroke | undefined {
   if (!entry || typeof entry !== "object" || !("code" in entry) || !("key" in entry) || !("mods" in entry) ||
     typeof entry.code !== "string" || typeof entry.key !== "string" || !Array.isArray(entry.mods)) return undefined;

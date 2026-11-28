@@ -19,6 +19,7 @@ import {
 } from "@/features/workspace/shortcuts";
 import { ShortcutCaptureContext } from "@/features/workspace/use-workspace-shortcuts";
 import { getSetting, setSetting, useSetting } from "@/lib/storage";
+import { GlobalHotkeySetting } from "./global-hotkey-setting";
 import { SettingRow } from "./SettingRow";
 import { settingRows, shortcutRows, type SettingRowDefinition } from "./setting-rows";
 import { SettingsViewContext } from "./settings-view";
@@ -32,6 +33,7 @@ export function ShortcutsSection() {
 
   return (
     <>
+      {(!view || view.visibleRows.has(settingRows.globalHotkey)) && <GlobalHotkeySetting />}
       <SettingRow setting={settingRows.resetShortcuts}>
         <Button size="sm" variant="outline" disabled={Object.keys(overrides).length === 0} onClick={() => setOverrides({})}>
           {t("settings.shortcuts.resetAll")}

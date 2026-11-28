@@ -1718,6 +1718,22 @@
       "agentAccess": "代理存取",
       "diagnostics": "診斷"
     },
+    "globalHotkey": {
+      "label": "全域熱鍵",
+      "description": "在任何應用程式裡叫出或隱藏 SSH Astra。整台電腦只有一組，不能有第二個鍵。按下後沒有反應時，可能是其他應用程式佔用了它。",
+      "edit": "錄入全域熱鍵",
+      "recording": "請按下組合鍵，按 Esc 取消。",
+      "unassigned": "未設定",
+      "clear": "清除",
+      "clearLabel": "清除全域熱鍵",
+      "taken": "{{keys}} 已被系統或其他應用程式佔用，請換一組按鍵。",
+      "failed": "無法儲存全域熱鍵。",
+      "wayland": "Wayland 不允許應用程式使用全域熱鍵。如需用鍵盤叫出 SSH Astra，請在桌面環境的鍵盤設定裡新增一個執行 sshastra 的快速鍵。",
+      "unavailable": "此處無法使用全域熱鍵。",
+      "globalMissingModifier": "請加上 Ctrl、Alt 或系統修飾鍵。",
+      "globalTypingKey": "其他應用程式會用這組按鍵輸入文字或執行自己的指令，請再加一個修飾鍵。",
+      "underApp": "在 SSH Astra 裡這組按鍵還用於{{action}}；設定全域熱鍵後由全域熱鍵接管。"
+    },
     "shortcuts": {
       "keyboard": "按鍵配置",
       "description": "選取快速鍵即可錄製新的組合鍵；視窗操作可以緊接著再按一個鍵，組成兩段式快速鍵。自訂快速鍵會取代該操作的所有預設組合鍵。",

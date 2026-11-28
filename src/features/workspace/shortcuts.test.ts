@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  captureGlobalShortcut,
   captureShortcut,
+  parseGlobalShortcut,
+  shortcutsUnderGlobal,
   editShortcut,
   matchFileHistoryShortcut,
   matchShortcut,
@@ -647,3 +650,38 @@ describe("two-stroke shortcut conflicts", () => {
   });
 });
 
+
+describe("the global hotkey", () => {
+  it("records one chord with Ctrl, Alt or the system key", () => {
+    expect(captureGlobalShortcut(chord(" ", { altKey: true }, "Space"))).toEqual({ chord: { code: "Space", key: " ", mods: ["alt"] } });
+    expect(captureGlobalShortcut(chord("`", { ctrlKey: true }, "Backquote"))).toEqual({ chord: { code: "Backquote", key: "`", mods: ["ctrl"] } });
+    expect(captureGlobalShortcut(chord("t", { ctrlKey: true, shiftKey: true }))).toEqual({ chord: { code: "KeyT", key: "t", mods: ["ctrl", "shift"] } });
+    expect(captureGlobalShortcut(chord("F5", { metaKey: true }))).toEqual({ chord: { code: "F5", key: "F5", mods: ["meta"] } });
+  });
+
+  it("refuses keys other apps type with or use for their commands", () => {
+    expect(captureGlobalShortcut(chord("F5"))).toEqual({ issue: "globalMissingModifier" });
+    expect(captureGlobalShortcut(chord("T", { shiftKey: true }))).toEqual({ issue: "globalMissingModifier" });
+    expect(captureGlobalShortcut(chord("c", { ctrlKey: true }))).toEqual({ issue: "globalTypingKey" });
+    expect(captureGlobalShortcut(chord("c", { metaKey: true }))).toEqual({ issue: "globalTypingKey" });
+    expect(captureGlobalShortcut(chord("1", { altKey: true }, "Digit1"))).toEqual({ issue: "globalTypingKey" });
+    expect(captureGlobalShortcut(chord("Dead", { altKey: true }, "KeyE"))).toEqual({ issue: "unsupportedKey" });
+    expect(captureGlobalShortcut(chord("Alt", { altKey: true }, "AltLeft"))).toBeNull();
+  });
+
+  it("reads back only a saved chord", () => {
+    expect(parseGlobalShortcut({ code: "Space", key: " ", mods: ["alt"] })).toEqual({ code: "Space", key: " ", mods: ["alt"] });
+    expect(parseGlobalShortcut({ code: "Space", key: " ", mods: ["hyper"] })).toBeNull();
+    expect(parseGlobalShortcut("Alt+Space")).toBeNull();
+    expect(parseGlobalShortcut(null)).toBeNull();
+  });
+
+  it("names the in-app shortcuts on the same keys, two-stroke leaders included", () => {
+    const table = resolveShortcuts("other", {});
+    expect(shortcutsUnderGlobal({ code: "KeyK", key: "K", mods: ["ctrl", "shift"] }, table)).toEqual(["commandPalette"]);
+    expect(shortcutsUnderGlobal({ code: "KeyS", key: "S", mods: ["ctrl", "shift"] }, table)).toEqual([
+      "resizePaneLeft", "resizePaneRight", "resizePaneUp", "resizePaneDown",
+    ]);
+    expect(shortcutsUnderGlobal({ code: "Space", key: " ", mods: ["alt"] }, table)).toEqual([]);
+  });
+});
