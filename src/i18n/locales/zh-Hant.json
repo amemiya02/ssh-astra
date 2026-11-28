@@ -558,6 +558,7 @@
       "confirm": "關閉"
     },
     "closeTab": "關閉分頁",
+    "reopenClosed": "重新開啟已關閉的分頁",
     "closeOthers": "關閉其他分頁",
     "closeRight": "關閉右側分頁",
     "duplicate": "複製分頁",
@@ -1680,6 +1681,7 @@
         "newTab": "新增本機終端機",
         "newWindow": "新增視窗",
         "closePane": "關閉窗格",
+        "reopenClosedTab": "重新開啟已關閉的分頁",
         "splitRight": "向右拆分",
         "splitDown": "向下拆分",
         "toggleMaximizePane": "切換窗格最大化",

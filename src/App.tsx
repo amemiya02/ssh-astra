@@ -69,12 +69,12 @@ import {
   countTerminalsClosing,
   durableTerminalsClosing,
   newPane,
+  nextQueuedOrder,
   reconnectingHosts,
   remoteTerminalPaneIds,
   tabNotifySettings,
   tabPanes,
   tabTitle,
-  tabsReducer,
   type CloseAction,
   type ConnectionStatus,
   type PaneKind,
@@ -84,6 +84,7 @@ import {
   type TabsState,
 } from "@/features/workspace/tabs";
 import { useTray } from "@/features/workspace/use-tray";
+import { closedTabPaneIds, workspaceReducer, type WorkspaceState } from "@/features/workspace/closed-tabs";
 import { useNotificationTabs } from "@/features/notifications/use-notification-tabs";
 import { ShortcutCaptureContext, useWorkspaceShortcuts } from "@/features/workspace/use-workspace-shortcuts";
 import { serializeWorkspaceLayout, workspaceLayoutSetting } from "@/features/workspace/workspace-layout";
@@ -108,14 +109,6 @@ function terminalPaneIds(tabs: readonly Tab[]): ReadonlySet<string> {
     .map((pane) => pane.id));
 }
 
-function nextQueuedOrder(tabs: readonly Tab[]): number {
-  let order = 0;
-  for (const { restoreConnection } of tabs.flatMap(tabPanes)) {
-    if (typeof restoreConnection === "object") order = Math.max(order, restoreConnection.order + 1);
-  }
-  return order;
-}
-
 /**
  * Composes one Window. Each slot of `AppShell` is owned by a feature:
  * Host list (features/hosts), tabs and splits (features/workspace), File panel (features/files).
@@ -131,19 +124,23 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   const shortcuts = useResolvedShortcuts(platform);
   const [privacyMode] = useSetting(privacyModeSetting);
   const { prefs: { titleSource, titleTemplate } } = useTerminalPrefs();
-  const [state, dispatch] = useReducer(tabsReducer, initialTabs);
+  // Privacy mode keeps no closed tabs to reopen.
+  const [state, dispatch] = useReducer(workspaceReducer, initialTabs, (tabs): WorkspaceState =>
+    getSetting(privacyModeSetting) ? { ...tabs, closedTabsOff: true } : tabs);
   const { tabs, activeId } = state;
+  useEffect(() => dispatch({ type: "keepClosedTabs", keep: !privacyMode }), [privacyMode]);
   const [resourceHistories] = useState<ResourceHistories>(() => new Map());
   const [moving, setMoving] = useState(incomingMove !== undefined);
-  // A Terminal pane that closes takes its saved screen with it.
+  // A Terminal pane that closes takes its saved screen with it, once its tab can no longer be reopened.
   const movedAway = useRef(new Set<string>());
-  const shownTerminals = useRef<ReadonlySet<string>>(terminalPaneIds(initialTabs.tabs));
+  const keptScreens = useRef<ReadonlySet<string>>(terminalPaneIds(initialTabs.tabs));
+  const closedTabs = state.closedTabs;
   useEffect(() => {
-    const shown = terminalPaneIds(tabs);
-    const closed = [...shownTerminals.current].filter((id) => !shown.has(id) && !movedAway.current.delete(id));
-    shownTerminals.current = shown;
+    const kept = new Set([...terminalPaneIds(tabs), ...closedTabPaneIds(closedTabs)]);
+    const closed = [...keptScreens.current].filter((id) => !kept.has(id) && !movedAway.current.delete(id));
+    keptScreens.current = kept;
     if (closed.length > 0) void savedScreens.forget(closed).catch(() => undefined);
-  }, [tabs]);
+  }, [closedTabs, tabs]);
   const moveInProgress = useRef(incomingMove !== undefined);
   useEffect(() => {
     void incomingMove?.then(() => {
@@ -202,9 +199,18 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
         });
       }
     }
-    dispatch(pendingClose.action);
+    dispatch(end ? { ...pendingClose.action, endDurable: true } : pendingClose.action);
     setPendingClose(null);
   }
+
+  const canReopenTab = closedTabs !== undefined && closedTabs.length > 0;
+  const reopenClosedTab = useCallback(() => {
+    const [next] = closedTabs ?? [];
+    if (!next) return;
+    // Reopening is restoring: its panes show the screens they had.
+    savedScreens.expect(closedTabPaneIds([next]));
+    dispatch({ type: "reopenClosedTab", hosts: hostsStore.getState().tree.hosts, mode: getSetting(workspaceSetting).restoreTabs });
+  }, [closedTabs]);
 
   const focused = activeTab(state);
   const canSplitFocused = focused !== undefined && canSplit(focused);
@@ -455,6 +461,12 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
           shortcut: shortcutLabel("newWindow", shortcuts),
           run: openWindow,
         }] : []),
+        ...(canReopenTab ? [{
+          id: "tabs.reopenClosed",
+          title: t("tabs.reopenClosed"),
+          shortcut: shortcutLabel("reopenClosedTab", shortcuts),
+          run: reopenClosedTab,
+        }] : []),
         {
           id: "terminal.newLocal",
           title: t("tabs.newLocalTerminal"),
@@ -506,7 +518,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
             ]
           : []),
       ],
-      [t, openLocalTerminal, openWindow, openHome, openSettings, openTransfers, pickSftpHost, canSplitFocused, privacyMode, shortcuts, focusedOutput, focusedPaneId],
+      [t, canReopenTab, reopenClosedTab, openLocalTerminal, openWindow, openHome, openSettings, openTransfers, pickSftpHost, canSplitFocused, privacyMode, shortcuts, focusedOutput, focusedPaneId],
     ),
   );
 
@@ -579,6 +591,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       case "closePane":
         if (tab) requestClose({ type: "closePane", paneId: tab.activePaneId });
         return;
+      case "reopenClosedTab":
+        return reopenClosedTab();
       case "split":
         return split(command.orientation);
       case "cycleTab":

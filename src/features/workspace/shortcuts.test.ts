@@ -135,6 +135,16 @@ describe("matchShortcut on every platform", () => {
   });
 });
 
+it.each([
+  ["mac", { metaKey: true, shiftKey: true }, "⇧⌘T"],
+  ["other", { ctrlKey: true, altKey: true, shiftKey: true }, "Ctrl+Alt+Shift+T"],
+] as const)("reopens the last closed tab on %s, next to New Local terminal", (platform, mods, label) => {
+  expect(matchShortcut(chord("T", mods), platform)).toEqual({ type: "reopenClosedTab" });
+  expect(shortcutLabel("reopenClosedTab", platform)).toBe(label);
+  // Ctrl+Shift+T stays New Local terminal elsewhere.
+  expect(matchShortcut(chord("T", { ctrlKey: true, shiftKey: true }), "other")).toEqual({ type: "newTab" });
+});
+
 describe("pane layout shortcuts", () => {
   it.each([
     ["mac", { metaKey: true }, "⇧⌘Enter", "⌥⌘"],

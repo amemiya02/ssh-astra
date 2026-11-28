@@ -93,6 +93,7 @@ export function MacosMenu({ shortcuts, canClosePane, runWorkspaceCommand }: Maco
       file: [
         paletteItem("window.new", t("window.new"), "newWindow"),
         paletteItem("terminal.newLocal", t("tabs.newLocalTerminal"), "newTab"),
+        paletteItem("tabs.reopenClosed", t("tabs.reopenClosed"), "reopenClosedTab"),
         paletteItem("files.openSftp", t("sftp.open")),
         item("close-pane", t("settings.shortcuts.actions.closePane"), canClosePane, "closePane"),
       ],

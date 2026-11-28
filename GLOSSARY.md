@@ -114,7 +114,7 @@ The position of a byte in a Terminal's output, counted from 0 when the Terminal 
 _Avoid_: Sequence number, cursor
 
 **Saved screen**:
-A Terminal pane's screen and scrollback, kept on this computer while its output pauses and shown again when the app restarts (screen history restore), before the pane's new shell or its Durable Terminal's output from where the screen ends. Never kept in privacy mode, deleted with its pane, never part of a Backup.
+A Terminal pane's screen and scrollback, kept on this computer while its output pauses and shown again when the app restarts (screen history restore), before the pane's new shell or its Durable Terminal's output from where the screen ends. Never kept in privacy mode, deleted with its pane (once a closed tab can no longer be reopened), never part of a Backup.
 _Avoid_: Session restore, snapshot (in UI copy)
 
 **Recording**:

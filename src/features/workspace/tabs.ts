@@ -127,9 +127,14 @@ export type TabMenuAction =
   | { type: "setTabLocked"; id: string; locked: boolean }
   | { type: "setTabNotify"; id: string; event: keyof TabNotify; on: boolean }
   | { type: "duplicateTab"; id: string; tabId: string; paneIds: string[] }
-  | { type: "close"; id: string }
-  | { type: "closeOthers"; id: string }
-  | { type: "closeRight"; id: string; after?: readonly string[] };
+  | ({ type: "close"; id: string } & DurableEnd)
+  | ({ type: "closeOthers"; id: string } & DurableEnd)
+  | ({ type: "closeRight"; id: string; after?: readonly string[] } & DurableEnd);
+
+/** On a close: the closing Durable Terminals were ended (End), not kept running. */
+interface DurableEnd {
+  endDurable?: true;
+}
 
 export type TabsAction =
   | TabMenuAction
@@ -155,7 +160,7 @@ export type TabsAction =
   | { type: "movePane"; paneId: string; targetPaneId: string; zone: PaneDropZone }
   /** A tab dragged onto a pane's edge: its panes join the target's tab on that side and the tab closes. */
   | { type: "moveTabToPane"; tabId: string; targetPaneId: string; side: PaneDirection }
-  | { type: "closePane"; paneId: string }
+  | ({ type: "closePane"; paneId: string } & DurableEnd)
   | { type: "connectRestoredPane"; paneId: string }
   | { type: "retitle"; paneId: string; title: string }
   | { type: "attachRemoteTerminal"; paneId: string; id: TerminalId | null; savedHost: boolean }
@@ -229,6 +234,27 @@ export function tabPanes(tab: Tab): Pane[] {
 /** A Tab containing a singleton view cannot be duplicated. */
 export function canDuplicateTab(tab: Tab): boolean {
   return tabPanes(tab).every((pane) => singletonKey(pane) === undefined);
+}
+
+/** The startup queue position after every pane already waiting in it. */
+export function nextQueuedOrder(tabs: readonly Tab[]): number {
+  let order = 0;
+  for (const { restoreConnection } of tabs.flatMap(tabPanes)) {
+    if (typeof restoreConnection === "object") order = Math.max(order, restoreConnection.order + 1);
+  }
+  return order;
+}
+
+/**
+ * The open pane that `pane` would duplicate: the same pane id, the same one-of-a-kind view or
+ * the same Durable Terminal.
+ */
+export function openDuplicate(state: TabsState, pane: Pane): Pane | undefined {
+  const key = singletonKey(pane);
+  const durableId = pane.kind === "remote-terminal" ? pane.durable?.id : undefined;
+  return state.tabs.flatMap(tabPanes).find((open) => open.id === pane.id
+    || (key !== undefined && singletonKey(open) === key)
+    || (durableId !== undefined && open.kind === "remote-terminal" && open.durable?.id === durableId));
 }
 
 /** The next pane in the startup queue connects once the previous attempt settles. */
@@ -390,14 +416,8 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
       return { ...state, tabs };
     }
     case "open": {
-      const key = singletonKey(action.pane);
-      const durableId = action.pane.kind === "remote-terminal" ? action.pane.durable?.id : undefined;
-      if (key || durableId) {
-        const open = state.tabs.flatMap(tabPanes).find((pane) => key
-          ? singletonKey(pane) === key
-          : pane.kind === "remote-terminal" && pane.durable?.id === durableId);
-        if (open) return tabsReducer(state, { type: "focusPane", paneId: open.id });
-      }
+      const open = openDuplicate(state, action.pane);
+      if (open) return tabsReducer(state, { type: "focusPane", paneId: open.id });
       const tab: Tab = {
         id: action.tabId,
         layout: { type: "pane", pane: action.pane },

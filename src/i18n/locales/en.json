@@ -558,6 +558,7 @@
       "confirm": "Close"
     },
     "closeTab": "Close tab",
+    "reopenClosed": "Reopen closed tab",
     "closeOthers": "Close other tabs",
     "closeRight": "Close tabs to the right",
     "duplicate": "Duplicate tab",
@@ -1680,6 +1681,7 @@
         "newTab": "New Local terminal",
         "newWindow": "New Window",
         "closePane": "Close pane",
+        "reopenClosedTab": "Reopen closed tab",
         "splitRight": "Split right",
         "splitDown": "Split down",
         "toggleMaximizePane": "Toggle pane maximization",
