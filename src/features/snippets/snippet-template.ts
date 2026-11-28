@@ -69,8 +69,11 @@ export function snippetDate(now: Date): Pick<SnippetContext, "date" | "time"> {
   };
 }
 
-/** Parse once so the prompt and expansion agree on variable order, types and defaults. */
-export function parseSnippet(command: string) {
+/**
+ * Parse once so the prompt and expansion agree on variable order, types and defaults. `shared` gives
+ * declarations made elsewhere (another step of the same Snippet), which win over this text's own.
+ */
+export function parseSnippet(command: string, shared: readonly SnippetVariable[] = []) {
   const parts: Part[] = [];
   const declared = new Map<string, SnippetVariable | undefined>();
   const secret = new Set<string>();
@@ -114,7 +117,11 @@ export function parseSnippet(command: string) {
   }
   parts.push(command.slice(end));
 
+  const sharedByName = new Map(shared.map((variable) => [variable.name, variable]));
+  for (const { name, kind } of shared) if (kind === "secret" && declared.has(name)) secret.add(name);
   const variables: SnippetVariable[] = [...declared].map(([name, variable]): SnippetVariable => {
+    const sharedVariable = sharedByName.get(name);
+    if (sharedVariable) return sharedVariable;
     if (secret.has(name)) {
       const defaultValue = variable?.kind === "text" ? variable.defaultValue : undefined;
       return defaultValue === undefined ? { name, kind: "secret" } : { name, kind: "secret", defaultValue };

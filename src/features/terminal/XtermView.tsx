@@ -931,7 +931,7 @@ export function XtermView({
           <TooltipContent side="top" sideOffset={4}>{t("terminal.scrollToBottom.label")}</TooltipContent>
         </Tooltip>
       )}
-      <TimedSendProgress paneId={paneId} />
+      <TimedSendProgress paneId={paneId} onAnswered={() => { if (active) xtermRef.current?.focus(); }} />
       {searching && (
         <TerminalSearchBar inputRef={searchInputRef} query={query} onQueryChange={setQuery} options={prefs}
           onToggleOption={toggleSearchOption} results={results} onFind={find} onClose={closeSearch} />

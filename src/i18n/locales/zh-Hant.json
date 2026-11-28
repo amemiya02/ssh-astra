@@ -128,6 +128,65 @@
       "exported": "已匯出命令片段庫。",
       "importFailed": "無法匯入命令片段（{{message}}）",
       "exportFailed": "無法匯出命令片段（{{message}}）"
+    },
+    "steps": {
+      "title": "步驟",
+      "add": "新增步驟",
+      "oneTerminal": "多步 Snippet 只在啟動它的 Terminal 裡執行：Broadcast 不會轉發它，也不能發給多個 Host。",
+      "timeout": "逾時（秒）",
+      "waitTextPlaceholder": "要等待的文字，如 password:",
+      "waitCommandHelp": "等到上一步輸入的命令結束。命令失敗時 Snippet 停止。需要 Shell 整合。",
+      "questionPlaceholder": "要問的問題",
+      "types": {
+        "text": "傳送文字",
+        "key": "按鍵",
+        "waitOutput": "等待輸出",
+        "waitCommand": "等待命令結束",
+        "ask": "問我"
+      },
+      "keys": {
+        "enter": "Enter",
+        "tab": "Tab",
+        "escape": "Esc",
+        "backspace": "Backspace",
+        "space": "空白鍵",
+        "up": "上箭頭",
+        "down": "下箭頭",
+        "left": "左箭頭",
+        "right": "右箭頭",
+        "ctrlC": "Ctrl+C（中斷）",
+        "ctrlD": "Ctrl+D（輸入結束）",
+        "ctrlZ": "Ctrl+Z（暫停）",
+        "ctrlL": "Ctrl+L（清除畫面）"
+      },
+      "answers": {
+        "none": "繼續或停止",
+        "text": "輸入回答，再按 Enter",
+        "secret": "不回顯地輸入密文回答，再按 Enter"
+      },
+      "fields": {
+        "type": "第 {{step}} 步的類型",
+        "moveUp": "上移第 {{step}} 步",
+        "moveDown": "下移第 {{step}} 步",
+        "remove": "刪除第 {{step}} 步",
+        "text": "第 {{step}} 步的文字",
+        "key": "第 {{step}} 步的按鍵",
+        "waitText": "第 {{step}} 步要等待的文字",
+        "timeout": "第 {{step}} 步的逾時秒數",
+        "question": "第 {{step}} 步的問題",
+        "answer": "第 {{step}} 步的回答方式"
+      },
+      "progress": "{{name}}：第 {{step}} 步，共 {{total}} 步",
+      "waitingOutput": "正在等待「{{text}}」",
+      "waitingCommand": "正在等待命令結束",
+      "continue": "繼續",
+      "stopped": {
+        "closed": "{{name}} 在第 {{step}} 步停止：Terminal 已關閉、中斷了 Connection 或不再接受輸入。",
+        "failed": "{{name}} 在第 {{step}} 步停止：命令失敗，結束碼 {{code}}。",
+        "timedOut": "{{name}} 在第 {{step}} 步停止：{{seconds}} 秒內沒有等到結果。",
+        "noCommands": "{{name}} 在第 {{step}} 步停止：這個 Terminal 不回報命令何時結束（Shell 整合已關閉或無法使用）。",
+        "noOutput": "{{name}} 在第 {{step}} 步停止：這個 Terminal 不回報它的輸出。"
+      }
     }
   },
   "hosts": {

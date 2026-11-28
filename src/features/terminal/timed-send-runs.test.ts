@@ -77,3 +77,59 @@ it("cancels from any of its panes", async () => {
   await expect(run.done).resolves.toMatchObject({ end: "cancelled" });
   expect(sends.runFor("b")).toBeUndefined();
 });
+
+it("runs a multi-step Snippet in one Terminal only, showing its step and question on the pane", async () => {
+  const { broadcast, sends, a, b } = setup();
+  broadcast.toggle("tab", "tab");
+  const outputs = new Set<(text: string) => void>();
+  const c = vi.fn();
+  broadcast.updateWorkspace("c", ["tab"], ["a", "b", "c"]);
+  broadcast.register("tab", "c", c, () => false, () => false, {
+    watchOutput(listener) {
+      outputs.add(listener);
+      return () => outputs.delete(listener);
+    },
+  });
+  const run = sends.startSteps({
+    broadcast,
+    paneId: "c",
+    name: "Deploy",
+    steps: [
+      { type: "text", text: "./deploy", enter: true },
+      { type: "waitOutput", text: "Proceed?", timeoutSeconds: 10 },
+      { type: "ask", question: "Proceed with the deploy?", answer: "text" },
+    ],
+  })!;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(c).toHaveBeenLastCalledWith("./deploy\r");
+  expect(a).not.toHaveBeenCalled();
+  expect(b).not.toHaveBeenCalled();
+  expect(sends.runFor("c")).toMatchObject({ sent: 1, total: 3, snippet: { name: "Deploy", step: { type: "waitOutput" } } });
+
+  outputs.forEach((listener) => listener("Proceed? "));
+  await vi.advanceTimersByTimeAsync(0);
+  const question = sends.runFor("c")!.snippet!.question!;
+  expect(question).toMatchObject({ text: "Proceed with the deploy?", answer: "text" });
+  question.reply("yes");
+  await expect(run.done).resolves.toEqual({ end: "finished" });
+  expect(c).toHaveBeenLastCalledWith("yes\r");
+  expect(sends.runFor("c")).toBeUndefined();
+});
+
+it("stops a multi-step Snippet when Browse mode turns on or the shell reconnects", async () => {
+  const { broadcast, browse, sends, a, b, unregisterB } = setup();
+  const unanswered = { type: "ask", question: "Ready?", answer: "none" } as const;
+  const browsing = sends.startSteps({ broadcast, paneId: "a", name: "A", steps: [unanswered, { type: "key", key: "enter" }] })!;
+  const dropped = sends.startSteps({ broadcast, paneId: "b", name: "B", steps: [unanswered, { type: "key", key: "enter" }] })!;
+  await vi.advanceTimersByTimeAsync(0);
+  browse.set("a", () => {});
+  unregisterB();
+  broadcast.register("tab", "b", vi.fn());
+  await vi.advanceTimersByTimeAsync(500);
+  await expect(browsing.done).resolves.toEqual({ end: "closed", step: 0 });
+  await expect(dropped.done).resolves.toEqual({ end: "closed", step: 0 });
+  expect(a).not.toHaveBeenCalled();
+  expect(b).not.toHaveBeenCalled();
+  expect(sends.store.getState().runs).toEqual([]);
+  expect(sends.startSteps({ broadcast, paneId: "a", name: "A", steps: [{ type: "key", key: "enter" }] })).toBeNull();
+});

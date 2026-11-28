@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { browseModes } from "@/features/terminal/browse-mode";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
+import { timedSends } from "@/features/terminal/timed-send-runs";
 import { createBroadcast, type Broadcast } from "@/features/workspace/broadcast";
 import { toastStore } from "@/features/toasts/toastStore";
 import i18n, { startI18n } from "@/i18n";
@@ -12,7 +13,8 @@ import { exportSnippets, importSnippets, listSnippets, saveSnippet, type Snippet
 import { pickOpenPath, pickSavePath, readClipboardText } from "@/lib/ipc/system";
 import { SnippetsSidebar } from "./SnippetsSidebar";
 
-vi.mock("@/lib/ipc/snippets", () => ({
+vi.mock("@/lib/ipc/snippets", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/ipc/snippets")>(),
   listSnippets: vi.fn(), saveSnippet: vi.fn(), deleteSnippet: vi.fn(), importSnippets: vi.fn(), exportSnippets: vi.fn(),
 }));
 vi.mock("@/lib/ipc/system", () => ({ pickOpenPath: vi.fn(), pickSavePath: vi.fn(), readClipboardText: vi.fn() }));
@@ -281,5 +283,109 @@ describe("variables", () => {
     expect(toastStore.getState().visible.map(({ message }) => message(i18n.t))).toContain(
       "Selected text holds a control character, so it cannot be typed into the command.",
     );
+  });
+});
+
+describe("steps", () => {
+  const dialog = () => document.querySelector<HTMLElement>("[role=dialog]")!;
+  const field = <T extends HTMLElement>(label: string) => dialog().querySelector<T>(`[aria-label="${label}"]`)!;
+  const write = (element: HTMLTextAreaElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const stepTypes = () => [...dialog().querySelectorAll<HTMLSelectElement>("select[aria-label$=' type']")].map((select) => select.value);
+
+  it("adds, edits, reorders and removes steps, and says where a multi-step Snippet can run", async () => {
+    const { render } = fixture();
+    vi.mocked(saveSnippet).mockImplementation(async (draft) => ({ ...draft, id: "new" }));
+    await render();
+    act(() => button("New Snippet")!.click());
+    type(dialog().querySelector<HTMLInputElement>("input")!, "Deploy");
+    write(dialog().querySelector("textarea")!, "./deploy");
+    expect(dialog().textContent).not.toContain("several Hosts");
+
+    act(() => button("Add step")!.click());
+    expect(stepTypes()).toEqual(["text", "text"]);
+    expect(field<HTMLTextAreaElement>("Step 1 text").value).toBe("./deploy");
+    expect(dialog().textContent).toContain("cannot be sent to several Hosts");
+
+    type(field<HTMLSelectElement>("Step 2 type"), "waitOutput");
+    type(field<HTMLInputElement>("Step 2 text to wait for"), "Done");
+    expect(field<HTMLInputElement>("Step 2 timeout in seconds").value).toBe("30");
+    type(field<HTMLInputElement>("Step 2 timeout in seconds"), "90");
+    act(() => button("Add step")!.click());
+    type(field<HTMLSelectElement>("Step 3 type"), "ask");
+    expect(button("Save")!.disabled).toBe(true);
+    type(field<HTMLInputElement>("Step 3 question"), "Go on?");
+    type(field<HTMLSelectElement>("Step 3 answer"), "secret");
+    act(() => button("Add step")!.click());
+    type(field<HTMLSelectElement>("Step 4 type"), "key");
+    type(field<HTMLSelectElement>("Step 4 key"), "ctrlC");
+
+    act(() => button("Move step 2 up")!.click());
+    expect(stepTypes()).toEqual(["waitOutput", "text", "ask", "key"]);
+    expect(button("Move step 1 up")!.disabled).toBe(true);
+    expect(button("Move step 4 down")!.disabled).toBe(true);
+    act(() => button("Move step 1 down")!.click());
+    act(() => button("Remove step 3")!.click());
+    expect(stepTypes()).toEqual(["text", "waitOutput", "key"]);
+
+    await act(async () => button("Save")!.click());
+    expect(saveSnippet).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      name: "Deploy",
+      command: "",
+      steps: [
+        { type: "text", text: "./deploy", enter: true },
+        { type: "waitOutput", text: "Done", timeoutSeconds: 90 },
+        { type: "key", key: "ctrlC" },
+      ],
+    }), undefined);
+  });
+
+  it("goes back to a plain command when one text step is left", async () => {
+    const { render } = fixture();
+    vi.mocked(saveSnippet).mockImplementation(async (draft) => ({ ...draft, id: "global" }));
+    await render();
+    act(() => button("Edit Show path")!.click());
+    act(() => button("Add step")!.click());
+    act(() => button("Remove step 2")!.click());
+    expect(dialog().querySelector("select")).toBeNull();
+    expect(dialog().querySelector("textarea")!.value).toBe("pwd");
+    await act(async () => button("Save")!.click());
+    expect(saveSnippet).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: "pwd", sendEnter: false, steps: [] }), "global");
+  });
+
+  it("runs in the focused Terminal only, after asking about a dangerous command in any step", async () => {
+    vi.mocked(listSnippets).mockResolvedValue([{
+      id: "clean", name: "Clean", command: "", group: null, hostIds: [], sendEnter: true,
+      steps: [
+        { type: "text", text: "cd ${dir}", enter: true },
+        { type: "ask", question: "Delete the build?", answer: "none" },
+        { type: "text", text: "rm -rf build", enter: true },
+      ],
+    }]);
+    const { broadcast, render, write } = fixture();
+    const peer = vi.fn();
+    broadcast.updateWorkspace("pane", ["tab"], ["pane", "peer"]);
+    broadcast.register("tab", "peer", peer);
+    act(() => broadcast.toggle("tab", "tab"));
+    await render();
+    act(() => button("Run Clean")!.click());
+    type(dialog().querySelector<HTMLInputElement>("input")!, "/srv/app");
+    act(() => button("Run")!.click());
+    expect(dialog().textContent).toContain("Send dangerous commands?");
+    // The text steps are checked as one text, a line each, before the first is typed.
+    expect(dialog().textContent).toContain("Line 2rm -rf build");
+    expect(dialog().textContent).not.toContain("2 Terminals");
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => button("Send anyway")!.click());
+    await act(async () => {});
+    expect(write).toHaveBeenCalledExactlyOnceWith("cd /srv/app\r");
+    expect(peer).not.toHaveBeenCalled();
+    const question = timedSends.runFor("pane")?.snippet?.question;
+    expect(question?.text).toBe("Delete the build?");
+    await act(async () => question!.reply(""));
+    expect(write).toHaveBeenLastCalledWith("rm -rf build\r");
+    expect(peer).not.toHaveBeenCalled();
   });
 });
