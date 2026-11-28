@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { findDangerousCommands } from "./dangerous-commands";
+import { DangerousCommandList } from "./DangerousCommands";
 import { reviewPaste, type PasteChoice, type PendingPaste } from "./terminal-input";
 
 export interface PasteAnswer {
@@ -103,23 +104,8 @@ function PasteReview({ paste, lineByLine, onConfirm, onCancel }: {
       )}
       {dangers.length > 0 && (
         <div data-danger className="grid gap-1.5 text-sm">
-          <p className="text-destructive">{t("terminal.paste.dangerBody", { count: dangers.length })}</p>
-          <ul className="bg-surface grid max-h-28 gap-1.5 overflow-auto rounded-md border p-3">
-            {dangers.map((danger) => {
-              const lineText = textLines[danger.line - 1] ?? "";
-              const from = danger.column - 1;
-              return (
-                <li key={`${danger.line}:${danger.column}`} className="grid gap-0.5">
-                  <span className="text-muted-foreground text-xs">{t("terminal.paste.dangerLine", { line: danger.line })}</span>
-                  <code dir="ltr" className="font-mono text-xs wrap-anywhere whitespace-pre-wrap">
-                    {lineText.slice(0, from)}
-                    <mark className="bg-destructive/15 text-foreground rounded px-0.5 font-semibold">{danger.text}</mark>
-                    {lineText.slice(from + danger.text.length)}
-                  </code>
-                </li>
-              );
-            })}
-          </ul>
+          <p className="text-destructive">{t("terminal.dangerous.body", { count: dangers.length })}</p>
+          <DangerousCommandList text={review.text} dangers={dangers} className="max-h-28" />
         </div>
       )}
       <DialogFooter>

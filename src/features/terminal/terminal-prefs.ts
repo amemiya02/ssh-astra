@@ -82,6 +82,11 @@ export interface TerminalPrefs {
   logDirectory: string | null;
   /** Ask before pasting more than one line (`PasteConfirmDialog`), since a shell runs each as it arrives. */
   confirmMultilinePaste: boolean;
+  /**
+   * Ask before a Snippet or a timed send types a command from the fixed table (`dangersToConfirm` in
+   * `dangerous-commands.ts`). Turning it off skips the question only for a single Terminal.
+   */
+  confirmDangerousCommands: boolean;
   /** Mark each Shell integration command at its prompt and on the scrollbar (`command-decorations.ts`). */
   commandDecorations: boolean;
   /** Pin the command line above its output while scrolling through it (`sticky-command.ts`). */
@@ -208,6 +213,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   showLatency: false,
   logDirectory: null,
   confirmMultilinePaste: true,
+  confirmDangerousCommands: true,
   commandDecorations: true,
   stickyCommand: true,
   stickyCommandExclude: defaultStickyCommandExclude,
@@ -294,6 +300,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs |
     showLatency: bool(raw.showLatency, d.showLatency),
     logDirectory: typeof raw.logDirectory === "string" && raw.logDirectory.trim() ? raw.logDirectory : null,
     confirmMultilinePaste: bool(raw.confirmMultilinePaste, d.confirmMultilinePaste),
+    confirmDangerousCommands: bool(raw.confirmDangerousCommands, d.confirmDangerousCommands),
     commandDecorations: bool(raw.commandDecorations, d.commandDecorations),
     stickyCommand: bool(raw.stickyCommand, d.stickyCommand),
     stickyCommandExclude: normalizeCommandNames(raw.stickyCommandExclude),

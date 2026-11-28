@@ -1202,9 +1202,6 @@
       "text": "要粘贴的文本",
       "joined": "合并成一行",
       "lineByLine": "逐行发送",
-      "dangerBody_one": "以下命令会删除、格式化或关机：",
-      "dangerBody_other": "以下 {{count}} 处命令会删除、格式化或关机：",
-      "dangerLine": "第 {{line}} 行",
       "confirm": "粘贴",
       "cancel": "取消"
     },
@@ -1272,16 +1269,19 @@
       "noTargets": "此窗口中没有可以接收输入的 Terminal。",
       "cancel": "取消",
       "send": "发送",
-      "dangerTitle": "发送危险命令？",
-      "dangerBody_one": "以下命令会删除、格式化或关机：",
-      "dangerBody_other": "以下 {{count}} 处命令会删除、格式化或关机：",
-      "dangerLine": "第 {{line}} 行",
-      "back": "返回",
-      "sendAnyway": "仍然发送",
       "unavailable": "选中的 Terminal 现在都不能接收输入。",
       "progress": "已发送 {{sent}} / {{total}} 行",
       "stop": "停止",
       "stopped": "Terminal 已关闭或连接已断开，共 {{total}} 行，只发送了 {{sent}} 行，其余未发送。"
+    },
+    "dangerous": {
+      "title": "发送危险命令？",
+      "body_one": "以下命令会删除、格式化或关机：",
+      "body_other": "以下 {{count}} 处命令会删除、格式化或关机：",
+      "line": "第 {{line}} 行",
+      "recipients": "这段文字会发给 {{count}} 个 Terminal，因此即使在设置中关闭了确认，也会询问。",
+      "back": "返回",
+      "sendAnyway": "仍然发送"
     }
   },
   "proxy": {
@@ -1847,6 +1847,10 @@
       "confirmMultilinePaste": {
         "label": "多行粘贴前确认",
         "description": "粘贴多于一行的内容前先询问，因为 shell 会逐行立即执行。"
+      },
+      "confirmDangerousCommands": {
+        "label": "确认危险命令",
+        "description": "Snippet 或定时发送要输入删除、格式化或关机一类命令时，先询问。发给多个 Terminal 的文字总是会检查。"
       },
       "commandHistory": {
         "label": "命令历史",

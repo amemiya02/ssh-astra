@@ -32,7 +32,7 @@ import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
 import { TerminalSchemeSettings } from "./terminal-scheme-settings";
 import { TitleTemplateSetting } from "./title-template-setting";
 
-type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "optionAsMeta" | "ctrlCCopies" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex" | "sizeOverlay" | "hidePointerWhileTyping";
+type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "optionAsMeta" | "ctrlCCopies" | "confirmMultilinePaste" | "confirmDangerousCommands" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex" | "sizeOverlay" | "hidePointerWhileTyping";
 
 export function TerminalSection() {
   const { t } = useTranslation();
@@ -223,6 +223,7 @@ export function TerminalSection() {
       {toggle("searchWholeWord")}
       {toggle("searchRegex")}
       {toggle("confirmMultilinePaste")}
+      {toggle("confirmDangerousCommands")}
       {toggle("pasteImages")}
       <SettingRow setting={settingRows.remoteFileDrop}>
         <SegmentedControl

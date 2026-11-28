@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createBroadcast } from "@/features/workspace/broadcast";
 import { startI18n } from "@/i18n";
-import { getSetting } from "@/lib/storage";
+import { getSetting, setSetting } from "@/lib/storage";
+import { terminalSetting } from "./terminal-prefs";
 import { timedSendSetting, timedSends } from "./timed-send-runs";
 import { TimedSendDialog } from "./TimedSendDialog";
 
@@ -97,6 +98,25 @@ it("asks before sending a dangerous command, showing the part that matched", asy
   await act(async () => button("Send anyway").click());
   expect(onClose).toHaveBeenCalled();
   await vi.waitFor(() => expect(writes.a).toHaveBeenCalledWith("cd /srv\r"));
+});
+
+it("skips the question for one Terminal when it is turned off, never for several", async () => {
+  setSetting(terminalSetting, { ...getSetting(terminalSetting), confirmDangerousCommands: false });
+  try {
+    render("a");
+    setValue(field("Text to send"), "reboot");
+    act(() => checkbox("db-01")!.click());
+    await act(async () => button("Send").click());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("This goes to 2 Terminals");
+
+    await act(async () => button("Back").click());
+    act(() => checkbox("db-01")!.click());
+    await act(async () => button("Send").click());
+    expect(onClose).toHaveBeenCalled();
+  } finally {
+    setSetting(terminalSetting, { ...getSetting(terminalSetting), confirmDangerousCommands: true });
+  }
 });
 
 it("refuses an interval out of range and an empty text", () => {
