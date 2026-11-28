@@ -276,3 +276,37 @@ describe("matchTerminalShortcut", () => {
     expect(matchShortcut(chord("f", { metaKey: true }), "mac", "app")).toBeNull();
   });
 });
+
+describe("Command mark shortcuts", () => {
+  const arrow = (key: "ArrowUp" | "ArrowDown", mods: Partial<Omit<KeyChord, "key" | "code">>) => chord(key, mods, key);
+
+  it("jump between commands with Cmd+Up/Down on macOS, selecting with Shift", () => {
+    expect(matchTerminalShortcut(arrow("ArrowUp", { metaKey: true }), "mac")).toBe("previousCommand");
+    expect(matchTerminalShortcut(arrow("ArrowDown", { metaKey: true }), "mac")).toBe("nextCommand");
+    expect(matchTerminalShortcut(arrow("ArrowUp", { metaKey: true, shiftKey: true }), "mac")).toBe("selectToPreviousCommand");
+    expect(matchTerminalShortcut(arrow("ArrowDown", { metaKey: true, shiftKey: true }), "mac")).toBe("selectToNextCommand");
+    expect(matchTerminalShortcut(chord("A", { metaKey: true, shiftKey: true }), "mac")).toBe("selectCommandOutput");
+    expect(matchTerminalShortcut(chord("C", { metaKey: true, shiftKey: true }), "mac")).toBe("copyCommandOutput");
+  });
+
+  it("jump with Ctrl+Up/Down elsewhere, leaving plain arrows and Ctrl+letters to the shell", () => {
+    expect(matchTerminalShortcut(arrow("ArrowUp", { ctrlKey: true }), "other")).toBe("previousCommand");
+    expect(matchTerminalShortcut(arrow("ArrowDown", { ctrlKey: true }), "other")).toBe("nextCommand");
+    expect(matchTerminalShortcut(arrow("ArrowUp", { ctrlKey: true, shiftKey: true }), "other")).toBe("selectToPreviousCommand");
+    expect(matchTerminalShortcut(arrow("ArrowDown", { ctrlKey: true, shiftKey: true }), "other")).toBe("selectToNextCommand");
+    expect(matchTerminalShortcut(chord("A", { ctrlKey: true, shiftKey: true }), "other")).toBe("selectCommandOutput");
+    expect(matchTerminalShortcut(chord("C", { ctrlKey: true, altKey: true, shiftKey: true }), "other")).toBe("copyCommandOutput");
+    expect(matchTerminalShortcut(arrow("ArrowUp", {}), "other")).toBeNull();
+    expect(matchTerminalShortcut(chord("a", { ctrlKey: true }), "other")).toBeNull();
+    expect(matchTerminalShortcut(chord("C", { ctrlKey: true, shiftKey: true }), "other")).toBeNull();
+  });
+
+  it("can be rebound", () => {
+    const rebound = editShortcut("mac", {}, "previousCommand", { code: "KeyP", key: "p", mods: ["meta", "alt"] });
+    if (!("overrides" in rebound)) throw new Error("unexpected conflict");
+    const resolved = resolveShortcuts("mac", rebound.overrides);
+    expect(matchTerminalShortcut(chord("p", { metaKey: true, altKey: true }), resolved)).toBe("previousCommand");
+    expect(matchTerminalShortcut(arrow("ArrowUp", { metaKey: true }), resolved)).toBeNull();
+    expect(shortcutLabel("previousCommand", resolved)).toBe("⌥⌘P");
+  });
+});
