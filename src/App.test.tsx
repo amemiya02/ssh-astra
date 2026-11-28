@@ -234,7 +234,7 @@ vi.mock("@/features/terminal/XtermView", async (importOriginal) => {
     useEffect(() => {
       const terminal = new Terminal();
       testTerminals.add(terminal);
-      const detach = attach(terminal, { hover() {} }, { active: false, onChange: () => ({ dispose() {} }) });
+      const detach = attach(terminal, { hover() {} }, { active: false, onChange: () => ({ dispose() {} }) }, () => {});
       return () => {
         testTerminals.delete(terminal);
         detach();

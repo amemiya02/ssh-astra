@@ -68,7 +68,7 @@ async function restoredPane(paneId: string, saved: ScreenSnapshot, durable?: Dur
     <RemoteTerminalView paneId={paneId} host={{ ...host, durableTerminal: true }} durable={durable} onEditHost={() => {}} onClose={() => {}} />,
   ));
   let detach: (() => void) | undefined;
-  await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing); });
+  await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing, () => {}); });
   await vi.waitFor(() => expect(ipc.mock.calls.some(([command]) => command === "remote_terminal_open")).toBe(true));
   cleanups.push(() => {
     detach?.();

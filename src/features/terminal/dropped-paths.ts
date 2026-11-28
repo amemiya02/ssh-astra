@@ -1,3 +1,5 @@
+import { insertValue } from "@/features/snippets/snippet-escape";
+
 const bourneShells = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "ksh93", "mksh", "yash", "posh"]);
 
 function quoteBourne(path: string): string {
@@ -37,4 +39,16 @@ export function quoteDroppedPaths(program: string, paths: readonly string[]): st
     default:
       return null;
   }
+}
+
+/**
+ * Paths typed into a remote shell, which the app cannot name: one paste of literal arguments that
+ * bash, zsh and fish all read back (the Snippet rule for an unknown shell). Files dropped on a remote
+ * Terminal and paths from the File panel both go through it. A path starting with `-` gets `./` so no
+ * command takes it for an option; a control character (a line break too) withholds the whole paste.
+ */
+export function quoteRemotePaths(paths: readonly string[]): string | null {
+  if (paths.length === 0 || paths.some((path) => !path || /\p{Cc}/u.test(path))) return null;
+  const words = paths.map((path) => insertValue(path.startsWith("-") ? `./${path}` : path, "unknown", "bare"));
+  return words.some((word) => word === null) ? null : words.join(" ");
 }
