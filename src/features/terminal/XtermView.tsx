@@ -47,6 +47,7 @@ import { attachManualHighlights, highlightableSelection } from "./xterm-manual-h
 import { attachMouseReporting, type MouseReporting } from "./xterm-mouse";
 import { attachScrollPin, type ScrollPin, type ScrollPinView } from "./scroll-pin";
 import { attachKeyRules } from "./xterm-key-rules";
+import { attachScreenSelect } from "./xterm-screen-select";
 import { attachWordHighlights } from "./xterm-word-highlights";
 import { attachTerminalRenderer } from "./terminal-renderer";
 
@@ -120,6 +121,8 @@ export function XtermView({
   const manualHighlightsRef = useRef<ReturnType<typeof attachManualHighlights> | null>(null);
   const scrollPinRef = useRef<ScrollPin | null>(null);
   const mouseRef = useRef<MouseReporting | null>(null);
+  /** Screen select is showing its labels. */
+  const [screenSelecting, setScreenSelecting] = useState(false);
   /** Whether the view is off the bottom (so the Back to bottom button shows), and output arrived meanwhile. */
   const [scrollView, setScrollView] = useState<ScrollPinView>({ away: false, newOutput: false });
   const prefsRef = useRef(prefs);
@@ -298,11 +301,24 @@ export function XtermView({
       optionAsMeta: () => prefsRef.current.optionAsMeta,
       ctrlCCopies: () => prefsRef.current.ctrlCCopies,
     });
+    const screenSelect = attachScreenSelect(xterm, {
+      patterns: () => ({ kinds: prefsRef.current.screenSelectKinds, pattern: prefsRef.current.screenSelectPattern }),
+      choose: (text, paste) => {
+        void copyTextWithToast(text).catch(() => undefined);
+        if (paste) requestPaste(text, captureRecipients());
+      },
+    });
+    const onScreenSelect = screenSelect.onChange(() => setScreenSelecting(screenSelect.active));
     xterm.attachCustomKeyEventHandler((event) => {
-      if (event.type !== "keydown") return true;
+      // Screen select takes every key while it is on (its read-only textarea keeps input methods out).
+      if (event.type !== "keydown") return !screenSelect.active;
       // Input method keys belong to xterm's composition handling, never to a shortcut or feature.
       const rule = keyRules.keydown(event);
       if (rule === "inputMethod") return true;
+      if (screenSelect.active) {
+        screenSelect.key(event);
+        return false;
+      }
       if (rule === "inputMethodText") return false;
       if (rule === "copySelection") {
         // Cleared, so the next Ctrl+C interrupts again.
@@ -325,6 +341,11 @@ export function XtermView({
       if (shortcut === "pasteSelection") {
         event.preventDefault();
         pasteSelectionRef.current();
+        return false;
+      }
+      if (shortcut === "screenSelect") {
+        event.preventDefault();
+        if (!screenSelect.start()) showToast((t) => t("terminal.screenSelect.nothing"));
         return false;
       }
       if (shortcut === "commandHistory" && historyHostRef.current !== undefined) {
@@ -430,6 +451,9 @@ export function XtermView({
       container.removeEventListener("paste", onPaste, true);
       container.removeEventListener("wheel", onZoomWheel, true);
       onResults.dispose();
+      onScreenSelect.dispose();
+      screenSelect.dispose();
+      setScreenSelecting(false);
       onScrollView.dispose();
       scrollPin.dispose();
       mouse.dispose();
@@ -723,7 +747,15 @@ export function XtermView({
           {t("terminal.timestamp.value", timestampTexts(selectedTime, i18n.language))}
         </div>
       )}
-      {scrollView.away && (
+      {screenSelecting && (
+        <div
+          role="status"
+          className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-fit max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-overlay"
+        >
+          {t("terminal.screenSelect.hint")}
+        </div>
+      )}
+      {scrollView.away && !screenSelecting && (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

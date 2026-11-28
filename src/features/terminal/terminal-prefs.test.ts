@@ -87,6 +87,20 @@ describe("terminal preferences", () => {
     expect((await openSettings(memoryBackend({ terminal: { ctrlCCopies: 1 } }))).get(terminalSetting).ctrlCCopies).toBe(false);
   });
 
+  it("looks for URLs, paths, IP addresses, hashes and UUIDs on the screen until told otherwise", async () => {
+    const fresh = (await openSettings(memoryBackend())).get(terminalSetting);
+    expect(fresh.screenSelectKinds).toEqual(["url", "path", "ip", "hash", "uuid"]);
+    expect(fresh.screenSelectPattern).toBe("");
+    const saved = (await openSettings(memoryBackend({
+      terminal: { screenSelectKinds: ["number", "url", "number", "bogus"], screenSelectPattern: "[A-Z]+-\\d+" },
+    }))).get(terminalSetting);
+    expect(saved.screenSelectKinds).toEqual(["url", "number"]);
+    expect(saved.screenSelectPattern).toBe("[A-Z]+-\\d+");
+    const damaged = normalizeTerminalPrefs({ screenSelectKinds: "url", screenSelectPattern: "(" });
+    expect(damaged.screenSelectKinds).toEqual(["url", "path", "ip", "hash", "uuid"]);
+    expect(damaged.screenSelectPattern).toBe("");
+  });
+
   it("survives a restart", async () => {
     const backend = memoryBackend();
     const palette = parseItermColors(sample)!;
@@ -139,6 +153,8 @@ describe("terminal preferences", () => {
       searchCaseSensitive: true,
       searchWholeWord: true,
       searchRegex: true,
+      screenSelectKinds: ["url", "number"] as const,
+      screenSelectPattern: "JIRA-\\d+",
     };
     (await openSettings(backend)).set(terminalSetting, changed);
     expect(backend.file.terminal).toEqual(changed);

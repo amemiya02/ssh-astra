@@ -24,6 +24,7 @@ import { readCommandError } from "@/lib/ipc/connect";
 import { pickTerminalOutputDirectory } from "@/lib/ipc/terminal";
 import { CommitField } from "./CommitField";
 import { SettingRow } from "./SettingRow";
+import { ScreenSelectSettings } from "./screen-select-settings";
 import { LocalShellSetting } from "./local-shell-setting";
 import { settingRows } from "./setting-rows";
 import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
@@ -177,6 +178,7 @@ export function TerminalSection() {
       </SettingRow>
       {currentPlatform() === "mac" ? toggle("optionAsMeta") : toggle("ctrlCCopies")}
       {toggle("copyOnSelect")}
+      <ScreenSelectSettings prefs={prefs} updatePrefs={updatePrefs} />
       <SettingRow setting={settingRows.clipboardWrites}>
         <SegmentedControl
           label={t(settingRows.clipboardWrites.title)}

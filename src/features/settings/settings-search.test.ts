@@ -48,6 +48,10 @@ describe("settings search", () => {
     expect(filterSettingsRows(rows, query)).toEqual([settingRows.ctrlCCopies]);
   });
 
+  it.each(["screen select hints", "屏幕选取", "螢幕選取"])("finds what Screen select labels in any language (%s)", (query) => {
+    expect(filterSettingsRows(rows, query)).toEqual(expect.arrayContaining([settingRows.screenSelectKinds, settingRows.screenSelectPattern]));
+  });
+
   it("finds the interface language setting with a Traditional Chinese keyword", () => {
     expect(filterSettingsRows(rows, "繁體")).toEqual([settingRows.language]);
   });

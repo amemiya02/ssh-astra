@@ -1154,6 +1154,10 @@
       "clear": "清屏",
       "pasteSelection": "粘贴选区"
     },
+    "screenSelect": {
+      "hint": "输入标签即复制，按住 Shift 输入还会粘贴。Esc 取消。",
+      "nothing": "屏幕上没有可选取的内容。"
+    },
     "search": {
       "label": "在终端中查找",
       "placeholder": "查找",
@@ -1445,6 +1449,7 @@
         "commandHistory": "命令历史",
         "completionList": "补全列表",
         "pasteSelection": "粘贴选区",
+        "screenSelect": "屏幕选取",
         "previousCommand": "跳到上一条命令",
         "nextCommand": "跳到下一条命令",
         "selectToPreviousCommand": "选中到上一条命令",
@@ -1688,6 +1693,23 @@
       "copyOnSelect": {
         "label": "选中即复制",
         "description": "在终端中选中文本时自动复制到剪贴板。"
+      },
+      "screenSelectKinds": {
+        "label": "屏幕选取查找",
+        "description": "屏幕选取在可见行中标出的内容。输入标签即复制该文字，按住 Shift 输入还会粘贴。默认快捷键在 macOS 上为 ⇧⌘Space，其他系统为 Ctrl+Shift+Space。",
+        "options": {
+          "url": "网址",
+          "path": "路径",
+          "ip": "IP 地址",
+          "hash": "哈希",
+          "uuid": "UUID",
+          "number": "数字"
+        }
+      },
+      "screenSelectPattern": {
+        "label": "屏幕选取模式",
+        "description": "用正则表达式标出其他文字，例如工单编号。留空则不使用。",
+        "invalid": "未保存：该模式不是有效的正则表达式，或会匹配空文字。"
       },
       "clipboardWrites": {
         "label": "程序写入剪贴板",

@@ -1154,6 +1154,10 @@
       "clear": "清除畫面",
       "pasteSelection": "貼上選取內容"
     },
+    "screenSelect": {
+      "hint": "輸入標籤即複製，按住 Shift 輸入還會貼上。Esc 取消。",
+      "nothing": "螢幕上沒有可選取的內容。"
+    },
     "search": {
       "label": "在終端機中尋找",
       "placeholder": "尋找",
@@ -1445,6 +1449,7 @@
         "commandHistory": "命令歷史",
         "completionList": "補全清單",
         "pasteSelection": "貼上選取內容",
+        "screenSelect": "螢幕選取",
         "previousCommand": "跳到上一個命令",
         "nextCommand": "跳到下一個命令",
         "selectToPreviousCommand": "選取到上一個命令",
@@ -1688,6 +1693,23 @@
       "copyOnSelect": {
         "label": "選取時複製",
         "description": "在終端機中選取文字時自動複製到剪貼簿。"
+      },
+      "screenSelectKinds": {
+        "label": "螢幕選取尋找",
+        "description": "螢幕選取在可見列中標出的內容。輸入標籤即複製該文字，按住 Shift 輸入還會貼上。預設快速鍵在 macOS 上為 ⇧⌘Space，其他系統為 Ctrl+Shift+Space。",
+        "options": {
+          "url": "網址",
+          "path": "路徑",
+          "ip": "IP 位址",
+          "hash": "雜湊",
+          "uuid": "UUID",
+          "number": "數字"
+        }
+      },
+      "screenSelectPattern": {
+        "label": "螢幕選取模式",
+        "description": "用規則運算式標出其他文字，例如工單編號。留空則不使用。",
+        "invalid": "未儲存：此模式不是有效的規則運算式，或會符合空白文字。"
       },
       "clipboardWrites": {
         "label": "程式寫入剪貼簿",

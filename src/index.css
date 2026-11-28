@@ -243,6 +243,32 @@
   background: color-mix(in oklch, var(--terminal-foreground) 16%, transparent);
 }
 
+/* Screen select (`xterm-screen-select.ts`): a wash over each match, and its label over the match's first cells; the Terminal's font is set inline. */
+.xterm .terminal-screen-hint-match {
+  pointer-events: none;
+  border-radius: 2px;
+  background: color-mix(in oklch, var(--primary) 18%, transparent);
+}
+
+.xterm .terminal-screen-hint {
+  z-index: 9;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: pre;
+  text-align: center;
+  font-weight: 700;
+  pointer-events: none;
+  user-select: none;
+  border-radius: 3px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: 0 0 0 1px var(--terminal-background);
+}
+
+.xterm .terminal-screen-hint-typed {
+  opacity: 0.55;
+}
+
 /* The row a folded command's output left: how many rows it hides; a click unfolds it. The Terminal's font and colour are set inline. */
 .xterm .terminal-command-fold {
   box-sizing: border-box;

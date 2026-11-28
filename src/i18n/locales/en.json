@@ -1154,6 +1154,10 @@
       "clear": "Clear screen",
       "pasteSelection": "Paste selection"
     },
+    "screenSelect": {
+      "hint": "Type a label to copy it, with Shift to paste it too. Esc cancels.",
+      "nothing": "Nothing on the screen to select."
+    },
     "search": {
       "label": "Find in Terminal",
       "placeholder": "Find",
@@ -1445,6 +1449,7 @@
         "commandHistory": "Command history",
         "completionList": "Completion list",
         "pasteSelection": "Paste selection",
+        "screenSelect": "Screen select",
         "previousCommand": "Go to previous command",
         "nextCommand": "Go to next command",
         "selectToPreviousCommand": "Select to previous command",
@@ -1688,6 +1693,23 @@
       "copyOnSelect": {
         "label": "Copy on select",
         "description": "Selecting text in a Terminal copies it to the clipboard."
+      },
+      "screenSelectKinds": {
+        "label": "Screen select finds",
+        "description": "What Screen select labels in the visible rows. Type a label to copy that text, or type it with Shift to paste it as well. The default shortcut is ⇧⌘Space on macOS and Ctrl+Shift+Space elsewhere.",
+        "options": {
+          "url": "URLs",
+          "path": "Paths",
+          "ip": "IP addresses",
+          "hash": "Hashes",
+          "uuid": "UUIDs",
+          "number": "Numbers"
+        }
+      },
+      "screenSelectPattern": {
+        "label": "Screen select pattern",
+        "description": "A regular expression for other text to label, such as ticket numbers. Leave it blank for none.",
+        "invalid": "Not saved: the pattern is not a valid regular expression, or it matches empty text."
       },
       "clipboardWrites": {
         "label": "Programs can copy to the clipboard",
