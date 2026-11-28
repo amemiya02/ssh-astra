@@ -36,6 +36,56 @@ export function resizePaneLayout(layout: PaneLayout, { path, after, fraction }: 
   return { ...layout, children };
 }
 
+/** How far one keyboard resize moves a divider, as a fraction of the tab. */
+export const paneResizeStep = 0.05;
+/** A keyboard resize stops before a pane is narrower than this fraction of the tab (or 40% of the pair). */
+const minPaneShare = 0.1;
+
+/**
+ * Moves a divider beside `paneId` by `step` of the tab in `direction`: the one on that side of
+ * the pane (its nearest ancestor split with a sibling there), else the one on the other side, so
+ * the pane grows or shrinks. It stops where a pane would get smaller than `minPaneShare` of the
+ * tab, never pushing back a divider already past that. Unchanged when no divider runs that way.
+ */
+export function resizePaneInDirection(
+  layout: PaneLayout,
+  paneId: string,
+  direction: PaneDirection,
+  step = paneResizeStep,
+): PaneLayout {
+  const orientation: SplitOrientation = direction === "left" || direction === "right" ? "horizontal" : "vertical";
+  const forward = direction === "right" || direction === "down";
+  // The splits running that way from the pane outwards, each with the pane's child index and its size in the tab.
+  const splits: { path: number[]; index: number; count: number; size: number; ratios: number[] }[] = [];
+  function find(node: PaneLayout, path: number[], width: number, height: number): boolean {
+    if (node.type === "pane") return node.pane.id === paneId;
+    const horizontal = node.orientation === "horizontal";
+    return node.children.some((child, index) => {
+      const found = find(child.layout, [...path, index], horizontal ? width * child.ratio : width, horizontal ? height : height * child.ratio);
+      if (found && node.orientation === orientation) {
+        splits.push({ path, index, count: node.children.length, size: horizontal ? width : height, ratios: node.children.map((c) => c.ratio) });
+      }
+      return found;
+    });
+  }
+  find(layout, [], 1, 1);
+
+  const onSide = (split: (typeof splits)[number], ahead: boolean) => ahead ? split.index < split.count - 1 : split.index > 0;
+  const near = splits.find((split) => onSide(split, forward));
+  const far = near ? undefined : splits.find((split) => onSide(split, !forward));
+  const split = near ?? far;
+  if (!split) return layout;
+  const after = near ? (forward ? split.index : split.index - 1) : (forward ? split.index - 1 : split.index);
+  const combined = split.ratios[after]! + split.ratios[after + 1]!;
+  const span = split.size * combined;
+  const fraction = split.ratios[after]! / combined;
+  const min = Math.min(minPaneShare / span, 0.4);
+  const wanted = fraction + (forward ? step : -step) / span;
+  const next = Math.max(Math.min(min, fraction), Math.min(wanted, Math.max(1 - min, fraction)));
+  if (Math.abs(next - fraction) < 1e-9) return layout;
+  return resizePaneLayout(layout, { path: split.path, after, fraction: next });
+}
+
 /** Coordinates are fractions of the whole tab. */
 export interface PaneBounds {
   left: number;

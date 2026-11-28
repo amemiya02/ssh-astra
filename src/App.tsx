@@ -41,11 +41,11 @@ import { NewBroadcastGroupDialog } from "@/features/workspace/BroadcastGroups";
 import { requestNewBroadcastGroup } from "@/features/workspace/broadcast-group-requests";
 import { interruptionCounts } from "@/features/workspace/interruption-counts";
 import { MacosMenu } from "@/features/workspace/MacosMenu";
-import { paneNeighbors } from "@/features/workspace/pane-layout";
+import { paneNeighbors, resizePaneInDirection } from "@/features/workspace/pane-layout";
 import { privacyModeSetting, togglePrivacyMode } from "@/features/workspace/privacy-mode";
 import { QuitConfirmation } from "@/features/workspace/QuitConfirmation";
 import { useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
-import { currentPlatform, paneFocusShortcuts, paneSwapShortcuts, shortcutLabel, type WorkspaceCommand } from "@/features/workspace/shortcuts";
+import { currentPlatform, paneFocusShortcuts, paneResizeShortcuts, paneSwapShortcuts, shortcutLabel, type WorkspaceCommand } from "@/features/workspace/shortcuts";
 import { TabPanels } from "@/features/workspace/TabPanels";
 import { ConflictDialog } from "@/features/transfers/ConflictDialog";
 import { TriggerSendDialog } from "@/features/terminal/TriggerSendDialog";
@@ -556,6 +556,14 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
             shortcut: shortcutLabel(name, shortcuts),
             run: () => dispatch({ type: "swapPane", direction }),
           })),
+        ...paneResizeShortcuts
+          .filter(({ direction }) => !paneMaximized && resizePaneInDirection(focusedLayout, focusedPaneId, direction) !== focusedLayout)
+          .map(({ name, direction }): PaletteAction => ({
+            id: `workspace.${name}`,
+            title: t(`tabs.${name}`),
+            shortcut: shortcutLabel(name, shortcuts),
+            run: () => dispatch({ type: "resizePane", direction }),
+          })),
       ];
     }, [focusedLayout, focusedPaneId, paneMaximized, shortcuts, t]),
   );
@@ -579,6 +587,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       case "focusPaneInDirection":
       case "focusPaneNumber":
       case "swapPane":
+      case "resizePane":
         return dispatch(command);
       case "cyclePane":
         return dispatch({ type: "cyclePane", step: command.step });

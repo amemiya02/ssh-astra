@@ -193,6 +193,38 @@ describe("focus by direction shortcuts", () => {
   });
 });
 
+describe("pane resize shortcuts", () => {
+  const arrows = [
+    ["ArrowLeft", "left", "resizePaneLeft", "←"],
+    ["ArrowRight", "right", "resizePaneRight", "→"],
+    ["ArrowUp", "up", "resizePaneUp", "↑"],
+    ["ArrowDown", "down", "resizePaneDown", "↓"],
+  ] as const;
+
+  it.each([
+    ["mac", { ctrlKey: true, metaKey: true, shiftKey: true }, "⌃⇧⌘"],
+    ["other", { altKey: true, shiftKey: true, metaKey: true }, "Alt+Shift+Win+"],
+  ] as const)("move the divider with the focus-by-direction chord plus a modifier from a focused Terminal on %s", (platform, mods, prefix) => {
+    for (const [code, direction, name, label] of arrows) {
+      expect(matchShortcut(chord(code, mods), platform)).toEqual({ type: "resizePane", direction });
+      expect(shortcutLabel(name, platform)).toBe(prefix + label);
+    }
+  });
+
+  it.each(["mac", "other"] as const)("takes no chord another default binds on %s", (platform) => {
+    for (const [, , name] of arrows) expect(editShortcut(platform, {}, name, undefined)).toEqual({ overrides: {} });
+  });
+
+  it("can be rebound, freeing the default chord", () => {
+    const rebound = editShortcut("other", {}, "resizePaneRight", { code: "KeyL", key: "L", mods: ["ctrl", "alt", "shift"] });
+    if (!("overrides" in rebound)) throw new Error("unexpected conflict");
+    const resolved = resolveShortcuts("other", rebound.overrides);
+    expect(matchShortcut(chord("L", { ctrlKey: true, altKey: true, shiftKey: true }), resolved)).toEqual({ type: "resizePane", direction: "right" });
+    expect(matchShortcut(chord("ArrowRight", { altKey: true, shiftKey: true, metaKey: true }), resolved)).toBeNull();
+    expect(shortcutLabel("resizePaneRight", resolved)).toBe("Ctrl+Alt+Shift+L");
+  });
+});
+
 describe("pane number shortcuts", () => {
   it.each([
     ["mac", { ctrlKey: true, metaKey: true }, "⌃⌘", ["ctrl", "meta"]],
