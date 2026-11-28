@@ -7,7 +7,10 @@ import { incomingTabMove, moveTabToNewWindow } from "@/features/workspace/tab-wi
 import type { Tab } from "@/features/workspace/tabs";
 import { openTabMove, prepareTabMove, readIncomingTabMove, stageMovedTerminal } from "@/lib/ipc/windows";
 import { acknowledgeTerminalOutput, openLocalTerminal, saveClipboardImage, writeTerminal } from "@/lib/ipc/terminal";
+import { setSetting } from "@/lib/storage";
 import { LocalTerminalView } from "./LocalTerminalView";
+import { triggerApprovalSetting, triggerSendApprovals } from "./trigger-send";
+import { triggerSetting } from "./triggers";
 import { XtermView } from "./XtermView";
 
 vi.mock("./XtermView", () => ({ XtermView: vi.fn(() => null) }));
@@ -234,5 +237,42 @@ it("moves to a new Window with the output offset its screen shows, and the new W
     targetTerminal.dispose();
     act(() => target.unmount());
     act(() => source.unmount());
+  }
+});
+
+it("asks once before a Trigger types into Local terminals, then sends to this Terminal only", async () => {
+  vi.mocked(writeTerminal).mockClear().mockResolvedValue();
+  vi.mocked(openLocalTerminal).mockClear().mockResolvedValue({ id: 9, shellProgram: "bash", wslDistribution: null });
+  setSetting(triggerSetting, { rules: [{
+    id: "confirm", name: "Confirm", pattern: "Continue? [y/N]", kind: "text", enabled: true,
+    scope: { type: "all" }, action: { type: "send", text: "y", enter: true }, cooldownSeconds: 0,
+  }] });
+  const peer = vi.fn();
+  const broadcast = createBroadcast();
+  broadcast.register("tab", "peer", peer);
+  broadcast.updateWorkspace("pane", ["tab"], ["pane", "peer"]);
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  act(() => root.render(
+    <BroadcastPaneContext.Provider value={{ broadcast, tabId: "tab", paneId: "pane" }}>
+      <LocalTerminalView />
+    </BroadcastPaneContext.Provider>,
+  ));
+  const detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} });
+  try {
+    await act(async () => {});
+    await new Promise<void>((resolve) => terminal.write("Continue? [y/N] ", resolve));
+    const [question] = triggerSendApprovals.store.getState().questions;
+    expect(question?.target).toEqual({ key: "local", label: "tabs.localTerminal" });
+    expect(writeTerminal).not.toHaveBeenCalled();
+    await act(async () => triggerSendApprovals.answer(question!.id, true));
+    expect(writeTerminal).toHaveBeenCalledExactlyOnceWith(9, "y\r");
+    expect(peer).not.toHaveBeenCalled();
+  } finally {
+    detach();
+    terminal.dispose();
+    act(() => root.unmount());
+    setSetting(triggerSetting, { rules: [] });
+    setSetting(triggerApprovalSetting, { decisions: [] });
   }
 });

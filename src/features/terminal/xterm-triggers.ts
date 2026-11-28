@@ -3,7 +3,7 @@ import type { AnsiHue } from "@/theme/monogram-ink";
 import { manualHighlightColors } from "@/theme/terminal-themes";
 import { requestTriggerHits } from "./terminal-highlight-jobs";
 import { highlightExpression, matchPatternLines, maxHighlightLineLength, type PatternHit } from "./terminal-highlighting";
-import { triggerApplies, triggerPatternProblem, type Trigger, type TriggerTarget } from "./triggers";
+import { minTriggerSendCooldownSeconds, triggerApplies, triggerPatternProblem, type Trigger, type TriggerTarget } from "./triggers";
 import { rowText } from "./xterm-word-highlights";
 
 /** One logical line's rows, by code unit offsets into its text; `offset` counts rows from its first. */
@@ -214,7 +214,8 @@ export function attachTriggers(xterm: Terminal, options: {
     state.fired.add(rule.id);
     const time = now();
     const last = lastFired.get(rule.id);
-    if (last !== undefined && time - last < rule.cooldownSeconds * 1_000) return;
+    const cooldown = rule.action.type === "send" ? Math.max(rule.cooldownSeconds, minTriggerSendCooldownSeconds) : rule.cooldownSeconds;
+    if (last !== undefined && time - last < cooldown * 1_000) return;
     lastFired.set(rule.id, time);
     if (xterm.buffer.active.type === "normal") {
       if (rule.action.type === "highlight") paintHighlight(snapshot, ranges, rule.action.hue);

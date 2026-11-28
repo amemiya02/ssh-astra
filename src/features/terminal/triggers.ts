@@ -8,10 +8,16 @@ export type TriggerAction =
   | { type: "highlight"; hue: AnsiHue }
   | { type: "notify" }
   /** Shows `text` (or the Trigger's name when blank) at the end of the matched line. */
-  | { type: "hint"; text: string };
+  | { type: "hint"; text: string }
+  /**
+   * Types `text` (one line, no control characters) into the Terminal, then Enter when `enter` is set.
+   * It is saved in plain text and synced, so it never holds a secret; the app asks once per Host
+   * before the first send (`trigger-send.ts`).
+   */
+  | { type: "send"; text: string; enter: boolean };
 
 export type TriggerActionType = TriggerAction["type"];
-export const triggerActionTypes = ["highlight", "notify", "hint"] as const satisfies readonly TriggerActionType[];
+export const triggerActionTypes = ["highlight", "notify", "hint", "send"] as const satisfies readonly TriggerActionType[];
 
 /** Which Terminals a Trigger watches: all of them (Local terminals too), those of Hosts with one of the Tags, or of the Hosts named. */
 export type TriggerScope =
@@ -45,8 +51,11 @@ export const maxTriggers = 50;
 export const maxTriggerNameLength = 80;
 export const maxTriggerPatternLength = 500;
 export const maxTriggerHintLength = 200;
+export const maxTriggerSendLength = 500;
 export const maxTriggerCooldownSeconds = 86_400;
 export const defaultTriggerCooldownSeconds = 10;
+/** A send Trigger waits at least this long whatever its cooldown, so it cannot loop on the output it causes. */
+export const minTriggerSendCooldownSeconds = 1;
 const maxScopeEntries = 100;
 
 /** Strings a pattern is tried on; one that matches any of them with nothing would fire on every line. */
@@ -63,6 +72,12 @@ export function matchesEmptyText(kind: Trigger["kind"], pattern: string): boolea
     return false;
   }
   return emptyProbes.some((probe) => [...probe.matchAll(expression)].some((match) => match[0] === ""));
+}
+
+/** Whether a send Trigger's pattern matches its own text, so the echo of what it types would fire it again. */
+export function matchesOwnSendText(kind: Trigger["kind"], pattern: string, text: string): boolean {
+  if (!pattern || !isValidHighlightPattern(kind, pattern)) return false;
+  return highlightExpression(kind, pattern).test(text);
 }
 
 export type TriggerPatternProblem = "invalid" | "matchesEmpty" | "tooLong";
@@ -126,12 +141,22 @@ function parseScope(raw: unknown): TriggerScope {
   return { type: "all" };
 }
 
+/** A send Trigger's text: line breaks become spaces, other control and format characters go. */
+export function triggerSendText(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return clip(value.replace(/\r\n|\r|\n/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, ""), maxTriggerSendLength);
+}
+
 function parseAction(raw: unknown): TriggerAction | undefined {
   const action = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {};
   switch (action.type) {
     case "highlight": return { type: "highlight", hue: ansiHues.find((hue) => hue === action.hue) ?? "yellow" };
     case "notify": return { type: "notify" };
     case "hint": return { type: "hint", text: clip(action.text, maxTriggerHintLength) };
+    case "send": {
+      const text = triggerSendText(action.text);
+      return text ? { type: "send", text, enter: action.enter !== false } : undefined;
+    }
   }
 }
 

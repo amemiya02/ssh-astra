@@ -1201,6 +1201,16 @@
     "highlights": {
       "add": "Highlight selection",
       "clear": "Clear highlights"
+    },
+    "triggerSend": {
+      "title": "Let a Trigger type into the Terminal?",
+      "body": "The Trigger “{{name}}” matched output on {{host}} and wants to type:",
+      "withEnter": "It then presses Enter.",
+      "withoutEnter": "It does not press Enter.",
+      "remembered": "Your answer applies to every Terminal of {{host}} until the Trigger is edited.",
+      "untitled": "Untitled",
+      "allow": "Allow and send",
+      "deny": "Don't send"
     }
   },
   "proxy": {
@@ -1911,7 +1921,7 @@
     },
     "triggers": {
       "label": "Triggers",
-      "description": "When a line of Terminal output matches a pattern, highlight the match, send a notification or show a hint beside the line. Patterns ignore case. Up to {{max}} Triggers.",
+      "description": "When a line of Terminal output matches a pattern, highlight the match, send a notification, show a hint beside the line or type text into the Terminal. Patterns ignore case. Up to {{max}} Triggers.",
       "add": "Add Trigger",
       "new": "New Trigger",
       "edit": "Edit Trigger",
@@ -1924,16 +1934,21 @@
       "problems": {
         "invalid": "Enter a valid regular expression.",
         "matchesEmpty": "This pattern can match an empty line. Make it match some text.",
-        "tooLong": "Use at most {{max}} characters."
+        "tooLong": "Use at most {{max}} characters.",
+        "matchesOwnText": "This pattern matches the text it types, so it would fire again on its own echo."
       },
       "action": "Action",
       "actions": {
         "highlight": "Highlight the match",
         "notify": "Send a notification",
-        "hint": "Show a hint"
+        "hint": "Show a hint",
+        "send": "Type text"
       },
       "hint": "Hint text",
       "hintPlaceholder": "The Trigger's name",
+      "sendText": "Text to type",
+      "sendEnter": "Press Enter after the text",
+      "sendHelp": "The text is saved in plain text and travels with Backups and Sync, so never put a password here. Before the first send on each Host you are asked to allow it. Nothing is sent to a line that asks for a password or code, or while the Terminal is in a Broadcast.",
       "scope": "Applies to",
       "scopes": {
         "all": "All Terminals",

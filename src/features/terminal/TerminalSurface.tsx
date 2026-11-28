@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { dismissAgentReview, invalidateAgentReview, openAgentReview } from "@/features/agent/agent-review";
 import { notifySystem } from "@/features/notifications/system-notifications";
 import { copyTextWithToast } from "@/features/toasts/copyFeedback";
-import { BroadcastPaneContext } from "@/features/workspace/broadcast";
+import { BroadcastPaneContext, isBroadcastRecipient } from "@/features/workspace/broadcast";
 import type { TerminalCommand } from "@/features/workspace/shortcuts";
 import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
@@ -61,7 +61,8 @@ import { watchTerminalProgress } from "./terminal-progress";
 import { TerminalCompletionList } from "./TerminalCompletionList";
 import { trackTerminalCompletion, type CompletionView } from "./terminal-completion";
 import { terminalSetting } from "./terminal-prefs";
-import { triggerSetting } from "./triggers";
+import { looksLikeSecretPrompt, triggerSendApprovals, triggerSendInput } from "./trigger-send";
+import { triggerSetting, type Trigger, type TriggerAction } from "./triggers";
 import { attachHistorySuggestions } from "./xterm-history-suggestions";
 import { attachTriggers } from "./xterm-triggers";
 
@@ -207,10 +208,24 @@ export function TerminalSurface({
         return { hostId, tags: hostsStore.getState().tree.hosts.find((saved) => saved.id === hostId)?.tags };
       },
       onFire: (trigger, line) => {
+        if (trigger.action.type === "send") void sendFromTrigger(trigger, trigger.action, line);
         if (trigger.action.type !== "notify" || !activity || activityTabId === undefined) return;
         notifyTrigger(labelRef.current, trigger.name, line, { id: activityTabId, ...activity.notification(activityTabId) });
       },
     });
+    // Only this Terminal's own live shell on the normal screen, never a Broadcast or a password prompt.
+    const canTriggerSend = () => id !== undefined && connected && !exited && !lifetime.signal.aborted &&
+      !movingSourcePane(paneId) && xterm.buffer.active.type === "normal" &&
+      !(broadcast && isBroadcastRecipient(broadcast.store.getState(), paneId));
+    const sendFromTrigger = async (trigger: Trigger, action: Extract<TriggerAction, { type: "send" }>, line: string) => {
+      if (looksLikeSecretPrompt(line) || !canTriggerSend()) return;
+      const source = { id, generation };
+      const allowed = await triggerSendApprovals.ask(trigger, { key: `host:${hostRef.current.id}`, label: labelRef.current });
+      if (!allowed || !canTriggerSend() || id !== source.id || generation !== source.generation) return;
+      const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
+      const data = triggerSendInput(action, { bracketed, atShellPrompt: shellIntegration.canPasteAtPrompt(paneId) });
+      await sendInput(source.id!, data, source.generation).catch(() => undefined);
+    };
     let exited = false;
     let connected = true;
     const moved = incomingPane(paneId);

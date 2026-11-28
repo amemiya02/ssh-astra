@@ -2,7 +2,7 @@ import { Terminal } from "@xterm/xterm";
 import { invoke } from "@tauri-apps/api/core";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentReviewDialog } from "@/features/agent/AgentReviewDialog";
 import { agentAccessSetting } from "@/features/agent/agent-access";
 import { filesSetting } from "@/features/files/file-prefs";
@@ -20,6 +20,10 @@ import { appThemes } from "@/theme/themes";
 import { RemoteTerminalView } from "./RemoteTerminalView";
 import { XtermView } from "./XtermView";
 import { terminalSetting } from "./terminal-prefs";
+import { OUTPUT_MERGE_MS } from "./output-merge";
+import { TriggerSendDialog } from "./TriggerSendDialog";
+import { triggerApprovalSetting } from "./trigger-send";
+import { triggerSetting } from "./triggers";
 
 vi.mock("./XtermView", () => ({ XtermView: vi.fn(() => null) }));
 // The mocked XtermView leaves no ThemeProvider to need; the Command marks still read the painted theme.
@@ -779,4 +783,140 @@ it("notifies when a Trigger for its Host fires, unless the tab is in view", asyn
       root.unmount();
     });
   }
+});
+
+describe("a Trigger that types text", () => {
+  const confirm = {
+    id: "confirm", name: "Confirm", pattern: "Continue? [y/N]", kind: "text" as const, enabled: true,
+    scope: { type: "all" as const }, action: { type: "send" as const, text: "y", enter: true }, cooldownSeconds: 0,
+  };
+  let clock: { mockRestore(): void };
+  let now = 1_000;
+
+  beforeEach(() => {
+    setSetting(triggerApprovalSetting, { decisions: [] });
+    setSetting(triggerSetting, { rules: [confirm] });
+    clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => {
+    clock.mockRestore();
+    setSetting(triggerSetting, { rules: [] });
+    setSetting(triggerApprovalSetting, { decisions: [] });
+  });
+
+  async function view(broadcast?: ReturnType<typeof createBroadcast>) {
+    const paneId = "send-pane";
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    const terminal = new Terminal({ allowProposedApi: true });
+    const pane = <RemoteTerminalView paneId={paneId} host={host} onEditHost={() => {}} onClose={() => {}} />;
+    act(() => root.render(<>
+      <TriggerSendDialog />
+      {broadcast ? <BroadcastPaneContext.Provider value={{ broadcast, tabId: "tab", paneId }}>{pane}</BroadcastPaneContext.Provider> : pane}
+    </>));
+    let detach: (() => void) | undefined;
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal, { hover() {} }); });
+    const [, args] = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")!;
+    const { onEvent } = args as { onEvent: { onmessage: (message: TerminalMessage) => void } };
+    return {
+      paneId,
+      emit: (message: TerminalMessage) => act(() => onEvent.onmessage(message)),
+      output: async (text: string) => {
+        now += 5_000;
+        act(() => onEvent.onmessage(Array.from(new TextEncoder().encode(text))));
+        // Output soon after a write waits for the merge window.
+        await act(() => new Promise((resolve) => setTimeout(resolve, OUTPUT_MERGE_MS * 2)));
+        await act(() => new Promise<void>((resolve) => terminal.write("", resolve)));
+        await act(async () => {});
+      },
+      writes: () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write").map(([, args]) => (args as { data: string }).data),
+      dialog: () => document.body.querySelector('[role="dialog"]'),
+      button: (text: string) => [...document.body.querySelectorAll("button")].find((item) => item.textContent === text)!,
+      cleanUp: () => act(() => {
+        detach?.();
+        terminal.dispose();
+        root.unmount();
+        container.remove();
+      }),
+    };
+  }
+
+  it("asks on its first firing for the Host, then sends without asking", async () => {
+    const screen = await view();
+    try {
+      await screen.output("Continue? [y/N] ");
+      expect(screen.dialog()?.textContent).toContain("Production");
+      expect(screen.dialog()?.querySelector("code")?.textContent).toBe("y");
+      expect(screen.writes()).toEqual([]);
+
+      act(() => screen.button("Allow and send").click());
+      await act(async () => {});
+      expect(screen.dialog()).toBeNull();
+      expect(screen.writes()).toEqual(["y\r"]);
+
+      await screen.output("y\r\nContinue? [y/N] ");
+      expect(screen.dialog()).toBeNull();
+      expect(screen.writes()).toEqual(["y\r", "y\r"]);
+    } finally {
+      screen.cleanUp();
+    }
+  });
+
+  it("stays quiet once refused, until the Trigger is edited", async () => {
+    const screen = await view();
+    try {
+      await screen.output("Continue? [y/N] ");
+      act(() => screen.button("Don't send").click());
+      await act(async () => {});
+      await screen.output("\r\nContinue? [y/N] ");
+      expect(screen.dialog()).toBeNull();
+      expect(screen.writes()).toEqual([]);
+
+      setSetting(triggerSetting, { rules: [{ ...confirm, action: { type: "send", text: "yes", enter: true } }] });
+      await screen.output("\r\nContinue? [y/N] ");
+      expect(screen.dialog()?.querySelector("code")?.textContent).toBe("yes");
+      act(() => screen.button("Allow and send").click());
+      await act(async () => {});
+      expect(screen.writes()).toEqual(["yes\r"]);
+    } finally {
+      screen.cleanUp();
+    }
+  });
+
+  it("never sends while the Terminal is in a Broadcast, or to a line that asks for a password", async () => {
+    setSetting(triggerSetting, { rules: [confirm, { ...confirm, id: "sudo", name: "Sudo", pattern: "password for" }] });
+    setSetting(triggerApprovalSetting, { decisions: [] });
+    const broadcast = createBroadcast();
+    const screen = await view(broadcast);
+    try {
+      broadcast.register("tab", "peer-pane", vi.fn());
+      broadcast.updateWorkspace(screen.paneId, ["tab"], [screen.paneId, "peer-pane"]);
+      act(() => broadcast.toggle("tab", "tab"));
+      await screen.output("Continue? [y/N] ");
+      expect(screen.dialog()).toBeNull();
+      expect(screen.writes()).toEqual([]);
+
+      act(() => broadcast.stop());
+      await screen.output("\r\n[sudo] password for deploy: ");
+      expect(screen.dialog()).toBeNull();
+      expect(screen.writes()).toEqual([]);
+    } finally {
+      screen.cleanUp();
+    }
+  });
+
+  it("types at a shell prompt with a leading space, which keeps it out of Command history", async () => {
+    setSetting(triggerSetting, { rules: [{ ...confirm, pattern: "build finished", action: { type: "send", text: "make deploy", enter: true } }] });
+    const screen = await view();
+    try {
+      screen.emit({ shellIntegration: { type: "availability", status: "available" } });
+      await screen.output("build finished\r\n$ ");
+      screen.emit({ shellIntegration: { type: "promptStart", promptId: 1 } });
+      act(() => screen.button("Allow and send").click());
+      await act(async () => {});
+      expect(screen.writes()).toEqual([" make deploy\r"]);
+    } finally {
+      screen.cleanUp();
+    }
+  });
 });
