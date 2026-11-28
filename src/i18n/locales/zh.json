@@ -961,6 +961,10 @@
     },
     "terminal": {
       "title": "Terminal 通知"
+    },
+    "trigger": {
+      "title": "{{host}} 上的 {{name}}",
+      "untitled": "{{host}} 上的触发器已触发"
     }
   },
   "status": {
@@ -1353,6 +1357,7 @@
     "sections": {
       "appearance": "外观",
       "terminal": "终端",
+      "triggers": "触发器",
       "files": "文件",
       "connection": "连接",
       "transfers": "传输",
@@ -1903,6 +1908,54 @@
         "label": "启动时检查更新",
         "description": "有新版本时，状态栏会提示安装。在你选择更新之前不会下载任何内容。"
       }
+    },
+    "triggers": {
+      "label": "触发器",
+      "description": "终端输出的某一行匹配模式时，高亮匹配内容、发送通知，或在该行旁边显示提示。模式不区分大小写。最多 {{max}} 个触发器。",
+      "add": "添加触发器",
+      "new": "新建触发器",
+      "edit": "编辑触发器",
+      "editNamed": "编辑 {{name}}",
+      "remove": "删除 {{name}}",
+      "enabled": "启用 {{name}}",
+      "name": "名称",
+      "pattern": "模式",
+      "kind": "模式类型",
+      "problems": {
+        "invalid": "请输入有效的正则表达式。",
+        "matchesEmpty": "此模式可以匹配空行，请让它匹配一些文字。",
+        "tooLong": "最多 {{max}} 个字符。"
+      },
+      "action": "动作",
+      "actions": {
+        "highlight": "高亮匹配内容",
+        "notify": "发送通知",
+        "hint": "显示提示"
+      },
+      "hint": "提示文字",
+      "hintPlaceholder": "触发器的名称",
+      "scope": "作用范围",
+      "scopes": {
+        "all": "所有终端",
+        "tags": "带有标签的 Host",
+        "hosts": "选定的 Host"
+      },
+      "tags": "标签",
+      "hosts": "Host",
+      "noTags": "还没有 Host 设置标签。",
+      "noHosts": "还没有保存的 Host。",
+      "removedHost": "已删除的 Host",
+      "cooldown": "冷却时间（秒）",
+      "cooldownHelp": "触发后，在同一个终端里要等这么久才会再次触发。",
+      "summary": {
+        "tags": "标签：{{tags}}",
+        "hosts_one": "{{count}} 个 Host",
+        "hosts_other": "{{count}} 个 Host",
+        "cooldown_one": "冷却 {{count}} 秒",
+        "cooldown_other": "冷却 {{count}} 秒"
+      },
+      "save": "保存",
+      "cancel": "取消"
     }
   },
   "updates": {

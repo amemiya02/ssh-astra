@@ -10,6 +10,7 @@ import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import { incomingPane, movedTerminalReady, movingSourcePane, receiveMoveFence, registerMovableTerminal, restoreTerminalScreen } from "@/features/workspace/tab-window-move";
 import { fileBrowsers } from "@/features/files/fileBrowsers";
+import { hostsStore } from "@/features/hosts/hostsStore";
 import { openPathInFilePanel } from "@/features/files/terminalPathLinks";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { showFilePanel } from "@/features/shell/file-panel-dock";
@@ -55,12 +56,14 @@ import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
 import { mergeOutput } from "./output-merge";
-import { notifyCommandFinished, notifyNewOutput, watchTerminalNotifications } from "./terminal-notifications";
+import { notifyCommandFinished, notifyNewOutput, notifyTrigger, watchTerminalNotifications } from "./terminal-notifications";
 import { watchTerminalProgress } from "./terminal-progress";
 import { TerminalCompletionList } from "./TerminalCompletionList";
 import { trackTerminalCompletion, type CompletionView } from "./terminal-completion";
 import { terminalSetting } from "./terminal-prefs";
+import { triggerSetting } from "./triggers";
 import { attachHistorySuggestions } from "./xterm-history-suggestions";
+import { attachTriggers } from "./xterm-triggers";
 
 /** Runs a Command mark shortcut; false leaves the key to the program. */
 function runCommandMarkShortcut(marks: CommandMarks, shortcut: TerminalCommand): boolean {
@@ -197,6 +200,17 @@ export function TerminalSurface({
       }), activityTabId);
     });
     const stopProgress = watchTerminalProgress(xterm, (progress) => paneSignals.progress(paneId, progress));
+    const triggers = attachTriggers(xterm, {
+      triggers: () => getSetting(triggerSetting).rules,
+      target: () => {
+        const hostId = hostRef.current.id;
+        return { hostId, tags: hostsStore.getState().tree.hosts.find((saved) => saved.id === hostId)?.tags };
+      },
+      onFire: (trigger, line) => {
+        if (trigger.action.type !== "notify" || !activity || activityTabId === undefined) return;
+        notifyTrigger(labelRef.current, trigger.name, line, { id: activityTabId, ...activity.notification(activityTabId) });
+      },
+    });
     let exited = false;
     let connected = true;
     const moved = incomingPane(paneId);
@@ -413,7 +427,13 @@ export function TerminalSurface({
       if (moved) {
         await Promise.resolve();
         lifetime.signal.throwIfAborted();
-        await restoreTerminalScreen(xterm, moved, lifetime.signal, () => marks.restore(moved.marks));
+        // The moved screen already ran its Triggers in the other Window.
+        triggers.suspend();
+        try {
+          await restoreTerminalScreen(xterm, moved, lifetime.signal, () => marks.restore(moved.marks));
+        } finally {
+          triggers.resume();
+        }
         if (moved.shell) {
           const { command } = moved.shell;
           shellIntegration.restore(paneId, {
@@ -641,6 +661,7 @@ export function TerminalSurface({
       output.close();
       stopNotifications();
       stopProgress();
+      triggers.dispose();
       paneSignals.progress(paneId, null);
       paneSignals.cwd(paneId, undefined);
       paneSignals.alternateScreen(paneId, false);

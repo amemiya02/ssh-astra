@@ -1,6 +1,6 @@
 import type { Terminal } from "@xterm/xterm";
 import type { TFunction } from "i18next";
-import { commandFinishedNotice, type TabAttention, type TabNotify } from "@/features/notifications/notification-policy";
+import { commandFinishedNotice, shouldNotifyTrigger, type TabAttention, type TabNotify } from "@/features/notifications/notification-policy";
 import { notificationSetting } from "@/features/notifications/notification-settings";
 import { notifySystem, notifyTab } from "@/features/notifications/system-notifications";
 import { getSetting } from "@/lib/storage";
@@ -51,6 +51,15 @@ export function notifyNewOutput(host: string, tabId: string): void {
   notifyTab(tabId, (t) => ({
     title: t("notifications.tabOutput.title", { host }),
     body: t("notifications.tabOutput.body"),
+  }));
+}
+
+/** Tells that a Trigger fired, with the matched line, unless the user is looking at the tab. */
+export function notifyTrigger(host: string, triggerName: string, line: string, tab: TerminalTab): void {
+  if (!shouldNotifyTrigger(tab.attention)) return;
+  notifyTab(tab.id, (t) => ({
+    title: triggerName ? t("notifications.trigger.title", { name: plainText(triggerName), host }) : t("notifications.trigger.untitled", { host }),
+    body: plainText(line),
   }));
 }
 

@@ -10,7 +10,7 @@ A Backup and the Sync target carry the same data:
 
 - **Groups** and **Hosts**, including each Host's Tags, Bookmarks and Port forwards. Tags and Bookmarks have no store of their own and travel inside their Host.
 - **Snippets**.
-- **Triggers**, when their store exists (theme 16). Any later store joins the same way: stable ids, one item kind, a list of local fields.
+- **Triggers** (theme 16): the `rules` of the `triggers` settings section, each carried as a `trigger` item by its stable `id`, not as a `setting` item. They have no local fields. Any later store joins the same way: stable ids, one item kind, a list of local fields.
 - The **portable fields of portable settings sections** (table below).
 
 Three Host fields are local. They stay on the device and are never written or overwritten: `agentAccess` (ADR 0002: authorization belongs to this computer), `openSshSource` (a link into this computer's `~/.ssh/config`) and `openOnStartup` (automatic connections can run a ProxyCommand, so this computer must opt in). A Host that arrives from elsewhere starts with their defaults (Off, none, off). Every other Host and Group field is portable, including `identityFile` paths, which may need fixing on the other computer. A core test serializes a fully populated Host and Group and fails on any key missing from `PORTABLE_HOST_FIELDS` / `LOCAL_HOST_FIELDS`. A new field therefore has to be classified when it is added.
@@ -156,6 +156,7 @@ Portability is declared in one table, `src-tauri/crates/sshastra-core/src/settin
 | `workspacePreferences` | portable | `closeToTray`, `verticalTabWidth` | Tray behaviour is per OS; width is geometry |
 | `hostSort` | portable | | |
 | `homeLayout` | portable | | |
+| `triggers` | portable | | Its `rules` travel as `trigger` items by id, not as one setting |
 | `layout` | local | | Panel sizes and sidebar state |
 | `workspace` | local | | Open tabs |
 | `recentHosts` | local | | Recent use |
