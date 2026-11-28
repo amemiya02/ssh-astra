@@ -26,9 +26,15 @@
 //!   passes on what tmux notifies as `{ "tmux": { "type": "notification",
 //!   "notification": { "type": "layoutChange", ... } } }`, sends a tmux pane's
 //!   output as `{ "tmuxOutput": { "pane": 3, "data": "<base64>" } }` (counted
-//!   and acknowledged like screen output), and ends with `{ "tmux": { "type":
-//!   "left", "reason": "exited" | "connectionLost" } }`; a command's reply is
-//!   the result of `terminal_tmux_command`,
+//!   and acknowledged like screen output), a pane's fetched history
+//!   (`terminal_tmux_history`) as `{ "tmuxHistory": { "pane": 3, "data":
+//!   "<base64>" } }` (counted the same way), the session it shows as `{ "tmux":
+//!   { "type": "session", "session": { "socket", "server", "session", "created" } } }`
+//!   (the pane saves it to attach again after a restart), and ends with
+//!   `{ "tmux": { "type": "left", "reason": "exited" | "connectionLost" } }`;
+//!   a new shell that could not attach to that session again says
+//!   `{ "tmux": { "type": "notResumed" } }`; a command's reply is the result of
+//!   `terminal_tmux_command`,
 //! - the final message is JSON `{ "exitCode": number | null }`.
 //!
 //! The renderer acknowledges output bytes once xterm has written them
@@ -46,7 +52,7 @@ use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::durable::DurableId;
 use sshastra_core::ssh::{ConnectError, QuickConnectTarget, RemoteTerminal, RemoteTerminalOptions};
 use sshastra_core::terminal::tmux::{
-    ControlEvent, Notification, PaneId, TmuxAction, TmuxEvent, TmuxLeft, TmuxReply,
+    ControlEvent, Notification, PaneId, TmuxAction, TmuxEvent, TmuxLeft, TmuxReply, TmuxSession,
 };
 use sshastra_core::terminal::{
     local_shell_command, local_shells, local_wsl_paths, ConnectionState, InTerminalTransfer,
@@ -104,6 +110,8 @@ enum TmuxViewMessage {
     Entered,
     Notification { notification: Notification },
     Left(TmuxLeft),
+    Session { session: TmuxSession },
+    NotResumed,
 }
 
 /// What a tmux pane printed, base64.
@@ -113,19 +121,36 @@ struct TmuxOutputMessage {
     tmux_output: TmuxPaneOutput,
 }
 
+/// A tmux pane's fetched history, base64.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TmuxHistoryMessage {
+    tmux_history: TmuxPaneOutput,
+}
+
 #[derive(Serialize)]
 struct TmuxPaneOutput {
     pane: PaneId,
     data: String,
 }
 
-fn tmux_output_message(pane: PaneId, data: &[u8]) -> TmuxOutputMessage {
+fn tmux_pane_output(pane: PaneId, data: &[u8]) -> TmuxPaneOutput {
     use base64::Engine as _;
+    TmuxPaneOutput {
+        pane,
+        data: base64::engine::general_purpose::STANDARD.encode(data),
+    }
+}
+
+fn tmux_output_message(pane: PaneId, data: &[u8]) -> TmuxOutputMessage {
     TmuxOutputMessage {
-        tmux_output: TmuxPaneOutput {
-            pane,
-            data: base64::engine::general_purpose::STANDARD.encode(data),
-        },
+        tmux_output: tmux_pane_output(pane, data),
+    }
+}
+
+fn tmux_history_message(pane: PaneId, data: &[u8]) -> TmuxHistoryMessage {
+    TmuxHistoryMessage {
+        tmux_history: tmux_pane_output(pane, data),
     }
 }
 
@@ -274,6 +299,25 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
             TerminalEvent::Tmux(TmuxEvent::Control(ControlEvent::Output { pane, data })) => {
                 send_routed_json(&route, &tmux_output_message(pane, &data));
             }
+            TerminalEvent::Tmux(TmuxEvent::History { pane, data }) => {
+                send_routed_json(&route, &tmux_history_message(pane, &data));
+            }
+            TerminalEvent::Tmux(TmuxEvent::Session(session)) => {
+                send_routed_json(
+                    &route,
+                    &TmuxMessage {
+                        tmux: TmuxViewMessage::Session { session },
+                    },
+                );
+            }
+            TerminalEvent::Tmux(TmuxEvent::NotResumed) => {
+                send_routed_json(
+                    &route,
+                    &TmuxMessage {
+                        tmux: TmuxViewMessage::NotResumed,
+                    },
+                );
+            }
             // A reply is the result of `terminal_tmux_command`; `%exit` comes
             // as leaving tmux view.
             TerminalEvent::Tmux(TmuxEvent::Control(
@@ -416,6 +460,7 @@ pub async fn remote_terminal_open(
     cwd: Option<String>,
     expected_target: Option<QuickConnectTarget>,
     durable: Option<DurableAttach>,
+    tmux_session: Option<TmuxSession>,
 ) -> CommandResult<OpenedRemoteTerminal> {
     let app = window.app_handle().clone();
     let route = Arc::new(HostRoute::lookup(&app, &host_id).await?);
@@ -471,6 +516,7 @@ pub async fn remote_terminal_open(
     };
     let mut options = RemoteTerminalOptions::for_host(&host, settings.shell_integration);
     options.initial_cwd = cwd;
+    options.tmux_session = tmux_session;
     options.flow = output.flow();
     options.in_terminal_transfer = InTerminalTransfer::new(Arc::new(TerminalTransferEnd {
         app: app.clone(),
@@ -597,6 +643,27 @@ pub async fn terminal_tmux_command(
     reply
         .await
         .map_err(|_| TerminalError::Io("the Terminal left tmux view".into()).into())
+}
+
+/// Fetches a tmux pane's history in a Terminal in tmux view: it comes as a
+/// `tmuxHistory` message before the pane's later output, and this resolves
+/// once it was sent (an error when tmux could not give it).
+#[tauri::command]
+pub async fn terminal_tmux_history(
+    window: WebviewWindow,
+    registry: State<'_, TerminalRegistry>,
+    id: TerminalId,
+    pane: PaneId,
+) -> CommandResult<()> {
+    let reply = with_terminal(&window, id, || Ok(registry.tmux_history(id, pane)?))?;
+    let reply = reply
+        .await
+        .map_err(|_| TerminalError::Io("the Terminal left tmux view".into()))?;
+    if reply.ok {
+        Ok(())
+    } else {
+        Err(TerminalError::Io(reply.lines.join(" ")).into())
+    }
 }
 
 /// Does one thing to tmux's windows and panes (or the tmux client's size) in
@@ -930,6 +997,25 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&tmux_output_message(PaneId(3), b"\x1b[1mhi\r\n")).unwrap(),
             r#"{"tmuxOutput":{"pane":3,"data":"G1sxbWhpDQo="}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&tmux_history_message(PaneId(3), b"\x1bc$ ")).unwrap(),
+            r#"{"tmuxHistory":{"pane":3,"data":"G2MkIA=="}}"#
+        );
+        assert_eq!(
+            json(TmuxViewMessage::Session {
+                session: sshastra_core::terminal::tmux::TmuxSession {
+                    socket: "/tmp/tmux-1000/default".into(),
+                    server: 42,
+                    session: sshastra_core::terminal::tmux::SessionId(3),
+                    created: 1_700_000_000,
+                }
+            }),
+            r#"{"tmux":{"type":"session","session":{"socket":"/tmp/tmux-1000/default","server":42,"session":3,"created":1700000000}}}"#
+        );
+        assert_eq!(
+            json(TmuxViewMessage::NotResumed),
+            r#"{"tmux":{"type":"notResumed"}}"#
         );
         assert_eq!(
             serde_json::to_string(&TmuxReply {

@@ -108,7 +108,10 @@ impl TerminalOutput {
                 }
                 // A tmux pane's output is no screen byte, but its view
                 // acknowledges it like one.
-                TerminalEvent::Tmux(TmuxEvent::Control(ControlEvent::Output { data, .. })) => {
+                TerminalEvent::Tmux(
+                    TmuxEvent::Control(ControlEvent::Output { data, .. })
+                    | TmuxEvent::History { data, .. },
+                ) => {
                     output.flow.delivered(data.len());
                 }
                 _ => {}

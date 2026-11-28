@@ -280,6 +280,15 @@ impl TerminalRegistry {
         self.with(id, |terminal| terminal.tmux_command(command))
     }
 
+    /// Fetches a tmux pane's history in a Terminal in tmux view ([`Terminal::tmux_history`]).
+    pub fn tmux_history(
+        &self,
+        id: TerminalId,
+        pane: super::tmux::PaneId,
+    ) -> Result<tokio::sync::oneshot::Receiver<super::tmux::TmuxReply>> {
+        self.with(id, |terminal| terminal.tmux_history(pane))
+    }
+
     pub fn upload_at_prompt(
         &self,
         id: TerminalId,

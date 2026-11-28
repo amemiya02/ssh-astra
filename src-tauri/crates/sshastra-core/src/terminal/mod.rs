@@ -248,6 +248,17 @@ pub trait Terminal: Send {
             "tmux view needs a remote Terminal".into(),
         ))
     }
+    /// In tmux view, fetches a tmux pane's history: it arrives as a
+    /// [`tmux::TmuxEvent::History`], before the pane's output that follows
+    /// it, and the receiver gets an `ok` reply once it was sent.
+    fn tmux_history(
+        &mut self,
+        _pane: tmux::PaneId,
+    ) -> Result<tokio::sync::oneshot::Receiver<tmux::TmuxReply>> {
+        Err(TerminalError::Io(
+            "tmux view needs a remote Terminal".into(),
+        ))
+    }
     /// Tells the shell the grid size changed so programs (vim, htop) reflow.
     fn resize(&mut self, size: TerminalSize) -> Result<()>;
     /// Ends the shell. An `Exit` event still follows.

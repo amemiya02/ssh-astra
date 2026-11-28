@@ -39,7 +39,7 @@ pub struct WindowId(pub u32);
 pub struct PaneId(pub u32);
 
 /// A tmux session, `$<n>` in the protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SessionId(pub u32);
 
