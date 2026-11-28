@@ -208,6 +208,19 @@ impl TerminalRegistry {
             .ok_or(TerminalError::NotFound(id))
     }
 
+    /// The screen has written `bytes` more of this Terminal's output.
+    pub fn acknowledge_output(&self, id: TerminalId, bytes: usize) -> Result<()> {
+        self.output(id)?.flow().acknowledge(bytes);
+        Ok(())
+    }
+
+    /// A new screen took over this Terminal with `outstanding` output bytes
+    /// still to write (a tab moved to another Window).
+    pub fn restart_output_flow(&self, id: TerminalId, outstanding: usize) -> Result<()> {
+        self.output(id)?.flow().restart(outstanding);
+        Ok(())
+    }
+
     pub fn write(&self, id: TerminalId, data: &[u8]) -> Result<()> {
         self.with(id, |t| t.write(data))
     }
@@ -266,6 +279,9 @@ impl TerminalRegistry {
     /// Closes the Terminal and forgets it.
     pub fn close(&self, id: TerminalId) -> Result<()> {
         let mut terminal = self.lock().remove(&id).ok_or(TerminalError::NotFound(id))?;
+        if let Some(output) = &terminal.output {
+            output.flow().close();
+        }
         terminal.input.close()
     }
 

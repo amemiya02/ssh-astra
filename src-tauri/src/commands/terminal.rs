@@ -13,6 +13,10 @@
 //! - Recording status is JSON `{ "recording": { "state": "active" } }`,
 //! - the final message is JSON `{ "exitCode": number | null }`.
 //!
+//! The renderer acknowledges output bytes once xterm has written them
+//! (`terminal_output_ack`). Too many unacknowledged bytes pause reading the
+//! shell (`OutputFlow`); Terminal logs and Recordings are written before that.
+//!
 //! Local terminals and remote Terminals share every command after `open`.
 
 use std::{path::PathBuf, sync::Arc};
@@ -212,7 +216,12 @@ pub async fn local_terminal_open(
             .then(|| output_directory.resolve(&settings)),
         route.clone(),
     );
-    let pty = LocalPty::spawn(command, size, output.wrap(channel_sink(route.clone())))?;
+    let pty = LocalPty::spawn_with_flow(
+        command,
+        size,
+        output.flow(),
+        output.wrap(channel_sink(route.clone())),
+    )?;
     let shell_program = pty.shell_program().to_owned();
     let id = registry.insert_with_output(Box::new(pty), output);
     track_terminal(&window, &registry, id, route)?;
@@ -327,6 +336,7 @@ pub async fn remote_terminal_open(
     );
     let mut options = RemoteTerminalOptions::for_host(&host, settings.shell_integration);
     options.initial_cwd = cwd;
+    options.flow = output.flow();
     let (reconnect_app, reconnect_host_id) = (app.clone(), host_id.clone());
     let mut sink = channel_sink(channel_route.clone());
     let terminal = RemoteTerminal::open_with_progress(
@@ -506,6 +516,17 @@ pub fn terminal_completion_cancel(
             route.lock().stop_completion(request);
         }
     })
+}
+
+/// The renderer has written `bytes` more of this Terminal's output.
+#[tauri::command]
+pub fn terminal_output_ack(
+    window: WebviewWindow,
+    registry: State<'_, TerminalRegistry>,
+    id: TerminalId,
+    bytes: usize,
+) -> CommandResult<()> {
+    with_terminal(&window, id, || Ok(registry.acknowledge_output(id, bytes)?))
 }
 
 #[tauri::command]

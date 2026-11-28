@@ -1508,3 +1508,86 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
     assert_eq!(gone.status, 0);
     assert!(gone.stdout.is_empty(), "Sampler still running: {gone:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_terminal_stops_reading_until_the_screen_catches_up() {
+    use sshastra_core::terminal::OutputFlow;
+
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let kh = KnownHostsFile::empty();
+    let manager = Arc::new(kh.manager());
+    let target = host(&sshd);
+    let prompter = ScriptedPrompter::trusting(&sshd);
+    let flow = OutputFlow::new();
+    let options = RemoteTerminalOptions {
+        flow: flow.clone(),
+        ..RemoteTerminalOptions::default()
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut terminal = RemoteTerminal::open_with(
+        move || {
+            let (manager, target, prompter) = (manager.clone(), target.clone(), prompter.clone());
+            async move { manager.connect(&target, prompter).await }
+        },
+        options,
+        TerminalSize { cols: 80, rows: 24 },
+        {
+            let flow = flow.clone();
+            move |event| {
+                if let TerminalEvent::Output(bytes) = &event {
+                    flow.delivered(bytes.len());
+                }
+                let _ = tx.send(event);
+            }
+        },
+    )
+    .await
+    .unwrap();
+
+    // Numbered lines from a marker on, built by the shell so the echo never matches.
+    terminal
+        .write(b"stty -echo; echo START-$((1+1)); seq 1 300000; echo END-$((1+1))\n")
+        .unwrap();
+    let mut seen = Vec::new();
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await {
+        if let TerminalEvent::Output(bytes) = event {
+            seen.extend(bytes);
+        }
+    }
+    assert!(seen.len() > OutputFlow::HIGH_WATER, "{}", seen.len());
+    // Shell events queued between the SSH channel and the screen are bounded.
+    assert!(
+        seen.len() <= OutputFlow::HIGH_WATER + 256 * 1024,
+        "{}",
+        seen.len()
+    );
+
+    let mut acknowledged = 0;
+    let text = loop {
+        flow.acknowledge(seen.len() - acknowledged);
+        acknowledged = seen.len();
+        let text = String::from_utf8_lossy(&seen).into_owned();
+        if text.contains("END-2") {
+            break text;
+        }
+        match tokio::time::timeout(TIMEOUT_AFTER_ACK, rx.recv()).await {
+            Ok(Some(TerminalEvent::Output(bytes))) => seen.extend(bytes),
+            Ok(Some(_)) => {}
+            other => panic!("no output after acknowledging: {other:?}"),
+        }
+    };
+    let start = text.find("START-2").unwrap();
+    let lines: Vec<&str> = text[start..]
+        .lines()
+        .skip(1)
+        .take(300000)
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
+    let expected: Vec<String> = (1..=300000).map(|n| n.to_string()).collect();
+    assert!(lines == expected, "output was lost or reordered");
+    terminal.close().unwrap();
+}
+
+const TIMEOUT_AFTER_ACK: Duration = Duration::from_secs(10);

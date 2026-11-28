@@ -74,6 +74,17 @@ The 2026-11-27 baseline is from the Apple M2 with 24 GiB RAM, macOS 27.3 (26C504
 | Upload 1,000 × 1 KiB | 108.45 s, 9.22 KiB/s | 639.88 s, 1.56 KiB/s |
 | Download 1,000 × 1 KiB | 25.24 s, 39.62 KiB/s | 489.04 s, 2.04 KiB/s |
 
+### Terminal output backpressure
+
+Output backpressure (the renderer acknowledges written output and the core pauses reading above 512 KiB unacknowledged) was compared on debug E2E builds (`pnpm e2e:build`) of `af3423f` (before) and the change (after), on the Apple M2 with 24 GiB RAM, macOS 27.3, and Docker Engine 29.9.2, against the plain `ssh` service. `measureTerminalOutput` in `e2e/support/performance-app.ts` runs two workloads in one remote Terminal: the 16 MiB bulk output described above, then `yes` with 64-byte lines for 3 s followed by Ctrl-C and a `printf` marker, timed from the Ctrl-C to the marker appearing in xterm. Each build ran three fresh app processes, one build after the other, while other builds and tests shared the machine, so single runs varied by up to a factor of three. The table gives medians of three runs.
+
+| Date | Build | 16 MiB output, seconds to marker | 16 MiB peak RSS, total / app | Peak awaiting xterm parsing | Ctrl-C to next command | `yes` peak RSS, total / app |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-28 | before | 22.87 s | 400.9 / 125.2 MiB | 118 KiB | 1.02 s | 370.4 / 116.5 MiB |
+| 2026-11-28 | after | 10.31 s | 422.2 / 130.6 MiB | 118 KiB | 0.87 s | 449.1 / 117.5 MiB |
+
+All runs showed the final eight lines intact. On loopback the debug build's renderer kept up with the server (xterm never had more than about 0.6 MiB waiting in any run), so neither build built up a backlog and the differences are within the noise. The bound matters when the renderer falls behind for longer, for example a faster link than Docker's loopback or a busy Window; then the core holds at most 512 KiB of unacknowledged output instead of queuing everything the server sends.
+
 ### Linux Window memory
 
 The debug E2E build opened one and then two idle Home Windows in the same app process in an isolated D-Bus session under Xvfb. Each state settled for 3 seconds before three samples were taken 500 ms apart. The median sums RSS for the app and its descendants, including WebKitGTK. Shared pages can contribute to more than one process. [Runner log](https://github.com/amemiya02/ssh-astra/actions/runs/46051755400/job/140684538043)

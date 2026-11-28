@@ -32,7 +32,7 @@ use super::{
 };
 use crate::hosts::Host;
 use crate::terminal::{
-    ConnectionState, IdlePrompt, OutputDecoder, Result, ShellIntegrationEvent,
+    ConnectionState, IdlePrompt, OutputDecoder, OutputFlow, Result, ShellIntegrationEvent,
     ShellIntegrationStatus, ShellOutput, Terminal, TerminalBackspace, TerminalCharset,
     TerminalError, TerminalEvent, TerminalSize, INJECTION,
 };
@@ -71,6 +71,9 @@ pub struct RemoteTerminalOptions {
     pub charset: TerminalCharset,
     /// Byte sent for the Backspace key.
     pub backspace: TerminalBackspace,
+    /// Holds back reading the shell while the screen is behind. The default
+    /// never pauses.
+    pub flow: OutputFlow,
 }
 
 impl RemoteTerminalOptions {
@@ -183,7 +186,7 @@ impl RemoteTerminal {
             .as_deref()
             .and_then(|cwd| split_startup_command(cwd, post_login.as_deref()))
             .map(|command| startup_line(options.charset, &command));
-        let (shell_tx, shell_events) = mpsc::unbounded_channel();
+        let (shell_tx, shell_events) = mpsc::channel(super::shell::SHELL_EVENT_QUEUE);
         let connection = connect().await?;
         let shell = start_shell(&connection, size, &shell_tx, progress.as_ref()).await?;
         let (commands, command_rx) = mpsc::unbounded_channel();
@@ -208,6 +211,7 @@ impl RemoteTerminal {
             generation: 0,
             shell_tx,
             shell_events,
+            flow: options.flow,
         };
         tokio::spawn(runner.run(shell));
         Ok(Self {
@@ -376,7 +380,7 @@ type ShellProgress = (Host, Arc<dyn Prompter>);
 async fn start_shell(
     connection: &Arc<Connection>,
     size: TerminalSize,
-    events: &mpsc::UnboundedSender<ShellEvent>,
+    events: &mpsc::Sender<ShellEvent>,
     progress: Option<&ShellProgress>,
 ) -> Result<RemoteShell, ConnectError> {
     let step = progress.map(|(host, prompter)| {
@@ -387,12 +391,7 @@ async fn start_shell(
         }
         .start(ConnectStage::Shell)
     });
-    let events = events.clone();
-    let shell = connection
-        .start_shell(size, move |event| {
-            let _ = events.send(event);
-        })
-        .await;
+    let shell = connection.start_shell(size, events.clone()).await;
     match step {
         Some(step) => step.finish(shell),
         None => shell,
@@ -534,8 +533,10 @@ struct Runner {
     generation: u64,
     /// Every shell this Terminal runs reports here. A shell's last event is
     /// `Exit` or `Lost`, so events of an old shell never follow a new one's.
-    shell_tx: mpsc::UnboundedSender<ShellEvent>,
-    shell_events: mpsc::UnboundedReceiver<ShellEvent>,
+    shell_tx: mpsc::Sender<ShellEvent>,
+    shell_events: mpsc::Receiver<ShellEvent>,
+    /// While paused, shell events wait and the shell's reader stops.
+    flow: OutputFlow,
 }
 
 impl Runner {
@@ -592,10 +593,11 @@ impl Runner {
         let mut follow_prompt = FollowPrompt::default();
         loop {
             let deadline = startup.deadline();
+            let paused = self.flow.is_paused();
             tokio::select! {
                 // Shell events first: output that arrived before a close is shown.
                 biased;
-                event = self.shell_events.recv() => match event {
+                event = self.shell_events.recv(), if !paused => match event {
                     Some(ShellEvent::Output(bytes)) => {
                         if let Startup::Waiting(waiting) = &mut startup {
                             waiting.saw(&bytes);
@@ -657,6 +659,7 @@ impl Runner {
                     // Unreachable: `shell_tx` keeps the channel open.
                     None => return Err(()),
                 },
+                () = self.flow.ready(), if paused => {}
                 () = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
                     if matches!(startup, Startup::Waiting(_)) && self.integration {
                         let _ = shell.write(INJECTION.as_bytes());

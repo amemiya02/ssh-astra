@@ -96,3 +96,139 @@ fn unknown_ids_are_reported() {
         Err(TerminalError::NotFound(_))
     ));
 }
+
+mod backpressure {
+    use std::sync::mpsc::{self, Receiver};
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+
+    use sshastra_core::terminal::{
+        OutputFlow, Result, Terminal, TerminalEvent, TerminalOutput, TerminalRegistry, TerminalSize,
+    };
+
+    const SIZE: TerminalSize = TerminalSize { cols: 80, rows: 24 };
+    const CHUNK: usize = 16 * 1024;
+    const QUIET: Duration = Duration::from_millis(200);
+
+    struct Shell;
+
+    impl Terminal for Shell {
+        fn write(&mut self, _data: &[u8]) -> Result<()> {
+            Ok(())
+        }
+        fn resize(&mut self, _size: TerminalSize) -> Result<()> {
+            Ok(())
+        }
+        fn close(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Numbered lines, so loss or reordering shows in the comparison.
+    fn numbered(lines: usize) -> Vec<u8> {
+        (0..lines)
+            .flat_map(|line| format!("{line:08}\n").into_bytes())
+            .collect()
+    }
+
+    /// A Terminal reader: hands each chunk to the screen, then waits while
+    /// the screen is too far behind.
+    fn produce(
+        output: &Arc<TerminalOutput>,
+        data: Vec<u8>,
+    ) -> (thread::JoinHandle<()>, Receiver<Vec<u8>>) {
+        let (screen, received) = mpsc::channel();
+        let mut sink = output.wrap(move |event| {
+            if let TerminalEvent::Output(bytes) = event {
+                let _ = screen.send(bytes);
+            }
+        });
+        let flow = output.flow();
+        let reader = thread::spawn(move || {
+            for chunk in data.chunks(CHUNK) {
+                sink(TerminalEvent::Output(chunk.to_vec()));
+                flow.wait();
+            }
+        });
+        (reader, received)
+    }
+
+    /// Everything that reaches the screen until the reader stops for `QUIET`.
+    fn drain(received: &Receiver<Vec<u8>>) -> Vec<u8> {
+        let mut screen = Vec::new();
+        while let Ok(bytes) = received.recv_timeout(QUIET) {
+            screen.extend(bytes);
+        }
+        screen
+    }
+
+    #[test]
+    fn stops_reading_until_the_screen_acknowledges_and_loses_nothing() {
+        let registry = TerminalRegistry::default();
+        let output = Arc::new(TerminalOutput::new("Local", SIZE, None, |_, _| {}));
+        let data = numbered(400_000);
+        let (reader, received) = produce(&output, data.clone());
+        let id = registry.insert_with_output(Box::new(Shell), output);
+
+        let mut screen = drain(&received);
+        assert!(screen.len() > OutputFlow::HIGH_WATER, "{}", screen.len());
+        assert!(
+            screen.len() <= OutputFlow::HIGH_WATER + CHUNK,
+            "{}",
+            screen.len()
+        );
+        assert!(!reader.is_finished());
+
+        // Acknowledging only down to the low water mark resumes reading.
+        let first_stop = screen.len();
+        registry
+            .acknowledge_output(id, first_stop - OutputFlow::LOW_WATER)
+            .unwrap();
+        screen.extend(drain(&received));
+        assert!(screen.len() > first_stop);
+        assert!(!reader.is_finished());
+
+        // A screen that keeps up receives everything, in order.
+        let mut acknowledged = first_stop - OutputFlow::LOW_WATER;
+        while !reader.is_finished() || acknowledged < screen.len() {
+            registry
+                .acknowledge_output(id, screen.len() - acknowledged)
+                .unwrap();
+            acknowledged = screen.len();
+            while let Ok(bytes) = received.recv_timeout(Duration::from_millis(50)) {
+                screen.extend(bytes);
+            }
+        }
+        reader.join().unwrap();
+        assert!(screen == data, "output was lost or reordered");
+    }
+
+    #[test]
+    fn closing_a_terminal_releases_a_waiting_reader() {
+        let registry = TerminalRegistry::default();
+        let output = Arc::new(TerminalOutput::new("Local", SIZE, None, |_, _| {}));
+        let (reader, received) = produce(&output, numbered(400_000));
+        let id = registry.insert_with_output(Box::new(Shell), output);
+        drain(&received);
+        assert!(!reader.is_finished());
+
+        registry.close(id).unwrap();
+        reader.join().unwrap();
+    }
+
+    #[test]
+    fn a_moved_terminal_counts_only_what_its_new_screen_still_has_to_show() {
+        let registry = TerminalRegistry::default();
+        let output = Arc::new(TerminalOutput::new("Local", SIZE, None, |_, _| {}));
+        let (reader, received) = produce(&output, numbered(400_000));
+        let id = registry.insert_with_output(Box::new(Shell), output);
+        assert!(drain(&received).len() > OutputFlow::HIGH_WATER);
+
+        // The old Window never acknowledges what it was sent.
+        registry.restart_output_flow(id, 0).unwrap();
+        assert!(!drain(&received).is_empty());
+        registry.close(id).unwrap();
+        reader.join().unwrap();
+    }
+}

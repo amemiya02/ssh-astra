@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { BroadcastPaneContext, createBroadcast } from "@/features/workspace/broadcast";
-import { openLocalTerminal, saveClipboardImage, writeTerminal } from "@/lib/ipc/terminal";
+import { acknowledgeTerminalOutput, openLocalTerminal, saveClipboardImage, writeTerminal } from "@/lib/ipc/terminal";
 import { LocalTerminalView } from "./LocalTerminalView";
 import { XtermView } from "./XtermView";
 
@@ -11,7 +11,7 @@ vi.mock("./XtermView", () => ({ XtermView: vi.fn(() => null) }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("@/lib/ipc/terminal", () => ({
   openLocalTerminal: vi.fn(), writeTerminal: vi.fn(), resizeTerminal: vi.fn(), closeTerminal: vi.fn(), resolveWslPaths: vi.fn(),
-  saveClipboardImage: vi.fn(),
+  saveClipboardImage: vi.fn(), acknowledgeTerminalOutput: vi.fn(() => Promise.resolve()),
 }));
 
 it("forwards the early ConPTY cursor reply and typed input when the local terminal opens", async () => {
@@ -95,6 +95,43 @@ it("pastes the private PNG path into the initiating Local terminal without submi
     expect(saveClipboardImage).toHaveBeenCalledExactlyOnceWith(8);
     expect(writeTerminal).toHaveBeenCalledExactlyOnceWith(8, "\x1b[200~'/tmp/Astra'\\''s images/image-example.png'\x1b[201~");
     expect(peer).not.toHaveBeenCalled();
+  } finally {
+    detach();
+    terminal.dispose();
+    act(() => root.unmount());
+  }
+});
+
+it("acknowledges written output to the core in batches, including output from before the terminal opened", async () => {
+  type Opened = Awaited<ReturnType<typeof openLocalTerminal>>;
+  let finishOpening!: (terminal: Opened) => void;
+  const opening = new Promise<Opened>((resolve) => { finishOpening = resolve; });
+  vi.mocked(openLocalTerminal).mockClear().mockReturnValue(opening);
+  vi.mocked(acknowledgeTerminalOutput).mockClear().mockResolvedValue();
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  act(() => root.render(<LocalTerminalView />));
+  const detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal);
+  const parsed = () => new Promise<void>((done) => terminal.write("", done));
+  const output = (bytes: number) => new TextEncoder().encode("x".repeat(bytes));
+  try {
+    const [, receive] = vi.mocked(openLocalTerminal).mock.calls[0]!;
+    receive({ type: "output", data: output(40 * 1024) });
+    await parsed();
+    expect(acknowledgeTerminalOutput).not.toHaveBeenCalled();
+    await act(async () => {
+      finishOpening({ id: 7, shellProgram: "bash", wslDistribution: null });
+      await opening;
+    });
+    expect(vi.mocked(acknowledgeTerminalOutput).mock.calls).toEqual([[7, 40 * 1024]]);
+
+    receive({ type: "output", data: output(10) });
+    await parsed();
+    expect(acknowledgeTerminalOutput).toHaveBeenCalledTimes(1);
+    receive({ type: "output", data: output(32 * 1024) });
+    await parsed();
+    expect(vi.mocked(acknowledgeTerminalOutput).mock.calls).toEqual([[7, 40 * 1024], [7, 32 * 1024 + 10]]);
   } finally {
     detach();
     terminal.dispose();
