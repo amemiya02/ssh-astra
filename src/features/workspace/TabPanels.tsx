@@ -466,6 +466,7 @@ function PaneContent({
           initialCwd={pane.initialCwd}
           expectedTarget={pane.expectedTarget}
           durable={pane.durable}
+          tmuxSession={pane.tmuxSession}
           savedHostTerminal={pane.savedHostTerminal}
           onClose={() => onClosePane(pane.id)}
           onEditHost={() => onEditHost(pane.host)}

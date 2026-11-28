@@ -26,7 +26,6 @@
 //! helper, it runs as an ordinary Terminal and [`RemoteTerminal::durable`]
 //! says why.
 
-use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,7 +45,8 @@ use super::{
     shell_quote, BoxFuture, ConnectError, ConnectStage, Connection, Prompter, RemoteShell,
 };
 use crate::hosts::Host;
-use crate::terminal::tmux::{ControlEvent, Piece, TmuxEvent, TmuxReply, TmuxView};
+use crate::terminal::tmux::client::{ResumeStart, TmuxClient};
+use crate::terminal::tmux::{PaneId, Piece, TmuxEvent, TmuxReply, TmuxSession, TmuxView};
 use crate::terminal::{
     ConnectionState, IdlePrompt, InTerminalTransfer, OutputBuffer, OutputDecoder, OutputFlow,
     Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, Terminal,
@@ -117,6 +117,11 @@ pub struct RemoteTerminalOptions {
     /// Run In-terminal transfers (`tsz`) started in the shell. Off by
     /// default: their trigger lines are shown like other output.
     pub in_terminal_transfer: InTerminalTransfer,
+    /// The tmux session a restarted app's tmux view showed in this Terminal
+    /// (an earlier [`TmuxEvent::Session`]): the first new shell attaches to
+    /// it again, as after a dropped Connection. Not for a Durable Terminal
+    /// attached to again, whose shell still runs tmux.
+    pub tmux_session: Option<TmuxSession>,
 }
 
 impl RemoteTerminalOptions {
@@ -146,6 +151,8 @@ enum Command {
     /// A tmux command line for tmux view, with its newline, and who waits
     /// for its reply.
     Tmux(Vec<u8>, oneshot::Sender<TmuxReply>),
+    /// Fetch a tmux pane's history ([`TmuxEvent::History`]).
+    TmuxHistory(PaneId, oneshot::Sender<TmuxReply>),
     UploadAtPrompt {
         prompt_id: u64,
         paths: Vec<std::path::PathBuf>,
@@ -336,7 +343,14 @@ impl RemoteTerminal {
             replay_until: None,
             transfer,
             tmux: TmuxView::new(),
-            tmux_replies: VecDeque::new(),
+            // A Durable Terminal attached to again still runs tmux.
+            tmux_client: TmuxClient::new(
+                options
+                    .tmux_session
+                    .filter(|_| !matches!(opening, Opening::Resumed { .. })),
+            ),
+            tmux_ask_session: false,
+            tmux_deadline: None,
         };
         match shell {
             Some(shell) => {
@@ -529,6 +543,12 @@ impl Terminal for RemoteTerminal {
         line.push(b'\n');
         let (reply, answer) = oneshot::channel();
         self.send(Command::Tmux(line, reply))?;
+        Ok(answer)
+    }
+
+    fn tmux_history(&mut self, pane: PaneId) -> Result<oneshot::Receiver<TmuxReply>> {
+        let (reply, answer) = oneshot::channel();
+        self.send(Command::TmuxHistory(pane, reply))?;
         Ok(answer)
     }
 
@@ -742,6 +762,9 @@ const PROMPT_QUIET: Duration = Duration::from_millis(150);
 const PROMPT_WAIT: Duration = Duration::from_secs(5);
 /// How long output is hidden waiting for the hook's ready marker.
 const READY_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long tmux control mode may take to start after the line that
+/// attaches to tmux again was typed.
+const TMUX_RESUME_WAIT: Duration = Duration::from_secs(8);
 
 /// Startup of one shell, including its optional ShellIntegration hook.
 enum Startup {
@@ -900,9 +923,13 @@ struct Runner {
     /// The tmux view stage, before the In-terminal transfer stage: in tmux
     /// view, output goes to tmux events instead of the screen.
     tmux: TmuxView,
-    /// Who waits for the replies to the tmux commands sent, in order: tmux
-    /// answers this client's commands in the order it read them.
-    tmux_replies: VecDeque<oneshot::Sender<TmuxReply>>,
+    /// Who waits for the replies to the tmux commands sent, the session tmux
+    /// view shows, pane history fetches and attaching to tmux again.
+    tmux_client: TmuxClient,
+    /// Ask which session tmux view shows, once the output in hand is taken.
+    tmux_ask_session: bool,
+    /// Until when control mode may take to start after the attach line.
+    tmux_deadline: Option<Instant>,
 }
 
 impl Runner {
@@ -1044,16 +1071,21 @@ impl Runner {
         decoder: &mut OutputDecoder,
     ) -> std::result::Result<Option<String>, ()> {
         let post_login = self.post_login.as_deref().filter(|_| fresh);
+        // Attaching to tmux again takes the place of the directory.
+        let resume_tmux = fresh && self.tmux_client.wants_resume();
         let restore = cwd
             .as_deref()
-            .filter(|_| fresh)
+            .filter(|_| fresh && !resume_tmux)
             .and_then(|path| restore_directory_input(path, post_login, self.charset));
         let post_login = post_login.map(|command| startup_line(self.charset, command));
         if !self.integration && fresh {
             self.report_integration(ShellIntegrationStatus::Disabled);
         }
         let mut startup = if fresh
-            && (self.integration || post_login.is_some() || self.split_startup_input.is_some())
+            && (self.integration
+                || post_login.is_some()
+                || self.split_startup_input.is_some()
+                || resume_tmux)
         {
             Startup::Waiting(Waiting::default())
         } else {
@@ -1117,11 +1149,16 @@ impl Runner {
                                     }
                                     ShellIntegrationEvent::CommandStart { .. } => {
                                         startup_command_pending = false;
+                                        self.tmux_client.command_started();
                                     }
-                                    ShellIntegrationEvent::CommandEnd { .. } if matches!(startup, Startup::Ready) => {
-                                        restoring = false;
+                                    ShellIntegrationEvent::CommandEnd { .. } => {
+                                        if matches!(startup, Startup::Ready) {
+                                            restoring = false;
+                                        }
+                                        if let Some(event) = self.tmux_client.command_ended() {
+                                            (self.sink)(TerminalEvent::Tmux(event));
+                                        }
                                     }
-                                    _ => {}
                                 }
                                 follow_prompt.marker(marker, !startup_command_pending);
                                 self.report_idle_prompt(follow_prompt.idle);
@@ -1135,11 +1172,17 @@ impl Runner {
                         }
                         if installing && !output.is_hiding() {
                             let restore = restore.as_deref().filter(|_| integrated);
-                            self.finish_startup(shell, restore.or(post_login.as_deref()), std::mem::take(&mut typed));
+                            self.finish_startup(
+                                shell,
+                                restore.or(post_login.as_deref()),
+                                std::mem::take(&mut typed),
+                                integrated,
+                            );
                             startup = Startup::Ready;
                             self.announce_durable(replay_from);
                         }
                         self.end_replay_at_offset(output, decoder);
+                        self.write_tmux(shell);
                         // Raw bytes a transfer took have no place on the
                         // screen: no point maps into them.
                         if matches!(startup, Startup::Ready)
@@ -1175,10 +1218,12 @@ impl Runner {
                         if let Some(transfer) = &mut self.transfer {
                             transfer.connection_lost(same_shell);
                         }
-                        if let Some(left) = self.tmux.connection_lost(same_shell) {
-                            self.tmux_replies.clear();
-                            (self.sink)(TerminalEvent::Tmux(left));
+                        let left = self.tmux.connection_lost(same_shell);
+                        for event in self.tmux_client.connection_lost(left) {
+                            (self.sink)(TerminalEvent::Tmux(event));
                         }
+                        self.tmux_ask_session = false;
+                        self.tmux_deadline = None;
                         return Ok(cwd);
                     }
                     // Unreachable: `shell_tx` keeps the channel open.
@@ -1212,9 +1257,20 @@ impl Runner {
                             self.show(decoder.decode(output.reveal(), false));
                             self.report_integration(ShellIntegrationStatus::TimedOut);
                         }
-                        self.finish_startup(shell, post_login.as_deref(), std::mem::take(&mut typed));
+                        self.finish_startup(
+                            shell,
+                            post_login.as_deref(),
+                            std::mem::take(&mut typed),
+                            false,
+                        );
                         startup = Startup::Ready;
                         self.announce_durable(replay_from);
+                    }
+                },
+                () = tokio::time::sleep_until(self.tmux_deadline.unwrap_or_else(Instant::now)), if self.tmux_deadline.is_some() => {
+                    self.tmux_deadline = None;
+                    if let Some(event) = self.tmux_client.resume_timed_out() {
+                        (self.sink)(TerminalEvent::Tmux(event));
                     }
                 },
                 command = self.commands.recv() => match command.unwrap_or(Command::Detach) {
@@ -1230,15 +1286,27 @@ impl Runner {
                     | Command::UploadAtPrompt { .. }
                         if self.transferring() => {}
                     // In tmux view the shell is the tmux client reading
-                    // commands: only tmux commands go to it.
+                    // commands: only tmux commands go to it. So it is while
+                    // it may become one, attaching to tmux again.
                     Command::Data(_)
                     | Command::ConnectionData { .. }
                     | Command::FollowDirectory { .. }
                     | Command::UploadAtPrompt { .. }
-                        if self.tmux.is_active() => {}
+                        if self.tmux.is_active() || self.tmux_client.is_resuming() => {}
                     Command::Tmux(line, reply) => {
                         if self.tmux.is_active() && shell.write(&line).is_ok() {
-                            self.tmux_replies.push_back(reply);
+                            self.tmux_client.sent(reply);
+                        }
+                    }
+                    Command::TmuxHistory(pane, reply) => {
+                        let lines = self
+                            .tmux
+                            .is_active()
+                            .then(|| self.tmux_client.fetch_history(pane, reply))
+                            .flatten();
+                        if let Some(lines) = lines {
+                            // One write: tmux runs them with no pane read in between.
+                            let _ = shell.write(&self.tmux_lines(&lines));
                         }
                     }
                     Command::Data(bytes) => {
@@ -1327,14 +1395,62 @@ impl Runner {
         });
     }
 
-    fn finish_startup(&mut self, shell: &mut Shell, input: Option<&[u8]>, typed: Vec<u8>) {
+    /// Types the startup input, then the line that attaches to tmux again
+    /// if tmux view should come back, else what the user typed meanwhile.
+    /// `integrated`: Shell integration runs in the shell.
+    fn finish_startup(
+        &mut self,
+        shell: &mut Shell,
+        input: Option<&[u8]>,
+        typed: Vec<u8>,
+        integrated: bool,
+    ) {
+        let mut alone = true;
         if let Some(line) = self.split_startup_input.as_deref().or(input) {
+            alone = false;
             if shell.write(line).is_ok() {
                 self.split_startup_input = None;
             }
         }
+        // Only the attach line typed: Shell integration tells when it ends.
+        match self.tmux_client.start_resume(integrated && alone) {
+            Some(ResumeStart::Type(line)) => {
+                // What was typed meanwhile could reach tmux as commands.
+                let _ = shell.write(&startup_line(self.charset, &format!(" {line}")));
+                self.tmux_deadline = Some(Instant::now() + TMUX_RESUME_WAIT);
+                return;
+            }
+            Some(ResumeStart::Failed(event)) => (self.sink)(TerminalEvent::Tmux(event)),
+            None => {}
+        }
         if !typed.is_empty() {
             let _ = shell.write(&typed);
+        }
+    }
+
+    /// tmux command lines as one write.
+    fn tmux_lines(&self, lines: &[String]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for line in lines {
+            bytes.extend(self.charset.encode_input(line.as_bytes()));
+            bytes.push(b'\n');
+        }
+        bytes
+    }
+
+    /// Writes the tmux commands of the client's own.
+    fn write_tmux(&mut self, shell: &mut Shell) {
+        if std::mem::take(&mut self.tmux_ask_session)
+            && self.tmux.is_active()
+            && shell
+                .write(&self.tmux_lines(&[TmuxSession::QUERY.into()]))
+                .is_ok()
+        {
+            // Paired once written: a reply is for what was written before it.
+            self.tmux_client.asked_session();
+        }
+        if !self.tmux_client.is_resuming() {
+            self.tmux_deadline = None;
         }
     }
 
@@ -1348,27 +1464,17 @@ impl Runner {
             match piece {
                 Piece::Screen(bytes) => self.show_screen(bytes),
                 Piece::Tmux(event) => {
-                    match &event {
-                        // A line held as a possible trigger ended there.
-                        TmuxEvent::Entered => self.show_transfer_held(),
-                        TmuxEvent::Control(ControlEvent::Reply {
-                            ok,
-                            from_this_client: true,
-                            lines,
-                            ..
-                        }) => {
-                            if let Some(reply) = self.tmux_replies.pop_front() {
-                                let _ = reply.send(TmuxReply {
-                                    ok: *ok,
-                                    lines: lines.clone(),
-                                });
-                            }
-                        }
-                        // Commands still unanswered get no reply.
-                        TmuxEvent::Left(_) => self.tmux_replies.clear(),
-                        TmuxEvent::Control(_) => {}
+                    // A line held as a possible trigger ended there.
+                    if event == TmuxEvent::Entered {
+                        self.show_transfer_held();
                     }
-                    (self.sink)(TerminalEvent::Tmux(event));
+                    // Replies to commands sent before a restart are replayed too.
+                    let can_ask = self.replay_until.is_none();
+                    let handled = self.tmux_client.event(event, can_ask);
+                    self.tmux_ask_session |= handled.ask_session;
+                    for event in handled.events {
+                        (self.sink)(TerminalEvent::Tmux(event));
+                    }
                 }
             }
         }
@@ -1493,6 +1599,7 @@ impl Runner {
             }
             Command::Data(_)
             | Command::Tmux(..)
+            | Command::TmuxHistory(..)
             | Command::ConnectionData { .. }
             | Command::FollowDirectory { .. }
             | Command::UploadAtPrompt { .. }

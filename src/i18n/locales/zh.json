@@ -1559,7 +1559,8 @@
       "detach": "分离",
       "paneLabel": "tmux 窗格 %{{pane}}",
       "unavailable": "在 tmux 窗格中，广播不会输入，不设置 Shell 集成，拖入的文件也不会在终端中上传。",
-      "refused": "tmux 没有执行：{{message}}"
+      "refused": "tmux 没有执行：{{message}}",
+      "notResumed": "tmux 视图未能恢复：它显示的 tmux 会话已不存在。"
     }
   },
   "proxy": {

@@ -290,6 +290,23 @@ describe("workspace startup", () => {
     expect(tabPanes(state.tabs[2]!)[0]).toMatchObject({ durable, restoreConnection: { order: expect.any(Number) } });
   });
 
+  it("gives a restored Terminal back the tmux session its tmux view showed, and drops one that is not tmux's", () => {
+    const tmuxSession = { socket: "/tmp/tmux-1000/default", server: 42, session: 3, created: 1_700_000_000 };
+    const pane = (session: unknown, id = "t") => ({ type: "pane", pane: { id, kind: "remote-terminal", hostId: "kept", tmuxSession: session } });
+    const saved = workspaceLayoutSetting.parse({
+      activeId: "tmux",
+      tabs: [
+        { id: "tmux", layout: pane(tmuxSession) },
+        { id: "relative", layout: pane({ ...tmuxSession, socket: "tmux-1000/default" }, "r") },
+        { id: "negative", layout: pane({ ...tmuxSession, session: -1 }, "n") },
+      ],
+    });
+
+    expect(saved.tabs.map((tab) => tab.layout.type === "pane" && "tmuxSession" in tab.layout.pane)).toEqual([true, false, false]);
+    const state = restoreWorkspaceLayout(saved, [host], "connect");
+    expect(tabPanes(state.tabs[0]!)[0]).toMatchObject({ tmuxSession });
+  });
+
   it("starts on Home with restoration disabled and when no saved pane survives", () => {
     const saved = workspaceLayoutSetting.parse({
       activeId: "work",

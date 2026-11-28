@@ -125,11 +125,28 @@ export type TmuxNotification =
   | { type: "message" | "configError"; text: string }
   | { type: "unknown"; line: string };
 
-/** A remote Terminal entering or leaving tmux view (`tmux -CC`), or tmux notifying something in it. */
+/**
+ * The tmux session a tmux view shows, as tmux reported it (`terminal::tmux::TmuxSession` in core):
+ * its server's socket and process id, the session id (`$<n>`) and when it was created. Given back
+ * to `openRemoteTerminal` after a restart, the new shell attaches to that very session again.
+ */
+export interface TmuxSessionRef {
+  socket: string;
+  server: number;
+  session: number;
+  created: number;
+}
+
+/**
+ * A remote Terminal entering or leaving tmux view (`tmux -CC`), tmux notifying something in it,
+ * the session it shows, or a new shell that could not attach to that session again (`notResumed`).
+ */
 export type TmuxViewChange =
   | { type: "entered" }
   | { type: "notification"; notification: TmuxNotification }
-  | ({ type: "left" } & TmuxLeft);
+  | ({ type: "left" } & TmuxLeft)
+  | { type: "session"; session: TmuxSessionRef }
+  | { type: "notResumed" };
 
 /** tmux's answer to one command (`tmuxCommand`): `ok` is false for an error, `lines` what it printed. */
 export interface TmuxReply {
@@ -154,6 +171,8 @@ export type TerminalEvent =
   | { type: "tmux"; change: TmuxViewChange }
   /** In tmux view: what a tmux pane printed. Acknowledged like screen output once written. */
   | { type: "tmuxOutput"; pane: number; data: Uint8Array }
+  /** In tmux view: what draws a tmux pane as tmux holds it, from a reset (`tmuxHistory`); acknowledged the same way. */
+  | { type: "tmuxHistory"; pane: number; data: Uint8Array }
   | { type: "terminalLog" | "recording"; status: TerminalOutputStatus }
   | { type: "agentScreen"; request: AgentScreenRequest }
   | { type: "inTerminalTransfer"; question: TransferQuestion }
@@ -180,6 +199,7 @@ export type TerminalMessage =
   | { tmux: TmuxViewChange }
   /** `data` is base64. */
   | { tmuxOutput: { pane: number; data: string } }
+  | { tmuxHistory: { pane: number; data: string } }
   | { terminalLog: TerminalOutputStatus }
   | { recording: TerminalOutputStatus }
   | { agentScreen: AgentScreenRequest }
@@ -204,6 +224,9 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if ("tmux" in message) return { type: "tmux", change: message.tmux };
   if ("tmuxOutput" in message) {
     return { type: "tmuxOutput", pane: message.tmuxOutput.pane, data: Uint8Array.from(atob(message.tmuxOutput.data), (c) => c.charCodeAt(0)) };
+  }
+  if ("tmuxHistory" in message) {
+    return { type: "tmuxHistory", pane: message.tmuxHistory.pane, data: Uint8Array.from(atob(message.tmuxHistory.data), (c) => c.charCodeAt(0)) };
   }
   if ("terminalLog" in message) return { type: "terminalLog", status: message.terminalLog };
   if ("recording" in message) return { type: "recording", status: message.recording };
@@ -281,6 +304,14 @@ export type TmuxAction =
   /** `source` goes beside `target` on `side`. */
   | { type: "movePane"; source: number; target: number; side: TmuxDirection }
   | { type: "refreshClient"; cols: number; rows: number };
+
+/**
+ * Fetches a tmux pane's history in a Terminal in tmux view: it arrives as a `tmuxHistory` event
+ * before the pane's later output. Rejects when tmux could not give it.
+ */
+export function tmuxHistory(id: TerminalId, pane: number): Promise<void> {
+  return invoke("terminal_tmux_history", { id, pane });
+}
 
 /** Does `action` in a Terminal in tmux view and resolves with tmux's reply (rejects as `tmuxCommand` does). */
 export function tmuxAction(id: TerminalId, action: TmuxAction): Promise<TmuxReply> {

@@ -180,3 +180,68 @@ describe("tmux view: windows become tabs and panes become panes", () => {
     expect(serializeWorkspaceLayout(state).tabs.map((tab) => tab.id)).toEqual(["a", "b"]);
   });
 });
+
+describe("tmux view: attaching again after a drop", () => {
+  const session = { socket: "/tmp/tmux-1000/default", server: 42, session: 3, created: 1_700_000_000 };
+  const windows = [window(1, "c0de,80x24,0,0{40x24,0,0,1,39x24,41,0,2}"), window(2, "b25d,80x24,0,0,3", "logs")];
+  const gatewayOf = (state: TabsState) => tabPanes(state.tabs.find((tab) => tab.id === "a")!)[0]!;
+
+  it("brings the tabs back where they were, as the user left them, once and only once", () => {
+    let state = run(inTmuxView(),
+      { type: "tmuxSession", paneId: "g", session },
+      { type: "tmuxWindows", paneId: "g", windows, current: 1 });
+    // The user moved the tmux windows' tabs after the other tab, coloured one and focused a pane.
+    const first = tmuxTabId("g", 1);
+    state = run(state,
+      { type: "move", id: "b", to: 1 },
+      { type: "setTabColor", id: first, color: "green" },
+      { type: "focusPane", paneId: tmuxPaneId("g", 2) },
+      { type: "tmuxWindows", paneId: "g", windows });
+    expect(state.tabs.map((tab) => tab.id)).toEqual(["a", "b", first, tmuxTabId("g", 2)]);
+
+    const dropped = run(state, { type: "tmuxView", paneId: "g", active: false, resumable: true });
+    expect(dropped.tabs.map((tab) => tab.id)).toEqual(["a", "b"]);
+    expect(gatewayOf(dropped).tmuxSession).toEqual(session);
+
+    // Meanwhile another tab opened at the end.
+    const back = run(dropped,
+      { type: "open", tabId: "c", pane: { id: "c.1", kind: "local-terminal" } },
+      { type: "activate", id: "a" },
+      { type: "tmuxView", paneId: "g", active: true },
+      { type: "tmuxWindows", paneId: "g", windows, current: 1 });
+    expect(back.tabs.map((tab) => tab.id)).toEqual(["a", "b", first, tmuxTabId("g", 2), "c"]);
+    const tab = back.tabs.find(({ id }) => id === first)!;
+    expect(tab.color).toBe("green");
+    expect(tab.activePaneId).toBe(tmuxPaneId("g", 2));
+    // Reported again, the windows stay as they are: no tab twice.
+    const again = run(back, { type: "tmuxWindows", paneId: "g", windows });
+    expect(again.tabs.map((tab) => tab.id)).toEqual(back.tabs.map((tab) => tab.id));
+  });
+
+  it("forgets the session and the tabs once tmux view ended on purpose or could not come back", () => {
+    const shown = run(inTmuxView(),
+      { type: "tmuxSession", paneId: "g", session },
+      { type: "tmuxWindows", paneId: "g", windows });
+
+    const exited = run(shown, { type: "tmuxView", paneId: "g", active: false });
+    expect(gatewayOf(exited).tmuxSession).toBeUndefined();
+
+    const dropped = run(shown, { type: "tmuxView", paneId: "g", active: false, resumable: true });
+    const notResumed = run(dropped, { type: "tmuxSession", paneId: "g", session: undefined });
+    expect(gatewayOf(notResumed).tmuxSession).toBeUndefined();
+    // A later tmux view starts afresh, right after its Terminal.
+    const later = run(notResumed,
+      { type: "move", id: "a", to: 1 },
+      { type: "tmuxView", paneId: "g", active: true },
+      { type: "tmuxWindows", paneId: "g", windows });
+    expect(later.tabs.map((tab) => tab.id)).toEqual(["b", "a", tmuxTabId("g", 1), tmuxTabId("g", 2)]);
+    expect(later.tabs.find((tab) => tab.id === tmuxTabId("g", 1))!.activePaneId).toBe(tmuxPaneId("g", 1));
+  });
+
+  it("saves the session with its Terminal, so a restarted app attaches to it again", () => {
+    const state = run(inTmuxView(), { type: "tmuxSession", paneId: "g", session });
+
+    const saved = serializeWorkspaceLayout(state).tabs[0]!.layout;
+    expect(saved).toMatchObject({ type: "pane", pane: { id: "g", tmuxSession: session } });
+  });
+});

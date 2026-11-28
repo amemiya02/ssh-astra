@@ -1175,7 +1175,7 @@ fn in_tmux_view(shell: &Durable) -> bool {
     shell.tmux.iter().fold(false, |in_view, event| match event {
         TmuxEvent::Entered => true,
         TmuxEvent::Left(_) => false,
-        TmuxEvent::Control(_) => in_view,
+        _ => in_view,
     })
 }
 

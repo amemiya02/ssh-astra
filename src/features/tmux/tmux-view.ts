@@ -1,7 +1,7 @@
 import { OUTPUT_ACK_BATCH } from "@/features/terminal/output-acks";
 import { coalesceResizes } from "@/features/terminal/terminal-resize";
 import type { TmuxPaneChrome, TmuxWindow } from "@/features/workspace/tabs";
-import type { TerminalSize, TmuxAction, TmuxNotification, TmuxReply } from "@/lib/ipc/terminal";
+import type { TerminalSize, TmuxAction, TmuxNotification, TmuxReply, TmuxSessionRef } from "@/lib/ipc/terminal";
 import { paneCounts, parseTmuxLayout, tmuxLayoutPanes, type TmuxLayout } from "./tmux-layout";
 
 /** What tmux view asks of the Terminal tmux runs in. */
@@ -12,6 +12,8 @@ export interface TmuxViewApi {
   act(action: TmuxAction): Promise<TmuxReply>;
   /** Acknowledges written pane output (`terminal_output_ack`), as a Terminal's screen does. */
   acknowledge(bytes: number): void;
+  /** Fetches a pane's history (`terminal_tmux_history`): it comes to `history`; resolves once it was sent. */
+  history(pane: number): Promise<void>;
 }
 
 /**
@@ -24,12 +26,23 @@ export interface TmuxWindowsChange {
   chrome?: TmuxPaneChrome;
 }
 
-/** A Terminal's tmux view as the workspace sees it: entered or left, or its windows changed. */
-export type TmuxWorkspaceChange = { type: "view"; active: boolean } | ({ type: "windows" } & TmuxWindowsChange);
+/**
+ * A Terminal's tmux view as the workspace sees it: entered or left (`resumable` when the Connection
+ * dropped), its windows changed, or the session it shows (`undefined`: it could not come back).
+ */
+export type TmuxWorkspaceChange =
+  | { type: "view"; active: boolean; resumable?: boolean }
+  | { type: "session"; session: TmuxSessionRef | undefined }
+  | ({ type: "windows" } & TmuxWindowsChange);
 
 /** Where a tmux pane's output is drawn: its xterm. `done` runs once `data` is written. */
 export interface TmuxPaneScreen {
   write(data: Uint8Array, done: () => void): void;
+  /**
+   * Draws the pane's history, which starts with a full reset, after what was written before; quietly,
+   * as a restored screen (no bells, notifications or clipboard writes).
+   */
+  restore(data: Uint8Array, done: () => void): void;
   /** Its cell size and what its pane spends besides cells (padding, scrollbar), in px; `undefined` before it is drawn. */
   metrics?(): TmuxPaneMetrics | undefined;
 }
@@ -79,6 +92,8 @@ interface WindowState {
 
 interface PaneOutput {
   screen?: TmuxPaneScreen;
+  /** Its history, while no screen shows the pane (output before it is in it). */
+  history?: Uint8Array;
   pending: Uint8Array[];
   pendingBytes: number;
 }
@@ -86,8 +101,10 @@ interface PaneOutput {
 /**
  * One Terminal's tmux view: keeps tmux's windows as tmux reports them (listed on start and when the
  * attached session or its windows change, otherwise from notifications) and tells `update` each
- * change; routes each pane's output to its screen, acknowledging it once written (or at once while
- * no screen shows the pane, so a pane nobody looks at never holds the Host back); types into panes.
+ * change; fetches each pane's history once, the first time a window lists it, one pane at a time;
+ * routes each pane's history and output to its screen, acknowledging them once written (or at once
+ * while no screen shows the pane, so a pane nobody looks at never holds the Host back); types into
+ * panes.
  */
 export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsChange) => void) {
   const windows = new Map<number, WindowState>();
@@ -99,6 +116,33 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
   let metrics: TmuxPaneMetrics | undefined;
   let sizing = false;
   const resizes = coalesceResizes((_, size) => api.act({ type: "refreshClient", ...size }));
+  /** Panes whose history was asked for, and those still to ask for, in order. */
+  const fetched = new Set<number>();
+  const toFetch: number[] = [];
+  let fetching = false;
+
+  const fetchNext = () => {
+    if (closed || fetching) return;
+    const pane = toFetch.shift();
+    if (pane === undefined) return;
+    fetching = true;
+    void api.history(pane).catch(() => undefined).finally(() => {
+      fetching = false;
+      fetchNext();
+    });
+  };
+
+  /** Asks for the history of the panes no window listed before. */
+  const fetchNewPanes = () => {
+    for (const { layout } of windows.values()) {
+      for (const { pane } of tmuxLayoutPanes(layout)) {
+        if (fetched.has(pane)) continue;
+        fetched.add(pane);
+        toFetch.push(pane);
+      }
+    }
+    fetchNext();
+  };
 
   /** The client size for the shown window, sent once a pane has been measured. */
   const resize = () => {
@@ -129,6 +173,7 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
     });
     // A split or a closed pane changes what the shown window's panes need.
     resize();
+    fetchNewPanes();
   };
 
   /** Reads a drawn pane's metrics again; a change re-proportions the tabs and resizes tmux's client. */
@@ -227,6 +272,20 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
       }
     },
 
+    /** What draws a pane as tmux holds it: it replaces what the pane showed. */
+    history(pane: number, data: Uint8Array) {
+      if (closed) return;
+      const output = paneOutput(pane);
+      if (output.screen) {
+        output.screen.restore(data, () => acknowledge(data.byteLength));
+        return;
+      }
+      output.history = data;
+      output.pending = [];
+      output.pendingBytes = 0;
+      acknowledge(data.byteLength);
+    },
+
     /** What a pane printed. */
     output(pane: number, data: Uint8Array) {
       if (closed) return;
@@ -247,6 +306,8 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
     attach(pane: number, screen: TmuxPaneScreen): () => void {
       const output = paneOutput(pane);
       output.screen = screen;
+      if (output.history) screen.restore(output.history, () => undefined);
+      output.history = undefined;
       for (const data of output.pending) screen.write(data, () => undefined);
       output.pending = [];
       output.pendingBytes = 0;
@@ -290,6 +351,7 @@ export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsCha
     /** tmux view ended: nothing more is shown, listed or typed, and what was written is acknowledged. */
     close() {
       closed = true;
+      toFetch.length = 0;
       resizes.detach();
       windows.clear();
       panes.clear();
