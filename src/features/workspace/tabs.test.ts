@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { groupTabsByHost } from "./tab-groups";
 import type { Host } from "@/lib/ipc/hosts";
+import type { PaneDirection } from "./pane-layout";
 import {
   activePane,
+  activeTab,
   connectedHosts,
   canSplit,
   countTerminalsClosing,
@@ -99,6 +101,7 @@ describe("tabsReducer: tabs", () => {
     expect(state).toEqual({
       tabs: [source, tab("copy", [remote("new-shell", web)])],
       activeId: "copy",
+      tabHistory: ["remote"],
     });
   });
 
@@ -500,6 +503,147 @@ describe("tabsReducer: pane swaps", () => {
   ] as const)("ignores swaps $direction at the edge of the tab", ({ paneId, direction }) => {
     const state = tabsReducer(nestedSplit(), { type: "focusPane", paneId });
     expect(tabsReducer(state, { type: "swapPane", direction })).toBe(state);
+  });
+});
+
+describe("tabsReducer: focus by direction", () => {
+  // ┌─────┬─────┐
+  // │     │ a.2 │
+  // │ a.1 ├─────┤
+  // │     │ a.3 │
+  // └─────┴─────┘
+  function threePanes(): TabsState {
+    let state = withTabs(["a"], "a");
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.2") });
+    return tabsReducer(state, { type: "split", orientation: "vertical", pane: local("a.3") });
+  }
+  const focused = (state: TabsState) => activeTab(state)?.activePaneId;
+  const move = (state: TabsState, direction: PaneDirection) => tabsReducer(state, { type: "focusPaneInDirection", direction });
+
+  it.each([
+    ["a.3", "up", "a.2"],
+    ["a.2", "down", "a.3"],
+    ["a.2", "left", "a.1"],
+    ["a.3", "left", "a.1"],
+  ] as const)("moves focus from %s %s to %s", (from, direction, to) => {
+    const state = tabsReducer(threePanes(), { type: "focusPane", paneId: from });
+    expect(focused(move(state, direction))).toBe(to);
+  });
+
+  it("goes back to the pane it came from when the way back is an even tie", () => {
+    let state = tabsReducer(threePanes(), { type: "focusPane", paneId: "a.3" });
+    state = move(state, "left");
+    expect(focused(state)).toBe("a.1");
+    expect(focused(move(state, "right"))).toBe("a.3");
+    state = tabsReducer(state, { type: "focusPane", paneId: "a.2" });
+    state = move(state, "left");
+    expect(focused(move(state, "right"))).toBe("a.2");
+  });
+
+  it.each(["up", "down", "left"] as const)("does nothing %s at the tab's edge", (direction) => {
+    const state = tabsReducer(threePanes(), { type: "focusPane", paneId: "a.1" });
+    expect(move(state, direction)).toBe(state);
+  });
+
+  it("does nothing in a tab with one pane or with no tab open", () => {
+    const single = withTabs(["a"], "a");
+    expect(move(single, "right")).toBe(single);
+    expect(move(emptyTabs, "right")).toBe(emptyTabs);
+  });
+
+  it("only moves within the active tab", () => {
+    const state = tabsReducer(tabsReducer(threePanes(), { type: "open", tabId: "b", pane: local("b.1") }), { type: "focusPane", paneId: "a.1" });
+    const other = tabsReducer(state, { type: "activate", id: "b" });
+    expect(move(other, "right")).toBe(other);
+  });
+
+  it("while a pane is maximized, moves by the full layout and restores it", () => {
+    const state = tabsReducer(threePanes(), { type: "toggleMaximizePane" });
+    expect(activeTab(state)).toMatchObject({ activePaneId: "a.3", paneMaximized: true });
+    const moved = move(state, "up");
+    expect(activeTab(moved)).toMatchObject({ activePaneId: "a.2", paneMaximized: undefined });
+    expect(activeTab(moved)?.layout).toBe(activeTab(state)?.layout);
+  });
+
+  it("while a pane is maximized, stays maximized at the tab's edge", () => {
+    const state = tabsReducer(threePanes(), { type: "toggleMaximizePane" });
+    expect(move(state, "right")).toBe(state);
+  });
+});
+
+describe("tabsReducer: focus history", () => {
+  const focused = (state: TabsState) => activeTab(state)?.activePaneId;
+
+  it("closing the focused pane returns focus to the pane focused before it", () => {
+    let state = withTabs(["a"], "a");
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.2") });
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.3") });
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.4") });
+    state = tabsReducer(state, { type: "focusPane", paneId: "a.1" });
+    state = tabsReducer(state, { type: "focusPane", paneId: "a.3" });
+    state = tabsReducer(state, { type: "closePane", paneId: "a.3" });
+    expect(focused(state)).toBe("a.1");
+    state = tabsReducer(state, { type: "closePane", paneId: "a.1" });
+    expect(focused(state)).toBe("a.4");
+    state = tabsReducer(state, { type: "closePane", paneId: "a.4" });
+    expect(focused(state)).toBe("a.2");
+  });
+
+  it("skips panes that were closed in the meantime", () => {
+    let state = withTabs(["a"], "a");
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.2") });
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.3") });
+    state = tabsReducer(state, { type: "focusPane", paneId: "a.1" });
+    state = tabsReducer(state, { type: "focusPane", paneId: "a.3" });
+    state = tabsReducer(state, { type: "closePane", paneId: "a.1" });
+    state = tabsReducer(state, { type: "closePane", paneId: "a.3" });
+    expect(focused(state)).toBe("a.2");
+  });
+
+  it("closing a background pane keeps the focus and the way back", () => {
+    let state = withTabs(["a"], "a");
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.2") });
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: local("a.3") });
+    state = tabsReducer(state, { type: "focusPane", paneId: "a.1" });
+    state = tabsReducer(state, { type: "closePane", paneId: "a.2" });
+    expect(focused(state)).toBe("a.1");
+    state = tabsReducer(state, { type: "closePane", paneId: "a.1" });
+    expect(focused(state)).toBe("a.3");
+  });
+
+  it("closing the active tab returns to the tab active before it", () => {
+    let state = withTabs(["a", "b", "c", "d"], "a");
+    state = tabsReducer(state, { type: "activate", id: "c" });
+    state = tabsReducer(state, { type: "activate", id: "b" });
+    state = tabsReducer(state, { type: "close", id: "b" });
+    expect(state.activeId).toBe("c");
+    state = tabsReducer(state, { type: "close", id: "c" });
+    expect(state.activeId).toBe("a");
+  });
+
+  it("closing a newly opened tab returns to the tab it was opened from", () => {
+    let state = withTabs(["a", "b", "c"], "a");
+    state = tabsReducer(state, { type: "open", tabId: "new", pane: local("new.1") });
+    state = tabsReducer(state, { type: "closePane", paneId: "new.1" });
+    expect(state.activeId).toBe("a");
+  });
+
+  it("skips tabs closed in the meantime and falls back to the neighbour when no earlier tab is left", () => {
+    let state = withTabs(["a", "b", "c", "d"], "a");
+    state = tabsReducer(state, { type: "activate", id: "d" });
+    state = tabsReducer(state, { type: "activate", id: "b" });
+    state = tabsReducer(state, { type: "close", id: "d" });
+    state = tabsReducer(state, { type: "close", id: "a" });
+    state = tabsReducer(state, { type: "close", id: "b" });
+    expect(state.activeId).toBe("c");
+  });
+
+  it("keeps the state unchanged by actions that move no focus", () => {
+    let state = withTabs(["a", "b"], "a");
+    state = tabsReducer(state, { type: "activate", id: "b" });
+    const retitled = tabsReducer(state, { type: "retitle", paneId: "a.1", title: "vim" });
+    expect(retitled.tabHistory).toBe(state.tabHistory);
+    expect(tabsReducer(retitled, { type: "activate", id: "b" }).tabHistory).toEqual(["a"]);
   });
 });
 

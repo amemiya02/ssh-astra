@@ -16,6 +16,7 @@ export type WorkspaceCommand =
   | { type: "cycleTab"; step: 1 | -1 }
   | { type: "cyclePane"; step: 1 | -1 }
   | { type: "toggleMaximizePane" }
+  | { type: "focusPaneInDirection"; direction: PaneDirection }
   | { type: "swapPane"; direction: PaneDirection }
   | { type: "moveTab"; step: 1 | -1 }
   /** 0-based; -1 is the last tab. */
@@ -50,6 +51,13 @@ export const paneSwapShortcuts = [
   { name: "swapPaneDown", code: "ArrowDown", direction: "down" },
 ] as const;
 
+export const paneFocusShortcuts = [
+  { name: "focusPaneLeft", code: "ArrowLeft", direction: "left" },
+  { name: "focusPaneRight", code: "ArrowRight", direction: "right" },
+  { name: "focusPaneUp", code: "ArrowUp", direction: "up" },
+  { name: "focusPaneDown", code: "ArrowDown", direction: "down" },
+] as const;
+
 /** Command mark navigation a focused Terminal handles, by shortcut name. */
 const commandMarkShortcuts = [
   "previousCommand", "nextCommand", "selectToPreviousCommand", "selectToNextCommand",
@@ -63,6 +71,7 @@ const numberedTabShortcuts = [
 
 export const shortcutNames = [
   "newTab", "newWindow", "closePane", "splitRight", "splitDown", "toggleMaximizePane",
+  ...paneFocusShortcuts.map(({ name }) => name),
   ...paneSwapShortcuts.map(({ name }) => name),
   "nextTab", "previousTab", "nextPane", "previousPane", "moveTabRight", "moveTabLeft",
   ...numberedTabShortcuts,
@@ -112,6 +121,9 @@ const goToTab = (mod: Modifier): Binding[] =>
     command: { type: "goToTab", index: name === "lastTab" ? -1 : index },
   }));
 
+const paneFocusBindings = (mods: Modifier[]): Binding[] =>
+  paneFocusShortcuts.map(({ name, code, direction }) => ({ name, code, mods, command: { type: "focusPaneInDirection", direction } }));
+
 const paneSwapBindings = (mods: Modifier[]): Binding[] =>
   paneSwapShortcuts.map(({ name, code, direction }) => ({ name, code, mods, command: { type: "swapPane", direction } }));
 
@@ -143,6 +155,8 @@ const bindings: Record<Platform, Binding[]> = {
     { name: "splitRight", code: "KeyD", mods: ["meta"], command: split("horizontal") },
     { name: "splitDown", code: "KeyD", mods: ["meta", "shift"], command: split("vertical") },
     { name: "toggleMaximizePane", code: "Enter", mods: ["meta", "shift"], command: { type: "toggleMaximizePane" } },
+    // Cmd+arrows edit the line, Ctrl+arrows switch Spaces, Option+arrows move by word.
+    ...paneFocusBindings(["ctrl", "meta"]),
     ...paneSwapBindings(["meta", "alt"]),
     { name: "nextTab", code: "BracketRight", mods: ["meta", "shift"], command: { type: "cycleTab", step: 1 } },
     { name: "previousTab", code: "BracketLeft", mods: ["meta", "shift"], command: { type: "cycleTab", step: -1 } },
@@ -163,6 +177,8 @@ const bindings: Record<Platform, Binding[]> = {
     { name: "splitRight", code: "KeyE", mods: ["ctrl", "shift"], command: split("horizontal") },
     { name: "splitDown", code: "KeyO", mods: ["ctrl", "shift"], command: split("vertical") },
     { name: "toggleMaximizePane", code: "Enter", mods: ["ctrl", "shift"], command: { type: "toggleMaximizePane" } },
+    // Ctrl+arrows move by word or between commands, and Ctrl+Alt+arrows switch desktop workspaces.
+    ...paneFocusBindings(["alt", "shift"]),
     ...paneSwapBindings(["ctrl", "alt", "shift"]),
     { name: "nextTab", code: "PageDown", mods: ["ctrl"], command: { type: "cycleTab", step: 1 } },
     { name: "previousTab", code: "PageUp", mods: ["ctrl"], command: { type: "cycleTab", step: -1 } },

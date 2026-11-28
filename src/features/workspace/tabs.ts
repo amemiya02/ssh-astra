@@ -5,7 +5,7 @@ import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
 import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
 import type { AnsiHue } from "@/theme/monogram-ink";
-import { paneNeighbors, resizePaneLayout, type PaneDirection, type SplitResize } from "./pane-layout";
+import { paneInDirection, paneNeighbors, resizePaneLayout, type PaneDirection, type SplitResize } from "./pane-layout";
 import { workspaceHostName } from "./privacy-mode";
 import { evaluateTitleTemplate, type PaneTitleLive } from "./title-template";
 
@@ -104,6 +104,8 @@ export interface Tab {
   activePaneId: string;
   /** Temporarily show only the focused pane without changing the layout. */
   paneMaximized?: true;
+  /** Panes focused before the active one, most recent first; closing the active pane goes back to the first. */
+  focusHistory?: readonly string[];
   /** A tab title that takes precedence over the focused pane's automatic title. */
   customTitle?: string;
   color?: AnsiHue;
@@ -115,6 +117,8 @@ export interface Tab {
 export interface TabsState {
   tabs: Tab[];
   activeId: string | null;
+  /** Tabs active before the active one, most recent first; closing the active tab goes back to the first. */
+  tabHistory?: readonly string[];
 }
 
 export type TabMenuAction =
@@ -139,6 +143,8 @@ export type TabsAction =
   | ({ type: "resizeSplit"; tabId: string } & SplitResize)
   | { type: "focusPane"; paneId: string }
   | { type: "cyclePane"; step: 1 | -1 }
+  /** Focuses the active tab's pane next to the focused one (`paneInDirection`), ending a maximized view. */
+  | { type: "focusPaneInDirection"; direction: PaneDirection }
   | { type: "toggleMaximizePane" }
   | { type: "swapPane"; direction: PaneDirection }
   | { type: "closePane"; paneId: string }
@@ -331,7 +337,12 @@ function automaticTitle(pane: Pane, t: (key: TabTitleKey) => string, ordinal: nu
   }
 }
 
+/** Every change goes through here so the focus histories follow whatever moved focus. */
 export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
+  return recordFocus(state, reduceTabs(state, action));
+}
+
+function reduceTabs(state: TabsState, action: TabsAction): TabsState {
   switch (action.type) {
     case "saveTemporaryHost": {
       const { host } = action;
@@ -359,7 +370,7 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
         layout: { type: "pane", pane: action.pane },
         activePaneId: action.pane.id,
       };
-      return { tabs: [...state.tabs, tab], activeId: tab.id };
+      return { ...state, tabs: [...state.tabs, tab], activeId: tab.id };
     }
     case "duplicateTab":
       return duplicateTab(state, action);
@@ -436,6 +447,12 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       const next = panes[(index + action.step + count) % count]!;
       return replaceTab(state, { ...tab, activePaneId: next.id, paneMaximized: undefined });
     }
+    case "focusPaneInDirection": {
+      const tab = activeTab(state);
+      const next = tab && paneInDirection(tab.layout, tab.activePaneId, action.direction, tab.focusHistory);
+      if (!tab || !next) return state;
+      return replaceTab(state, { ...tab, activePaneId: next.id, paneMaximized: undefined });
+    }
     case "toggleMaximizePane": {
       const tab = activeTab(state);
       if (tab?.layout.type !== "split") return state;
@@ -461,8 +478,8 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       if (!layout) return closeTabs(state, tab.id, "close");
       const index = tabPanes(tab).findIndex((pane) => pane.id === action.paneId);
       const panes = layoutPanes(layout);
-      const activePaneId =
-        tab.activePaneId === action.paneId ? panes[Math.min(index, panes.length - 1)]!.id : tab.activePaneId;
+      const activePaneId = tab.activePaneId !== action.paneId ? tab.activePaneId
+        : mostRecent(tab.focusHistory, panes.map((pane) => pane.id)) ?? panes[Math.min(index, panes.length - 1)]!.id;
       return replaceTab(state, { ...tab, layout, activePaneId, paneMaximized: undefined });
     }
     case "retitle": {
@@ -554,7 +571,7 @@ function duplicateTab(state: TabsState, { id, tabId, paneIds }: Extract<TabsActi
   };
   const tabs = [...state.tabs];
   tabs.splice(index + 1, 0, copy);
-  return { tabs, activeId: tabId };
+  return { ...state, tabs, activeId: tabId };
 }
 
 /** What each tab asks to be notified about, for the window's tab activity. */
@@ -635,9 +652,52 @@ function closeTabs(
     return at !== index;
   });
   if (tabs.length === state.tabs.length) return state;
-  if (state.activeId === null || tabs.some((tab) => tab.id === state.activeId)) return { tabs, activeId: state.activeId };
-  const next = mode === "close" ? tabs[Math.min(index, tabs.length - 1)]?.id : id;
-  return { tabs, activeId: next ?? null };
+  if (state.activeId === null || tabs.some((tab) => tab.id === state.activeId)) return { ...state, tabs };
+  const next = mode === "close"
+    ? mostRecent(state.tabHistory, tabs.map((tab) => tab.id)) ?? tabs[Math.min(index, tabs.length - 1)]?.id
+    : id;
+  return { ...state, tabs, activeId: next ?? null };
+}
+
+/** The first of `history` still among `open`. */
+function mostRecent(history: readonly string[] | undefined, open: readonly string[]): string | undefined {
+  return history?.find((id) => open.includes(id));
+}
+
+/**
+ * Puts the tab (and in each tab the pane) that lost focus first in its history, and drops what
+ * closed. Unchanged histories keep their identity; an empty one is left out.
+ */
+function recordFocus(previous: TabsState, next: TabsState): TabsState {
+  if (previous === next) return next;
+  const before = new Map(previous.tabs.map((tab) => [tab.id, tab]));
+  let changed = false;
+  const tabs = next.tabs.map((tab) => {
+    const old = before.get(tab.id);
+    if (!old || (old.activePaneId === tab.activePaneId && old.layout === tab.layout)) return tab;
+    const focusHistory = nextHistory(tab.focusHistory, old.activePaneId, tab.activePaneId, tabPanes(tab).map((pane) => pane.id));
+    if (focusHistory === tab.focusHistory) return tab;
+    changed = true;
+    return { ...tab, focusHistory };
+  });
+  const tabsChanged = previous.tabs.length !== next.tabs.length || previous.activeId !== next.activeId;
+  const tabHistory = tabsChanged
+    ? nextHistory(next.tabHistory, previous.activeId, next.activeId, next.tabs.map((tab) => tab.id))
+    : next.tabHistory;
+  if (!changed && tabHistory === next.tabHistory) return next;
+  return { ...next, tabs: changed ? tabs : next.tabs, tabHistory };
+}
+
+function nextHistory(
+  history: readonly string[] | undefined,
+  left: string | null,
+  current: string | null,
+  open: readonly string[],
+): readonly string[] | undefined {
+  const candidates = left !== null && left !== current ? [left, ...(history ?? [])] : history ?? [];
+  const kept = candidates.filter((id, at) => id !== current && open.includes(id) && candidates.indexOf(id) === at);
+  if (kept.length === 0) return undefined;
+  return history && kept.length === history.length && kept.every((id, at) => id === history[at]) ? history : kept;
 }
 
 function tabOfPane(state: TabsState, paneId: string): Tab | undefined {
