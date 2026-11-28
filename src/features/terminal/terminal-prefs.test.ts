@@ -29,6 +29,7 @@ describe("terminal preferences", () => {
     expect(prefs.copyOnSelect).toBe(true);
     expect(prefs.rightClickPaste).toBe(false);
     expect(prefs.linkOpen).toBe("click");
+    expect(prefs.clipboardWrites).toBe("focused");
     expect(prefs.pasteImages).toBe(false);
     expect(prefs.shellIntegration).toBe(true);
     expect(prefs.commandHistory).toBe(false);
@@ -81,6 +82,7 @@ describe("terminal preferences", () => {
       copyOnSelect: false,
       rightClickPaste: false,
       linkOpen: "modifierClick" as const,
+      clipboardWrites: "always" as const,
       pasteImages: true,
       shellIntegration: false,
       commandHistory: true,
@@ -119,9 +121,11 @@ describe("terminal preferences", () => {
       bell: "both",
       exitBehavior: "close",
       linkOpen: "doubleClick",
+      clipboardWrites: "read",
     })).toMatchObject({
       exitBehavior: "keep",
       linkOpen: "click",
+      clipboardWrites: "focused",
       fontWeight: 900,
       lineHeight: 1,
       letterSpacing: 3,

@@ -39,6 +39,8 @@ export interface TerminalPrefs {
   copyOnSelect: boolean;
   /** Right-click pastes instead of opening the Terminal menu. */
   rightClickPaste: boolean;
+  /** When programs may write the local clipboard with OSC 52 (`xterm-clipboard.ts`); they can never read it. */
+  clipboardWrites: TerminalClipboardWrites;
   /** Whether a plain click opens a link, or only a click with Cmd (macOS) / Ctrl held (`linkClick`). */
   linkOpen: TerminalLinkOpen;
   /** Saves an image-only clipboard as a PNG and pastes its path. */
@@ -99,6 +101,9 @@ export const terminalExitBehaviors: readonly TerminalExitBehavior[] = ["keep", "
 /** How a click opens a link in a Terminal: any click, or only one with Cmd (macOS) / Ctrl held. */
 export type TerminalLinkOpen = "click" | "modifierClick";
 export const terminalLinkOpenModes: readonly TerminalLinkOpen[] = ["click", "modifierClick"];
+/** Never, only while the Terminal has the focus, or always. */
+export type TerminalClipboardWrites = "off" | "focused" | "always";
+export const terminalClipboardWriteModes: readonly TerminalClipboardWrites[] = ["off", "focused", "always"];
 export const defaultTitleTemplate = "{dir} — {command}";
 const maxTitleTemplateLength = 200;
 
@@ -152,6 +157,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   inlineImages: true,
   copyOnSelect: true,
   rightClickPaste: false,
+  clipboardWrites: "focused",
   linkOpen: "click",
   pasteImages: false,
   shellIntegration: true,
@@ -222,6 +228,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     inlineImages: bool(raw.inlineImages, d.inlineImages),
     copyOnSelect: bool(raw.copyOnSelect, d.copyOnSelect),
     rightClickPaste: bool(raw.rightClickPaste, d.rightClickPaste),
+    clipboardWrites: terminalClipboardWriteModes.find((mode) => mode === raw.clipboardWrites) ?? d.clipboardWrites,
     linkOpen: terminalLinkOpenModes.find((mode) => mode === raw.linkOpen) ?? d.linkOpen,
     pasteImages: bool(raw.pasteImages, d.pasteImages),
     shellIntegration: bool(raw.shellIntegration, d.shellIntegration),

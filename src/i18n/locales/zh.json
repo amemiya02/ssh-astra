@@ -1665,6 +1665,15 @@
         "label": "选中即复制",
         "description": "在终端中选中文本时自动复制到剪贴板。"
       },
+      "clipboardWrites": {
+        "label": "程序写入剪贴板",
+        "description": "允许终端里的程序（例如远端 Host 上的 vim 或 tmux）把文字放到本机剪贴板（OSC 52）。它们永远无法读取剪贴板。",
+        "options": {
+          "off": "从不",
+          "focused": "终端有焦点时",
+          "always": "总是"
+        }
+      },
       "autoLog": {
         "label": "自动记录终端日志",
         "description": "将新开的本地终端和已保存主机的终端输出保存为纯文本。"

@@ -1665,6 +1665,15 @@
         "label": "選取時複製",
         "description": "在終端機中選取文字時自動複製到剪貼簿。"
       },
+      "clipboardWrites": {
+        "label": "程式寫入剪貼簿",
+        "description": "允許終端機裡的程式（例如遠端 Host 上的 vim 或 tmux）把文字放到本機剪貼簿（OSC 52）。它們永遠無法讀取剪貼簿。",
+        "options": {
+          "off": "永不",
+          "focused": "終端機有焦點時",
+          "always": "一律"
+        }
+      },
       "autoLog": {
         "label": "自動記錄終端機輸出",
         "description": "將新開啟的本機終端機和已儲存主機的終端機輸出儲存為純文字。"

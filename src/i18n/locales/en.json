@@ -1665,6 +1665,15 @@
         "label": "Copy on select",
         "description": "Selecting text in a Terminal copies it to the clipboard."
       },
+      "clipboardWrites": {
+        "label": "Programs can copy to the clipboard",
+        "description": "Let programs in a Terminal, such as vim or tmux on a remote Host, put text on this computer's clipboard (OSC 52). They can never read it.",
+        "options": {
+          "off": "Never",
+          "focused": "When focused",
+          "always": "Always"
+        }
+      },
       "autoLog": {
         "label": "Automatically write Terminal logs",
         "description": "Save plain-text output from new Local terminals and Terminals on saved Hosts."
