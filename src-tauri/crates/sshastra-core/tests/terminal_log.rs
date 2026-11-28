@@ -311,3 +311,48 @@ fn recording_flushes_on_exit_across_large_and_incomplete_output_chunks() {
     assert_eq!(recorded, format!("{text}�"));
     assert!(std::fs::read_to_string(log).unwrap().is_empty());
 }
+
+#[test]
+fn a_slow_screen_pauses_output_without_losing_any_of_the_log() {
+    use sshastra_core::terminal::OutputFlow;
+    use std::time::Duration;
+
+    let folder = tempfile::tempdir().unwrap();
+    let registry = TerminalRegistry::default();
+    let output = Arc::new(TerminalOutput::new("Local", INITIAL_SIZE, None, |_, _| {}));
+    let (screen, received) = std::sync::mpsc::channel();
+    let mut sink = output.wrap(move |event| {
+        if let TerminalEvent::Output(bytes) = event {
+            let _ = screen.send(bytes.len());
+        }
+    });
+    let flow = output.flow();
+    let id = registry.insert_with_output(Box::new(ShellInput), output);
+    let path = registry.start_log(id, folder.path()).unwrap();
+    let lines = 200_000;
+    let expected: String = (0..lines).map(|line| format!("{line:08}\n")).collect();
+
+    let mut most_unacknowledged = 0;
+    let reader = std::thread::spawn({
+        let flow = flow.clone();
+        let text = expected.clone().replace('\n', "\r\n").into_bytes();
+        move || {
+            for chunk in text.chunks(16 * 1024) {
+                sink(TerminalEvent::Output(chunk.to_vec()));
+                flow.wait();
+            }
+            sink(TerminalEvent::Exit { code: Some(0) });
+        }
+    });
+    // The screen acknowledges a little at a time, slower than the reader produces.
+    while let Ok(bytes) = received.recv_timeout(Duration::from_secs(1)) {
+        most_unacknowledged = most_unacknowledged.max(flow.unacknowledged());
+        std::thread::sleep(Duration::from_millis(2));
+        registry.acknowledge_output(id, bytes).ok();
+    }
+    reader.join().unwrap();
+
+    assert!(most_unacknowledged > OutputFlow::LOW_WATER);
+    assert!(most_unacknowledged <= OutputFlow::HIGH_WATER + 16 * 1024);
+    assert!(std::fs::read_to_string(path).unwrap() == expected);
+}

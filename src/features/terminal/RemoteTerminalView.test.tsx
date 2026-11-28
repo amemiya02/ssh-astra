@@ -511,6 +511,36 @@ it("reports a long-running shell command only after that shell reports its exit 
   }
 });
 
+it("acknowledges the output it has written to its remote Terminal", async () => {
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  const ipc = vi.mocked(invoke);
+  ipc.mockImplementation(async (command) => command === "remote_terminal_open" ? { id: 7, savedHost: true } : undefined);
+  act(() => root.render(
+    <RemoteTerminalView paneId="ack-pane" host={host} onEditHost={() => {}} onClose={() => {}} />,
+  ));
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal); });
+    const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+      onEvent: { onmessage: (message: TerminalMessage) => void };
+    };
+    const chunk = Array.from(new TextEncoder().encode("y".repeat(20 * 1024)));
+    onEvent.onmessage(chunk);
+    onEvent.onmessage(chunk);
+    await new Promise<void>((resolve) => terminal.write("", resolve));
+    await act(async () => { await ipc.mock.results.find((_, i) => ipc.mock.calls[i]![0] === "remote_terminal_open")!.value; });
+    expect(ipc.mock.calls.filter(([command]) => command === "terminal_output_ack"))
+      .toEqual([["terminal_output_ack", { id: 7, bytes: 40 * 1024 }]]);
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+  }
+});
+
 it("tells its tab while a sign-in question waits for an answer", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);

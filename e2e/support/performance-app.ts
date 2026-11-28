@@ -466,3 +466,46 @@ export async function measureDesktop(binary: string, sshPort: number) {
   await withDriver(binary, measureLocal);
   await measureRemoteDesktop(binary, sshPort);
 }
+
+/** Endless output for a few seconds, then Ctrl-C: how long until the next command shows. */
+async function interruptOutput(browser: Browser, sample: Sampler) {
+  await delay(settleMs);
+  await paste(browser, `yes "$(printf '%063d' 0)"`);
+  const first = sample();
+  const samples = [first];
+  let sampleError: unknown;
+  const timer = setInterval(() => {
+    try { samples.push(sample()); } catch (error) { sampleError = error; }
+  }, 50);
+  try {
+    await browser.keys("Enter");
+    await delay(3000);
+    const interrupted = performance.now();
+    await browser.keys(["Control", "C"]);
+    await command(browser, `printf '\\nASTRA_%s\\n' INTERRUPTED`);
+    await waitFor(async () => {
+      const terminal = await activeTerminal(browser, 64);
+      return terminal?.tail.split("\n").includes("ASTRA_INTERRUPTED") ? terminal : undefined;
+    }, "Terminal line ASTRA_INTERRUPTED", 100, Number(process.env.INTERRUPT_WAIT_MS ?? 600_000));
+    const seconds = (performance.now() - interrupted) / 1000;
+    clearInterval(timer);
+    if (sampleError) throw sampleError;
+    emit({
+      terminal: "interrupt-output", outputSeconds: 3, secondsToNextCommand: seconds,
+      peakRssMib: Math.max(...samples.map(({ totalRssMib }) => totalRssMib)),
+      peakAppRssMib: Math.max(...samples.map(({ app }) => app.rssMib)),
+      beforeRssMib: first.totalRssMib,
+    });
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/** Only the remote Terminal output workloads, to compare a change to Terminal output. */
+export async function measureTerminalOutput(binary: string, sshPort: number) {
+  await withDriver(binary, async (browser, sample) => {
+    await openRemote(browser);
+    await bulkOutput(browser, sample);
+    await interruptOutput(browser, sample);
+  }, (home) => prepareSshHome(home, sshPort));
+}

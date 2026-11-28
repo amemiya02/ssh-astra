@@ -38,6 +38,7 @@ import { XtermView } from "./XtermView";
 import { shellIntegration, useShellIntegration } from "./shellIntegration";
 import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
+import { trackOutputAcks } from "./output-acks";
 import { notifyCommandFinished, watchTerminalNotifications } from "./terminal-notifications";
 import { watchTerminalProgress } from "./terminal-progress";
 import { TerminalCompletionList } from "./TerminalCompletionList";
@@ -313,6 +314,7 @@ export function TerminalSurface({
     shellIntegration.open(paneId);
     const stopReview = shellIntegration.store.subscribe(() => invalidateAgentReview(paneId));
     const output = terminalOutputs.track(paneId);
+    const acks = trackOutputAcks();
     if (moved?.log) output.status("log", { state: "active" });
     if (moved?.recording) output.status("recording", { state: "active" });
     const size = () => ({ cols: xterm.cols, rows: xterm.rows });
@@ -345,8 +347,13 @@ export function TerminalSurface({
         if (activityTabId !== undefined && event.data.length > 0) activity?.output(activityTabId);
         promptInput.beforeWrite();
         suggestions.hide();
-        if (e2eHooks) e2eHooks.trackOutput(xterm, event.data, afterOutput);
-        else xterm.write(event.data, afterOutput);
+        const bytes = event.data.byteLength;
+        const written = () => {
+          acks.written(bytes);
+          afterOutput();
+        };
+        if (e2eHooks) e2eHooks.trackOutput(xterm, event.data, written);
+        else xterm.write(event.data, written);
         return;
       }
       if (event.type === "cwd") {
@@ -430,6 +437,7 @@ export function TerminalSurface({
       unregisterMove?.();
       if (id !== undefined) void closeTerminal(id).catch(() => undefined);
       id = undefined;
+      acks.detach();
       shellIntegration.close(paneId);
       const message =
         event.code === null
@@ -446,6 +454,7 @@ export function TerminalSurface({
           return;
         }
         id = opened;
+        acks.attach(opened);
         shellIntegration.attach(paneId, opened);
         suggestions.refresh();
         output.attach(opened);
@@ -498,6 +507,7 @@ export function TerminalSurface({
 
     return () => {
       lifetime.abort();
+      acks.detach();
       suggestionsRef.current = null;
       completionRef.current = null;
       marksRef.current = null;
