@@ -260,6 +260,33 @@ export async function drainTerminalWrites(ids: readonly TerminalId[]): Promise<v
   await Promise.allSettled(ids.flatMap((id) => [...pendingWrites.get(id) ?? []]));
 }
 
+type TmuxDirection = "left" | "right" | "up" | "down";
+
+/**
+ * One thing done to tmux's windows and panes, or to the size of the app's tmux client
+ * (`terminal::tmux::TmuxAction` in core, which builds the tmux command). Windows and panes are
+ * the ids tmux reported.
+ */
+export type TmuxAction =
+  /** `horizontal`: the new pane goes beside; `vertical`: below. */
+  | { type: "splitPane"; pane: number; orientation: "horizontal" | "vertical" }
+  | { type: "killPane" | "selectPane"; pane: number }
+  | { type: "killWindow" | "selectWindow"; window: number }
+  /** A blank name gives the naming back to tmux. */
+  | { type: "renameWindow"; window: number; name: string }
+  /** Moves the pane's edge on that side by `cells`. */
+  | { type: "resizePane"; pane: number; direction: TmuxDirection; cells: number }
+  | { type: "resizePaneTo"; pane: number; cols?: number; rows?: number }
+  | { type: "swapPane"; source: number; target: number }
+  /** `source` goes beside `target` on `side`. */
+  | { type: "movePane"; source: number; target: number; side: TmuxDirection }
+  | { type: "refreshClient"; cols: number; rows: number };
+
+/** Does `action` in a Terminal in tmux view and resolves with tmux's reply (rejects as `tmuxCommand` does). */
+export function tmuxAction(id: TerminalId, action: TmuxAction): Promise<TmuxReply> {
+  return invoke("terminal_tmux_action", { id, action });
+}
+
 /**
  * Sends one tmux command line to a Terminal in tmux view, e.g. `detach-client`, and resolves with
  * tmux's reply. Rejects when the Terminal is not in tmux view or leaves it before the reply.

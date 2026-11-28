@@ -41,6 +41,7 @@ import {
   resizeTerminal,
   saveClipboardImage,
   setTerminalBroadcasting,
+  tmuxAction,
   tmuxCommand,
   uploadAtPrompt,
   writeTerminal,
@@ -681,6 +682,7 @@ export function TerminalSurface({
     const enterTmux = () => {
       const view = createTmuxView({
         command: (command) => id === undefined ? Promise.reject(new Error("not open")) : tmuxCommand(id, command),
+        act: (action) => id === undefined ? Promise.reject(new Error("not open")) : tmuxAction(id, action),
         acknowledge: acknowledgeTmux,
       }, (change) => onTmuxRef.current?.({ type: "windows", ...change }));
       tmuxViews.open(paneId, view);
@@ -1109,7 +1111,7 @@ export function TerminalSurface({
       </div>
       {tmuxView && (
         <div className="border-border text-muted-foreground flex shrink-0 items-center gap-2 border-t px-3 py-1 text-xs" role="status">
-          <span className="min-w-0 flex-1">{t("terminal.tmuxView.active")}</span>
+          <span className="min-w-0 flex-1">{t("terminal.tmuxView.active")} {t("terminal.tmuxView.unavailable")}</span>
           <Button type="button" size="xs" variant="outline" onClick={() => tmuxDetachRef.current?.()}>
             {t("terminal.tmuxView.detach")}
           </Button>

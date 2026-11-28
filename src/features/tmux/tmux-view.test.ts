@@ -1,12 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OUTPUT_ACK_BATCH } from "@/features/terminal/output-acks";
 import { tabPanes, tabsReducer, type TabsState } from "@/features/workspace/tabs";
-import type { TmuxReply } from "@/lib/ipc/terminal";
-import { createTmuxView, LIST_WINDOWS, PENDING_PANE_OUTPUT, type TmuxWindowsChange } from "./tmux-view";
+import type { TmuxAction, TmuxReply } from "@/lib/ipc/terminal";
+import { RESIZE_SEND_MS } from "@/features/terminal/terminal-resize";
+import { parseTmuxLayout } from "./tmux-layout";
+import { createTmuxView, LIST_WINDOWS, PENDING_PANE_OUTPUT, tmuxClientSize, type TmuxPaneMetrics, type TmuxWindowsChange } from "./tmux-view";
 
 /** A fake tmux: replies to `list-windows` with `listing`, records every command. */
-function fakeTmux(listing: string[]) {
+function fakeTmux(listing: string[], refuse?: (action: TmuxAction) => string | undefined) {
   const commands: string[] = [];
+  const actions: TmuxAction[] = [];
   const acknowledged: number[] = [];
   const changes: TmuxWindowsChange[] = [];
   const view = createTmuxView({
@@ -14,9 +17,14 @@ function fakeTmux(listing: string[]) {
       commands.push(command);
       return Promise.resolve<TmuxReply>(command === LIST_WINDOWS ? { ok: true, lines: listing } : { ok: true, lines: [] });
     },
+    act(action) {
+      actions.push(action);
+      const refused = refuse?.(action);
+      return Promise.resolve<TmuxReply>(refused === undefined ? { ok: true, lines: [] } : { ok: false, lines: [refused] });
+    },
     acknowledge: (bytes) => acknowledged.push(bytes),
   }, (change) => changes.push(change));
-  return { view, commands, acknowledged, changes, last: () => changes.at(-1) };
+  return { view, commands, actions, acknowledged, changes, last: () => changes.at(-1) };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -59,6 +67,15 @@ describe("tmux view", () => {
     expect(tmux.last()!.current).toBe(1);
     tmux.view.notification({ type: "windowClose", window: 1 });
     expect(tmux.last()!.windows).toEqual([]);
+  });
+
+  it("closes a window killed from the app, which tmux reports as leaving the session", async () => {
+    const tmux = fakeTmux(["@1 1 %1 b25d,80x24,0,0,1 b25d,80x24,0,0,1 bash", "@2 0 %2 b25d,80x24,0,0,2 b25d,80x24,0,0,2 logs"]);
+    tmux.view.start();
+    await settle();
+
+    tmux.view.notification({ type: "unlinkedWindowClose", window: 2 });
+    expect(tmux.last()!.windows.map((window) => window.id)).toEqual([1]);
   });
 
   it("becomes tabs and panes in the workspace", async () => {
@@ -114,3 +131,58 @@ describe("tmux view", () => {
     expect(tmux.commands).toHaveLength(1);
   });
 });
+
+describe("tmux view: the app's actions and its size", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const metrics: TmuxPaneMetrics = { cellWidth: 10, cellHeight: 20, chromeWidth: 30, chromeHeight: 16 };
+  const screen = { write: () => undefined, metrics: () => metrics };
+
+  it("does what the app asks in order and resolves with tmux's refusal, if any", async () => {
+    const tmux = fakeTmux([], (action) => action.type === "splitPane" ? "no space for new pane" : undefined);
+
+    await expect(tmux.view.run([{ type: "selectPane", pane: 2 }])).resolves.toBeUndefined();
+    await expect(tmux.view.run([{ type: "splitPane", pane: 2, orientation: "vertical" }, { type: "killPane", pane: 3 }]))
+      .resolves.toBe("no space for new pane");
+    expect(tmux.actions.map((action) => action.type)).toEqual(["selectPane", "splitPane", "killPane"]);
+  });
+
+  it("sizes tmux's client to the tab, for the shown window's panes and what each pane needs besides its cells", () => {
+    // Two panes side by side: each loses 30px; tmux's border between them is a cell the app does not draw.
+    const layout = parseTmuxLayoutOrThrow("c0de,80x24,0,0{40x24,0,0,1,39x24,41,0,2}");
+    expect(tmuxClientSize({ width: 1000, height: 500 }, metrics, layout)).toEqual({ cols: 95, rows: 24 });
+    // Stacked: each loses 16px, and the border between is a row.
+    const stacked = parseTmuxLayoutOrThrow("c0de,80x24,0,0[80x12,0,0,1,80x11,0,13,2]");
+    expect(tmuxClientSize({ width: 1000, height: 500 }, metrics, stacked)).toEqual({ cols: 97, rows: 24 });
+  });
+
+  it("tells tmux the tab's size once a pane can be measured, coalesced while the Window is dragged", async () => {
+    const tmux = fakeTmux(["@1 1 %1 b25d,80x24,0,0,1 b25d,80x24,0,0,1 bash"]);
+    tmux.view.start();
+    await settle();
+    tmux.view.area(1, { width: 830, height: 500 });
+    expect(tmux.actions).toEqual([]);
+
+    vi.useFakeTimers();
+    tmux.view.attach(1, screen);
+    expect(tmux.actions).toEqual([{ type: "refreshClient", cols: 80, rows: 24 }]);
+    // What each pane needs besides its cells, in cells, for the tab's proportions.
+    expect(tmux.last()!.chrome).toEqual({ cols: 3, rows: 0.8 });
+    for (const width of [900, 950, 1030]) tmux.view.area(1, { width, height: 500 });
+    await vi.advanceTimersByTimeAsync(RESIZE_SEND_MS * 2);
+    expect(tmux.actions).toEqual([{ type: "refreshClient", cols: 80, rows: 24 }, { type: "refreshClient", cols: 100, rows: 24 }]);
+
+    tmux.view.close();
+    tmux.view.area(1, { width: 500, height: 500 });
+    await vi.advanceTimersByTimeAsync(RESIZE_SEND_MS * 2);
+    expect(tmux.actions).toHaveLength(2);
+  });
+});
+
+function parseTmuxLayoutOrThrow(description: string) {
+  const layout = parseTmuxLayout(description);
+  if (!layout) throw new Error(description);
+  return layout;
+}

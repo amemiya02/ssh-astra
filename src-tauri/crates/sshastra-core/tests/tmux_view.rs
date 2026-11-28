@@ -5,7 +5,9 @@
 //! the output offsets and the Terminal log never hold control mode bytes.
 //! New windows and splits come with their layouts and their panes' output,
 //! and a pane's output nobody acknowledges holds the Terminal back like
-//! screen output does.
+//! screen output does. What the app does to tmux's windows and panes
+//! (`TmuxAction`) happens in tmux, and the layout tmux then notifies, which
+//! the app shows, is tmux's own.
 
 mod support;
 
@@ -21,7 +23,8 @@ use sshastra_core::ssh::{
     RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::tmux::{
-    ControlEvent, Notification, PaneId, TmuxEvent, TmuxLeft, TmuxReply, WindowId,
+    ControlEvent, Direction, Notification, PaneId, SplitOrientation, TmuxAction, TmuxEvent,
+    TmuxLeft, TmuxReply, WindowId,
 };
 use sshastra_core::terminal::{
     ConnectionState, OutputBuffer, OutputFlow, TerminalEvent, TerminalId, TerminalOutput,
@@ -503,5 +506,329 @@ async fn a_panes_unacknowledged_output_holds_the_terminal_back() {
     shell
         .wait_for(|shell| shell.pane_text(pane).contains("\r\n300000\r\n"))
         .await;
+    sshd.run_as_tester(&format!("tmux kill-session -t {session}"));
+}
+
+/// A tmux window's layout as tmux describes it (`#{window_layout}`), read
+/// here independently of the app's parser.
+#[derive(Debug, Clone, PartialEq)]
+enum Cell {
+    Pane {
+        pane: u32,
+        cols: u32,
+        rows: u32,
+    },
+    Split {
+        horizontal: bool,
+        cols: u32,
+        rows: u32,
+        children: Vec<Cell>,
+    },
+}
+
+impl Cell {
+    fn parse(description: &str) -> Self {
+        let (_checksum, rest) = description.split_once(',').unwrap();
+        let mut chars = rest.chars().peekable();
+        let cell = Self::read(&mut chars);
+        assert!(chars.next().is_none(), "{description}");
+        cell
+    }
+
+    fn read(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Self {
+        let number = |chars: &mut std::iter::Peekable<std::str::Chars<'_>>| {
+            let mut digits = String::new();
+            while let Some(c) = chars.next_if(char::is_ascii_digit) {
+                digits.push(c);
+            }
+            digits.parse::<u32>().unwrap()
+        };
+        let cols = number(chars);
+        assert_eq!(chars.next(), Some('x'));
+        let rows = number(chars);
+        for _ in 0..2 {
+            assert_eq!(chars.next(), Some(','));
+            number(chars);
+        }
+        match chars.next() {
+            Some(',') => Self::Pane {
+                pane: number(chars),
+                cols,
+                rows,
+            },
+            Some(open @ ('{' | '[')) => {
+                let mut children = vec![Self::read(chars)];
+                while chars.next_if_eq(&',').is_some() {
+                    children.push(Self::read(chars));
+                }
+                assert_eq!(chars.next(), Some(if open == '{' { '}' } else { ']' }));
+                Self::Split {
+                    horizontal: open == '{',
+                    cols,
+                    rows,
+                    children,
+                }
+            }
+            other => panic!("not a layout cell: {other:?}"),
+        }
+    }
+
+    fn panes(&self) -> Vec<u32> {
+        match self {
+            Self::Pane { pane, .. } => vec![*pane],
+            Self::Split { children, .. } => children.iter().flat_map(Self::panes).collect(),
+        }
+    }
+
+    fn width_of(&self, wanted: u32) -> Option<u32> {
+        match self {
+            Self::Pane { pane, cols, .. } => (*pane == wanted).then_some(*cols),
+            Self::Split { children, .. } => children.iter().find_map(|c| c.width_of(wanted)),
+        }
+    }
+
+    /// Split orientations from the root, `h` side by side, `v` stacked, and
+    /// panes as `%n`.
+    fn shape(&self) -> String {
+        match self {
+            Self::Pane { pane, .. } => format!("%{pane}"),
+            Self::Split {
+                horizontal,
+                children,
+                ..
+            } => {
+                let inner: Vec<_> = children.iter().map(Self::shape).collect();
+                format!(
+                    "{}({})",
+                    if *horizontal { 'h' } else { 'v' },
+                    inner.join(" ")
+                )
+            }
+        }
+    }
+}
+
+impl Shell {
+    /// Sends what the app sends for `action` and takes events until tmux
+    /// answers it.
+    async fn act(&mut self, action: TmuxAction) {
+        let reply = self.tmux_reply(&action.command_line()).await;
+        assert!(reply.ok, "{action:?}: {reply:?}");
+    }
+
+    /// The window's layout once the one tmux last notified (what the app
+    /// shows) is tmux's current one.
+    async fn settled_layout(&mut self, window: WindowId) -> (Cell, u32, u32) {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let listed = self
+                .tmux_reply(&format!(
+                    "display-message -p -t @{} '#{{window_layout}}'",
+                    window.0
+                ))
+                .await;
+            let current = listed.lines[0].clone();
+            if self.layout_of(window) == Some(current.as_str()) {
+                let cell = Cell::parse(&current);
+                let (Cell::Pane { cols, rows, .. } | Cell::Split { cols, rows, .. }) = cell.clone();
+                return (cell, cols, rows);
+            }
+            assert!(
+                Instant::now() < deadline,
+                "tmux notified {:?}, its layout is {current}",
+                self.layout_of(window)
+            );
+            self.settle().await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_app_does_to_panes_and_windows_happens_in_tmux_and_comes_back_as_tmuxs_layout() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = Shell::open(&sshd).await;
+    let session = session_name();
+    shell.type_line(&format!("tmux -CC -f /dev/null new-session -s {session}"));
+    shell
+        .wait_for(|shell| {
+            shell.in_view() && shell.notified(|n| matches!(n, Notification::SessionChanged { .. }))
+        })
+        .await;
+    let ids = shell
+        .tmux_reply("display-message -p '#{window_id} #{pane_id}'")
+        .await;
+    let (window, first) = ids.lines[0].split_once(' ').unwrap();
+    let window = WindowId(window[1..].parse().unwrap());
+    let p1 = pane_id(first);
+
+    // The size the app measured for its tmux tabs becomes the window's.
+    shell
+        .act(TmuxAction::RefreshClient {
+            cols: 120,
+            rows: 40,
+        })
+        .await;
+    shell
+        .wait_for(|shell| {
+            shell
+                .layout_of(window)
+                .is_some_and(|l| l.contains("120x40"))
+        })
+        .await;
+    assert_eq!(shell.settled_layout(window).await.1, 120);
+
+    // Split beside, then below the new pane.
+    shell
+        .act(TmuxAction::SplitPane {
+            pane: p1,
+            orientation: SplitOrientation::Horizontal,
+        })
+        .await;
+    let (layout, cols, rows) = shell.settled_layout(window).await;
+    assert_eq!((cols, rows), (120, 40));
+    let p2 = PaneId(layout.panes()[1]);
+    assert_eq!(layout.shape(), format!("h(%{} %{})", p1.0, p2.0));
+    shell
+        .act(TmuxAction::SplitPane {
+            pane: p2,
+            orientation: SplitOrientation::Vertical,
+        })
+        .await;
+    let (layout, ..) = shell.settled_layout(window).await;
+    let p3 = PaneId(layout.panes()[2]);
+    assert_eq!(
+        layout.shape(),
+        format!("h(%{} v(%{} %{}))", p1.0, p2.0, p3.0)
+    );
+
+    // A divider dragged to a width, then a keyboard step to the right.
+    shell
+        .act(TmuxAction::ResizePaneTo {
+            pane: p1,
+            cols: Some(50),
+            rows: None,
+        })
+        .await;
+    let (layout, ..) = shell.settled_layout(window).await;
+    assert_eq!(layout.width_of(p1.0), Some(50));
+    shell
+        .act(TmuxAction::ResizePane {
+            pane: p1,
+            direction: Direction::Right,
+            cells: 5,
+        })
+        .await;
+    let (layout, ..) = shell.settled_layout(window).await;
+    assert_eq!(layout.width_of(p1.0), Some(55));
+
+    // Dropped in the middle of another pane: they trade places.
+    shell
+        .act(TmuxAction::SwapPane {
+            source: p1,
+            target: p3,
+        })
+        .await;
+    let (layout, ..) = shell.settled_layout(window).await;
+    assert_eq!(
+        layout.shape(),
+        format!("h(%{} v(%{} %{}))", p3.0, p2.0, p1.0)
+    );
+    // Dropped on another pane's lower half: it goes below that pane.
+    shell
+        .act(TmuxAction::MovePane {
+            source: p1,
+            target: p3,
+            side: Direction::Down,
+        })
+        .await;
+    let (layout, ..) = shell.settled_layout(window).await;
+    assert_eq!(
+        layout.shape(),
+        format!("h(v(%{} %{}) %{})", p3.0, p1.0, p2.0)
+    );
+
+    // Focus follows the app's click.
+    shell.act(TmuxAction::SelectPane { pane: p2 }).await;
+    shell
+        .wait_for(|shell| {
+            shell.notified(
+                |n| matches!(n, Notification::WindowPaneChanged { window: w, pane } if *w == window && *pane == p2),
+            )
+        })
+        .await;
+
+    // A name with quotes, a format, a command separator and a variable
+    // arrives as typed (tmux itself keeps `$` in names as `\$`).
+    let name = "it's #{pane_id}; kill-server \\$HOME";
+    shell
+        .act(TmuxAction::RenameWindow {
+            window,
+            name: "it's #{pane_id}; kill-server $HOME".into(),
+        })
+        .await;
+    shell
+        .wait_for(|shell| {
+            shell.notified(
+                |n| matches!(n, Notification::WindowRenamed { window: w, name: got } if *w == window && got == name),
+            )
+        })
+        .await;
+    let listed = shell
+        .tmux_reply(&format!(
+            "display-message -p -t @{} '#{{window_name}}'",
+            window.0
+        ))
+        .await;
+    assert_eq!(listed.lines, [name]);
+    // A blank name gives naming back to tmux: the window is named after its program again.
+    shell
+        .act(TmuxAction::RenameWindow {
+            window,
+            name: String::new(),
+        })
+        .await;
+    shell
+        .wait_for(|shell| {
+            shell.notified(
+                |n| matches!(n, Notification::WindowRenamed { window: w, name } if *w == window && name == "bash"),
+            )
+        })
+        .await;
+
+    // Closing a pane.
+    shell.act(TmuxAction::KillPane { pane: p3 }).await;
+    let (layout, ..) = shell.settled_layout(window).await;
+    assert_eq!(layout.shape(), format!("h(%{} %{})", p1.0, p2.0));
+
+    // Switching to a window and closing one.
+    shell.tmux_command("new-window");
+    shell
+        .wait_for(|shell| shell.windows_added().len() == 2)
+        .await;
+    let second = shell.windows_added()[1];
+    shell.act(TmuxAction::SelectWindow { window }).await;
+    shell
+        .wait_for(|shell| {
+            shell.tmux.iter().rev().find_map(|event| match event {
+                TmuxEvent::Control(ControlEvent::Notification(
+                    Notification::SessionWindowChanged { window: w, .. },
+                )) => Some(*w),
+                _ => None,
+            }) == Some(window)
+        })
+        .await;
+    shell.act(TmuxAction::KillWindow { window: second }).await;
+    shell
+        .wait_for(|shell| {
+            // Killed, the window leaves the session before it closes.
+            shell.notified(|n| matches!(n,
+                Notification::WindowClose { window: w } | Notification::UnlinkedWindowClose { window: w }
+                if *w == second))
+        })
+        .await;
+    let windows = shell.tmux_reply("list-windows -F '#{window_id}'").await;
+    assert_eq!(windows.lines, [format!("@{}", window.0)]);
     sshd.run_as_tester(&format!("tmux kill-session -t {session}"));
 }

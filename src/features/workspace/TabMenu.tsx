@@ -45,8 +45,7 @@ export function TabMenu({ tab, vertical, onAction, onRename, onSaveTemporaryHost
         keepFocus.current = false;
         renameOnClose.current = false;
       }}>
-        {/* tmux names a tmux window's tab, and closes it. */}
-        <ContextMenuItem disabled={tab.tmux !== undefined} onSelect={() => {
+        <ContextMenuItem onSelect={() => {
           renameOnClose.current = true;
         }}>
           <Pencil />
@@ -116,7 +115,7 @@ export function TabMenu({ tab, vertical, onAction, onRename, onSaveTemporaryHost
         )}
         <TerminalOutputMenuItems paneId={tab.activePaneId} />
         <ContextMenuSeparator />
-        <ContextMenuItem disabled={tab.locked || tab.tmux !== undefined} onSelect={() => onAction({ type: "close", id: tab.id })}>
+        <ContextMenuItem disabled={tab.locked} onSelect={() => onAction({ type: "close", id: tab.id })}>
           <X />
           {t("tabs.closeTab")}
         </ContextMenuItem>
