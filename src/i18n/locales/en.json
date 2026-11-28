@@ -1001,6 +1001,9 @@
       "copyCommandAndOutput": "Copy command and output",
       "rerun": "Run again"
     },
+    "stickyCommand": {
+      "goTo": "Go to command"
+    },
     "commandOutline": {
       "title": "Command outline",
       "tab": "Commands",
@@ -1587,6 +1590,14 @@
       "commandDecorations": {
         "label": "Command marks",
         "description": "Mark each command at the start of its prompt line and on the scrollbar: success, failure or still running. Point at a mark to see when it started, how long it took and its exit code. Requires Shell integration."
+      },
+      "stickyCommand": {
+        "label": "Pin command while scrolling",
+        "description": "While you scroll through a long output, its command line stays at the top of the Terminal. Click it to go back to the command. Requires Shell integration."
+      },
+      "stickyCommandExclude": {
+        "label": "Commands not to pin",
+        "description": "Program names, separated by spaces. Their output never pins its command line."
       },
       "confirmMultilinePaste": {
         "label": "Confirm multi-line paste",

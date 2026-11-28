@@ -61,6 +61,10 @@ export interface TerminalPrefs {
   confirmMultilinePaste: boolean;
   /** Mark each Shell integration command at its prompt and on the scrollbar (`command-decorations.ts`). */
   commandDecorations: boolean;
+  /** Pin the command line above its output while scrolling through it (`sticky-command.ts`). */
+  stickyCommand: boolean;
+  /** Command names (the program, without its directory) never pinned. */
+  stickyCommandExclude: readonly string[];
 }
 
 export const minFontSize = 8;
@@ -68,6 +72,23 @@ export const maxFontSize = 32;
 export const cursorStyles = ["block", "bar", "underline"] as const;
 export const terminalBellModes = ["none", "flash", "sound"] as const;
 export type TerminalTitleSource = "shell" | "host";
+
+/** Programs that draw their own screen or leave nothing worth pinning. */
+export const defaultStickyCommandExclude: readonly string[] = [
+  "clear", "reset", "exit", "history", "less", "more", "most", "man", "top", "htop", "btop", "watch",
+  "vi", "vim", "nvim", "nano", "emacs", "tmux", "screen",
+];
+
+const maxStickyCommandExclude = 100;
+
+/** Single words without control characters, each once; anything but a list gives the defaults. */
+export function normalizeCommandNames(raw: unknown): readonly string[] {
+  if (!Array.isArray(raw)) return defaultStickyCommandExclude;
+  const names = raw.filter((name): name is string => typeof name === "string")
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0 && name.length <= 64 && !/[\s\p{Cc}]/u.test(name));
+  return [...new Set(names)].slice(0, maxStickyCommandExclude);
+}
 
 export const terminalNumberFields = {
   fontSize: { min: minFontSize, max: maxFontSize, step: 1 },
@@ -105,6 +126,8 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   logDirectory: null,
   confirmMultilinePaste: true,
   commandDecorations: true,
+  stickyCommand: true,
+  stickyCommandExclude: defaultStickyCommandExclude,
 };
 
 /** The `terminal` section of the settings file. */
@@ -165,5 +188,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     logDirectory: typeof raw.logDirectory === "string" && raw.logDirectory.trim() ? raw.logDirectory : null,
     confirmMultilinePaste: bool(raw.confirmMultilinePaste, d.confirmMultilinePaste),
     commandDecorations: bool(raw.commandDecorations, d.commandDecorations),
+    stickyCommand: bool(raw.stickyCommand, d.stickyCommand),
+    stickyCommandExclude: normalizeCommandNames(raw.stickyCommandExclude),
   };
 }
