@@ -1193,11 +1193,18 @@
       "invalidRegex": "Invalid regular expression"
     },
     "paste": {
-      "title": "Paste {{count}} lines?",
+      "title_one": "Paste {{count}} line?",
+      "title_other": "Paste {{count}} lines?",
       "body": "The shell may run each line as soon as it arrives. Check the text before pasting.",
       "invisibleTitle": "Paste text with invisible characters?",
       "invisibleBody": "Invisible characters can change how text appears or how the shell handles it. Check their Unicode codes in the preview before pasting.",
       "invisiblePosition": "Line {{line}}, column {{column}}",
+      "text": "Text to paste",
+      "joined": "Join into one line",
+      "lineByLine": "Send line by line",
+      "dangerBody_one": "This command deletes, formats or powers off something:",
+      "dangerBody_other": "These {{count}} commands delete, format or power off something:",
+      "dangerLine": "Line {{line}}",
       "confirm": "Paste",
       "cancel": "Cancel"
     },

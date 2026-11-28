@@ -1193,11 +1193,18 @@
       "invalidRegex": "規則運算式無效"
     },
     "paste": {
-      "title": "貼上 {{count}} 行？",
+      "title_one": "貼上 {{count}} 行？",
+      "title_other": "貼上 {{count}} 行？",
       "body": "Shell 可能會立即執行貼上的每一行。貼上前請檢查內容。",
       "invisibleTitle": "貼上含不可見字元的內容？",
       "invisibleBody": "不可見字元可能會改變文字的顯示方式或 shell 的處理方式。貼上前，請先確認預覽中標示的 Unicode 字碼。",
       "invisiblePosition": "第 {{line}} 行，第 {{column}} 列",
+      "text": "要貼上的文字",
+      "joined": "合併成一行",
+      "lineByLine": "逐行傳送",
+      "dangerBody_one": "以下命令會刪除、格式化或關機：",
+      "dangerBody_other": "以下 {{count}} 處命令會刪除、格式化或關機：",
+      "dangerLine": "第 {{line}} 行",
       "confirm": "貼上",
       "cancel": "取消"
     },

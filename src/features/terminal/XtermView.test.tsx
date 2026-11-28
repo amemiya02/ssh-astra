@@ -26,6 +26,7 @@ import type { QuickConnectTarget } from "@/lib/ipc/hosts";
 import { SIZE_OVERLAY_MS, XtermView } from "./XtermView";
 import { defaultTerminalPrefs, terminalSetting, type TerminalPrefs } from "./terminal-prefs";
 import { maxClipboardWriteBytes } from "./xterm-clipboard";
+import { timedSendSetting, timedSends } from "./timed-send-runs";
 
 vi.hoisted(() => {
   // xterm checks for a canvas while its module loads.
@@ -999,11 +1000,12 @@ function broadcastFixture(historyHostId?: string) {
   const otherTab = vi.fn();
   const mounted = mountTerminal(broadcast, undefined, historyHostId);
   broadcast.updateWorkspace("source", ["work", "other"], ["source", "peer", "other-peer", "new-peer"]);
-  const removeSource = broadcast.register("work", "source", vi.fn());
+  const sourceWrite = vi.fn();
+  const removeSource = broadcast.register("work", "source", sourceWrite);
   const removePeer = broadcast.register("work", "peer", inTab);
   broadcast.register("other", "other-peer", otherTab);
   broadcast.toggle("tab", "work");
-  return { broadcast, inTab, otherTab, removeSource, removePeer, ...mounted };
+  return { broadcast, sourceWrite, inTab, otherTab, removeSource, removePeer, ...mounted };
 }
 
 it("sends the focused Terminal's keys to live Broadcast recipients and keeps xterm's protocol replies local", async () => {
@@ -1425,6 +1427,78 @@ it.each([
     cleanup();
     setSetting(terminalSetting, original);
   }
+});
+
+describe("answering the paste confirmation with edited text", () => {
+  const edit = (value: string) => act(() => {
+    const field = pasteDialog()!.querySelector("textarea")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  it("pastes the edited lines joined into one, without Enter, to the Terminal and its Broadcast peers", async () => {
+    const { terminal, input, inTab, otherTab, cleanup } = broadcastFixture();
+    try {
+      pasteText(terminal, "cd /tmp &&\nls");
+      edit("cd /var/log &&\n  ls -la");
+      await answerPaste("Join into one line");
+      expect(pasteDialog()).toBeNull();
+      expect(input).toEqual(["cd /var/log && ls -la"]);
+      expect(inTab.mock.calls).toEqual([["cd /var/log && ls -la"]]);
+      expect(otherTab).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("sends the edited text line by line, each with Enter, to the Terminal and its Broadcast peers", async () => {
+    const original = getSetting(timedSendSetting);
+    setSetting(timedSendSetting, { intervalMs: 10 });
+    const { terminal, input, sourceWrite, inTab, otherTab, cleanup } = broadcastFixture();
+    try {
+      pasteText(terminal, "one\ntwo");
+      edit("uptime\nwhoami");
+      await answerPaste("Send line by line");
+      expect(pasteDialog()).toBeNull();
+      await vi.waitFor(() => expect(sourceWrite.mock.calls).toEqual([["uptime\r"], ["whoami\r"]]));
+      expect(inTab.mock.calls).toEqual([["uptime\r"], ["whoami\r"]]);
+      expect(otherTab).not.toHaveBeenCalled();
+      expect(input).toEqual([]);
+    } finally {
+      for (const run of timedSends.store.getState().runs) run.cancel();
+      cleanup();
+      setSetting(timedSendSetting, original);
+    }
+  });
+
+  it("refuses to send line by line once Browse mode is on", async () => {
+    const original = getSetting(timedSendSetting);
+    setSetting(timedSendSetting, { intervalMs: 10 });
+    const { terminal, sourceWrite, inTab, cleanup } = broadcastFixture();
+    for (let visible = toastStore.getState().visible; visible.length; visible = toastStore.getState().visible) {
+      visible.forEach(({ id }) => toastStore.getState().dismiss(id));
+    }
+    const shown: string[] = [];
+    const stopWatching = toastStore.subscribe(({ visible }, before) => {
+      for (const toast of visible) if (!before.visible.includes(toast)) shown.push(toast.message(i18n.t));
+    });
+    try {
+      pasteText(terminal, "one\ntwo");
+      act(() => { terminal.textarea!.dispatchEvent(new KeyboardEvent("keydown", {
+        bubbles: true, cancelable: true, key: "M", code: "KeyM", ctrlKey: true, shiftKey: true,
+      })); });
+      await answerPaste("Send line by line");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(sourceWrite).not.toHaveBeenCalled();
+      expect(inTab).not.toHaveBeenCalled();
+      expect(shown).toContain(i18n.t("terminal.browse.inputBlocked"));
+    } finally {
+      stopWatching();
+      for (const run of timedSends.store.getState().runs) run.cancel();
+      cleanup();
+      setSetting(timedSendSetting, original);
+    }
+  });
 });
 
 it("pastes a single line without its trailing line break to the Terminal and its Broadcast peers", async () => {

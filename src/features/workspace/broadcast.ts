@@ -42,12 +42,14 @@ export function createBroadcast() {
       source,
       broadcasts: isBroadcastRecipient(state, paneId),
       stillFocused: () => activePaneId === paneId && store.getState().writers.get(paneId) === source,
-      livePeers() {
+      /** The captured peers that are still open with the same shell, by pane id. */
+      livePeerEntries() {
         const current = store.getState();
         if (current.mode !== mode) return [];
-        return peers.flatMap(([id, writer]) =>
-          openPanes.has(id) && current.writers.get(id) === writer ? [writer] : [],
-        );
+        return peers.filter(([id, writer]) => openPanes.has(id) && current.writers.get(id) === writer);
+      },
+      livePeers() {
+        return this.livePeerEntries().map(([, writer]) => writer);
       },
     };
   }
@@ -85,6 +87,8 @@ export function createBroadcast() {
         canPaste: route.stillFocused,
         /** Every live peer shows the alternate screen. */
         alternateScreen: () => route.livePeers().every((writer) => writer.alternateScreen()),
+        /** The live peers' panes, for a timed send to the same audience. */
+        peerIds: () => route.livePeerEntries().map(([id]) => id),
         send(data: string) {
           if (!route.stillFocused()) return;
           for (const writer of route.livePeers()) {
