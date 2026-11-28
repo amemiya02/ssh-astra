@@ -14,7 +14,7 @@ import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeContext } from "@/theme/theme-context";
 import { appearanceSetting } from "@/theme/theme";
 import { appThemes } from "@/theme/themes";
-import { terminalSearchDecorations } from "@/theme/terminal-themes";
+import { terminalSearchDecorations, manualHighlightColors } from "@/theme/terminal-themes";
 import { attachCommandDecorations } from "./command-decorations";
 import { attachCommandMarks } from "./command-marks";
 import { commandOutlines } from "./command-outline";
@@ -159,6 +159,34 @@ it("selects all Terminal output and copies the xterm selection from the right-cl
     cleanup();
     vi.mocked(writeText).mockReset();
     setSetting(terminalSetting, original);
+  }
+});
+
+it("highlights every copy of the selection from the right-click menu in the theme's colour and clears them", async () => {
+  const { terminal, cleanup } = mountTerminal();
+  const decorate = vi.spyOn(terminal, "registerDecoration");
+  const highlights = () => decorate.mock.calls.flatMap(([options], index) =>
+    decorate.mock.results[index]?.value && !options.marker.isDisposed && options.backgroundColor
+      ? [{ row: options.marker.line, x: options.x, background: options.backgroundColor }]
+      : []);
+  const yellow = manualHighlightColors(appThemes.light.terminal).yellow.background;
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("timeout a\r\nb timeout", resolve)));
+    await openContextMenu(terminal);
+    expect(menuItem("Highlight selection")?.getAttribute("aria-disabled")).toBe("true");
+    expect(menuItem("Clear highlights")?.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+    act(() => terminal.select(0, 0, 7));
+    await openContextMenu(terminal);
+    await chooseMenuItem("Highlight selection");
+    await vi.waitFor(() => expect(highlights()).toEqual([{ row: 0, x: 0, background: yellow }, { row: 1, x: 2, background: yellow }]));
+
+    await openContextMenu(terminal);
+    await chooseMenuItem("Clear highlights");
+    expect(highlights()).toEqual([]);
+  } finally {
+    cleanup();
   }
 });
 

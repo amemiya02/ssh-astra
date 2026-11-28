@@ -1193,6 +1193,10 @@
       "rosePineDawn": "Rosé Pine 黎明",
       "rosePineMoon": "Rosé Pine 月色",
       "terafox": "Terafox"
+    },
+    "highlights": {
+      "add": "高亮选中内容",
+      "clear": "清除高亮"
     }
   },
   "proxy": {
@@ -1609,7 +1613,18 @@
         "label": "关键词高亮",
         "builtIn": {
           "label": "内置规则",
-          "description": "为错误、警告、失败、成功和 IPv4 地址着色。"
+          "description": "为下面勾选的内容着色。重叠时，靠后的规则优先。",
+          "rules": {
+            "errors": "错误",
+            "warnings": "警告",
+            "failures": "失败",
+            "successes": "成功",
+            "info": "Info",
+            "debug": "Debug",
+            "ipv4": "IPv4 地址",
+            "mac": "MAC 地址",
+            "url": "网址"
+          }
         },
         "description": "最多可添加 {{max}} 条自定义规则。模式不区分大小写，靠后的规则优先。",
         "custom": "自定义高亮规则",

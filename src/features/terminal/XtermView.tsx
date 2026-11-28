@@ -1,4 +1,4 @@
-import { Activity, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Link, Plug, Rows2, Search, SquareDashed } from "lucide-react";
+import { Activity, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { FitAddon } from "@xterm/addon-fit";
@@ -18,7 +18,7 @@ import { externalLinkDestination } from "@/lib/external-link";
 import { openExternalUrl, readClipboardText, writeClipboardText } from "@/lib/ipc/system";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/theme/theme-context";
-import { resolveTerminalTheme, terminalSearchDecorations } from "@/theme/terminal-themes";
+import { resolveTerminalTheme, terminalSearchDecorations, manualHighlightColors } from "@/theme/terminal-themes";
 import type { HostId } from "@/lib/ipc/hosts";
 import { CommandFoldMenuItems } from "./CommandFoldMenuItems";
 import { CommandHistoryDialog } from "./CommandHistoryDialog";
@@ -41,6 +41,7 @@ import { pingCommand, timestampTexts, unixTimestamp, type UnixTimestamp } from "
 import { attachAddressLinks } from "./xterm-address-links";
 import { attachTerminalHighlighting } from "./xterm-highlighting";
 import { attachTerminalImages } from "./xterm-images";
+import { attachManualHighlights, highlightableSelection } from "./xterm-manual-highlights";
 import { attachWordHighlights } from "./xterm-word-highlights";
 
 type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
@@ -105,6 +106,7 @@ export function XtermView({
   const findingRef = useRef(false);
   const rendererRef = useRef<Renderer | null>(null);
   const imagesRef = useRef<ReturnType<typeof attachTerminalImages> | null>(null);
+  const manualHighlightsRef = useRef<ReturnType<typeof attachManualHighlights> | null>(null);
   const prefsRef = useRef(prefs);
   const palette = resolveTerminalTheme(prefs.colorScheme, colorScheme, theme, prefs.importedSchemes);
   // The scrollbar's overview ruler (Command marks, search matches) draws no edge of its own.
@@ -115,6 +117,9 @@ export function XtermView({
   const historyHostRef = useRef(historyHostId);
   const onTerminalKeyRef = useRef(onTerminalKey);
   const [canCopy, setCanCopy] = useState(false);
+  /** For the open menu: the selection as text to highlight, and whether any manual highlights are shown. */
+  const [highlightText, setHighlightText] = useState<string>();
+  const [hasHighlights, setHasHighlights] = useState(false);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResults | null>(null);
@@ -352,6 +357,8 @@ export function XtermView({
     // After the backend's providers, so a path containing an address stays a path link.
     const addressLinks = attachAddressLinks(xterm, links);
     const wordHighlights = attachWordHighlights(xterm, { suspended: () => findingRef.current });
+    const manualHighlights = attachManualHighlights(xterm, manualHighlightColors(themeRef.current));
+    manualHighlightsRef.current = manualHighlights;
     const stopBroadcastInput = broadcast && observeBroadcastKeys(container, xterm, captureRecipients, () => applyingPaste.current);
     const unexpose = exposeTerminal(xterm);
     const observer = new ResizeObserver(fitIfVisible);
@@ -373,6 +380,8 @@ export function XtermView({
       unexpose();
       addressLinks.dispose();
       wordHighlights.dispose();
+      manualHighlights.dispose();
+      manualHighlightsRef.current = null;
       detach();
       images.disposeTerminal();
       xtermRef.current = null;
@@ -389,6 +398,10 @@ export function XtermView({
     const xterm = xtermRef.current;
     if (xterm) xterm.options = { ...appearanceOptions(prefs), theme: xtermTheme };
   }, [prefs, xtermTheme]);
+
+  useEffect(() => {
+    manualHighlightsRef.current?.setColors(manualHighlightColors(xtermTheme));
+  }, [xtermTheme]);
 
   useEffect(() => {
     const xterm = xtermRef.current;
@@ -478,7 +491,10 @@ export function XtermView({
           menuFocus.current = "terminal";
           setMenuLink(keyboardMenu.current ? undefined : hoveredLinkRef.current);
           keyboardMenu.current = false;
-          setCanCopy(xtermRef.current?.hasSelection() ?? false);
+          const xterm = xtermRef.current;
+          setCanCopy(xterm?.hasSelection() ?? false);
+          setHighlightText(xterm?.hasSelection() ? highlightableSelection(xterm.getSelection()) : undefined);
+          setHasHighlights((manualHighlightsRef.current?.list().length ?? 0) > 0);
           xtermRef.current?.focus();
         }
       }}>
@@ -548,6 +564,14 @@ export function XtermView({
                   openSearch();
                 }}>
                   <Search />{t("terminal.search.placeholder")}
+                </ContextMenuItem>
+                <ContextMenuItem disabled={highlightText === undefined} onSelect={() => {
+                  if (highlightText !== undefined) manualHighlightsRef.current?.add(highlightText);
+                }}>
+                  <Highlighter />{t("terminal.highlights.add")}
+                </ContextMenuItem>
+                <ContextMenuItem disabled={!hasHighlights} onSelect={() => manualHighlightsRef.current?.clear()}>
+                  <RemoveFormatting />{t("terminal.highlights.clear")}
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => xtermRef.current?.clear()}>
                   <Eraser />{t("terminal.menu.clear")}

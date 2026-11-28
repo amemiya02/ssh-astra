@@ -29,7 +29,7 @@ export function wordOccurrences(text: string, word: string): number[] {
 }
 
 /** A row's text and the column of each of its code units (wide glyphs take two columns). */
-function rowText(buffer: IBuffer, row: number, cols: number) {
+export function rowText(buffer: IBuffer, row: number, cols: number) {
   const line = buffer.getLine(row);
   const columns: number[] = [];
   const widths: number[] = [];
