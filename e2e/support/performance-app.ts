@@ -361,11 +361,12 @@ async function bulkOutput(browser: Browser, sample: Sampler) {
     if (sampleError) throw sampleError;
     const expected = Array.from({ length: 8 }, (_, i) => `${262137 + i} ${"0".repeat(56)}`).join("\n");
     const messages = last.outputMessages - before.outputMessages;
+    const writes = last.outputWrites - before.outputWrites;
     const wireBytes = last.outputBytes - before.outputBytes;
     await delay(settleMs);
     emit({
       terminal: "bulk-output", payloadBytes: 16 * 1024 * 1024, secondsToMarker: seconds, tailComplete: last.tail.includes(`${expected}\nASTRA_OUTPUT_END`),
-      messages, messagesPerSecond: messages / seconds, wireBytes,
+      messages, messagesPerSecond: messages / seconds, writes, wireBytes,
       peakPendingOutputBytes: last.peakPendingOutputBytes,
       peakRssMib: Math.max(...samples.map(({ totalRssMib }) => totalRssMib)),
       peakAppRssMib: Math.max(...samples.map(({ app }) => app.rssMib)),

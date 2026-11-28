@@ -528,6 +528,8 @@ it("acknowledges the output it has written to its remote Terminal", async () => 
     const chunk = Array.from(new TextEncoder().encode("y".repeat(20 * 1024)));
     onEvent.onmessage(chunk);
     onEvent.onmessage(chunk);
+    // The second chunk is merged into the write after the merge window.
+    await new Promise((resolve) => setTimeout(resolve, 30));
     await new Promise<void>((resolve) => terminal.write("", resolve));
     await act(async () => { await ipc.mock.results.find((_, i) => ipc.mock.calls[i]![0] === "remote_terminal_open")!.value; });
     expect(ipc.mock.calls.filter(([command]) => command === "terminal_output_ack"))
@@ -538,6 +540,103 @@ it("acknowledges the output it has written to its remote Terminal", async () => 
       terminal.dispose();
       root.unmount();
     });
+  }
+});
+
+async function openWithScreen(paneId: string) {
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ cols: 40, rows: 4, allowProposedApi: true });
+  const writes: string[] = [];
+  const write = terminal.write.bind(terminal);
+  vi.spyOn(terminal, "write").mockImplementation((data, callback) => {
+    writes.push(typeof data === "string" ? data : new TextDecoder().decode(data));
+    write(data, callback);
+  });
+  const ipc = vi.mocked(invoke);
+  ipc.mockImplementation(async (command) => command === "remote_terminal_open" ? { id: 7, savedHost: true } : undefined);
+  act(() => root.render(<RemoteTerminalView paneId={paneId} host={host} onEditHost={() => {}} onClose={() => {}} />));
+  let detach: (() => void) | undefined;
+  await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal); });
+  const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+    onEvent: { onmessage: (message: TerminalMessage) => void };
+  };
+  // Output writes only, not the zero-length writes that sequence screen work.
+  const outputWrites = () => writes.filter((data) => data.length > 0);
+  const acks = () => ipc.mock.calls.filter(([command]) => command === "terminal_output_ack").map(([, args]) => args);
+  const settled = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise<void>((resolve) => terminal.write("", resolve));
+  };
+  const close = () => act(() => {
+    detach?.();
+    terminal.dispose();
+    root.unmount();
+  });
+  return { terminal, send: (text: string) => onEvent.onmessage(Array.from(new TextEncoder().encode(text))),
+    message: onEvent.onmessage, outputWrites, acks, settled, close };
+}
+
+it("writes the first output after a quiet spell at once and merges the output that follows it", async () => {
+  const screen = await openWithScreen("merge-pane");
+  try {
+    screen.send("one ");
+    expect(screen.outputWrites()).toEqual(["one "]);
+    screen.send("two ");
+    screen.send("three");
+    expect(screen.outputWrites()).toEqual(["one "]);
+    await screen.settled();
+    expect(screen.outputWrites()).toEqual(["one ", "two three"]);
+    expect(screen.terminal.buffer.active.getLine(0)!.translateToString(true)).toBe("one two three");
+
+    screen.send("!");
+    expect(screen.outputWrites()).toEqual(["one ", "two three", "!"]);
+  } finally {
+    screen.close();
+  }
+});
+
+it("acknowledges exactly the bytes it wrote to the screen", async () => {
+  const screen = await openWithScreen("merged-ack-pane");
+  try {
+    const chunk = "z".repeat(1024);
+    for (let i = 0; i < 40; i++) screen.send(chunk);
+    await screen.settled();
+    const written = screen.outputWrites().reduce((total, data) => total + data.length, 0);
+    expect(written).toBe(40 * 1024);
+    expect(screen.outputWrites()).toHaveLength(2);
+    expect(screen.acks()).toEqual([{ id: 7, bytes: 40 * 1024 }]);
+  } finally {
+    screen.close();
+  }
+});
+
+it("puts merged output on the screen before the exit message", async () => {
+  const screen = await openWithScreen("merge-exit-pane");
+  try {
+    screen.send("first ");
+    screen.send("last");
+    act(() => screen.message({ exitCode: 0 }));
+    expect(screen.outputWrites().slice(0, 2)).toEqual(["first ", "last"]);
+    expect(screen.outputWrites()).toHaveLength(3);
+  } finally {
+    screen.close();
+  }
+});
+
+it("keeps writing and acknowledging output while its window is hidden", async () => {
+  const screen = await openWithScreen("hidden-pane");
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  try {
+    const chunk = "h".repeat(16 * 1024);
+    screen.send(chunk);
+    screen.send(chunk);
+    // Nothing waits on a merge timer, which a hidden window may never run.
+    expect(screen.outputWrites()).toHaveLength(2);
+    await new Promise<void>((resolve) => screen.terminal.write("", resolve));
+    expect(screen.acks()).toEqual([{ id: 7, bytes: 32 * 1024 }]);
+  } finally {
+    visibility.mockRestore();
+    screen.close();
   }
 });
 
