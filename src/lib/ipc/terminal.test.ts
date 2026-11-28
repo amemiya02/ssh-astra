@@ -69,3 +69,17 @@ it("reads Terminal log state without treating it as output or an exit", () => {
     status: { state: "active" },
   });
 });
+
+describe("decodeTerminalMessage for tmux view", () => {
+  it("reads entering and leaving it", () => {
+    expect(decodeTerminalMessage({ tmux: { type: "entered" } })).toEqual({ type: "tmux", change: { type: "entered" } });
+    expect(decodeTerminalMessage({ tmux: { type: "left", reason: "exited", message: "server exited" } })).toEqual({
+      type: "tmux",
+      change: { type: "left", reason: "exited", message: "server exited" },
+    });
+    expect(decodeTerminalMessage({ tmux: { type: "left", reason: "connectionLost" } })).toEqual({
+      type: "tmux",
+      change: { type: "left", reason: "connectionLost" },
+    });
+  });
+});

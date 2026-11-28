@@ -1348,3 +1348,46 @@ describe("a Durable Terminal", () => {
     }
   });
 });
+
+describe("tmux view", () => {
+  it("says so while tmux runs in control mode and detaches tmux, except in browse mode", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const terminal = new Terminal({ allowProposedApi: true });
+    const ipc = vi.mocked(invoke);
+    act(() => root.render(<RemoteTerminalView paneId="tmux-pane" host={host} onEditHost={() => {}} onClose={() => {}} />));
+    let detach: (() => void) | undefined;
+    const browse = { active: false, onChange: () => ({ dispose() {} }) };
+    try {
+      await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, browse); });
+      const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+        onEvent: { onmessage: (message: TerminalMessage) => void };
+      };
+      const emit = (message: TerminalMessage) => act(() => onEvent.onmessage(message));
+      const detachButton = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Detach");
+      const tmuxCommands = () => ipc.mock.calls.filter(([command]) => command === "terminal_tmux_command");
+      expect(detachButton()).toBeUndefined();
+
+      emit({ tmux: { type: "entered" } });
+      expect(container.textContent).toContain("tmux view: tmux runs in control mode in this Terminal");
+      browse.active = true;
+      act(() => detachButton()!.click());
+      expect(tmuxCommands()).toEqual([]);
+      browse.active = false;
+      act(() => detachButton()!.click());
+      expect(tmuxCommands()).toEqual([["terminal_tmux_command", { id: 7, command: "detach-client" }]]);
+
+      emit({ tmux: { type: "left", reason: "exited", message: null } });
+      expect(detachButton()).toBeUndefined();
+      emit({ tmux: { type: "entered" } });
+      emit({ tmux: { type: "left", reason: "connectionLost" } });
+      expect(detachButton()).toBeUndefined();
+    } finally {
+      act(() => {
+        detach?.();
+        terminal.dispose();
+        root.unmount();
+      });
+    }
+  });
+});

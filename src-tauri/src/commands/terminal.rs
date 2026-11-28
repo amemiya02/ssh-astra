@@ -827,3 +827,25 @@ pub async fn terminal_recording_stop(
 ) -> CommandResult<()> {
     with_terminal(&window, id, || Ok(registry.stop_recording(id)?))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tmux_view_changes_keep_their_wire_shape() {
+        let json = |tmux| serde_json::to_string(&TmuxMessage { tmux }).unwrap();
+
+        assert_eq!(json(TmuxViewMessage::Entered), r#"{"tmux":{"type":"entered"}}"#);
+        assert_eq!(
+            json(TmuxViewMessage::Left(TmuxLeft::Exited {
+                message: Some("server exited".into())
+            })),
+            r#"{"tmux":{"type":"left","reason":"exited","message":"server exited"}}"#
+        );
+        assert_eq!(
+            json(TmuxViewMessage::Left(TmuxLeft::ConnectionLost)),
+            r#"{"tmux":{"type":"left","reason":"connectionLost"}}"#
+        );
+    }
+}

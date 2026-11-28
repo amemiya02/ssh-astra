@@ -1515,6 +1515,10 @@
       "title": "保存终端内容",
       "saved": "已保存到 {{path}}",
       "failed": "无法保存终端内容：{{message}}"
+    },
+    "tmuxView": {
+      "active": "tmux 视图：tmux 正以控制模式在此终端中运行，在这里输入不会送到 shell。",
+      "detach": "分离"
     }
   },
   "proxy": {
