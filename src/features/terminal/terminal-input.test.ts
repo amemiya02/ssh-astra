@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pasteLines, planPaste } from "./terminal-input";
+import { answerPaste, joinPasteLines, pasteLines, planPaste, reviewPaste } from "./terminal-input";
 
 describe("pasteLines", () => {
   it("counts a single line as one, even with a trailing line break", () => {
@@ -80,5 +80,47 @@ describe("planPaste", () => {
     expect(planPaste("a\u202E\nb", { confirm: true, alternateScreen: true })).toEqual({
       ask: { text: "a\u202E\nb", lines: 2, invisibleCharacters: [{ character: "\u202E", offset: 1, line: 1, column: 2 }] },
     });
+  });
+});
+
+describe("reviewPaste", () => {
+  it("checks edited text again for its lines and invisible characters", () => {
+    expect(reviewPaste("cd /tmp\nls")).toEqual({ text: "cd /tmp\nls", lines: 2 });
+    expect(reviewPaste("cd /tmp\nl\u200Bs")).toEqual({
+      text: "cd /tmp\nl\u200Bs", lines: 2, invisibleCharacters: [{ character: "\u200B", offset: 9, line: 2, column: 2 }],
+    });
+  });
+});
+
+describe("joinPasteLines", () => {
+  it("joins lines with one space, dropping indentation, blank lines and line continuations", () => {
+    expect(joinPasteLines("docker run \\\n  -p 80:80 \\\n  nginx\n")).toBe("docker run -p 80:80 nginx");
+    expect(joinPasteLines("cd /tmp &&\r\n\r\n  ls -la\r")).toBe("cd /tmp && ls -la");
+    expect(joinPasteLines(" \n\t\n")).toBe("");
+  });
+});
+
+describe("answerPaste", () => {
+  it("pastes the text as it is", () => {
+    expect(answerPaste("cd /tmp\nls\n", "asIs")).toEqual({ paste: "cd /tmp\nls\n" });
+  });
+
+  it("drops the trailing line break of text edited down to one line, as for any paste", () => {
+    expect(answerPaste("ls\n", "asIs")).toEqual({ paste: "ls" });
+  });
+
+  it("pastes the lines joined into one, without Enter", () => {
+    expect(answerPaste("cd /tmp &&\n  ls\n", "joined")).toEqual({ paste: "cd /tmp && ls" });
+  });
+
+  it("sends the text line by line", () => {
+    expect(answerPaste("cd /tmp\nls\n", "lineByLine")).toEqual({ sendLines: "cd /tmp\nls\n" });
+  });
+
+  it("has nothing to send for empty text", () => {
+    expect(answerPaste("", "asIs")).toBeNull();
+    expect(answerPaste("\n", "asIs")).toBeNull();
+    expect(answerPaste(" \n ", "joined")).toBeNull();
+    expect(answerPaste("", "lineByLine")).toBeNull();
   });
 });
