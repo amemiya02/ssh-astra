@@ -503,7 +503,7 @@ it("uploads system files to the split Terminal under the pointer, using its repo
   await sendTerminalMessage({ cwd: "/srv/focused" }, "remote_terminal_open", 1);
   const paths = ["/tmp/first file.txt", "/tmp/second.txt"];
 
-  await dropFiles("#pane-drop-target > div", paths);
+  await dropFiles("#pane-drop-target [data-pane-content] > div", paths);
 
   expect(dialog()).toBeNull();
   expect(uploads()).toEqual([["transfers_upload", {
@@ -516,7 +516,7 @@ it("asks where to upload when the Terminal has no directory report, and respects
   panelListings.set(host.id, { path: "/srv/panel", entries: [] });
   await render(workspace({ type: "open", tabId: "unknown-directory", pane: remote("unknown-directory") }));
   const paths = ["/tmp/file.txt"];
-  const target = "#pane-unknown-directory > div";
+  const target = "#pane-unknown-directory [data-pane-content] > div";
 
   await dropFiles(target, paths);
   expect(dialog()?.querySelector("h2")?.textContent).toBe("Choose an upload folder");
@@ -559,7 +559,7 @@ it("offers only the Home folder when the Terminal has no File panel folder", asy
   ));
   expect(document.querySelector('#files [role="grid"]')?.getAttribute("aria-label")).toBe("Files in /srv/other-host");
 
-  await dropFiles("#pane-drop-no-panel > div", ["/tmp/file.txt"]);
+  await dropFiles("#pane-drop-no-panel [data-pane-content] > div", ["/tmp/file.txt"]);
 
   expect(dialog()?.textContent).toContain(host.name);
   expect(dialog()?.textContent).not.toContain("/srv/other-host");
@@ -573,11 +573,11 @@ it("asks for a destination after reconnecting when the replacement shell has yet
   await render(workspace({ type: "open", tabId: "drop-reconnected", pane: remote("drop-reconnected") }));
   await sendTerminalMessage({ cwd: "/srv/old-shell" });
   await sendTerminalMessage({ connection: { state: "reconnecting", attempt: 1, attempts: 3 } });
-  await dropFiles("#pane-drop-reconnected > div", ["/tmp/file.txt"]);
+  await dropFiles("#pane-drop-reconnected [data-pane-content] > div", ["/tmp/file.txt"]);
   expect(dialog()).toBeNull();
   await sendTerminalMessage({ connection: { state: "connected" } });
 
-  await dropFiles("#pane-drop-reconnected > div", ["/tmp/file.txt"]);
+  await dropFiles("#pane-drop-reconnected [data-pane-content] > div", ["/tmp/file.txt"]);
 
   expect(uploads()).toEqual([]);
   expect(dialog()?.querySelector("h2")?.textContent).toBe("Choose an upload folder");
@@ -1484,7 +1484,7 @@ it("pastes a literal path only into the Local terminal under the pointer, even w
   await broadcastShortcut();
   expect(broadcastMarks()).toEqual(["pane-local-drop", "pane-focused-local-drop"]);
 
-  await dropFiles("#pane-local-drop > div", ["/tmp/it's a file.txt"]);
+  await dropFiles("#pane-local-drop [data-pane-content] > div", ["/tmp/it's a file.txt"]);
 
   expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write"))
     .toEqual([["terminal_write", { id, data: "'/tmp/it\\'s a file.txt'" }]]);
@@ -1496,7 +1496,7 @@ it("uses the running WSL distribution's translated paths and shell", async () =>
   const id = await openedTerminalId("local_terminal_open");
   const paths = [String.raw`C:\some folder\it's.txt`];
 
-  await dropFiles("#pane-wsl-drop > div", paths);
+  await dropFiles("#pane-wsl-drop [data-pane-content] > div", paths);
 
   expect(vi.mocked(invoke)).toHaveBeenCalledWith("local_terminal_wsl_paths", { distribution: "Ubuntu", paths });
   expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write"))
@@ -1560,7 +1560,7 @@ it("pauses Broadcast when a recipient asks for a password and resumes it from th
 });
 
 const groupTags = () => [...document.querySelectorAll("[data-broadcast-group]")].map((tag) => [tag.parentElement?.id, tag.textContent]);
-const focusPane = (id: string) => act(async () => document.querySelector(`#pane-${id} > div`)!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+const focusPane = (id: string) => act(async () => document.querySelector(`#pane-${id} [data-pane-content] > div`)!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
 
 it("broadcasts to a named group across tabs, pauses it, and saves it with the layout until its Terminals close", async () => {
   await render(workspace(

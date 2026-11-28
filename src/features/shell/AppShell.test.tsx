@@ -7,6 +7,7 @@ import { startI18n } from "@/i18n";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 import { WorkspaceSection } from "@/features/settings/workspace-section";
 import { TabStrip } from "@/features/workspace/TabStrip";
+import { WorkspaceDragContext } from "@/features/workspace/WorkspaceDragContext";
 import { createTabActivity } from "@/features/workspace/tab-activity";
 import { emptyTabs, newPane, tabsReducer } from "@/features/workspace/tabs";
 import { workspaceSetting } from "@/features/workspace/workspace-prefs";
@@ -68,6 +69,7 @@ function shell(activeKind: PaneKind["kind"] | null, status?: StatusInfo) {
   return (
     <ThemeProvider>
       <TooltipProvider>
+        <WorkspaceDragContext>
         <AppShell
           sidebar={{ hosts: <p>hosts view</p>, forwards: <p>forwards view</p>, snippets: <p>snippets view</p> }}
           nav={{ activeKind, onHome() {}, onSftp() {}, onLocalTerminal() {}, onSettings() {} }}
@@ -90,6 +92,7 @@ function shell(activeKind: PaneKind["kind"] | null, status?: StatusInfo) {
           onOpenTransfers={() => {}}
           status={status}
         />
+        </WorkspaceDragContext>
       </TooltipProvider>
     </ThemeProvider>
   );

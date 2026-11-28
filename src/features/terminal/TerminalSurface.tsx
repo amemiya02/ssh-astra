@@ -188,6 +188,9 @@ export function TerminalSurface({
   const historyHostRef = useRef(historyHostId);
   const restoredDurableRef = useRef(restoredDurable);
   const savesScreenRef = useRef(savesScreen);
+  // A pane dragged into another tab keeps its Terminal: Broadcast and tab activity read its tab now.
+  const tabIdRef = useRef(tabId);
+  const activityTabRef = useRef(activityTabId);
   const suggestionsRef = useRef<ReturnType<typeof attachHistorySuggestions> | null>(null);
   const completionRef = useRef<ReturnType<typeof trackTerminalCompletion> | null>(null);
   const marksRef = useRef<CommandMarks | null>(null);
@@ -226,6 +229,8 @@ export function TerminalSurface({
     activeRef.current = active;
     historyHostRef.current = historyHostId;
     savesScreenRef.current = savesScreen;
+    tabIdRef.current = tabId;
+    activityTabRef.current = activityTabId;
     suggestionsRef.current?.refresh();
     completionRef.current?.refresh();
     invalidateAgentReview(paneId);
@@ -245,7 +250,7 @@ export function TerminalSurface({
       notifySystem({ category: "terminal", terminal: lifetime.signal }, (t) => ({
         title: t("notifications.terminal.title"),
         body,
-      }), activityTabId);
+      }), activityTabRef.current);
     });
     const stopProgress = watchTerminalProgress(xterm, (progress) => paneSignals.progress(paneId, progress));
     const triggers = attachTriggers(xterm, {
@@ -256,6 +261,7 @@ export function TerminalSurface({
       },
       onFire: (trigger, line) => {
         if (trigger.action.type === "send") void sendFromTrigger(trigger, trigger.action, line);
+        const activityTabId = activityTabRef.current;
         if (trigger.action.type !== "notify" || !activity || activityTabId === undefined) return;
         notifyTrigger(labelRef.current, trigger.name, line, { id: activityTabId, ...activity.notification(activityTabId) });
       },
@@ -515,6 +521,7 @@ export function TerminalSurface({
     };
     /** `newShell`: the Connection came back, so a running Broadcast keeps this Terminal out until it rejoins. */
     const registerWriter = (opened: TerminalId, newShell = false) => {
+      const tabId = tabIdRef.current;
       if (broadcast && tabId !== undefined && !unregisterWriter) {
         // Bound to this shell: a write still on its way when the Connection drops never reaches the next one.
         const shell = generation;
@@ -603,6 +610,7 @@ export function TerminalSurface({
     let endedOnClose = false;
     void openSurface((event) => {
       if (lifetime.signal.aborted || exited) return;
+      const activityTabId = activityTabRef.current;
       if (event.type === "output") {
         if (activity && activityTabId !== undefined && event.data.length > 0 && !replaying) {
           activity.output(activityTabId);
@@ -839,6 +847,7 @@ export function TerminalSurface({
       resizes.request({ cols, rows });
     });
     const stopBell = watchTerminalBell(xterm, () => {
+      const activityTabId = activityTabRef.current;
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
     const screenSaver = saveScreenWhenIdle(xterm, {
@@ -904,7 +913,7 @@ export function TerminalSurface({
       endedOnClose = durableClose.take(paneId);
       if (id !== undefined) void closeTerminal(id, !endedOnClose);
     };
-  }, [activity, activityTabId, broadcast, paneId, tabId, typeRef]);
+  }, [activity, broadcast, paneId, typeRef]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">

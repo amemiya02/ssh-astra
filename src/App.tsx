@@ -60,6 +60,7 @@ import { savedScreens } from "@/features/terminal/screen-history";
 import { TabStrip } from "@/features/workspace/TabStrip";
 import { createTabActivity } from "@/features/workspace/tab-activity";
 import { moveTabToNewWindow, movingSourcePane } from "@/features/workspace/tab-window-move";
+import { WorkspaceDragContext } from "@/features/workspace/WorkspaceDragContext";
 import {
   activePane,
   activeTab,
@@ -238,6 +239,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       tabIds,
       moving ? [] : tabs.flatMap((tab) => tabPanes(tab).map((pane) => pane.id)),
     );
+    // A Terminal dragged into another tab (a tab dropped onto a pane) broadcasts with that tab.
+    broadcast.followTabs(new Map(tabs.flatMap((tab) => tabPanes(tab).map((pane) => [pane.id, tab.id] as const))));
     // Closed Terminals, and those of a tab moved to another Window, leave their groups.
     broadcast.keepGroupMembers(tabs.flatMap((tab) => tabPanes(tab).map((pane) => pane.id)));
   }, [activeId, broadcast, focusedPaneId, moving, tabActivity, tabs]);
@@ -686,136 +689,139 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       {platform === "mac" && isTauri() && (
         <MacosMenu shortcuts={shortcuts} canClosePane={Boolean(focused) && !pendingClose} runWorkspaceCommand={runWorkspaceCommand} />
       )}
-      <AppShell
-        movingTab={moving}
-        sidebar={{
-          hosts: <HostsPanel controller={hostsController} connections={connections} />,
-          forwards: <ForwardsSidebar onOpenForwards={openForwards} />,
-          snippets: <SnippetsSidebar
-            broadcast={broadcast}
-            paneId={hasFocusedTerminal ? focusedPaneId : undefined}
-            hostId={focusedPane?.kind === "remote-terminal" ? focusedPane.host.id : undefined}
-            host={focusedPane?.kind === "remote-terminal" ? focusedPane.host : undefined}
-            hosts={hosts}
-          />,
-        }}
-        nav={{
-          activeKind: focusedPane?.kind ?? null,
-          onHome: openHome,
-          onSftp: pickSftpHost,
-          onLocalTerminal: openLocalTerminal,
-          onSettings: openSettings,
-        }}
-        tabs={
-          <TabStrip
-            activity={tabActivity}
-            tabs={tabs}
-            hosts={hosts}
-            activeId={activeId}
-            platform={platform}
-            titleSource={titleSource}
-            titleTemplate={titleTemplate}
-            onActivate={(id) => dispatch({ type: "activate", id })}
-            onTabAction={(action) => {
-              switch (action.type) {
-                case "close":
-                case "closeOthers":
-                case "closeRight":
-                  requestClose(action);
-                  break;
-                default:
-                  dispatch(action);
-              }
-            }}
-            onMove={(id, to) => dispatch({ type: "move", id, to })}
-            onNewLocalTerminal={openLocalTerminal}
-            onNewLocalShell={(shellId) => openTab({ kind: "local-terminal", shellId })}
-            onSplit={split}
-            onSaveTemporaryHost={hostsController.openTemporaryHostEditor}
-            onMoveToWindow={isTauri() ? (tab) => { void moveToWindow(tab); } : undefined}
-          />
-        }
-        workspace={
-          <TabPanels
-            moving={moving}
-            paneNumbers={paneNumbersShown}
-            activity={tabActivity}
-            broadcast={broadcast}
-            tabs={tabs}
-            activeId={activeId}
-            renderHome={(active) => (
-              <HomeView
-                active={active}
-                controller={hostsController}
-                connections={connections}
-                onOpenLocalTerminal={openLocalTerminal}
-                onQuickConnect={openQuickConnect}
-              />
-            )}
-            onFocusPane={(paneId) => dispatch({ type: "focusPane", paneId })}
-            onSplitPane={(paneId, orientation) => split(orientation, paneId)}
-            onClosePane={(paneId) => requestClose({ type: "closePane", paneId })}
-            onEditHost={(host) => hostsController.actions.edit(hosts.find((saved) => saved.id === host.id) ?? host)}
-            onQuickConnect={(target) => void openQuickConnect(target)}
-            onConnectRestoredPane={(paneId) => dispatch({ type: "connectRestoredPane", paneId })}
-            onTitleChange={retitle}
-            onRemoteTerminal={(paneId, id, savedHost) => dispatch({ type: "attachRemoteTerminal", paneId, id, savedHost })}
-            onDurableTerminal={(paneId, durable, ended) => {
-              // A Terminal leaving for another Window keeps its Durable Terminal there.
-              if (movingSourcePane(paneId)) return;
-              dispatch({ type: "durableTerminal", paneId, durable, ended });
-            }}
-            onLocalCwd={(paneId, cwd) => dispatch({ type: "localCwd", paneId, cwd })}
-            onStatusChange={setStatus}
-            onTerminalEnded={(paneId, end) => {
-              // A Terminal leaving for another Window ends here without its shell ending.
-              if (movingSourcePane(paneId)) return;
-              dispatch({ type: "terminalEnded", paneId, end, behavior: getSetting(terminalSetting).exitBehavior });
-            }}
-            onResizeSplit={(tabId, resize) => dispatch({ type: "resizeSplit", tabId, ...resize })}
-          />
-        }
-        fullWorkspace={!focusedPane || focusedPane.kind === "sftp" || focusedPane.kind === "home" || focusedPane.kind === "transfers"}
-        filePanel={focusedPane?.kind === "remote-terminal" ? (
-          <TerminalDock
-            terminalId={focusedPane.status === "connected" ? focusedPane.terminalId ?? null : null}
-            generation={focusedPane.connectionGeneration}
-            histories={resourceHistories}
-            paneId={focusedPane.id}
-            view={focusedPane.dockView ?? "files"}
-            paused={moving}
-            onSelect={(view) => dispatch({ type: "showDockView", paneId: focusedPane.id, view })}
-          >
-            <FilePanelContent pane={filePanelPane} peers={filePanelPeers} onOpenSftp={openSftp} tabbed />
-          </TerminalDock>
-        ) : <FilePanelContent />}
-        onOpenTransfers={openTransfers}
-        status={{
-          connected,
-          reconnecting,
-          forwards,
-          transfers,
-          updateNotice: <UpdateNotice interruptions={interruptions} />,
-          activeRemote: focusedPane?.kind === "remote-terminal" ? focusedPane.host : null,
-          activeTerminal: !moving && focusedPane?.kind === "remote-terminal"
-            && focusedPane.status === "connected" && focusedPane.terminalId !== undefined
-            ? { id: focusedPane.terminalId, generation: focusedPane.connectionGeneration ?? 0 }
-            : undefined,
-          saveTemporaryHost: focusedTemporaryHost && (() => hostsController.openTemporaryHostEditor(focusedTemporaryHost)),
-          browse: focusedPane && focusedBrowsing ? { stop: () => browseModes.stop(focusedPane.id) } : null,
-          broadcast: broadcastMode && {
-            scope: broadcastMode.scope,
-            tabTitle: broadcastMode.scope === "tab" && broadcastMode.tabId !== activeId
-              ? paletteTabs.find((tab) => tab.id === broadcastMode.tabId)?.title
+      <WorkspaceDragContext>
+        <AppShell
+          movingTab={moving}
+          sidebar={{
+            hosts: <HostsPanel controller={hostsController} connections={connections} />,
+            forwards: <ForwardsSidebar onOpenForwards={openForwards} />,
+            snippets: <SnippetsSidebar
+              broadcast={broadcast}
+              paneId={hasFocusedTerminal ? focusedPaneId : undefined}
+              hostId={focusedPane?.kind === "remote-terminal" ? focusedPane.host.id : undefined}
+              host={focusedPane?.kind === "remote-terminal" ? focusedPane.host : undefined}
+              hosts={hosts}
+            />,
+          }}
+          nav={{
+            activeKind: focusedPane?.kind ?? null,
+            onHome: openHome,
+            onSftp: pickSftpHost,
+            onLocalTerminal: openLocalTerminal,
+            onSettings: openSettings,
+          }}
+          tabs={
+            <TabStrip
+              activity={tabActivity}
+              tabs={tabs}
+              hosts={hosts}
+              activeId={activeId}
+              platform={platform}
+              titleSource={titleSource}
+              titleTemplate={titleTemplate}
+              onActivate={(id) => dispatch({ type: "activate", id })}
+              onTabAction={(action) => {
+                switch (action.type) {
+                  case "close":
+                  case "closeOthers":
+                  case "closeRight":
+                    requestClose(action);
+                    break;
+                  default:
+                    dispatch(action);
+                }
+              }}
+              onMove={(id, to) => dispatch({ type: "move", id, to })}
+              onNewLocalTerminal={openLocalTerminal}
+              onNewLocalShell={(shellId) => openTab({ kind: "local-terminal", shellId })}
+              onSplit={split}
+              onSaveTemporaryHost={hostsController.openTemporaryHostEditor}
+              onMoveToWindow={isTauri() ? (tab) => { void moveToWindow(tab); } : undefined}
+            />
+          }
+          workspace={
+            <TabPanels
+              moving={moving}
+              paneNumbers={paneNumbersShown}
+              activity={tabActivity}
+              broadcast={broadcast}
+              tabs={tabs}
+              activeId={activeId}
+              renderHome={(active) => (
+                <HomeView
+                  active={active}
+                  controller={hostsController}
+                  connections={connections}
+                  onOpenLocalTerminal={openLocalTerminal}
+                  onQuickConnect={openQuickConnect}
+                />
+              )}
+              onFocusPane={(paneId) => dispatch({ type: "focusPane", paneId })}
+              onSplitPane={(paneId, orientation) => split(orientation, paneId)}
+              onClosePane={(paneId) => requestClose({ type: "closePane", paneId })}
+              onEditHost={(host) => hostsController.actions.edit(hosts.find((saved) => saved.id === host.id) ?? host)}
+              onQuickConnect={(target) => void openQuickConnect(target)}
+              onConnectRestoredPane={(paneId) => dispatch({ type: "connectRestoredPane", paneId })}
+              onTitleChange={retitle}
+              onRemoteTerminal={(paneId, id, savedHost) => dispatch({ type: "attachRemoteTerminal", paneId, id, savedHost })}
+              onDurableTerminal={(paneId, durable, ended) => {
+                // A Terminal leaving for another Window keeps its Durable Terminal there.
+                if (movingSourcePane(paneId)) return;
+                dispatch({ type: "durableTerminal", paneId, durable, ended });
+              }}
+              onLocalCwd={(paneId, cwd) => dispatch({ type: "localCwd", paneId, cwd })}
+              onStatusChange={setStatus}
+              onTerminalEnded={(paneId, end) => {
+                // A Terminal leaving for another Window ends here without its shell ending.
+                if (movingSourcePane(paneId)) return;
+                dispatch({ type: "terminalEnded", paneId, end, behavior: getSetting(terminalSetting).exitBehavior });
+              }}
+              onResizeSplit={(tabId, resize) => dispatch({ type: "resizeSplit", tabId, ...resize })}
+              onPaneDrop={dispatch}
+            />
+          }
+          fullWorkspace={!focusedPane || focusedPane.kind === "sftp" || focusedPane.kind === "home" || focusedPane.kind === "transfers"}
+          filePanel={focusedPane?.kind === "remote-terminal" ? (
+            <TerminalDock
+              terminalId={focusedPane.status === "connected" ? focusedPane.terminalId ?? null : null}
+              generation={focusedPane.connectionGeneration}
+              histories={resourceHistories}
+              paneId={focusedPane.id}
+              view={focusedPane.dockView ?? "files"}
+              paused={moving}
+              onSelect={(view) => dispatch({ type: "showDockView", paneId: focusedPane.id, view })}
+            >
+              <FilePanelContent pane={filePanelPane} peers={filePanelPeers} onOpenSftp={openSftp} tabbed />
+            </TerminalDock>
+          ) : <FilePanelContent />}
+          onOpenTransfers={openTransfers}
+          status={{
+            connected,
+            reconnecting,
+            forwards,
+            transfers,
+            updateNotice: <UpdateNotice interruptions={interruptions} />,
+            activeRemote: focusedPane?.kind === "remote-terminal" ? focusedPane.host : null,
+            activeTerminal: !moving && focusedPane?.kind === "remote-terminal"
+              && focusedPane.status === "connected" && focusedPane.terminalId !== undefined
+              ? { id: focusedPane.terminalId, generation: focusedPane.connectionGeneration ?? 0 }
               : undefined,
-            groupName: broadcastGroupName,
-            stop: broadcast.stop,
-            paused: broadcastPaused,
-            pause: broadcast.pause,
-            resume: broadcast.resume,
-          },
-        }}
-      />
+            saveTemporaryHost: focusedTemporaryHost && (() => hostsController.openTemporaryHostEditor(focusedTemporaryHost)),
+            browse: focusedPane && focusedBrowsing ? { stop: () => browseModes.stop(focusedPane.id) } : null,
+            broadcast: broadcastMode && {
+              scope: broadcastMode.scope,
+              tabTitle: broadcastMode.scope === "tab" && broadcastMode.tabId !== activeId
+                ? paletteTabs.find((tab) => tab.id === broadcastMode.tabId)?.title
+                : undefined,
+              groupName: broadcastGroupName,
+              stop: broadcast.stop,
+              paused: broadcastPaused,
+              pause: broadcast.pause,
+              resume: broadcast.resume,
+            },
+          }}
+        />
+      </WorkspaceDragContext>
       {quickConnectFailed && (
         <p role="alert" className="bg-popover text-destructive fixed inset-x-4 bottom-8 z-10 mx-auto w-fit rounded-md border px-3 py-2 text-sm">
           {t("quickConnect.failed")}

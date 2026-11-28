@@ -37,6 +37,7 @@ export interface WriterOptions {
   newShell?: boolean;
 }
 
+/** One shell's input; its `write` identifies the shell (`followTabs` copies the entry, keeping it). */
 type Writer = {
   tabId: string;
   write(data: string): void | Promise<void>;
@@ -135,13 +136,13 @@ export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
     return {
       source,
       broadcasts,
-      stillFocused: () => activePaneId === paneId && store.getState().writers.get(paneId) === source,
+      stillFocused: () => activePaneId === paneId && store.getState().writers.get(paneId)?.write === source.write,
       /** The captured peers that are still open with the same shell, by pane id. */
       livePeerEntries() {
         const current = store.getState();
         if (current.mode !== mode || current.paused) return [];
         return peers.filter(([id, writer]) =>
-          openPanes.has(id) && current.writers.get(id) === writer && isBroadcastRecipient(current, id));
+          openPanes.has(id) && current.writers.get(id)?.write === writer.write && isBroadcastRecipient(current, id));
       },
       livePeers() {
         return this.livePeerEntries().map(([, writer]) => writer);
@@ -208,6 +209,18 @@ export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
         store.setState({ left: new Set([...left].filter((id) => openPanes.has(id))) });
       }
     },
+    /** Each open pane's tab: a Terminal dragged into another tab broadcasts with that tab from now on. */
+    followTabs(paneTabs: ReadonlyMap<string, string>) {
+      const { writers } = store.getState();
+      const moved = [...writers].filter(([paneId, writer]) => {
+        const tabId = paneTabs.get(paneId);
+        return tabId !== undefined && tabId !== writer.tabId;
+      });
+      if (moved.length === 0) return;
+      const next = new Map(writers);
+      for (const [paneId, writer] of moved) next.set(paneId, { ...writer, tabId: paneTabs.get(paneId)! });
+      store.setState({ writers: next });
+    },
     toggle(scope: BroadcastScope, tabId: string) {
       const { mode } = store.getState();
       if (mode?.scope === scope && (scope === "window" || mode.tabId === tabId)) stop();
@@ -248,7 +261,8 @@ export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
       }));
       return () => {
         const { writers } = store.getState();
-        if (writers.get(paneId) !== writer) return;
+        // `followTabs` may have replaced the entry with a copy in another tab.
+        if (writers.get(paneId)?.write !== writer.write) return;
         const remaining = new Map(writers);
         remaining.delete(paneId);
         store.setState({ writers: remaining });
@@ -293,7 +307,7 @@ export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
       const writer = store.getState().writers.get(paneId);
       if (!writer || !openPanes.has(paneId)) return;
       return {
-        live: () => openPanes.has(paneId) && store.getState().writers.get(paneId) === writer,
+        live: () => openPanes.has(paneId) && store.getState().writers.get(paneId)?.write === writer.write,
         bracketedPaste: () => writer.bracketedPaste(),
         write: (data: string) => Promise.resolve(writer.write(data)),
         details: writer.details,

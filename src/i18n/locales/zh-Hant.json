@@ -597,6 +597,7 @@
     "splitRight": "向右分割",
     "splitDown": "向下分割",
     "maximizePane": "最大化窗格",
+    "movePane": "拖曳以移動窗格",
     "restorePaneLayout": "還原窗格配置",
     "focusPaneLeft": "聚焦左側窗格",
     "focusPaneRight": "聚焦右側窗格",
