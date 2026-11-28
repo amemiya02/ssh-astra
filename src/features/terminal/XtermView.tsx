@@ -4,10 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { FitAddon } from "@xterm/addon-fit";
-import { LigaturesAddon } from "@xterm/addon-ligatures";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { exposeTerminal } from "@/lib/e2e";
@@ -49,6 +47,7 @@ import { attachManualHighlights, highlightableSelection } from "./xterm-manual-h
 import { attachScrollPin, type ScrollPin, type ScrollPinView } from "./scroll-pin";
 import { attachKeyRules } from "./xterm-key-rules";
 import { attachWordHighlights } from "./xterm-word-highlights";
+import { attachTerminalRenderer } from "./terminal-renderer";
 
 type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
 
@@ -56,8 +55,10 @@ export const scrollbackLines = 10_000;
 
 interface XtermViewProps {
   label?: string;
-  /** Whether its tab is shown; becoming active refits and focuses the Terminal. */
+  /** Whether it is the focused pane of the shown tab; becoming active refits and focuses the Terminal. */
   active: boolean;
+  /** Whether it is on screen (an unfocused split of the shown tab is too); only then does it use WebGL. */
+  visible?: boolean;
   /** The Host's own colour scheme, overriding the global one. */
   colorScheme?: string | null;
   historyHostId?: HostId;
@@ -93,7 +94,7 @@ function appearanceOptions(
  * programs' clipboard writes (OSC 52, `clipboardWrites`).
  */
 export function XtermView({
-  label, active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
+  label, active, visible = active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
 }: XtermViewProps) {
   const { t, i18n } = useTranslation();
   const { theme } = useTheme();
@@ -111,13 +112,14 @@ export function XtermView({
   const openSearchRef = useRef(() => {});
   /** Find is showing matches; it selects them, which must not mark copies of the word. */
   const findingRef = useRef(false);
-  const rendererRef = useRef<Renderer | null>(null);
+  const rendererRef = useRef<ReturnType<typeof attachTerminalRenderer> | null>(null);
   const imagesRef = useRef<ReturnType<typeof attachTerminalImages> | null>(null);
   const manualHighlightsRef = useRef<ReturnType<typeof attachManualHighlights> | null>(null);
   const scrollPinRef = useRef<ScrollPin | null>(null);
   /** Whether the view is off the bottom (so the Back to bottom button shows), and output arrived meanwhile. */
   const [scrollView, setScrollView] = useState<ScrollPinView>({ away: false, newOutput: false });
   const prefsRef = useRef(prefs);
+  const visibleRef = useRef(visible);
   const palette = resolveTerminalTheme(prefs.colorScheme, colorScheme, theme, prefs.importedSchemes);
   // The scrollbar's overview ruler (Command marks, search matches) draws no edge of its own.
   const xtermTheme = useMemo(() => ({ ...palette, overviewRulerBorder: palette.background }), [palette]);
@@ -162,6 +164,7 @@ export function XtermView({
     onTitleChangeRef.current = onTitleChange;
     findingRef.current = searching && query !== "";
     historyHostRef.current = historyHostId;
+    visibleRef.current = visible;
     onTerminalKeyRef.current = onTerminalKey;
   });
 
@@ -265,7 +268,7 @@ export function XtermView({
     });
     resizerRef.current = resizer;
     searchRef.current = search;
-    const renderer = loadRenderer(xterm, initial.ligatures);
+    const renderer = attachTerminalRenderer(xterm, { ligatures: initial.ligatures, visible: visibleRef.current });
     rendererRef.current = renderer;
     const images = attachTerminalImages(xterm, initial.inlineImages);
     imagesRef.current = images;
@@ -420,6 +423,7 @@ export function XtermView({
       manualHighlights.dispose();
       manualHighlightsRef.current = null;
       detach();
+      renderer.dispose();
       images.disposeTerminal();
       xtermRef.current = null;
       hoveredLinkRef.current = undefined;
@@ -454,12 +458,12 @@ export function XtermView({
   }, [fitIfVisible, prefs.fontFamily, prefs.fontSize, prefs.fontWeight, prefs.lineHeight, prefs.letterSpacing]);
 
   useEffect(() => {
-    const xterm = xtermRef.current;
-    const renderer = rendererRef.current;
-    if (!xterm || !renderer || renderer.ligatures === prefs.ligatures) return;
-    renderer.dispose();
-    rendererRef.current = loadRenderer(xterm, prefs.ligatures);
+    rendererRef.current?.setLigatures(prefs.ligatures);
   }, [prefs.ligatures]);
+
+  useEffect(() => {
+    rendererRef.current?.setVisible(visible);
+  }, [visible]);
 
   useEffect(() => {
     if (!active) return;
@@ -771,36 +775,4 @@ function observeBroadcastKeys(
     textarea.removeEventListener("keydown", onImeKey, true);
     onData.dispose();
   };
-}
-
-interface Renderer {
-  ligatures: boolean;
-  dispose(): void;
-}
-
-/**
- * Ligatures (if wanted), then WebGL: the WebGL atlas must be built after the
- * ligatures addon sets its font features. Either can fail; the DOM renderer is
- * slower but correct, and a font without ligatures simply shows none.
- */
-function loadRenderer(xterm: XTerm, ligatures: boolean): Renderer {
-  const addons: { dispose(): void }[] = [];
-  if (ligatures) {
-    try {
-      const addon = new LigaturesAddon();
-      xterm.loadAddon(addon);
-      addons.push(addon);
-    } catch {
-      // No font access: plain glyphs.
-    }
-  }
-  try {
-    const webgl = new WebglAddon();
-    webgl.onContextLoss(() => webgl.dispose());
-    xterm.loadAddon(webgl);
-    addons.push(webgl);
-  } catch {
-    // WebGL unavailable: the DOM renderer takes over.
-  }
-  return { ligatures, dispose: () => addons.reverse().forEach((addon) => addon.dispose()) };
 }

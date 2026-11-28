@@ -1,4 +1,5 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { connectPromptChannel } from "./connect";
 import { decodeTerminalMessage, type TerminalEvent, type TerminalId, type TerminalMessage } from "./terminal";
 import type { HostId } from "./hosts";
@@ -97,4 +98,24 @@ export function stageMovedTerminal(
 ): Promise<void> {
   const events = new Channel<TerminalMessage>((message) => onEvent(decodeTerminalMessage(message)));
   return invoke("window_stage_moved_terminal", { id, offset, events, onPrompt });
+}
+
+/**
+ * Calls `listener` when this Window comes back to the front (regains focus) or enters or leaves full
+ * screen. Does nothing outside the app. Returns the unsubscribe.
+ */
+export function onWindowReturn(listener: () => void): () => void {
+  if (!isTauri()) return () => {};
+  const window = getCurrentWebviewWindow();
+  let fullscreen: boolean | undefined;
+  const readFullscreen = () => window.isFullscreen().then((value) => {
+    if (fullscreen !== undefined && value !== fullscreen) listener();
+    fullscreen = value;
+  }, () => undefined);
+  void readFullscreen();
+  const subscriptions = [
+    window.onResized(() => void readFullscreen()),
+    window.onFocusChanged(({ payload: focused }) => { if (focused) listener(); }),
+  ];
+  return () => subscriptions.forEach((subscription) => void subscription.then((unlisten) => unlisten(), () => undefined));
 }
