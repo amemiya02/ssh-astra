@@ -1,4 +1,4 @@
-import { ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Link, Rows2, Search, SquareDashed } from "lucide-react";
+import { Activity, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Link, Plug, Rows2, Search, SquareDashed } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { FitAddon } from "@xterm/addon-fit";
@@ -9,6 +9,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { exposeTerminal } from "@/lib/e2e";
+import { quickConnectLabel } from "@/features/connect/quick-connect";
 import { SnippetMenu } from "@/features/snippets/SnippetMenu";
 import { useSnippetRunner } from "@/features/snippets/use-snippet-runner";
 import { showToast } from "@/features/toasts/toastStore";
@@ -34,6 +35,8 @@ import { TerminalPaneMenuContext } from "./terminal-pane-menu";
 import { selectAllEvent } from "./terminal-selection";
 import { zoomTerminalFont, type TerminalPrefs } from "./terminal-prefs";
 import { useTerminalPrefs } from "./terminal-prefs-context";
+import { pingCommand, timestampTexts, unixTimestamp, type UnixTimestamp } from "./terminal-addresses";
+import { attachAddressLinks } from "./xterm-address-links";
 import { attachTerminalHighlighting } from "./xterm-highlighting";
 import { attachTerminalImages } from "./xterm-images";
 
@@ -50,6 +53,10 @@ interface XtermViewProps {
   historyHostId?: HostId;
   canPasteHistory?(): boolean;
   onTerminalKey?(event: KeyboardEvent, shortcut: TerminalCommand | null): boolean;
+  /** The shell is at an empty prompt (Shell integration), so the menu may type a command into it. */
+  atEmptyPrompt?: boolean;
+  /** Types a command line at the empty prompt and runs it, e.g. Ping. Without it the menu offers none. */
+  runAtPrompt?(commandLine: string): boolean;
   /** A program set a window title (OSC 0/2); an empty string clears it. */
   onTitleChange?(title: string): void;
   /** The image paste for the running shell, or null between attachments. */
@@ -74,8 +81,10 @@ function appearanceOptions(
  * clickable links (opened by a click or Cmd/Ctrl-click, `linkOpen`; the menu opens
  * or copies the one under the pointer), copy on select, right-click paste and paste confirmation.
  */
-export function XtermView({ label, active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, onTitleChange, imagePasteRef, attach }: XtermViewProps) {
-  const { t } = useTranslation();
+export function XtermView({
+  label, active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
+}: XtermViewProps) {
+  const { t, i18n } = useTranslation();
   const { theme } = useTheme();
   const { broadcast, paneId } = useContext(BroadcastPaneContext) ?? {};
   const paneMenu = useContext(TerminalPaneMenuContext);
@@ -107,6 +116,8 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
   const hoveredLinkRef = useRef<HoveredLink | undefined>(undefined);
   const [linkHovered, setLinkHovered] = useState(false);
   const [menuLink, setMenuLink] = useState<HoveredLink>();
+  /** The selection, when it is exactly one Unix timestamp. */
+  const [selectedTime, setSelectedTime] = useState<UnixTimestamp>();
   const keyboardMenu = useRef(false);
   const [historyHost, setHistoryHost] = useState<HostId>();
   if (historyHost !== undefined && (!active || historyHost !== historyHostId)) setHistoryHost(undefined);
@@ -273,6 +284,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     const onSelection = xterm.onSelectionChange(() => {
       clearTimeout(copyTimer);
       copyTimer = setTimeout(() => {
+        setSelectedTime(xterm.hasSelection() ? unixTimestamp(xterm.getSelection()) : undefined);
         if (prefsRef.current.copyOnSelect && xterm.hasSelection()) {
           void writeClipboardText(xterm.getSelection()).catch(() => undefined);
         }
@@ -328,6 +340,8 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     container.addEventListener("wheel", onZoomWheel, { capture: true, passive: false });
 
     const detach = attachRef.current(xterm, links);
+    // After the backend's providers, so a path containing an address stays a path link.
+    const addressLinks = attachAddressLinks(xterm, links);
     const stopBroadcastInput = broadcast && observeBroadcastKeys(container, xterm, captureRecipients, () => applyingPaste.current);
     const unexpose = exposeTerminal(xterm);
     const observer = new ResizeObserver(fitIfVisible);
@@ -347,10 +361,12 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
       onSelection.dispose();
       onTitle.dispose();
       unexpose();
+      addressLinks.dispose();
       detach();
       images.disposeTerminal();
       xtermRef.current = null;
       hoveredLinkRef.current = undefined;
+      setSelectedTime(undefined);
       fitRef.current = null;
       searchRef.current = null;
       rendererRef.current = null;
@@ -435,7 +451,28 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
             if (menuFocus.current === "search") searchInputRef.current?.focus();
             if (menuFocus.current === "terminal") xtermRef.current?.focus();
           }}>
-            {menuLink && (
+            {menuLink?.kind === "ip" && (
+              <>
+                {runAtPrompt && (
+                  <ContextMenuItem disabled={!atEmptyPrompt || !menuLink.connectable}
+                    onSelect={() => runAtPrompt(pingCommand(menuLink.address))}>
+                    <Activity />{t("terminal.address.ping", { address: menuLink.address })}
+                  </ContextMenuItem>
+                )}
+                {paneMenu?.quickConnect && (
+                  <ContextMenuItem disabled={!menuLink.connectable} onSelect={() => {
+                    menuFocus.current = "managed";
+                    paneMenu.quickConnect?.({ address: menuLink.address, port: 22 });
+                  }}>
+                    <Plug />{t("quickConnect.connectTo", { target: quickConnectLabel({ address: menuLink.address, port: 22 }) })}
+                  </ContextMenuItem>
+                )}
+                <ContextMenuItem onSelect={() => void copyTextWithToast(menuLink.address).catch(() => undefined)}>
+                  <Copy />{t("terminal.address.copy")}
+                </ContextMenuItem>
+              </>
+            )}
+            {menuLink && menuLink.kind !== "ip" && (
               <>
                 <ContextMenuItem onSelect={menuLink.open}>
                   <ExternalLink />{t("terminal.link.openLink")}
@@ -516,6 +553,16 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
               })}
             </span>
           )}
+        </div>
+      )}
+      {selectedTime && (
+        <div
+          role="status"
+          aria-label={t("terminal.timestamp.label")}
+          className="pointer-events-none absolute right-3 bottom-2 z-10 w-fit max-w-[calc(100%-1.5rem)] rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
+        >
+          <span className="text-muted-foreground">{t("terminal.timestamp.label")} · </span>
+          {t("terminal.timestamp.value", timestampTexts(selectedTime, i18n.language))}
         </div>
       )}
       {searching && <TerminalSearchBar inputRef={searchInputRef} results={results} onFind={find} onClose={closeSearch} />}

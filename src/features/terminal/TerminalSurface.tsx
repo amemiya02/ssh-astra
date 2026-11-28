@@ -660,6 +660,7 @@ export function TerminalSurface({
       <div ref={surfaceRef} className="relative min-h-0 flex-1">
         <XtermView label={label} active={active} colorScheme={colorScheme} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach}
           historyHostId={historyHostId} canPasteHistory={() => shellIntegration.canPasteAtPrompt(paneId)}
+          atEmptyPrompt={atEmptyPrompt} runAtPrompt={(commandLine) => rerunRef.current?.(commandLine) ?? false}
           onTerminalKey={(event, shortcut) => {
             if (shortcut === "completionList" && completionRef.current?.open(event.repeat)) return true;
             if (completionRef.current?.key(event)) return true;

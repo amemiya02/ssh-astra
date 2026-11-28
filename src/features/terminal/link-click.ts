@@ -28,11 +28,13 @@ export function linkModifier(mac: boolean, shift = false): string {
   return shift ? "Ctrl+Shift" : "Ctrl";
 }
 
-/** A link under the pointer, for the Terminal menu: the address to copy and its main action. */
-export interface HoveredLink {
-  address: string;
-  open(): void;
-}
+/**
+ * A link under the pointer, for the Terminal menu: the address to copy and its
+ * main action, or an IP address, which the menu offers to ping or Quick connect to.
+ */
+export type HoveredLink =
+  | { kind?: "link"; address: string; open(): void }
+  | { kind: "ip"; address: string; connectable: boolean };
 
 /** Where a link provider reports the link under the pointer (`undefined` when it leaves). */
 export interface TerminalLinks {

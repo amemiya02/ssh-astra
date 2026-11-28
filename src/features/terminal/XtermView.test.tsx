@@ -16,6 +16,8 @@ import { appearanceSetting } from "@/theme/theme";
 import { appThemes } from "@/theme/themes";
 import { attachCommandMarks } from "./command-marks";
 import { commandOutlines } from "./command-outline";
+import { TerminalPaneMenuContext } from "./terminal-pane-menu";
+import type { QuickConnectTarget } from "@/lib/ipc/hosts";
 import { XtermView } from "./XtermView";
 import { terminalSetting } from "./terminal-prefs";
 
@@ -38,10 +40,17 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 beforeAll(startI18n);
 
+interface MountOptions {
+  atEmptyPrompt?: boolean;
+  runAtPrompt?(commandLine: string): boolean;
+  quickConnect?(target: QuickConnectTarget): void;
+}
+
 function mountTerminal(
   broadcast?: ReturnType<typeof createBroadcast>,
   pasteImage?: () => Promise<void>,
   historyHostId?: string,
+  options: MountOptions = {},
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -56,7 +65,8 @@ function mountTerminal(
   const root = createRoot(container);
   let terminal!: Terminal;
   const input: string[] = [];
-  act(() => root.render(
+  const imagePasteRef = { current: pasteImage ?? null };
+  const render = ({ atEmptyPrompt, runAtPrompt, quickConnect }: MountOptions) => act(() => root.render(
     <ThemeContext.Provider value={{
       theme: appThemes.light,
       settings: appearanceSetting.defaults,
@@ -68,20 +78,25 @@ function mountTerminal(
       preview() {},
     }}>
       <BroadcastPaneContext.Provider value={broadcast && { broadcast, tabId: "work", paneId: "source" }}>
-        <TooltipProvider>
-          <XtermView active imagePasteRef={{ current: pasteImage ?? null }} historyHostId={historyHostId} canPasteHistory={() => true} attach={(xterm) => {
-            terminal = xterm;
-            const subscription = xterm.onData((data) => input.push(data));
-            return () => subscription.dispose();
-          }} />
-        </TooltipProvider>
+        <TerminalPaneMenuContext.Provider value={quickConnect && { quickConnect }}>
+          <TooltipProvider>
+            <XtermView active imagePasteRef={imagePasteRef} historyHostId={historyHostId} canPasteHistory={() => true}
+              atEmptyPrompt={atEmptyPrompt} runAtPrompt={runAtPrompt} attach={(xterm) => {
+                terminal = xterm;
+                const subscription = xterm.onData((data) => input.push(data));
+                return () => subscription.dispose();
+              }} />
+          </TooltipProvider>
+        </TerminalPaneMenuContext.Provider>
       </BroadcastPaneContext.Provider>
     </ThemeContext.Provider>,
   ));
+  render(options);
   return {
     container,
     terminal,
     input,
+    rerender: (next: MountOptions) => render({ ...options, ...next }),
     cleanup() {
       act(() => root.unmount());
       container.remove();
@@ -553,6 +568,91 @@ it("offers the link menu on a link even when right-click pastes", async () => {
     mounted.cleanup();
     vi.mocked(writeText).mockReset();
     vi.mocked(readText).mockReset();
+    setSetting(terminalSetting, original);
+  }
+});
+
+it("pings an IP address at an empty prompt and opens a Quick connect to it from the right-click menu", async () => {
+  const runAtPrompt = vi.fn(() => true);
+  const quickConnect = vi.fn();
+  const mounted = mountTerminal(undefined, undefined, undefined, { atEmptyPrompt: false, runAtPrompt, quickConnect });
+  const { write, hover, rightClick } = linkScreen(mounted);
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  const disabled = (label: string) => menuItem(label)?.getAttribute("aria-disabled") === "true";
+  try {
+    await write("192.0.2.10 is up\r\n");
+    await write("2001:db8::7 is up\r\n");
+    await write("0.0.0.0:22 LISTEN\r\n");
+    await write("no address here\r\n");
+
+    // A command is running or typed: Ping would type into it.
+    hover(0);
+    await rightClick(0);
+    expect(disabled("Ping 192.0.2.10")).toBe(true);
+    await chooseMenuItem("Connect to 192.0.2.10");
+    expect(quickConnect).toHaveBeenCalledExactlyOnceWith({ address: "192.0.2.10", port: 22 });
+
+    mounted.rerender({ atEmptyPrompt: true });
+    hover(1);
+    hover(0);
+    await rightClick(0);
+    expect(disabled("Ping 192.0.2.10")).toBe(false);
+    await chooseMenuItem("Ping 192.0.2.10");
+    expect(runAtPrompt).toHaveBeenCalledExactlyOnceWith("ping 192.0.2.10");
+
+    hover(1);
+    await rightClick(1);
+    await chooseMenuItem("Copy address");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("2001:db8::7");
+
+    // Nothing answers at the unspecified address.
+    hover(2);
+    await rightClick(2);
+    expect(disabled("Ping 0.0.0.0")).toBe(true);
+    expect(disabled("Connect to 0.0.0.0")).toBe(true);
+    await chooseMenuItem("Copy address");
+    expect(writeText).toHaveBeenLastCalledWith("0.0.0.0");
+
+    hover(3);
+    await rightClick(3);
+    expect(menuItem("Paste")).toBeDefined();
+    expect(menuItem("Copy address")).toBeUndefined();
+    expect(runAtPrompt).toHaveBeenCalledTimes(1);
+    expect(quickConnect).toHaveBeenCalledTimes(1);
+  } finally {
+    mounted.cleanup();
+    vi.mocked(writeText).mockReset();
+  }
+});
+
+it("offers no Ping where the Terminal cannot tell an empty prompt", async () => {
+  const mounted = mountTerminal();
+  const { write, hover, rightClick } = linkScreen(mounted);
+  try {
+    await write("192.0.2.10 is up\r\n");
+    hover(0);
+    await rightClick(0);
+    expect(menuItem("Copy address")).toBeDefined();
+    expect(menuItem("Ping 192.0.2.10")).toBeUndefined();
+    expect(menuItem("Connect to 192.0.2.10")).toBeUndefined();
+  } finally {
+    mounted.cleanup();
+  }
+});
+
+it("shows the date and time of a selected Unix timestamp", async () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, copyOnSelect: false });
+  const { container, terminal, cleanup } = mountTerminal();
+  const timestamp = () => container.querySelector('[aria-label="Unix time"]')?.textContent;
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("at 1700000000123 ms\r\nid 12345\r\n", resolve)));
+    act(() => terminal.select(3, 0, 13));
+    await vi.waitFor(() => expect(timestamp()).toContain("2023-11-14 22:13:20.123 UTC"));
+    act(() => terminal.select(3, 1, 5));
+    await vi.waitFor(() => expect(timestamp()).toBeUndefined());
+  } finally {
+    cleanup();
     setSetting(terminalSetting, original);
   }
 });

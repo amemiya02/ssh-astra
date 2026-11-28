@@ -1027,6 +1027,14 @@
       "openLink": "Open link",
       "copyAddress": "Copy link address"
     },
+    "address": {
+      "ping": "Ping {{address}}",
+      "copy": "Copy address"
+    },
+    "timestamp": {
+      "label": "Unix time",
+      "value": "{{local}} ({{utc}} UTC)"
+    },
     "commandFix": {
       "label": "Suggested fix",
       "use": "Use",
