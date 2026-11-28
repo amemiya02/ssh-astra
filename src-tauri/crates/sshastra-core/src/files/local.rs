@@ -8,7 +8,7 @@ use tokio::io::AsyncSeekExt;
 
 use super::{
     FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities, FsError, FsResult,
-    RemoteFs,
+    KeptMetadata, RemoteFs,
 };
 use crate::ssh::BoxFuture;
 
@@ -56,6 +56,14 @@ pub trait LocalFs: Send + Sync {
         overwrite: bool,
     ) -> BoxFuture<'a, FsResult<()>>;
     fn set_permissions<'a>(&'a self, path: &'a Path, mode: u32) -> BoxFuture<'a, FsResult<()>>;
+    /// Sets the modification time and permission bits given in `change`.
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a Path,
+        _change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move { Err(FsError::Io(format!("{}: cannot set times", path.display()))) })
+    }
     /// Creates the directory `path`; its parent must exist.
     fn create_dir<'a>(&'a self, path: &'a Path) -> BoxFuture<'a, FsResult<()>>;
     /// Deletes a file or symlink without following it.
@@ -236,6 +244,32 @@ impl LocalFs for DiskFs {
             }
             #[cfg(not(unix))]
             let _ = (path, mode);
+            Ok(())
+        })
+    }
+
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a Path,
+        change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            if let Some(modified) = change.modified {
+                let owned = path.to_path_buf();
+                tokio::task::spawn_blocking(move || {
+                    // Before the permissions, which may make the file read-only.
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&owned)?
+                        .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(modified))
+                })
+                .await
+                .map_err(|e| FsError::Io(e.to_string()))?
+                .map_err(|e| error(path, e))?;
+            }
+            if let Some(mode) = change.permissions {
+                self.set_permissions(path, mode).await?;
+            }
             Ok(())
         })
     }
@@ -473,6 +507,14 @@ impl RemoteFs for DiskBrowser {
                 ))
             }
         })
+    }
+
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a str,
+        change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move { DiskFs.set_metadata(&native_path(path), change).await })
     }
 
     fn open_read_at<'a>(

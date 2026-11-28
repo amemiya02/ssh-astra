@@ -1,6 +1,7 @@
 //! Packed folder transfers against a real OpenSSH server in Docker: a folder
 //! moved as one `tar` stream ends up exactly as the file-by-file copy of
-//! the same folder, in both directions. Skipped when Docker is unavailable.
+//! the same folder, in both directions, with the source's times and
+//! permissions kept or not. Skipped when Docker is unavailable.
 
 mod support;
 
@@ -12,8 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sshastra_core::files::{
     ConflictAnswer, DiskFs, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities,
-    FsResult, OpenRemote, PackedRead, PackedWrite, RemoteFs, Transfer, TransferId, TransferQueue,
-    TransferState,
+    FsResult, KeptMetadata, OpenRemote, PackedKeep, PackedRead, PackedWrite, RemoteFs, Transfer,
+    TransferId, TransferQueue, TransferState,
 };
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
@@ -114,8 +115,9 @@ impl RemoteFs for Counting {
         &'a self,
         base: &'a str,
         roots: &'a [String],
+        keep: PackedKeep,
     ) -> BoxFuture<'a, FsResult<PackedWrite>> {
-        self.inner.write_packed(base, roots)
+        self.inner.write_packed(base, roots, keep)
     }
     fn home(&self) -> BoxFuture<'_, FsResult<String>> {
         self.inner.home()
@@ -149,6 +151,13 @@ impl RemoteFs for Counting {
     }
     fn set_permissions<'a>(&'a self, path: &'a str, mode: u32) -> BoxFuture<'a, FsResult<()>> {
         self.inner.set_permissions(path, mode)
+    }
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a str,
+        change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        self.inner.set_metadata(path, change)
     }
     fn open_read_at<'a>(
         &'a self,
@@ -206,8 +215,8 @@ const AWKWARD: [&str; 5] = [
 ];
 
 /// A local folder with nested and empty folders, awkward names, a file
-/// bigger than one copy chunk, an executable file, and symlinks to a file,
-/// to a folder and to nothing.
+/// bigger than one copy chunk, files of several modes and old times, and
+/// symlinks to a file, to a folder and to nothing.
 #[cfg(unix)]
 fn local_project(root: &Path) -> PathBuf {
     use std::os::unix::fs::{symlink, PermissionsExt};
@@ -233,6 +242,16 @@ fn local_project(root: &Path) -> PathBuf {
     std::fs::write(project.join("src/big.bin"), big).unwrap();
     std::fs::write(project.join("empty.txt"), "").unwrap();
     std::fs::write(project.join("run.sh"), "#!/bin/sh\n").unwrap();
+    for (i, file) in tree_files(&project).iter().enumerate() {
+        let mode = [0o644, 0o640, 0o600, 0o664][i % 4];
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode)).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_500_000_000 + i as u64 * 1000))
+            .unwrap();
+    }
     std::fs::set_permissions(
         project.join("run.sh"),
         std::fs::Permissions::from_mode(0o755),
@@ -244,11 +263,57 @@ fn local_project(root: &Path) -> PathBuf {
     project
 }
 
-#[derive(Debug, PartialEq, Eq)]
+/// Every regular file under `root`.
+fn tree_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                dirs.push(entry.path());
+            } else if kind.is_file() {
+                files.push(entry.path());
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Node {
     Dir(Option<u32>),
-    File(Option<u32>, Vec<u8>),
+    /// Mode, modification time, contents.
+    File(Option<u32>, Option<u64>, Vec<u8>),
     Link,
+}
+
+/// `tree` without file times, for copies that do not keep them.
+fn timeless(tree: BTreeMap<String, Node>) -> BTreeMap<String, Node> {
+    tree.into_iter()
+        .map(|(rel, node)| match node {
+            Node::File(mode, _, bytes) => (rel, Node::File(mode, None, bytes)),
+            node => (rel, node),
+        })
+        .collect()
+}
+
+/// Checks that every file in `copied` has the mode and time of its source,
+/// as `source` (following links) reports them.
+fn assert_kept(
+    copied: &BTreeMap<String, Node>,
+    source: impl Fn(&str) -> (Option<u32>, Option<u64>),
+) {
+    let mut files = 0;
+    for (rel, node) in copied {
+        if let Node::File(mode, modified, _) = node {
+            assert_eq!((*mode, *modified), source(rel), "{rel}");
+            files += 1;
+        }
+    }
+    assert!(files > 60, "{files}");
 }
 
 /// Every entry under the remote folder `root`, relative.
@@ -274,6 +339,7 @@ async fn remote_tree(fs: &dyn RemoteFs, root: &str) -> BTreeMap<String, Node> {
                 }
                 FileKind::File => Node::File(
                     entry.permissions,
+                    entry.modified,
                     fs.read_file(&format!("{root}/{rel}")).await.unwrap(),
                 ),
                 _ => Node::Link,
@@ -304,7 +370,7 @@ fn local_tree(root: &Path) -> BTreeMap<String, Node> {
                 visit(root, &path, out);
                 Node::Dir(mode)
             } else {
-                Node::File(mode, std::fs::read(&path).unwrap())
+                Node::File(mode, Some(seconds(&meta)), std::fs::read(&path).unwrap())
             };
             out.insert(rel, node);
         }
@@ -314,9 +380,18 @@ fn local_tree(root: &Path) -> BTreeMap<String, Node> {
     out
 }
 
-fn queue(pack: bool) -> TransferQueue {
+fn seconds(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .unwrap()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn queue(pack: bool, keep: bool) -> TransferQueue {
     let queue = TransferQueue::new(Arc::new(DiskFs), |_: &Transfer| {});
     queue.set_pack_folders(pack);
+    queue.set_keep_metadata(keep);
     queue
 }
 
@@ -371,64 +446,87 @@ async fn a_packed_upload_matches_the_file_by_file_upload() {
         file_reads: AtomicUsize::new(0),
         file_creates: AtomicUsize::new(0),
     });
-    let base = format!("/home/tester/packed-up-{}", unique());
-    for dir in ["", "/by-file", "/packed", "/merged"] {
-        sftp.create_dir(&format!("{base}{dir}")).await.unwrap();
+    for keep in [true, false] {
+        let times = |tree| if keep { tree } else { timeless(tree) };
+        let base = format!("/home/tester/packed-up-{}", unique());
+        for dir in ["", "/by-file", "/packed", "/merged"] {
+            sftp.create_dir(&format!("{base}{dir}")).await.unwrap();
+        }
+
+        let by_file = queue(false, keep);
+        let id = by_file.upload(fs.opener(), project.clone(), format!("{base}/by-file"));
+        let reference = finished(&by_file, id).await;
+        let expected = remote_tree(&*sftp, &format!("{base}/by-file/project")).await;
+        let creates = fs.file_creates.swap(0, Ordering::SeqCst);
+        assert!(creates >= reference.files_total as usize, "{creates}");
+        if keep {
+            assert_kept(&expected, |rel| {
+                use std::os::unix::fs::PermissionsExt;
+                let meta = std::fs::metadata(project.join(rel)).unwrap();
+                (
+                    Some(meta.permissions().mode() & 0o7777),
+                    Some(seconds(&meta)),
+                )
+            });
+            // Uploading again finds every file the same and asks nothing.
+            let again = by_file.upload(fs.opener(), project.clone(), format!("{base}/by-file"));
+            let done = finished(&by_file, again).await;
+            assert_eq!(
+                (done.files_done, done.bytes_done),
+                (reference.files_done, reference.bytes_done)
+            );
+            assert_eq!(fs.file_creates.swap(0, Ordering::SeqCst), 0);
+        }
+
+        let packed = queue(true, keep);
+        let id = packed.upload(fs.opener(), project.clone(), format!("{base}/packed"));
+        let done = finished(&packed, id).await;
+        assert_eq!(
+            (done.files_done, done.bytes_done),
+            (reference.files_done, reference.bytes_done)
+        );
+        assert_eq!(fs.file_creates.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            times(remote_tree(&*sftp, &format!("{base}/packed/project")).await),
+            times(expected.clone()),
+            "keep: {keep}"
+        );
+
+        // Into a folder that exists: the conflict is answered before the
+        // archive is extracted, and the rest is merged in.
+        let merged = format!("{base}/merged/project");
+        sftp.create_dir(&merged).await.unwrap();
+        sftp.create_dir(&format!("{merged}/src")).await.unwrap();
+        sftp.write_file(&format!("{merged}/src/f01.txt"), b"mine")
+            .await
+            .unwrap();
+        let before = remote_tree(&*sftp, &merged).await;
+        let id = packed.upload(fs.opener(), project.clone(), format!("{base}/merged"));
+        until(&packed, id, |state| {
+            matches!(state, TransferState::Conflict { .. })
+        })
+        .await;
+        assert_eq!(remote_tree(&*sftp, &merged).await, before);
+        packed.answer(id, ConflictAnswer::Skip);
+        finished(&packed, id).await;
+        assert_eq!(fs.file_creates.load(Ordering::SeqCst), 0);
+        let mut expected_merge = expected;
+        expected_merge.insert("src/f01.txt".into(), before["src/f01.txt"].clone());
+        assert_eq!(
+            times(remote_tree(&*sftp, &merged).await),
+            times(expected_merge),
+            "keep: {keep}"
+        );
+        // Nothing was left behind next to the folders.
+        let names: Vec<String> = sftp
+            .list_dir(&format!("{base}/merged"))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["project"]);
     }
-
-    let by_file = queue(false);
-    let id = by_file.upload(fs.opener(), project.clone(), format!("{base}/by-file"));
-    let reference = finished(&by_file, id).await;
-    let expected = remote_tree(&*sftp, &format!("{base}/by-file/project")).await;
-    let creates = fs.file_creates.swap(0, Ordering::SeqCst);
-    assert!(creates >= reference.files_total as usize, "{creates}");
-
-    let packed = queue(true);
-    let id = packed.upload(fs.opener(), project.clone(), format!("{base}/packed"));
-    let done = finished(&packed, id).await;
-    assert_eq!(
-        (done.files_done, done.bytes_done),
-        (reference.files_done, reference.bytes_done)
-    );
-    assert_eq!(fs.file_creates.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        remote_tree(&*sftp, &format!("{base}/packed/project")).await,
-        expected
-    );
-
-    // Into a folder that exists: the conflict is answered before the
-    // archive is extracted, and the rest is merged in.
-    let merged = format!("{base}/merged/project");
-    sftp.create_dir(&merged).await.unwrap();
-    sftp.create_dir(&format!("{merged}/src")).await.unwrap();
-    sftp.write_file(&format!("{merged}/src/f01.txt"), b"mine")
-        .await
-        .unwrap();
-    let before = remote_tree(&*sftp, &merged).await;
-    let id = packed.upload(fs.opener(), project.clone(), format!("{base}/merged"));
-    until(&packed, id, |state| {
-        matches!(state, TransferState::Conflict { .. })
-    })
-    .await;
-    assert_eq!(remote_tree(&*sftp, &merged).await, before);
-    packed.answer(id, ConflictAnswer::Skip);
-    finished(&packed, id).await;
-    assert_eq!(fs.file_creates.load(Ordering::SeqCst), 0);
-    let mut expected_merge = expected;
-    let Some(Node::File(mode, _)) = expected_merge.remove("src/f01.txt") else {
-        panic!("src/f01.txt was uploaded");
-    };
-    expected_merge.insert("src/f01.txt".into(), Node::File(mode, b"mine".to_vec()));
-    assert_eq!(remote_tree(&*sftp, &merged).await, expected_merge);
-    // Nothing was left behind next to the folders.
-    let names: Vec<String> = sftp
-        .list_dir(&format!("{base}/merged"))
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|e| e.name)
-        .collect();
-    assert_eq!(names, ["project"]);
 }
 
 #[cfg(unix)]
@@ -447,7 +545,7 @@ async fn a_packed_download_matches_the_file_by_file_download() {
     });
     let base = format!("/home/tester/packed-down-{}", unique());
     sftp.create_dir(&base).await.unwrap();
-    let upload = queue(false);
+    let upload = queue(false, true);
     finished(&upload, upload.upload(fs.opener(), project, base.clone())).await;
     // Links and modes on the Host, which a download handles as an upload
     // does: links to files are copied as files, the rest left out.
@@ -457,32 +555,53 @@ async fn a_packed_download_matches_the_file_by_file_download() {
          && ln -s nowhere remote-dangling && ln f06.txt hard-link-to-f06"
     ));
     let remote = format!("{base}/project");
+    let mut sources = BTreeMap::new();
+    for rel in local_tree(&scratch.path().join("project")).keys() {
+        if let Ok(stat) = sftp.stat(&format!("{remote}/{rel}")).await {
+            sources.insert(rel.clone(), (stat.permissions, stat.modified));
+        }
+    }
+    for rel in ["remote-link-to-file", "hard-link-to-f06"] {
+        let stat = sftp.stat(&format!("{remote}/{rel}")).await.unwrap();
+        sources.insert(rel.to_owned(), (stat.permissions, stat.modified));
+    }
 
-    let by_file_dir = scratch.path().join("by-file");
-    std::fs::create_dir(&by_file_dir).unwrap();
-    let by_file = queue(false);
-    let id = by_file.download(fs.opener(), remote.clone(), by_file_dir.clone());
-    let reference = finished(&by_file, id).await;
-    let reads = fs.file_reads.swap(0, Ordering::SeqCst);
-    assert!(reads >= reference.files_total as usize, "{reads}");
+    for keep in [true, false] {
+        let times = |tree| if keep { tree } else { timeless(tree) };
+        let local = scratch.path().join(format!("keep-{keep}"));
+        let by_file_dir = local.join("by-file");
+        std::fs::create_dir_all(&by_file_dir).unwrap();
+        let by_file = queue(false, keep);
+        let id = by_file.download(fs.opener(), remote.clone(), by_file_dir.clone());
+        let reference = finished(&by_file, id).await;
+        let reads = fs.file_reads.swap(0, Ordering::SeqCst);
+        assert!(reads >= reference.files_total as usize, "{reads}");
+        let expected = local_tree(&by_file_dir.join("project"));
+        assert!(expected.contains_key("remote-link-to-file"));
+        assert!(expected.contains_key("hard-link-to-f06"));
+        if keep {
+            assert_kept(&expected, |rel| sources[rel]);
+        }
 
-    let packed_dir = scratch.path().join("packed");
-    std::fs::create_dir(&packed_dir).unwrap();
-    let packed = queue(true);
-    let id = packed.download(fs.opener(), remote.clone(), packed_dir.clone());
-    let done = finished(&packed, id).await;
-    assert_eq!(
-        (done.files_done, done.bytes_done),
-        (reference.files_done, reference.bytes_done)
-    );
-    assert_eq!(fs.file_reads.load(Ordering::SeqCst), 0);
-    let expected = local_tree(&by_file_dir.join("project"));
-    assert!(expected.contains_key("remote-link-to-file"));
-    assert!(expected.contains_key("hard-link-to-f06"));
-    assert_eq!(local_tree(&packed_dir.join("project")), expected);
-    let names: Vec<_> = std::fs::read_dir(&packed_dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(names, ["project"]);
+        let packed_dir = local.join("packed");
+        std::fs::create_dir(&packed_dir).unwrap();
+        let packed = queue(true, keep);
+        let id = packed.download(fs.opener(), remote.clone(), packed_dir.clone());
+        let done = finished(&packed, id).await;
+        assert_eq!(
+            (done.files_done, done.bytes_done),
+            (reference.files_done, reference.bytes_done)
+        );
+        assert_eq!(fs.file_reads.swap(0, Ordering::SeqCst), 0);
+        assert_eq!(
+            times(local_tree(&packed_dir.join("project"))),
+            times(expected),
+            "keep: {keep}"
+        );
+        let names: Vec<_> = std::fs::read_dir(&packed_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["project"]);
+    }
 }

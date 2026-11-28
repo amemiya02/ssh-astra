@@ -758,6 +758,8 @@ async fn dropping_the_connection_during_upload_keeps_the_remote_original() {
         }
         let _ = tx.send(t.clone());
     });
+    // The overwritten file keeps its own mode.
+    queue.set_keep_metadata(false);
 
     async fn wait_for(
         events: &mut mpsc::UnboundedReceiver<Transfer>,

@@ -30,11 +30,18 @@ pub(super) struct Header {
     pub size: u64,
 }
 
-/// The header blocks of one entry: a GNU long-name entry first when the
-/// path does not fit the 100-byte name field. Files get mode `0o666` and
-/// folders `0o777`, so an extractor that applies its umask creates them
-/// with the same modes as a new file or folder made over SFTP.
-pub(super) fn header(path: &str, dir: bool, size: u64) -> Vec<u8> {
+/// The mode of a file whose own is not kept: an extractor that applies its
+/// umask creates it as SFTP creates a new file.
+pub(super) const FILE_MODE: u32 = 0o666;
+
+/// The mode of a folder: an extractor that applies its umask creates it as
+/// SFTP creates a new folder.
+pub(super) const DIR_MODE: u32 = 0o777;
+
+/// The header blocks of one entry, with permission bits `mode` and
+/// modification time `modified` (seconds): a GNU long-name entry first when
+/// the path does not fit the 100-byte name field.
+pub(super) fn header(path: &str, dir: bool, size: u64, mode: u32, modified: u64) -> Vec<u8> {
     let name = if dir {
         format!("{path}/")
     } else {
@@ -43,12 +50,12 @@ pub(super) fn header(path: &str, dir: bool, size: u64) -> Vec<u8> {
     let mut out = Vec::with_capacity(BLOCK * 2);
     if name.len() > 100 {
         let long = format!("{name}\0");
-        out.extend_from_slice(&block("././@LongLink", b'L', 0o644, long.len() as u64));
+        out.extend_from_slice(&block("././@LongLink", b'L', 0o644, long.len() as u64, 0));
         out.extend_from_slice(long.as_bytes());
         out.resize(out.len() + padding(long.len() as u64), 0);
     }
-    let (flag, mode) = if dir { (b'5', 0o777) } else { (b'0', 0o666) };
-    out.extend_from_slice(&block(&name, flag, mode, size));
+    let flag = if dir { b'5' } else { b'0' };
+    out.extend_from_slice(&block(&name, flag, mode, size, modified));
     out
 }
 
@@ -62,7 +69,7 @@ pub(super) fn padding(size: u64) -> usize {
     ((BLOCK as u64 - size % BLOCK as u64) % BLOCK as u64) as usize
 }
 
-fn block(name: &str, flag: u8, mode: u32, size: u64) -> [u8; BLOCK] {
+fn block(name: &str, flag: u8, mode: u32, size: u64, modified: u64) -> [u8; BLOCK] {
     let mut b = [0u8; BLOCK];
     let bytes = name.as_bytes();
     let n = bytes.len().min(100);
@@ -79,7 +86,7 @@ fn block(name: &str, flag: u8, mode: u32, size: u64) -> [u8; BLOCK] {
             b[128 + i] = *byte;
         }
     }
-    octal(&mut b[136..148], 0);
+    octal(&mut b[136..148], modified);
     b[156] = flag;
     // GNU magic and version.
     b[257..265].copy_from_slice(b"ustar  \0");

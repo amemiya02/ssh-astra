@@ -6,6 +6,7 @@
 //! fake. Paths are POSIX strings as the server sees them.
 
 mod archive;
+mod compare;
 mod live;
 mod local;
 mod packed;
@@ -15,9 +16,10 @@ mod staged_write;
 mod tar;
 mod transfer;
 
+pub use compare::{compare, Comparison};
 pub use live::LiveHostFs;
 pub use local::{DiskBrowser, DiskFs, LocalFs};
-pub use packed::{PackedPublished, PackedRead, PackedWrite};
+pub use packed::{PackedKeep, PackedPublished, PackedRead, PackedWrite};
 pub use registry::{FsId, FsRegistry};
 pub use sftp::SftpFs;
 pub use staged_write::StagedRemoteWrite;
@@ -58,6 +60,16 @@ pub struct FileStat {
     /// Seconds since the Unix epoch.
     pub modified: Option<u64>,
     /// Permission bits only (`0o755`), without the file type.
+    pub permissions: Option<u32>,
+}
+
+/// What a transfer copies from its source onto a file it wrote
+/// ([`RemoteFs::set_metadata`], [`LocalFs::set_metadata`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeptMetadata {
+    /// Seconds since the Unix epoch. The access time becomes the present.
+    pub modified: Option<u64>,
+    /// Permission bits only (`0o755`).
     pub permissions: Option<u32>,
 }
 
@@ -374,12 +386,14 @@ pub trait RemoteFs: Send + Sync {
     }
 
     /// Takes a tar stream to extract privately next to the absolute folder
-    /// `base`, then moves `roots` (paths relative to `base` that do not exist
-    /// yet, whose parents do) into place in order, never replacing anything.
+    /// `base`, keeping what `keep` says from its headers, then moves `roots`
+    /// (paths relative to `base` that do not exist yet, whose parents do)
+    /// into place in order, never replacing anything.
     fn write_packed<'a>(
         &'a self,
         _base: &'a str,
         _roots: &'a [String],
+        _keep: PackedKeep,
     ) -> BoxFuture<'a, FsResult<PackedWrite>> {
         Box::pin(async { Err(FsError::ArchiveUnavailable) })
     }
@@ -390,6 +404,15 @@ pub trait RemoteFs: Send + Sync {
     fn remove_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>>;
     /// Sets the permission bits (`0o755`) of `path`, following symlinks.
     fn set_permissions<'a>(&'a self, path: &'a str, mode: u32) -> BoxFuture<'a, FsResult<()>>;
+    /// Sets the modification time and permission bits given in `change`, in
+    /// one request where the backend can, following symlinks.
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a str,
+        _change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move { Err(FsError::Protocol(format!("{path}: cannot set times"))) })
+    }
     /// Sets the requested numeric IDs and keeps either omitted ID.
     fn set_ownership<'a>(
         &'a self,
