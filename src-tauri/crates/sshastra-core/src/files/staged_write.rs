@@ -88,7 +88,7 @@ impl Side {
         }
     }
 
-    async fn open_read_at(&self, offset: u64) -> FsResult<FileReader> {
+    pub(super) async fn open_read_at(&self, offset: u64) -> FsResult<FileReader> {
         match self {
             Self::Local(fs, path) => fs.open_read_at(path, offset).await,
             Self::Remote(fs, path, ..) => fs.open_read_at(path, offset).await,
@@ -102,7 +102,7 @@ impl Side {
         }
     }
 
-    async fn lstat(&self) -> FsResult<FileStat> {
+    pub(super) async fn lstat(&self) -> FsResult<FileStat> {
         match self {
             Self::Local(fs, path) => fs.lstat(path).await,
             Self::Remote(fs, path, ..) => fs.lstat(path).await,
@@ -188,7 +188,7 @@ impl Side {
         }
     }
 
-    fn active_stage(&self) -> Self {
+    pub(super) fn active_stage(&self) -> Self {
         let name = match self {
             Self::Local(_, path) => path.file_name().and_then(|name| name.to_str()),
             Self::Remote(_, path, ..) => path.rsplit('/').next(),
@@ -198,7 +198,7 @@ impl Side {
         self.with_name(&format!("{stem}-{}.part", Uuid::new_v4()))
     }
 
-    async fn create_new(&self, private: bool) -> FsResult<FileWriter> {
+    pub(super) async fn create_new(&self, private: bool) -> FsResult<FileWriter> {
         match self {
             Self::Local(fs, path) => fs.create_new(path, private).await,
             Self::Remote(fs, path, ..) => fs.create_new(path, private).await,
@@ -219,14 +219,14 @@ impl Side {
         }
     }
 
-    async fn remove(&self) -> FsResult<()> {
+    pub(super) async fn remove(&self) -> FsResult<()> {
         match self {
             Self::Local(fs, path) => fs.remove_file(path).await,
             Self::Remote(fs, path, ..) => fs.remove_file(path).await,
         }
     }
 
-    async fn publish(&self, target: &Self, overwrite: bool) -> FsResult<()> {
+    pub(super) async fn publish(&self, target: &Self, overwrite: bool) -> FsResult<()> {
         match (self, target) {
             (Self::Local(fs, from), Self::Local(_, to)) => {
                 fs.publish_transfer(from, to, overwrite).await

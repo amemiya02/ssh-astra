@@ -37,6 +37,7 @@ mod shell;
 
 pub use auth::Agent;
 pub(crate) use exec::ExecChannel;
+pub(crate) use exec::ExecStream;
 pub use exec::{shell_quote, ExecError, ExecLimits, ExecOutput};
 pub use held::{HeldConnections, HeldEvent};
 pub use host_keys::HostKeyRecord;

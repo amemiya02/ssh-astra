@@ -11,7 +11,7 @@ use tokio::sync::oneshot;
 
 use super::{
     FileEntry, FileReader, FileStat, FileWriter, FsCapabilities, FsResult, NameSearchMode,
-    NameSearchResult, OpenRemote, RemoteFs,
+    NameSearchResult, OpenRemote, PackedRead, PackedWrite, RemoteFs,
 };
 use crate::ssh::BoxFuture;
 
@@ -113,6 +113,31 @@ impl RemoteFs for LiveHostFs {
         archive: &'a str,
     ) -> BoxFuture<'a, FsResult<()>> {
         Box::pin(async move { self.fs().await?.extract_archive(directory, archive).await })
+    }
+
+    fn packed_available(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            match self.fs().await {
+                Ok(fs) => fs.packed_available().await,
+                Err(_) => false,
+            }
+        })
+    }
+
+    fn read_packed<'a>(
+        &'a self,
+        root: &'a str,
+        members: &'a [String],
+    ) -> BoxFuture<'a, FsResult<PackedRead>> {
+        Box::pin(async move { self.fs().await?.read_packed(root, members).await })
+    }
+
+    fn write_packed<'a>(
+        &'a self,
+        base: &'a str,
+        roots: &'a [String],
+    ) -> BoxFuture<'a, FsResult<PackedWrite>> {
+        Box::pin(async move { self.fs().await?.write_packed(base, roots).await })
     }
 
     fn remove_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {

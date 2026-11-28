@@ -277,6 +277,8 @@ async fn many_small_files_copy_at_once_within_the_servers_handle_limit() {
 
     let queue = TransferQueue::new(Arc::new(DiskFs), |_| {});
     queue.set_concurrency(10);
+    // File by file, so the files really copy at once.
+    queue.set_pack_folders(false);
     let opener: OpenRemote = {
         let fs = Arc::clone(&fs);
         Arc::new(move || {

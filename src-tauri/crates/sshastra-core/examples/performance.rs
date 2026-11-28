@@ -22,8 +22,8 @@ use russh_sftp::client::{Config as SftpConfig, SftpSession};
 use serde_json::json;
 use sshastra_core::files::{
     DiskFs, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities, FsResult,
-    LocalFs, NameSearchMode, NameSearchResult, OpenRemote, RemoteFs, SftpFs, TransferQueue,
-    TransferState,
+    LocalFs, NameSearchMode, NameSearchResult, OpenRemote, PackedRead, PackedWrite, RemoteFs,
+    SftpFs, TransferQueue, TransferState,
 };
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::{HostKey, KnownHosts};
@@ -462,6 +462,29 @@ impl RemoteFs for CountedRemote {
             .time("remote remove_file", self.inner.remove_file(path))
     }
 
+    fn packed_available(&self) -> BoxFuture<'_, bool> {
+        self.ledger
+            .time("remote packed_available", self.inner.packed_available())
+    }
+
+    fn read_packed<'a>(
+        &'a self,
+        root: &'a str,
+        members: &'a [String],
+    ) -> BoxFuture<'a, FsResult<PackedRead>> {
+        self.ledger
+            .time("remote read_packed", self.inner.read_packed(root, members))
+    }
+
+    fn write_packed<'a>(
+        &'a self,
+        base: &'a str,
+        roots: &'a [String],
+    ) -> BoxFuture<'a, FsResult<PackedWrite>> {
+        self.ledger
+            .time("remote write_packed", self.inner.write_packed(base, roots))
+    }
+
     fn remove_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {
         self.ledger
             .time("remote remove_dir", self.inner.remove_dir(path))
@@ -676,14 +699,27 @@ async fn transfers(remote: Arc<dyn RemoteFs>, link: &str, scratch: &Path) {
         }
     });
 
+    // The small folder goes file by file, then packed into a folder of its own.
+    let packed_remote = format!("{directory}/packed");
+    probe.create_dir(&packed_remote).await.unwrap();
+    let packed_local = target.join("packed");
+    std::fs::create_dir(&packed_local).unwrap();
     let workloads = [
-        ("large.bin", 1, LARGE_BYTES),
-        ("small", SMALL_FILES, SMALL_BYTES * SMALL_FILES),
+        ("large.bin", 1, LARGE_BYTES, false),
+        ("small", SMALL_FILES, SMALL_BYTES * SMALL_FILES, false),
+        ("small", SMALL_FILES, SMALL_BYTES * SMALL_FILES, true),
     ];
-    let workloads = &workloads[..if large_only() { 1 } else { 2 }];
-    for &(name, files, bytes) in workloads {
+    let workloads = &workloads[..if large_only() { 1 } else { 3 }];
+    for &(name, files, bytes, packed) in workloads {
+        queue.set_pack_folders(packed);
+        let (directory, target) = if packed {
+            (packed_remote.clone(), packed_local.clone())
+        } else {
+            (directory.clone(), target.clone())
+        };
         for direction in ["upload", "download"] {
-            eprintln!("Measuring {link} TransferQueue {direction} {name} …");
+            let how = if packed { ", packed" } else { "" };
+            eprintln!("Measuring {link} TransferQueue{how} {direction} {name} …");
             let rtt =
                 round_trip_ms(|| async { probe.stat(&directory).await.map(drop).unwrap() }).await;
             ledger.report(1);
@@ -707,7 +743,8 @@ async fn transfers(remote: Arc<dyn RemoteFs>, link: &str, scratch: &Path) {
             println!(
                 "{}",
                 json!({
-                    "transfer": name, "link": link, "direction": direction, "files": files,
+                    "transfer": name, "packed": packed, "link": link, "direction": direction,
+                    "files": files,
                     "bytes": bytes, "seconds": seconds,
                     "mib_per_second": bytes as f64 / 1048576.0 / seconds,
                     "cpu_share": cpu, "rtt_ms": rtt, "calls": ledger.report(files),
@@ -727,6 +764,13 @@ async fn transfers(remote: Arc<dyn RemoteFs>, link: &str, scratch: &Path) {
             std::fs::read(target.join(&file)).unwrap(),
             "round trip of {file}"
         );
+        if file.starts_with("small/") {
+            assert_eq!(
+                std::fs::read(source.join(&file)).unwrap(),
+                std::fs::read(packed_local.join(&file)).unwrap(),
+                "packed round trip of {file}"
+            );
+        }
     }
 }
 

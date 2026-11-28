@@ -3,6 +3,8 @@
 use std::time::Duration;
 
 use russh::{Channel, ChannelMsg, Sig};
+use tokio::io::{AsyncWrite, AsyncWriteExt, DuplexStream};
+use tokio::sync::oneshot;
 use tokio::time::{timeout, timeout_at, Instant};
 
 use super::Connection;
@@ -94,6 +96,39 @@ impl Connection {
             .await
     }
 
+    /// Starts a command that streams through its stdin or stdout, e.g. an
+    /// archive. Only starting it is bounded here; the caller bounds each
+    /// read and write and [`ExecStream::finish`]. Dropping the stream sends
+    /// the command `TERM` and closes its channel.
+    pub(crate) async fn open_exec_stream(
+        &self,
+        command: &str,
+        start_timeout: Duration,
+    ) -> Result<ExecStream, ExecError> {
+        let mut channel = self.open_exec(command, start_timeout).await?;
+        let stdin: Box<dyn AsyncWrite + Send + Unpin> = Box::new(channel.make_writer());
+        let (stdout_tx, stdout) = tokio::io::duplex(STREAM_BUFFER);
+        let (abort, mut aborted) = oneshot::channel::<()>();
+        let (done_tx, done) = oneshot::channel();
+        tokio::spawn(async move {
+            let result = tokio::select! {
+                biased;
+                _ = &mut aborted => {
+                    end(&channel).await;
+                    Err(ExecError::TimedOut)
+                }
+                result = pump(&mut channel, stdout_tx) => result,
+            };
+            let _ = done_tx.send(result);
+        });
+        Ok(ExecStream {
+            stdin: Some(stdin),
+            stdout: Some(stdout),
+            done,
+            _abort: abort,
+        })
+    }
+
     async fn start_exec(&self, command: &str, deadline: Instant) -> Result<ExecChannel, ExecError> {
         let channel = timeout_at(deadline, self.open_session_channel())
             .await
@@ -107,6 +142,87 @@ impl Connection {
         end(&channel).await;
         Err(error)
     }
+}
+
+/// What an [`ExecStream`]'s stdout may hold before the command waits for
+/// the reader.
+const STREAM_BUFFER: usize = 256 * 1024;
+
+/// The most stderr an [`ExecStream`] keeps.
+const STREAM_STDERR_LIMIT: usize = 64 * 1024;
+
+/// A running command from [`Connection::open_exec_stream`].
+pub(crate) struct ExecStream {
+    stdin: Option<Box<dyn AsyncWrite + Send + Unpin>>,
+    stdout: Option<DuplexStream>,
+    done: oneshot::Receiver<Result<ExecOutput, ExecError>>,
+    /// Dropped with the stream, which ends the command.
+    _abort: oneshot::Sender<()>,
+}
+
+impl ExecStream {
+    /// The command's stdin; shutting it down sends end of file.
+    pub(crate) fn take_stdin(&mut self) -> Box<dyn AsyncWrite + Send + Unpin> {
+        self.stdin.take().expect("stdin is taken once")
+    }
+
+    /// The command's stdout. Read it, or it holds the command once
+    /// [`STREAM_BUFFER`] bytes wait.
+    pub(crate) fn take_stdout(&mut self) -> DuplexStream {
+        self.stdout.take().expect("stdout is taken once")
+    }
+
+    /// Waits for the exit status; `stdout` is empty in the result (it went
+    /// to [`Self::take_stdout`]) and `stderr` holds at most 64 KiB.
+    pub(crate) async fn finish(self, within: Duration) -> Result<ExecOutput, ExecError> {
+        let Self {
+            done,
+            _abort: abort,
+            ..
+        } = self;
+        let result = timeout(within, done)
+            .await
+            .map_err(|_| ExecError::TimedOut)?
+            .unwrap_or(Err(ExecError::MissingExitStatus));
+        drop(abort);
+        result
+    }
+}
+
+async fn pump(channel: &mut ExecChannel, stdout: DuplexStream) -> Result<ExecOutput, ExecError> {
+    let mut stdout = Some(stdout);
+    let mut stderr = Vec::new();
+    let mut status = None;
+    let mut signal = None;
+    while let Some(message) = channel.wait().await {
+        match message {
+            ChannelMsg::Data { data } => {
+                if let Some(out) = &mut stdout {
+                    // A reader that went away no longer wants the output.
+                    if out.write_all(&data).await.is_err() {
+                        stdout = None;
+                    }
+                }
+            }
+            ChannelMsg::ExtendedData { data, ext: 1 } => {
+                let room = STREAM_STDERR_LIMIT.saturating_sub(stderr.len());
+                stderr.extend_from_slice(&data[..data.len().min(room)]);
+            }
+            ChannelMsg::Failure => return Err(russh::Error::RequestDenied.into()),
+            ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+            ChannelMsg::ExitSignal { signal_name, .. } => signal = Some(signal_name),
+            ChannelMsg::Close => break,
+            _ => {}
+        }
+    }
+    if let Some(signal) = signal {
+        return Err(ExecError::Signalled(signal));
+    }
+    Ok(ExecOutput {
+        stdout: Vec::new(),
+        stderr,
+        status: status.ok_or(ExecError::MissingExitStatus)?,
+    })
 }
 
 async fn collect(channel: &mut ExecChannel, output_limit: usize) -> Result<ExecOutput, ExecError> {

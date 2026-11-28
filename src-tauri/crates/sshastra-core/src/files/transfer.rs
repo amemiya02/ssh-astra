@@ -26,6 +26,8 @@ use crate::{
     ssh::{BoxFuture, ConnectionAvailability},
 };
 
+mod packed;
+
 /// The most often a running transfer reports its byte progress.
 pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -49,6 +51,9 @@ pub struct TransferSettings {
     pub concurrency: u32,
     /// Prevent automatic system sleep while transfers are running.
     pub prevent_sleep: bool,
+    /// Move a folder with many files as one archive stream when the Host
+    /// allows it ([`FsCapabilities::packed`](super::FsCapabilities::packed)).
+    pub pack_folders: bool,
 }
 
 impl Default for TransferSettings {
@@ -56,6 +61,7 @@ impl Default for TransferSettings {
         Self {
             concurrency: 3,
             prevent_sleep: true,
+            pack_folders: true,
         }
     }
 }
@@ -199,6 +205,8 @@ struct State {
     /// Counts attempts started, so a folder listing can tell whether another
     /// transfer may have written into it since.
     starts: u64,
+    /// [`TransferSettings::pack_folders`].
+    pack_folders: bool,
 }
 
 struct Entry {
@@ -215,6 +223,12 @@ struct Entry {
     last_progress: Option<Instant>,
     auto_retry: AutoRetry,
     completion: Option<oneshot::Sender<FsResult<()>>>,
+    /// Conflicts this attempt already asked about, by relative path:
+    /// whether to overwrite.
+    answers: HashMap<String, bool>,
+    /// An attempt tried to move this transfer as one archive; later
+    /// attempts copy file by file.
+    packed_tried: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -337,6 +351,7 @@ impl TransferQueue {
                     events: VecDeque::new(),
                     publishing: false,
                     starts: 0,
+                    pack_folders: TransferSettings::default().pack_folders,
                 }),
                 asking: tokio::sync::Mutex::new(()),
                 stages: StageSlots::default(),
@@ -350,6 +365,11 @@ impl TransferQueue {
     pub fn set_concurrency(&self, n: usize) {
         self.inner.lock().concurrency = n.max(1);
         self.inner.pump();
+    }
+
+    /// Whether a folder with many files may move as one archive stream.
+    pub fn set_pack_folders(&self, on: bool) {
+        self.inner.lock().pack_folders = on;
     }
 
     /// Queues copying the local file or folder `local` into the remote
@@ -720,6 +740,8 @@ impl TransferQueue {
                 answer: None,
                 last_progress: None,
                 completion,
+                answers: HashMap::new(),
+                packed_tried: false,
             },
         );
         st.pending.push_back(id);
@@ -1040,6 +1062,12 @@ impl Inner {
             }
         });
 
+        let items = match self.pack(id, job, source, target, &items, control).await? {
+            Some(rest) if rest.is_empty() => return Ok(()),
+            Some(rest) => rest,
+            None => items,
+        };
+
         let width = interruptible(control, true, async {
             Ok::<_, FsError>(self.files_at_once(&items, source, target).await)
         })
@@ -1194,7 +1222,18 @@ impl Inner {
                 Some(stat) if stat.kind == FileKind::Dir => {
                     Err(FsError::NotADirectory(destination.display()).into())
                 }
-                Some(stat) => Ok((Some(stat), self.overwrite(id, destination.display()).await?)),
+                Some(stat) => {
+                    let asked = self
+                        .lock()
+                        .entries
+                        .get_mut(&id)
+                        .and_then(|entry| entry.answers.remove(rel));
+                    let overwrite = match asked {
+                        Some(overwrite) => overwrite,
+                        None => self.overwrite(id, destination.display()).await?,
+                    };
+                    Ok((Some(stat), overwrite))
+                }
                 None => Ok((None, true)),
             }
         })
@@ -1552,6 +1591,7 @@ impl Listing {
 }
 
 /// One thing to create at the destination.
+#[derive(Clone)]
 struct Item {
     rel: String,
     /// Source metadata for a file. A directory has no bytes to copy.
