@@ -33,12 +33,15 @@ import { linkClick, linkModifier, type HoveredLink, type TerminalLinks } from ".
 import { planPaste, type PendingPaste } from "./terminal-input";
 import { TerminalPaneMenuContext } from "./terminal-pane-menu";
 import { selectAllEvent } from "./terminal-selection";
+import { ensureOverviewRuler } from "./command-decorations";
 import { zoomTerminalFont, type TerminalPrefs } from "./terminal-prefs";
 import { useTerminalPrefs } from "./terminal-prefs-context";
+import { invalidSearchQuery, searchQueryFromSelection, type TerminalSearchOption, type TerminalSearchOptions } from "./terminal-search";
 import { pingCommand, timestampTexts, unixTimestamp, type UnixTimestamp } from "./terminal-addresses";
 import { attachAddressLinks } from "./xterm-address-links";
 import { attachTerminalHighlighting } from "./xterm-highlighting";
 import { attachTerminalImages } from "./xterm-images";
+import { attachWordHighlights } from "./xterm-word-highlights";
 
 type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
 
@@ -88,7 +91,7 @@ export function XtermView({
   const { theme } = useTheme();
   const { broadcast, paneId } = useContext(BroadcastPaneContext) ?? {};
   const paneMenu = useContext(TerminalPaneMenuContext);
-  const { prefs } = useTerminalPrefs();
+  const { prefs, updatePrefs } = useTerminalPrefs();
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const applyingPaste = useRef(false);
@@ -96,6 +99,10 @@ export function XtermView({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuFocus = useRef<"terminal" | "search" | "managed">("terminal");
   const searchRef = useRef<SearchAddon | null>(null);
+  /** For the find shortcut, which xterm's key handler sees before React renders. */
+  const openSearchRef = useRef(() => {});
+  /** Find is showing matches; it selects them, which must not mark copies of the word. */
+  const findingRef = useRef(false);
   const rendererRef = useRef<Renderer | null>(null);
   const imagesRef = useRef<ReturnType<typeof attachTerminalImages> | null>(null);
   const prefsRef = useRef(prefs);
@@ -109,6 +116,7 @@ export function XtermView({
   const onTerminalKeyRef = useRef(onTerminalKey);
   const [canCopy, setCanCopy] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResults | null>(null);
   const [pendingPaste, setPendingPaste] = useState<{ preview: PendingPaste; recipients: BroadcastRecipients } | null>(null);
   const [linkDestination, setLinkDestination] = useState<string | null>(null);
@@ -137,6 +145,7 @@ export function XtermView({
     themeRef.current = xtermTheme;
     attachRef.current = attach;
     onTitleChangeRef.current = onTitleChange;
+    findingRef.current = searching && query !== "";
     historyHostRef.current = historyHostId;
     onTerminalKeyRef.current = onTerminalKey;
   });
@@ -256,7 +265,7 @@ export function XtermView({
       }
       if (shortcut === "find") {
         event.preventDefault();
-        setSearching(true);
+        openSearchRef.current();
         searchInputRef.current?.focus();
         return false;
       }
@@ -342,6 +351,7 @@ export function XtermView({
     const detach = attachRef.current(xterm, links);
     // After the backend's providers, so a path containing an address stays a path link.
     const addressLinks = attachAddressLinks(xterm, links);
+    const wordHighlights = attachWordHighlights(xterm, { suspended: () => findingRef.current });
     const stopBroadcastInput = broadcast && observeBroadcastKeys(container, xterm, captureRecipients, () => applyingPaste.current);
     const unexpose = exposeTerminal(xterm);
     const observer = new ResizeObserver(fitIfVisible);
@@ -362,6 +372,7 @@ export function XtermView({
       onTitle.dispose();
       unexpose();
       addressLinks.dispose();
+      wordHighlights.dispose();
       detach();
       images.disposeTerminal();
       xtermRef.current = null;
@@ -406,22 +417,56 @@ export function XtermView({
     if (!searching) xtermRef.current?.focus();
   }, [active, fitIfVisible, searching]);
 
-  const find = useCallback((query: string, direction: SearchDirection, incremental = false) => {
+  const find = useCallback((
+    query: string, direction: SearchDirection, incremental = false, options: TerminalSearchOptions = prefsRef.current,
+  ) => {
     const search = searchRef.current;
-    if (!search) return;
-    if (!query) {
+    const xterm = xtermRef.current;
+    if (!search || !xterm) return;
+    if (!query || invalidSearchQuery(query, options)) {
       search.clearDecorations();
       setResults(null);
       return;
     }
-    const options = { decorations: terminalSearchDecorations, incremental };
-    if (direction === "next") search.findNext(query, options);
-    else search.findPrevious(query, options);
+    // Matches show as ticks in the scrollbar's overview ruler, beside the Command marks.
+    ensureOverviewRuler(xterm);
+    const searchOptions = {
+      caseSensitive: options.searchCaseSensitive,
+      wholeWord: options.searchWholeWord,
+      regex: options.searchRegex,
+      decorations: terminalSearchDecorations,
+      incremental,
+    };
+    if (direction === "next") search.findNext(query, searchOptions);
+    else search.findPrevious(query, searchOptions);
   }, []);
+
+  /** Opens find, filled with the selection when it is a short single line. Once open, the selection is find's own match. */
+  const openSearch = useCallback(() => {
+    const xterm = xtermRef.current;
+    const selected = !searching && xterm?.hasSelection()
+      ? searchQueryFromSelection(xterm.getSelection(), prefsRef.current)
+      : undefined;
+    setSearching(true);
+    if (selected === undefined) return;
+    setQuery(selected);
+    // Incremental starts at the selection, so the selected text becomes the current match.
+    find(selected, "next", true);
+  }, [find, searching]);
+  useEffect(() => { openSearchRef.current = openSearch; });
+
+  const toggleSearchOption = useCallback((option: TerminalSearchOption) => {
+    const next = { ...prefsRef.current, [option]: !prefsRef.current[option] };
+    updatePrefs({ [option]: next[option] });
+    // The addon redraws its matches only for a new term.
+    searchRef.current?.clearDecorations();
+    find(query, "next", true, next);
+  }, [find, query, updatePrefs]);
 
   const closeSearch = useCallback(() => {
     searchRef.current?.clearDecorations();
     setResults(null);
+    setQuery("");
     setSearching(false);
     xtermRef.current?.focus();
   }, []);
@@ -500,7 +545,7 @@ export function XtermView({
                 <ContextMenuSeparator />
                 <ContextMenuItem onSelect={() => {
                   menuFocus.current = "search";
-                  setSearching(true);
+                  openSearch();
                 }}>
                   <Search />{t("terminal.search.placeholder")}
                 </ContextMenuItem>
@@ -565,7 +610,10 @@ export function XtermView({
           {t("terminal.timestamp.value", timestampTexts(selectedTime, i18n.language))}
         </div>
       )}
-      {searching && <TerminalSearchBar inputRef={searchInputRef} results={results} onFind={find} onClose={closeSearch} />}
+      {searching && (
+        <TerminalSearchBar inputRef={searchInputRef} query={query} onQueryChange={setQuery} options={prefs}
+          onToggleOption={toggleSearchOption} results={results} onFind={find} onClose={closeSearch} />
+      )}
       {snippetRunner.dialog}
       <CommandHistoryDialog
         hostId={active && historyHost === historyHostId ? historyHost : undefined}

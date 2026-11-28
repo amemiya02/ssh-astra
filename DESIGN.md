@@ -406,6 +406,12 @@ When the newest command of a remote Terminal matches a row of the fix table (`co
 
 The dock's Commands tab lists the focused remote Terminal's Command marks, newest first, in 28px rows: an 8px state dot in the mark colours (as tokens, on the panel), the command line in mono, truncated, and a failed command's exit code in `destructive`. A 28px filter field on top matches command lines in any case. Clicking a row (or Enter) scrolls the Terminal to that prompt and tints its prompt and command line `primary/22%` with a 2px `primary` edge for about a second; the next or previous command shortcut goes on from there. Pointing at or focusing a row shows a popover-surface preview of the first eight lines of its output, toward the Terminal (left of a right dock, above a bottom dock). Each row's More button (shown on hover or focus) opens the Command mark menu, so its actions work from the keyboard; Run again then hands focus to the Terminal. The list is mounted only while its tab is shown and the dock is open. The palette's Show Command outline opens the dock on this tab. Without Shell integration the tab says that it needs it.
 
+### Find in Terminal
+
+The find bar floats at the Terminal's top right on the popover surface: the mono query field, Match case, Match whole word and Use regular expression as `IconButton` toggles (on shows the `accent` fill), the match count, then Previous, Next and Close. The toggles are remembered in Terminal settings (also on Settings → Terminal). A regular expression that does not compile shows "Invalid regular expression" in `destructive` in place of the count and searches nothing. Opening find with a one-line selection fills the field with it. Every match ticks the centre of the scrollbar's overview ruler, beside the Command marks on its left.
+
+Selecting a single word faintly washes its other whole-word copies on the screen in Terminal foreground at 16%, until the selection changes; nothing is marked while find shows matches.
+
 ### Tabs
 - **Style:** pill tabs on the ground, 28px tall, 112 to 208px wide, 10px radius, 4px apart. A Host tab leads with its 20px Host tile and a Connection dot at the corner, named in the label and tooltip. Other tabs lead with a 14px kind icon at 70% opacity. The truncated title and 20px close button follow.
 - **Inactive:** muted foreground, transparent border, `accent/60` on hover, close button hidden until hover.

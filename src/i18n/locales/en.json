@@ -1142,7 +1142,11 @@
       "noResults": "No results",
       "previous": "Previous match",
       "next": "Next match",
-      "close": "Close find"
+      "close": "Close find",
+      "caseSensitive": "Match case",
+      "wholeWord": "Match whole word",
+      "regex": "Use regular expression",
+      "invalidRegex": "Invalid regular expression"
     },
     "paste": {
       "title": "Paste {{count}} lines?",
@@ -1703,6 +1707,18 @@
       "shellIntegration": {
         "label": "Shell integration",
         "description": "Remote bash and zsh Terminals opened from now on tell the File panel when you cd, so it follows. Turning it off stops every File panel following at once and types nothing into new shells; Sync to Terminal folder still works."
+      },
+      "searchCaseSensitive": {
+        "label": "Find: match case",
+        "description": "Find in a Terminal tells upper from lower case. The find bar toggles it too."
+      },
+      "searchWholeWord": {
+        "label": "Find: match whole word",
+        "description": "Find in a Terminal matches only whole words. The find bar toggles it too."
+      },
+      "searchRegex": {
+        "label": "Find: regular expression",
+        "description": "Find in a Terminal reads the query as a regular expression. The find bar toggles it too."
       }
     },
     "files": {

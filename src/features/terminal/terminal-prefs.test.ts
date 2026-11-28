@@ -94,6 +94,9 @@ describe("terminal preferences", () => {
       commandFixes: false,
       exitBehavior: "userExit" as const,
       stickyCommandExclude: ["tail", "journalctl"],
+      searchCaseSensitive: true,
+      searchWholeWord: true,
+      searchRegex: true,
     };
     (await openSettings(backend)).set(terminalSetting, changed);
     expect(backend.file.terminal).toEqual(changed);

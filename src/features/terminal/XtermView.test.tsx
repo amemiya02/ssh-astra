@@ -14,6 +14,8 @@ import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeContext } from "@/theme/theme-context";
 import { appearanceSetting } from "@/theme/theme";
 import { appThemes } from "@/theme/themes";
+import { terminalSearchDecorations } from "@/theme/terminal-themes";
+import { attachCommandDecorations } from "./command-decorations";
 import { attachCommandMarks } from "./command-marks";
 import { commandOutlines } from "./command-outline";
 import { TerminalPaneMenuContext } from "./terminal-pane-menu";
@@ -40,6 +42,9 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 beforeAll(startI18n);
 
+/** The colours the scrollbar's overview ruler painted on its last draw. */
+const ruler: string[] = [];
+
 interface MountOptions {
   atEmptyPrompt?: boolean;
   runAtPrompt?(commandLine: string): boolean;
@@ -56,7 +61,17 @@ function mountTerminal(
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = () => {};
   vi.stubGlobal("matchMedia", () => ({ addListener() {}, removeListener() {} }));
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  // jsdom has no canvas; give the scrollbar's overview ruler a context that records what it fills.
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+    if (!this.classList.contains("xterm-decoration-overview-ruler")) return null;
+    const context = {
+      fillStyle: "",
+      lineWidth: 1,
+      clearRect: () => { ruler.length = 0; },
+      fillRect: () => { ruler.push(context.fillStyle); },
+    };
+    return context as unknown as CanvasRenderingContext2D;
+  } as never);
   // jsdom has no layout. Give xterm an 8×10 character measurement so it can hit-test real buffer cells.
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(32 * 8);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(10);
@@ -907,6 +922,121 @@ it("skips a long logical line even if its first screen row contains a keyword", 
     })]));
     expect(decorate.mock.calls.every(([{ foregroundColor }]) => foregroundColor !== appThemes.light.terminal.red)).toBe(true);
   } finally {
+    cleanup();
+  }
+});
+
+async function openFind(terminal: Terminal) {
+  // A found match is selected, which copies it.
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  const mac = currentPlatform() === "mac";
+  await act(async () => terminal.textarea!.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "f", code: "KeyF", bubbles: true, cancelable: true, ...(mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true }),
+  })));
+  return document.querySelector<HTMLInputElement>('[aria-label="Find in Terminal"]')!;
+}
+
+async function typeQuery(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const findStatus = (container: HTMLElement) => container.querySelector('[role="search"] [aria-live]')?.textContent;
+const findOption = (label: string) => document.querySelector<HTMLButtonElement>(`[role="search"] button[aria-label="${label}"]`)!;
+
+it("finds matches with each search option and remembers the options in Terminal settings", async () => {
+  const original = getSetting(terminalSetting);
+  const { container, terminal, cleanup } = mountTerminal();
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("error Error errors\r\nterror", resolve)));
+    const input = await openFind(terminal);
+    await typeQuery(input, "error");
+    await vi.waitFor(() => expect(findStatus(container)).toBe("1 of 4"));
+
+    await act(async () => findOption("Match case").click());
+    expect(findOption("Match case").getAttribute("aria-pressed")).toBe("true");
+    await vi.waitFor(() => expect(findStatus(container)).toMatch(/ of 3$/));
+    expect(getSetting(terminalSetting).searchCaseSensitive).toBe(true);
+    await act(async () => findOption("Match case").click());
+
+    await act(async () => findOption("Match whole word").click());
+    await vi.waitFor(() => expect(findStatus(container)).toMatch(/ of 2$/));
+    expect(getSetting(terminalSetting).searchWholeWord).toBe(true);
+    await act(async () => findOption("Match whole word").click());
+
+    await typeQuery(input, "e\\w+s");
+    await vi.waitFor(() => expect(findStatus(container)).toBe("No results"));
+    await act(async () => findOption("Use regular expression").click());
+    await vi.waitFor(() => expect(findStatus(container)).toBe("1 of 1"));
+    expect(getSetting(terminalSetting).searchRegex).toBe(true);
+  } finally {
+    cleanup();
+    setSetting(terminalSetting, original);
+  }
+});
+
+it("reports an invalid regular expression in the find bar instead of failing", async () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, searchRegex: true });
+  const { container, terminal, cleanup } = mountTerminal();
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("error(1)", resolve)));
+    const input = await openFind(terminal);
+    expect(findOption("Use regular expression").getAttribute("aria-pressed")).toBe("true");
+    await typeQuery(input, "error(");
+    expect(findStatus(container)).toBe("Invalid regular expression");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    expect(findStatus(container)).toBe("Invalid regular expression");
+
+    await typeQuery(input, "error\\(");
+    await vi.waitFor(() => expect(findStatus(container)).toBe("1 of 1"));
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+  } finally {
+    cleanup();
+    setSetting(terminalSetting, original);
+  }
+});
+
+it("fills the find bar with the selected text when it opens", async () => {
+  const { container, terminal, cleanup } = mountTerminal();
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("alpha beta alpha", resolve)));
+    act(() => terminal.select(0, 0, 5));
+    const input = await openFind(terminal);
+    expect(input.value).toBe("alpha");
+    await vi.waitFor(() => expect(findStatus(container)).toBe("1 of 2"));
+    // With no Command marks yet, find turns the scrollbar's ruler on for its matches.
+    await vi.waitFor(() => expect(ruler).toContain(terminalSearchDecorations.matchOverviewRuler));
+  } finally {
+    cleanup();
+  }
+});
+
+it("marks every match in the scrollbar beside the Command mark ticks", async () => {
+  const { terminal, cleanup } = mountTerminal();
+  const marks = attachCommandMarks(terminal);
+  const colors = { running: "#2050e0", success: "#109040", failure: "#d02020", interrupted: "#707070" };
+  const decorations = attachCommandDecorations(terminal, marks, { colors, enabled: true });
+  const write = (text: string) => act(async () => new Promise<void>((resolve) => terminal.write(text, resolve)));
+  try {
+    await write("\x1b]6973;prompt\x07$ ");
+    marks.event({ type: "promptStart", promptId: 1 });
+    await write("grep -c needle\r\n\x1b]6973;start;1;grep -c needle\x07");
+    marks.event({ type: "commandStart", commandLine: "grep -c needle" });
+    await write("needle\r\nhay\r\nneedle\r\n\x1b]6973;end;0\x07");
+    marks.event({ type: "commandEnd", exitCode: 0 });
+    await vi.waitFor(() => expect(ruler).toContain(colors.success));
+
+    await typeQuery(await openFind(terminal), "needle");
+    await vi.waitFor(() => expect(ruler).toEqual(expect.arrayContaining([
+      colors.success, terminalSearchDecorations.matchOverviewRuler,
+    ])));
+  } finally {
+    decorations.dispose();
+    marks.dispose();
     cleanup();
   }
 });
