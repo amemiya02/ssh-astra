@@ -203,6 +203,54 @@ it("shows no button while a full-screen program has the alternate screen, and ke
   expect(topRow(xterm)).toBe(top);
 });
 
+/** A program redraws the screen in one synchronized output block; `during` runs while the block is open. */
+async function redraw(xterm: Terminal, rows: string, during = () => {}) {
+  await write(xterm, `\x1b[?2026h\x1b[H\x1b[2J${rows}`);
+  during();
+  await write(xterm, `${rows}\x1b[?2026l`);
+}
+
+it("shows the bottom after a synchronized redraw of a pinned Terminal, even if the view moved off it meanwhile", async () => {
+  const { xterm, pin } = screen();
+  await write(xterm, numbered(40));
+  // The view moves without the user while the screen is not drawn (the scroll area catching up).
+  await redraw(xterm, numbered(10, 100), () => xterm.scrollLines(-8));
+  expect(pin.pinned).toBe(true);
+  expect(atBottom(xterm)).toBe(true);
+  expect(pin.view()).toEqual({ away: false, newOutput: false });
+
+  await write(xterm, numbered(10, 200));
+  expect(atBottom(xterm)).toBe(true);
+});
+
+it("finishes the correction when a block ends inside a longer write", async () => {
+  const { xterm } = screen();
+  await write(xterm, numbered(40));
+  await write(xterm, "\x1b[?2026h");
+  xterm.scrollLines(-8);
+  await write(xterm, `${numbered(3, 100)}\x1b[?2026lafter`);
+  expect(atBottom(xterm)).toBe(true);
+});
+
+it("keeps the user's place through a synchronized redraw when the user scrolled up", async () => {
+  const { xterm, pin } = screen();
+  await write(xterm, numbered(40));
+  userScroll(xterm, -10);
+  const top = topRow(xterm);
+  await redraw(xterm, numbered(10, 100));
+  expect(pin.pinned).toBe(false);
+  expect(topRow(xterm)).toBe(top);
+});
+
+it("keeps the user's place when a block ends that was never opened", async () => {
+  const { xterm } = screen();
+  await write(xterm, numbered(40));
+  xterm.scrollLines(-8);
+  const top = topRow(xterm);
+  await write(xterm, "\x1b[?2026l");
+  expect(topRow(xterm)).toBe(top);
+});
+
 it("keeps following, or keeps the user's place, when the Terminal changes size", async () => {
   const { xterm, pin } = screen();
   await write(xterm, numbered(40).replaceAll("\r\n", " long enough to wrap\r\n"));
