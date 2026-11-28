@@ -291,6 +291,15 @@ export function attachCommandMarks(xterm: Terminal) {
     marker(view: CommandMark): IMarker | undefined {
       return marks.find((mark) => mark.view === view)?.prompt.marker;
     },
+    /**
+     * Where a command sits in the normal buffer: its prompt line, where its
+     * output begins, and where it ended (none while it runs).
+     */
+    span(view: CommandMark): { prompt: number; output: Cell; end?: Cell } | undefined {
+      const mark = marks.find((candidate) => candidate.view === view);
+      if (!mark?.command) return;
+      return { prompt: mark.prompt.marker.line, output: cell(mark.command), end: mark.end && cell(mark.end) };
+    },
     /** A finished command's output; a running one's output so far. `maxLines` keeps only its start. */
     outputText(view: CommandMark, maxLines?: number): string | undefined {
       return outputText(marks.find((mark) => mark.view === view), maxLines);

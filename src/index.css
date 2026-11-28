@@ -216,6 +216,33 @@
   100% { opacity: 0; }
 }
 
+/* The command line pinned over the top rows of its output; the Terminal's font and colours are set inline. */
+.xterm .terminal-sticky-command {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 8;
+  overflow: hidden;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 2px 6px -2px color-mix(in oklch, var(--foreground) 24%, transparent);
+}
+
+.xterm .terminal-sticky-command[hidden] {
+  display: none;
+}
+
+.xterm .terminal-sticky-command:hover {
+  background-image: linear-gradient(color-mix(in oklch, var(--primary) 12%, transparent), color-mix(in oklch, var(--primary) 12%, transparent));
+}
+
+.xterm .terminal-sticky-command-row {
+  direction: ltr;
+  unicode-bidi: isolate-override;
+  white-space: pre;
+  overflow: hidden;
+  user-select: none;
+}
+
 .xterm .terminal-history-suggestion {
   direction: ltr;
   unicode-bidi: isolate-override;
