@@ -1,14 +1,18 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostConnection } from "@/features/connect/hostConnection";
+import { recentDirectoriesSetting } from "@/features/files/recent-directories";
 import { hostsStore } from "@/features/hosts/hostsStore";
 import { commandOutlines, type CommandOutlineSource } from "@/features/terminal/command-outline";
 import type { CommandMark } from "@/features/terminal/command-marks";
+import { shellIntegration } from "@/features/terminal/shellIntegration";
+import { paneSignals } from "@/features/workspace/pane-signals";
 import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import { startI18n } from "@/i18n";
 import type { Host, HostId } from "@/lib/ipc/hosts";
+import type { TerminalId } from "@/lib/ipc/terminal";
 import { setSetting } from "@/lib/storage";
 import { CommandPalette, type CommandPaletteProps } from "./CommandPalette";
 
@@ -198,4 +202,58 @@ it("shows Host rows and Quick connect with stand-in addresses and no user in pri
   expect(row).not.toContain("10.0.0.5");
   search("root@172.16.0.9");
   expect(options()[0]?.textContent).toMatch(new RegExp(`^Connect to ${fakeIpv4}$`));
+});
+
+describe("recent directories", () => {
+  const at = (path: string, time: number) => ({ path, at: time });
+
+  beforeEach(() => {
+    setSetting(recentDirectoriesSetting, { web: [at("/srv/app", 3), at("/tmp/my dir", 2), at("/var/www", 1)], db: [at("/data", 1)] });
+    shellIntegration.open("pane", 1 as TerminalId);
+    shellIntegration.event("pane", { type: "availability", status: "available" });
+    shellIntegration.event("pane", { type: "promptStart", promptId: 1 });
+    paneSignals.cwd("pane", "/srv/app");
+  });
+  afterEach(() => {
+    shellIntegration.close("pane");
+    paneSignals.remove("pane");
+  });
+
+  it("lists the focused Terminal's Host's recent directories, not the one it is in, and cds to one", () => {
+    const rerun = vi.fn(() => true);
+    const unregister = commandOutlines.register("pane", { ...marksSource([]), rerun });
+    try {
+      render({ commandsPaneId: "pane", commandsHostId: "web" });
+      expect(options().map((node) => node.dataset.value).filter((value) => value?.startsWith("directory:")))
+        .toEqual(["directory:/tmp/my dir", "directory:/var/www"]);
+      expect(document.body.textContent).toContain("Recent directories");
+      search("/tmp");
+      expect(options()[0]?.dataset.value).toBe("directory:/tmp/my dir");
+      enter();
+      expect(rerun).toHaveBeenCalledWith("cd '/tmp/my dir'");
+    } finally {
+      unregister();
+    }
+  });
+
+  it("offers them only while the Terminal waits at an empty prompt", () => {
+    const unregister = commandOutlines.register("pane", marksSource([]));
+    try {
+      shellIntegration.event("pane", { type: "commandStart", commandLine: "top" });
+      render({ commandsPaneId: "pane", commandsHostId: "web" });
+      expect(options().some((node) => node.dataset.value?.startsWith("directory:"))).toBe(false);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("shows nothing for a Host with no recent directories", () => {
+    const unregister = commandOutlines.register("pane", marksSource([]));
+    try {
+      render({ commandsPaneId: "pane", commandsHostId: "other" });
+      expect(options().some((node) => node.dataset.value?.startsWith("directory:"))).toBe(false);
+    } finally {
+      unregister();
+    }
+  });
 });
