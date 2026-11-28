@@ -131,6 +131,18 @@ impl ShellOutput {
         self.expecting = true;
     }
 
+    /// Reads Shell integration markers from the next byte on: for output
+    /// replayed right after a saved screen, in a shell whose hook is running.
+    pub fn assume_integrated(&mut self) {
+        self.integrated = true;
+        self.expecting = false;
+    }
+
+    /// Whether Shell integration markers are being read.
+    pub fn is_integrated(&self) -> bool {
+        self.integrated
+    }
+
     /// Stops hiding without the marker (the shell never printed it) and
     /// returns what was held back.
     pub fn reveal(&mut self) -> Vec<u8> {

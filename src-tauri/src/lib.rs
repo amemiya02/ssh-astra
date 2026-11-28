@@ -41,7 +41,7 @@ use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::settings::SettingsStore;
 use sshastra_core::snippets::SnippetStore;
 use sshastra_core::ssh::{Agent, ConnectionManager, ConnectionSettings};
-use sshastra_core::terminal::{CommandHistory, TerminalRegistry};
+use sshastra_core::terminal::{CommandHistory, ScreenSnapshots, TerminalRegistry};
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
@@ -152,6 +152,13 @@ pub fn run() {
                 .unwrap_or_else(|_| config_dir.clone())
                 .join("terminal-logs");
             app.manage(TerminalOutputDirectory(terminal_output_directory));
+            // Saved screens: local, private files, never in a Backup.
+            let screens_directory = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| config_dir.clone())
+                .join("screens");
+            app.manage(Arc::new(ScreenSnapshots::new(screens_directory)));
             app.manage(CommandHistory::new(config_dir.join("command-history")));
             let hosts = HostStore::open(config_dir.join("hosts.json")).map_err(Into::into);
             // Shared with the `ssh` command line; without a home directory,
@@ -381,6 +388,11 @@ pub fn run() {
             commands::terminal::terminal_reconnect,
             commands::terminal::terminal_report_cwd,
             commands::terminal::terminal_follow_file_directory,
+            commands::screens::screen_snapshot_save,
+            commands::screens::screen_snapshot_load,
+            commands::screens::screen_snapshots_delete,
+            commands::screens::screen_snapshots_retain,
+            commands::screens::screen_snapshots_clear,
             commands::clipboard::terminal_save_clipboard_image,
             commands::files::files_open,
             commands::files::files_connect,

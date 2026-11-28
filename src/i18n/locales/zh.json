@@ -1299,6 +1299,7 @@
     "exited": "进程已退出，退出码 {{code}}",
     "exitedUnknown": "进程已退出",
     "outputMissing": "此处缺少部分输出：SSH Astra 未接入期间，主机只保留了最近的输出",
+    "restoredScreen": "以上内容恢复自上次运行",
     "failedToStart": "shell 无法启动。",
     "failureDetail": "详情：{{message}}",
     "log": {
@@ -1715,6 +1716,10 @@
       "description": "将同一 Host 的多个标签放入可折叠的分组。"
     },
     "groupTabsRequiresVertical": "将标签方向设为纵向即可使用此设置。",
+    "restoreScreens": {
+      "label": "恢复屏幕历史",
+      "description": "重新打开的 Terminal 显示上次运行时的屏幕和回滚内容。屏幕只保存在这台电脑上，只有你能读取，隐私模式开启时不保存。关闭此项会删除已保存的屏幕。"
+    },
     "restoreTabs": {
       "label": "恢复标签",
       "description": "选择下次启动 SSH Astra 时如何恢复标签和分屏。",

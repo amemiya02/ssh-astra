@@ -17,6 +17,8 @@ export function clampTabStripWidth(width: number, max = maxTabStripWidth): numbe
 
 interface WorkspacePrefs {
   restoreTabs: RestoreTabs;
+  /** Show each restored Terminal's last screen (screen history restore). */
+  restoreScreens: boolean;
   confirmClose: boolean;
   confirmQuit: boolean;
   closeToTray: boolean;
@@ -30,6 +32,7 @@ export const workspaceSetting = defineSection<WorkspacePrefs>(
   "workspacePreferences",
   {
     restoreTabs: "layout",
+    restoreScreens: true,
     confirmClose: true,
     confirmQuit: true,
     closeToTray: false,
@@ -42,6 +45,7 @@ export const workspaceSetting = defineSection<WorkspacePrefs>(
     const prefs = raw && typeof raw === "object" ? raw as Partial<Record<keyof WorkspacePrefs, unknown>> : {};
     return {
       restoreTabs: restoreTabsOptions.find((option) => option === prefs.restoreTabs) ?? "layout",
+      restoreScreens: prefs.restoreScreens !== false,
       confirmClose: prefs.confirmClose !== false,
       confirmQuit: prefs.confirmQuit !== false,
       closeToTray: prefs.closeToTray === true,

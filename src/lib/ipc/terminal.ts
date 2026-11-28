@@ -61,6 +61,14 @@ export interface DurableTerminalRef {
   from: number;
 }
 
+/**
+ * How a pane attaches to its Durable Terminal: from a saved screen's end, `integrated` says
+ * whether Shell integration was on in the shell there.
+ */
+export interface DurableTerminalAttach extends DurableTerminalRef {
+  integrated?: boolean;
+}
+
 export type TerminalOutputKind = "log" | "recording";
 
 interface AgentScreenRequest {
