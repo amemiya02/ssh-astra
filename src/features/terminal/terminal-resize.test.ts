@@ -110,7 +110,7 @@ describe("createScreenResizer", () => {
     const xterm = await longTerminal();
     let target: TerminalSize | undefined = { cols: 80, rows: 24 };
     const sizes: TerminalSize[] = [];
-    const resizer = createScreenResizer(xterm, () => target, (size) => sizes.push(size));
+    const resizer = createScreenResizer(xterm, () => target, (size, resized) => resized && sizes.push(size));
     resizer.fit();
     resizer.fit();
     expect(sizes).toEqual([]);
@@ -134,7 +134,7 @@ describe("createScreenResizer", () => {
     const xterm = await longTerminal();
     let target: TerminalSize = { cols: 80, rows: 24 };
     const sizes: TerminalSize[] = [];
-    const resizer = createScreenResizer(xterm, () => target, (size) => sizes.push(size));
+    const resizer = createScreenResizer(xterm, () => target, (size, resized) => resized && sizes.push(size));
     resizer.fit();
     // A bar below the screen takes two rows.
     target = { cols: 80, rows: 22 };
@@ -146,6 +146,35 @@ describe("createScreenResizer", () => {
     target = { cols: 80, rows: 20 };
     resizer.fit();
     expect(sizes).toEqual([{ cols: 80, rows: 20 }]);
+    resizer.dispose();
+    xterm.dispose();
+  });
+
+  it("tells every new size it measures, the first, a quiet one and one shown again, for the status bar", async () => {
+    const xterm = await longTerminal();
+    let target: TerminalSize | undefined = { cols: 80, rows: 24 };
+    const sizes: [TerminalSize, boolean][] = [];
+    const resizer = createScreenResizer(xterm, () => target, (size, resized) => sizes.push([size, resized]));
+    resizer.fit();
+    resizer.fit();
+    target = { cols: 80, rows: 22 };
+    resizer.fit({ quiet: true });
+    target = { cols: 100, rows: 30 };
+    resizer.fit();
+    target = undefined;
+    resizer.fit();
+    target = { cols: 90, rows: 20 };
+    resizer.fit();
+    target = undefined;
+    resizer.fit();
+    target = { cols: 90, rows: 20 };
+    resizer.fit();
+    expect(sizes).toEqual([
+      [{ cols: 80, rows: 24 }, false],
+      [{ cols: 80, rows: 22 }, false],
+      [{ cols: 100, rows: 30 }, true],
+      [{ cols: 90, rows: 20 }, false],
+    ]);
     resizer.dispose();
     xterm.dispose();
   });
