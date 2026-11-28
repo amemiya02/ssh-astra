@@ -28,6 +28,7 @@ use sshastra_core::ssh::{
     BoxFuture, ConnectionManager, DurableStatus, HostKeyDecision, HostKeyPrompt, PasswordPrompt,
     Prompter, RemoteTerminal, RemoteTerminalOptions, Secret,
 };
+use sshastra_core::terminal::tmux::{ControlEvent, Notification, TmuxEvent, TmuxLeft};
 use sshastra_core::terminal::{
     ConnectionState, DownloadAnswer, InTerminalTransfer, LocalEnd, OutputFlow,
     ShellIntegrationEvent, ShellIntegrationStatus, Terminal, TerminalEvent, TerminalOutput,
@@ -120,6 +121,7 @@ struct Durable {
     /// The latest `TerminalEvent::Durable`'s offset.
     from: Option<u64>,
     replaying: Vec<bool>,
+    tmux: Vec<TmuxEvent>,
     exit: Option<Option<u32>>,
     _known_hosts: tempfile::TempDir,
 }
@@ -190,6 +192,7 @@ impl Durable {
             gaps: Vec::new(),
             from: None,
             replaying: Vec::new(),
+            tmux: Vec::new(),
             exit: None,
             _known_hosts: dir,
         }
@@ -215,6 +218,7 @@ impl Durable {
                     self.from = Some(from);
                 }
                 Ok(Some(TerminalEvent::Replaying(replaying))) => self.replaying.push(replaying),
+                Ok(Some(TerminalEvent::Tmux(event))) => self.tmux.push(event),
                 Ok(None) | Err(_) => panic!("no {what}; output so far: {}", self.text()),
             }
         }
@@ -1165,4 +1169,76 @@ async fn replayed_output_never_starts_a_transfer() {
     assert_eq!(end.asked.load(Ordering::SeqCst), 0);
     second.terminal.close().unwrap();
     second.until("exit", |shell| shell.exit.is_some()).await;
+}
+
+fn in_tmux_view(shell: &Durable) -> bool {
+    shell.tmux.iter().fold(false, |in_view, event| match event {
+        TmuxEvent::Entered => true,
+        TmuxEvent::Left(_) => false,
+        TmuxEvent::Control(_) => in_view,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tmux_view_goes_on_after_a_dropped_connection_with_the_same_shell() {
+    let Some(sshd) = server(Service::Flaky) else {
+        return;
+    };
+    let _flaky = FLAKY.lock().await;
+    let mut shell = ready(&sshd).await;
+    let session = format!("dt{}", &DurableId::random().to_string()[..6]);
+    shell.type_line(&format!("tmux -CC -f /dev/null new-session -s {session}"));
+    shell
+        .until("tmux view", |shell| {
+            in_tmux_view(shell)
+                && shell.tmux.iter().any(|event| {
+                    matches!(
+                        event,
+                        TmuxEvent::Control(ControlEvent::Notification(
+                            Notification::SessionChanged { .. }
+                        ))
+                    )
+                })
+        })
+        .await;
+
+    sshd.drop_connections();
+    shell
+        .until("the same shell", |shell| {
+            shell.connections.last() == Some(&ConnectionState::Resumed)
+        })
+        .await;
+    // The tmux client still runs in the shell: tmux view goes on.
+    assert!(in_tmux_view(&shell), "{:?}", shell.tmux);
+    let added = |shell: &Durable| {
+        shell
+            .tmux
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    TmuxEvent::Control(ControlEvent::Notification(Notification::WindowAdd { .. }))
+                )
+            })
+            .count()
+    };
+    let before = added(&shell);
+    shell.terminal.tmux_command("new-window").unwrap();
+    shell
+        .until("a new window", |shell| added(shell) > before)
+        .await;
+
+    shell.terminal.tmux_command("kill-session").unwrap();
+    shell
+        .until("leaving tmux view", |shell| !in_tmux_view(shell))
+        .await;
+    assert!(matches!(
+        shell.tmux.last(),
+        Some(TmuxEvent::Left(TmuxLeft::Exited { .. }))
+    ));
+    shell.type_line("echo after-$((40+2))");
+    shell.until_output("after-42").await;
+    assert!(!shell.text().contains("%window-add"));
+    shell.terminal.close().unwrap();
+    shell.until("exit", |shell| shell.exit.is_some()).await;
 }

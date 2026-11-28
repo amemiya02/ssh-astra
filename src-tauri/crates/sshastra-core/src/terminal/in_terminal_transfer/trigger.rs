@@ -147,7 +147,7 @@ impl Detector {
             Some(newline) => unshown[newline + 1..].to_vec(),
             None => [&self.line[..], unshown].concat(),
         };
-        line.starts_with(b"%output %") || line.starts_with(b"%extended-output %")
+        crate::terminal::tmux::is_pane_output_line(&line)
     }
 
     fn remember_tail(&mut self, shown: &[u8]) {

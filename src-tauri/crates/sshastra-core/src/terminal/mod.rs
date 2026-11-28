@@ -17,6 +17,7 @@ mod recording;
 mod registry;
 mod screen_snapshots;
 mod shell_integration;
+pub mod tmux;
 
 pub use command_history::CommandHistory;
 pub(crate) use encoding::OutputDecoder;
@@ -108,6 +109,9 @@ pub enum TerminalEvent {
     Cwd(String),
     /// Prompt or command state from an interactive shell with Shell integration.
     ShellIntegration(ShellIntegrationEvent),
+    /// The Terminal entered or left tmux view, or tmux said something in it
+    /// ([`tmux`]). Remote Terminals only.
+    Tmux(tmux::TmuxEvent),
     /// The shell ended. `code` is `None` when it was not available.
     Exit { code: Option<u32> },
 }
@@ -230,6 +234,14 @@ pub trait Terminal: Send {
     fn upload_at_prompt(&mut self, _prompt_id: u64, _paths: Vec<std::path::PathBuf>) -> Result<()> {
         Err(TerminalError::Io(
             "In-terminal transfers need a remote Terminal".into(),
+        ))
+    }
+    /// In tmux view, sends one tmux command (a line of the control mode
+    /// protocol, without its newline); its reply follows as a
+    /// [`tmux::ControlEvent::Reply`]. Out of tmux view it is dropped.
+    fn tmux_command(&mut self, _command: &str) -> Result<()> {
+        Err(TerminalError::Io(
+            "tmux view needs a remote Terminal".into(),
         ))
     }
     /// Tells the shell the grid size changed so programs (vim, htop) reflow.
