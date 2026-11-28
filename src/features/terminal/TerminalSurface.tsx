@@ -37,6 +37,7 @@ import { terminalPasteInput } from "./terminal-input";
 import { XtermView } from "./XtermView";
 import { shellIntegration, useShellIntegration } from "./shellIntegration";
 import { attachStickyCommand } from "./sticky-command";
+import { attachCommandRange, type CommandRange } from "./command-range";
 import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
@@ -135,6 +136,7 @@ export function TerminalSurface({
   const markColors = useMemo(() => commandMarkColors(theme), [theme]);
   const markColorsRef = useRef(markColors);
   const decorationsRef = useRef<CommandDecorations | null>(null);
+  const rangeRef = useRef<CommandRange | null>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [hoveredMark, setHoveredMark] = useState<{ mark: CommandMark; left: number; top: number }>();
   const [markMenu, setMarkMenu] = useState<{ mark: CommandMark; left: number; top: number; height: number }>();
@@ -164,7 +166,9 @@ export function TerminalSurface({
 
   useEffect(() => {
     markColorsRef.current = markColors;
-    decorationsRef.current?.update({ colors: markColors, enabled: getSetting(terminalSetting).commandDecorations });
+    const prefs = getSetting(terminalSetting);
+    decorationsRef.current?.update({ colors: markColors, enabled: prefs.commandDecorations });
+    rangeRef.current?.update({ colors: markColors, enabled: prefs.commandRange });
   }, [markColors]);
 
   const attach = useCallback((xterm: XTerm) => {
@@ -220,6 +224,11 @@ export function TerminalSurface({
       },
     });
     decorationsRef.current = decorations;
+    const range = attachCommandRange(xterm, marks, {
+      colors: markColorsRef.current,
+      enabled: getSetting(terminalSetting).commandRange,
+    });
+    rangeRef.current = range;
     const stickyOptions = () => {
       const prefs = getSetting(terminalSetting);
       return { enabled: prefs.stickyCommand, excluded: prefs.stickyCommandExclude };
@@ -287,6 +296,7 @@ export function TerminalSurface({
     const stopSuggestionSettings = watchSetting(terminalSetting, () => {
       decorations.update({ colors: markColorsRef.current, enabled: getSetting(terminalSetting).commandDecorations });
       sticky.update(stickyOptions());
+      range.update({ colors: markColorsRef.current, enabled: getSetting(terminalSetting).commandRange });
       suggestions.refresh();
       completion.refresh();
     });
@@ -542,9 +552,11 @@ export function TerminalSurface({
       xtermRef.current = null;
       rerunRef.current = null;
       decorationsRef.current = null;
+      rangeRef.current = null;
       unregisterOutline();
       setMarkMenu(undefined);
       sticky.dispose();
+      range.dispose();
       decorations.dispose();
       marks.dispose();
       completion.dispose();

@@ -198,6 +198,21 @@
   background: var(--command-mark-color);
 }
 
+/* The rows of the command under the pointer, beside its Command mark in the left padding; xterm-screen is its containing block. */
+.xterm .terminal-command-range {
+  position: absolute;
+  left: -7px;
+  width: 2px;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: 1px;
+  background: var(--command-mark-color);
+}
+
+.xterm .terminal-command-range[hidden] {
+  display: none;
+}
+
 /* A command revealed from the Command outline: its prompt and command line, for a moment. */
 .xterm .terminal-command-highlight {
   pointer-events: none;
