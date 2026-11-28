@@ -130,6 +130,26 @@ describe("createScreenResizer", () => {
     xterm.dispose();
   });
 
+  it("fits quietly when the app's own chrome changes the height: at once, and with no size reported", async () => {
+    const xterm = await longTerminal();
+    let target: TerminalSize = { cols: 80, rows: 24 };
+    const sizes: TerminalSize[] = [];
+    const resizer = createScreenResizer(xterm, () => target, (size) => sizes.push(size));
+    resizer.fit();
+    // A bar below the screen takes two rows.
+    target = { cols: 80, rows: 22 };
+    resizer.fit({ quiet: true });
+    expect(sizeOf(xterm)).toEqual({ cols: 80, rows: 22 });
+    // The layout's own resize notice then finds nothing new.
+    resizer.fit();
+    expect(sizes).toEqual([]);
+    target = { cols: 80, rows: 20 };
+    resizer.fit();
+    expect(sizes).toEqual([{ cols: 80, rows: 20 }]);
+    resizer.dispose();
+    xterm.dispose();
+  });
+
   it("does nothing after dispose", async () => {
     const xterm = await longTerminal();
     const resizer = shownResizer(xterm, () => ({ cols: 100, rows: 24 }));
