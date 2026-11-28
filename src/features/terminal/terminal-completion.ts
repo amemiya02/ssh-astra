@@ -19,13 +19,49 @@ interface Target {
   enabled(): boolean;
   source(): Source | "integrationOff" | "integrationUnavailable" | "promptUnavailable";
   show(view: CompletionView | undefined): void;
-  insert(source: Source, text: string): void;
+  /** Deletes `fragment` (what was typed of the word) and types `text` in its place. */
+  insert(source: Source, fragment: string, text: string): void;
+}
+
+export interface CellRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** The cursor's cell in client coordinates, from the screen element's size (cols × rows cells). */
+export function cursorCell(xterm: Terminal): CellRect | undefined {
+  const screen = xterm.element?.querySelector(".xterm-screen");
+  if (!screen || !xterm.cols || !xterm.rows) return;
+  const { left, top, width, height } = screen.getBoundingClientRect();
+  const buffer = xterm.buffer.active;
+  const cell = { width: width / xterm.cols, height: height / xterm.rows };
+  const row = buffer.baseY + buffer.cursorY - buffer.viewportY;
+  return { left: left + buffer.cursorX * cell.width, top: top + row * cell.height, ...cell };
+}
+
+/**
+ * Where the list goes, all in the same coordinates: under the cursor's cell, or above it when
+ * the space below is too short for it and there is more above; shifted left to stay inside `area`.
+ */
+export function placeCompletionList(
+  cursor: CellRect,
+  area: { left: number; top: number; right: number; bottom: number },
+  size: { width: number; height: number },
+): { left: number; top: number; maxHeight: number } {
+  const below = area.bottom - (cursor.top + cursor.height);
+  const above = cursor.top - area.top;
+  const left = Math.max(area.left, Math.min(cursor.left, area.right - size.width));
+  if (size.height <= below || below >= above) return { left, top: cursor.top + cursor.height, maxHeight: Math.max(0, below) };
+  return { left, top: cursor.top - Math.min(size.height, above), maxHeight: above };
 }
 
 export function trackTerminalCompletion(xterm: Terminal, target: Target) {
   const textarea = xterm.textarea;
   let request: AbortController | undefined;
   let snapshot: Source | undefined;
+  let fragment = "";
   let view: CompletionView | undefined;
   let completedWithEnter = false;
 
@@ -46,8 +82,10 @@ export function trackTerminalCompletion(xterm: Terminal, target: Target) {
       latest.cwd === source.cwd && latest.input.atEnd && sameShellPromptInput(latest.input, source.input);
   }
 
+  // The list belongs at the cursor, so it closes when the cursor's row scrolls away.
+  const scrolledAway = () => xterm.buffer.active.viewportY !== xterm.buffer.active.baseY;
   const refresh = () => {
-    if ((!target.enabled() && view) || (snapshot && !current(snapshot))) close();
+    if ((view && (!target.enabled() || scrolledAway())) || (snapshot && !current(snapshot))) close();
   };
   const scroll = xterm.onScroll(refresh);
   const resized = xterm.onResize(close);
@@ -70,6 +108,7 @@ export function trackTerminalCompletion(xterm: Terminal, target: Target) {
       const { default: catalog } = await import("./completion-catalog.json");
       if (pending.signal.aborted || !current(source)) return;
       const plan = planCompletion(catalog, source.input.text, source.cwd);
+      fragment = plan.fragment;
       let candidates = plan.candidates;
       let pathUnavailable = plan.missingDirectory ?? false;
       if (plan.paths) {
@@ -108,7 +147,7 @@ export function trackTerminalCompletion(xterm: Terminal, target: Target) {
       return false;
     }
     close();
-    target.insert(source, candidate.insert);
+    target.insert(source, fragment, candidate.insert);
     return true;
   }
 

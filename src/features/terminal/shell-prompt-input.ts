@@ -147,15 +147,21 @@ export function trackShellPromptInput(xterm: Terminal) {
     writing: () => pendingWrites > 0,
     observeInput(data: string): IMarker | undefined {
       const before = pending?.before ?? renderedInput();
-      const text = data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~") ? data.slice(6, -6) : data;
-      const previous = pending?.expected ?? (before?.atEnd ? before.text : undefined);
+      // Backspaces ahead of text replace the end of the line (a completion); Backspaces alone are editor keys.
+      const erased = /^\x7f*/.exec(data)![0].length;
+      const replacing = erased > 0 && erased < data.length;
+      const typed = replacing ? data.slice(erased) : data;
+      const text = typed.startsWith("\x1b[200~") && typed.endsWith("\x1b[201~") ? typed.slice(6, -6) : typed;
+      const line = pending?.expected ?? (before?.atEnd ? before.text : undefined);
+      const kept = replacing && line !== undefined ? [...line] : undefined;
+      const previous = !kept ? line : kept.length >= erased ? kept.slice(0, kept.length - erased).join("") : undefined;
       // Require the complete echo of consecutive input before reading the line.
       if (before && previous !== undefined && (pending === undefined || pending.expected !== undefined) &&
         text && isPlainCommandText(previous + text)) {
         pending = { before, expected: previous + text };
         return before.marker;
       }
-      if (before && !pending && (isPlainCommandText(text) || editorKeys.has(data)
+      if (before && !pending && !replacing && (isPlainCommandText(text) || editorKeys.has(data)
         || (data.startsWith("\x1b") && editorEscape.test(data.slice(1))))) {
         pending = { before };
         return before.marker;

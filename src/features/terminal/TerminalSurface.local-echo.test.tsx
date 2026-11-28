@@ -86,7 +86,7 @@ async function mount(localEcho: LocalEchoMode = "on") {
     await new Promise<void>((resolve) => terminal.write("", resolve));
   });
   return {
-    terminal, key, type, predicted, cursorShown, line, receive, prompt, written,
+    container, terminal, key, type, predicted, cursorShown, line, receive, prompt, written,
     close() {
       act(() => root.unmount());
       container.remove();
@@ -156,6 +156,36 @@ it("confirms a prediction when the shell redraws the whole line, as zsh highligh
     expect(await predicted()).toBe("");
     expect(line()).toBe("$ a");
     expect(echoLatencies.get("echo-pane").misses).toBe(misses);
+  } finally { close(); }
+});
+
+it("does not take an accepted completion for a wrong prediction", async () => {
+  const { container, terminal, type, predicted, line, receive, prompt, written, close } = await mount();
+  try {
+    setSetting(terminalSetting, { ...getSetting(terminalSetting), completionList: true });
+    await prompt();
+    type("gi");
+    await receive("gi");
+    expect(await predicted()).toBe("");
+    const misses = echoLatencies.get("echo-pane").misses;
+    await act(async () => {
+      terminal.textarea!.dispatchEvent(new KeyboardEvent("keydown", {
+        key: " ", keyCode: 32, code: "Space", ctrlKey: true, bubbles: true, cancelable: true,
+      }));
+      await import("./completion-catalog.json");
+    });
+    await vi.waitFor(() => expect(container.querySelector('[role="listbox"]')).not.toBeNull());
+    act(() => {
+      terminal.textarea!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+    });
+    expect(written()).toBe("gi\x7f\x7f\x1b[200~git \x1b[201~");
+    // The app's own input is never predicted.
+    expect(await predicted()).toBe("");
+    await receive("\b \b\b \bgit ");
+    expect(line()).toBe("$ git ");
+    expect(echoLatencies.get("echo-pane").misses).toBe(misses);
+    type("s");
+    expect(await predicted()).toBe("s");
   } finally { close(); }
 });
 
