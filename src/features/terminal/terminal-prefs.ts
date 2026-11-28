@@ -39,6 +39,8 @@ export interface TerminalPrefs {
   copyOnSelect: boolean;
   /** Right-click pastes instead of opening the Terminal menu. */
   rightClickPaste: boolean;
+  /** Whether a plain click opens a link, or only a click with Cmd (macOS) / Ctrl held (`linkClick`). */
+  linkOpen: TerminalLinkOpen;
   /** Saves an image-only clipboard as a PNG and pastes its path. */
   pasteImages: boolean;
   /**
@@ -88,6 +90,9 @@ export const terminalTitleSources: readonly TerminalTitleSource[] = ["shell", "h
  */
 export type TerminalExitBehavior = "keep" | "always" | "userExit";
 export const terminalExitBehaviors: readonly TerminalExitBehavior[] = ["keep", "always", "userExit"];
+/** How a click opens a link in a Terminal: any click, or only one with Cmd (macOS) / Ctrl held. */
+export type TerminalLinkOpen = "click" | "modifierClick";
+export const terminalLinkOpenModes: readonly TerminalLinkOpen[] = ["click", "modifierClick"];
 export const defaultTitleTemplate = "{dir} — {command}";
 const maxTitleTemplateLength = 200;
 
@@ -141,6 +146,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   inlineImages: true,
   copyOnSelect: true,
   rightClickPaste: false,
+  linkOpen: "click",
   pasteImages: false,
   shellIntegration: true,
   commandHistory: false,
@@ -207,6 +213,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     inlineImages: bool(raw.inlineImages, d.inlineImages),
     copyOnSelect: bool(raw.copyOnSelect, d.copyOnSelect),
     rightClickPaste: bool(raw.rightClickPaste, d.rightClickPaste),
+    linkOpen: terminalLinkOpenModes.find((mode) => mode === raw.linkOpen) ?? d.linkOpen,
     pasteImages: bool(raw.pasteImages, d.pasteImages),
     shellIntegration: bool(raw.shellIntegration, d.shellIntegration),
     commandHistory: bool(raw.commandHistory, d.commandHistory),

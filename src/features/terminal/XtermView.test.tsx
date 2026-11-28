@@ -410,6 +410,7 @@ it("shows and opens the OSC 8 destination with the same click as a plain link", 
     await write(link("https://example.com/a\u202Eb", "Direction control"));
 
     hover(0);
+    expect(tooltip()).toBe("https://example.com/plain");
     click(0);
     expect(openUrl).toHaveBeenLastCalledWith("https://example.com/plain");
 
@@ -435,6 +436,124 @@ it("shows and opens the OSC 8 destination with the same click as a plain link", 
     expect(openUrl).toHaveBeenCalledTimes(3);
   } finally {
     cleanup();
+  }
+});
+
+/** Pointer events on the screen of `mountTerminal`'s Terminal, at column 1 of a row. */
+function linkScreen({ container, terminal }: { container: HTMLElement; terminal: Terminal }) {
+  const surface = terminal.element!.querySelector<HTMLElement>(".xterm-screen")!;
+  surface.style.padding = "0px";
+  const mouse = (type: string, row: number, init: MouseEventInit = {}) =>
+    surface.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 4, clientY: 2 + row * 12, ...init }));
+  return {
+    write: (text: string) => act(async () => new Promise<void>((resolve) => terminal.write(text, resolve))),
+    tooltip: () => container.querySelector('[role="tooltip"]')?.textContent,
+    hover: (row: number) => act(() => { mouse("mousemove", row); }),
+    click: (row: number, init: MouseEventInit = {}) => act(() => {
+      mouse("mousedown", row, init);
+      mouse("mouseup", row, init);
+    }),
+    rightClick: (row: number) => act(async () => {
+      mouse("mousedown", row, { button: 2 });
+      mouse("mouseup", row, { button: 2 });
+      mouse("contextmenu", row, { button: 2 });
+    }),
+  };
+}
+
+const osc8 = (uri: string, name: string) => `\x1b]8;id=link;${uri}\x1b\\${name}\x1b]8;;\x1b\\\r\n`;
+
+it("opens a link only with Cmd or Ctrl held when the setting asks for it, and says so when pointed at", async () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, linkOpen: "modifierClick" });
+  const mounted = mountTerminal();
+  const { write, tooltip, hover, click } = linkScreen(mounted);
+  vi.mocked(openUrl).mockClear();
+  const mac = currentPlatform() === "mac";
+  const modifier = mac ? { metaKey: true } : { ctrlKey: true };
+  try {
+    await write("https://example.com/plain\r\n");
+    await write(osc8("https://example.com/real?item=2", "Build report"));
+
+    hover(0);
+    expect(tooltip()).toBe(`https://example.com/plain · ${mac ? "⌘" : "Ctrl"}-click to open`);
+    click(0);
+    click(0, { ...modifier, button: 1 });
+    expect(openUrl).not.toHaveBeenCalled();
+    click(0, modifier);
+    expect(openUrl).toHaveBeenLastCalledWith("https://example.com/plain");
+
+    hover(1);
+    expect(tooltip()).toBe(`https://example.com/real?item=2 · ${mac ? "⌘" : "Ctrl"}-click to open`);
+    click(1);
+    expect(openUrl).toHaveBeenCalledTimes(1);
+    click(1, modifier);
+    expect(openUrl).toHaveBeenLastCalledWith("https://example.com/real?item=2");
+  } finally {
+    mounted.cleanup();
+    setSetting(terminalSetting, original);
+  }
+});
+
+it("opens a link or copies its address from the right-click menu, without the right-click opening it", async () => {
+  const mounted = mountTerminal();
+  const { write, hover, rightClick } = linkScreen(mounted);
+  vi.mocked(openUrl).mockClear();
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  try {
+    await write(osc8("https://example.com/real?item=2", "Build report"));
+    await write("no link here\r\n");
+
+    hover(0);
+    await rightClick(0);
+    expect(openUrl).not.toHaveBeenCalled();
+    await chooseMenuItem("Open link");
+    expect(openUrl).toHaveBeenCalledExactlyOnceWith("https://example.com/real?item=2");
+
+    hover(0);
+    await rightClick(0);
+    await chooseMenuItem("Copy link address");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("https://example.com/real?item=2");
+
+    hover(1);
+    await rightClick(1);
+    expect(menuItem("Paste")).toBeDefined();
+    expect(menuItem("Open link")).toBeUndefined();
+    expect(menuItem("Copy link address")).toBeUndefined();
+  } finally {
+    mounted.cleanup();
+    vi.mocked(writeText).mockReset();
+  }
+});
+
+it("offers the link menu on a link even when right-click pastes", async () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, rightClickPaste: true });
+  const mounted = mountTerminal();
+  const { write, hover, rightClick } = linkScreen(mounted);
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  vi.mocked(readText).mockResolvedValue("pasted");
+  try {
+    await write(osc8("mailto:help@example.com", "Support"));
+    await write("no link here\r\n");
+
+    hover(0);
+    await rightClick(0);
+    expect(menuItem("Paste")).toBeUndefined();
+    await chooseMenuItem("Copy link address");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("mailto:help@example.com");
+    expect(readText).not.toHaveBeenCalled();
+
+    hover(1);
+    await rightClick(1);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(readText).toHaveBeenCalled();
+    await vi.waitFor(() => expect(mounted.input).toEqual(["pasted"]));
+  } finally {
+    mounted.cleanup();
+    vi.mocked(writeText).mockReset();
+    vi.mocked(readText).mockReset();
+    setSetting(terminalSetting, original);
   }
 });
 

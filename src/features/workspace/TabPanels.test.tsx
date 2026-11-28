@@ -22,11 +22,11 @@ vi.mock("@/features/terminal/LocalTerminalView", () => ({
   LocalTerminalView: () => <input aria-label="Test terminal" />,
 }));
 vi.mock("@/features/terminal/XtermView", () => ({
-  XtermView: ({ attach }: { attach(terminal: Terminal): () => void }) => {
+  XtermView: ({ attach }: { attach(terminal: Terminal, links: { hover(): void }): () => void }) => {
     useEffect(() => {
       const terminal = new Terminal({ allowProposedApi: true });
       testTerminals.add(terminal);
-      const detach = attach(terminal);
+      const detach = attach(terminal, { hover() {} });
       return () => {
         detach();
         testTerminals.delete(terminal);

@@ -1014,11 +1014,18 @@
       "goTo": "回到這條命令"
     },
     "pathLink": {
-      "show": "點按以在 File panel 中顯示",
-      "edit": "{{modifier}}+點按以編輯",
-      "reveal": "點按以在檔案管理員中顯示",
-      "open": "{{modifier}}+點按以開啟",
+      "show": "{{click}}以在 File panel 中顯示",
+      "edit": "{{click}}以編輯",
+      "reveal": "{{click}}以在檔案管理員中顯示",
+      "open": "{{click}}以開啟",
       "failed": "無法開啟這個路徑。"
+    },
+    "link": {
+      "click": "點按",
+      "modifierClick": "{{modifier}}+點按",
+      "open": "{{click}}以開啟",
+      "openLink": "開啟連結",
+      "copyAddress": "複製連結位址"
     },
     "commandFix": {
       "label": "修正建議",
@@ -1627,6 +1634,14 @@
         "choose": "選擇資料夾",
         "reset": "使用預設位置",
         "failed": "無法選擇終端機輸出資料夾。{{message}}"
+      },
+      "linkOpen": {
+        "label": "開啟連結的方式",
+        "description": "選擇點按即可開啟 Terminal 中的連結，還是必須按住 {{modifier}} 再點按，這樣誤點不會開啟任何東西。按住 {{modifier}} 時再加 Shift，執行路徑的另一個動作。",
+        "options": {
+          "click": "點按",
+          "modifierClick": "{{modifier}}+點按"
+        }
       },
       "rightClickPaste": {
         "label": "右鍵操作",

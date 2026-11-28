@@ -46,6 +46,7 @@ import { terminalPasteInput } from "./terminal-input";
 import { XtermView } from "./XtermView";
 import { PathLinkTooltip } from "./PathLinkTooltip";
 import { createPathProbe } from "./path-probe";
+import type { TerminalLinks } from "./link-click";
 import { attachPathLinks, type PathLinkTarget } from "./xterm-path-links";
 import { shellIntegration, useShellIntegration } from "./shellIntegration";
 import { attachStickyCommand } from "./sticky-command";
@@ -186,7 +187,7 @@ export function TerminalSurface({
     rangeRef.current?.update({ colors: markColors, enabled: prefs.commandRange });
   }, [markColors]);
 
-  const attach = useCallback((xterm: XTerm) => {
+  const attach = useCallback((xterm: XTerm, links: TerminalLinks) => {
     let id: TerminalId | undefined;
     const lifetime = new AbortController();
     const stopNotifications = watchTerminalNotifications(xterm, (body) => {
@@ -252,11 +253,13 @@ export function TerminalSurface({
       marks,
       reportedDirectory: () => latestCwd,
       probe: createPathProbe((paths) => probeRemotePaths(hostRef.current.id, paths)),
-      activate: (target, modified) => {
+      activate: (target, alternate) => {
         setPathLink(undefined);
-        void openPathInFilePanel(fileBrowsers, { paneId, hostId: hostRef.current.id }, target, modified, showFilePanel);
+        void openPathInFilePanel(fileBrowsers, { paneId, hostId: hostRef.current.id }, target, alternate, showFilePanel);
       },
       hover: setPathLink,
+      links,
+      linkOpen: () => getSetting(terminalSetting).linkOpen,
       mac: currentPlatform() === "mac",
     });
     const folds = attachCommandFolds(xterm, marks, {

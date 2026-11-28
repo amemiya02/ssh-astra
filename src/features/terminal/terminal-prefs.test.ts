@@ -28,6 +28,7 @@ describe("terminal preferences", () => {
     expect(prefs.bell).toBe("none");
     expect(prefs.copyOnSelect).toBe(true);
     expect(prefs.rightClickPaste).toBe(false);
+    expect(prefs.linkOpen).toBe("click");
     expect(prefs.pasteImages).toBe(false);
     expect(prefs.shellIntegration).toBe(true);
     expect(prefs.commandHistory).toBe(false);
@@ -76,6 +77,7 @@ describe("terminal preferences", () => {
       },
       copyOnSelect: false,
       rightClickPaste: false,
+      linkOpen: "modifierClick" as const,
       pasteImages: true,
       shellIntegration: false,
       commandHistory: true,
@@ -110,8 +112,10 @@ describe("terminal preferences", () => {
       titleTemplate: "  ",
       bell: "both",
       exitBehavior: "close",
+      linkOpen: "doubleClick",
     })).toMatchObject({
       exitBehavior: "keep",
+      linkOpen: "click",
       fontWeight: 900,
       lineHeight: 1,
       letterSpacing: 3,
