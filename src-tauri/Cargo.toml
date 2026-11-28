@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/sshastra-core"]
+members = [".", "crates/sshastra-core", "crates/sshastra-terminal-helper"]
 exclude = ["vendor/russh"]
 resolver = "2"
 
@@ -28,6 +28,16 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+
+# The Durable Terminal helper uploaded to Hosts (`pnpm helper:build`): as small
+# as possible, since every first use uploads it.
+[profile.helper]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
 
 # The Tauri app crate: a thin IPC bridge over `sshastra-core`.
 [package]
