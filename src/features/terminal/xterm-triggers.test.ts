@@ -6,7 +6,7 @@ import { manualHighlightColors } from "@/theme/terminal-themes";
 import { appThemes } from "@/theme/themes";
 import { compilePatterns, matchPatternLines } from "./terminal-highlighting";
 import type { HighlightReply, HighlightRequest } from "./terminal-highlight-worker";
-import { newTrigger, type Trigger, type TriggerTarget } from "./triggers";
+import { minTriggerSendCooldownSeconds, newTrigger, type Trigger, type TriggerTarget } from "./triggers";
 import { attachTriggers } from "./xterm-triggers";
 
 vi.hoisted(() => {
@@ -95,6 +95,17 @@ it("does not fire again within its cooldown in the same Terminal", async () => {
   advance(1_000);
   await write("error three\r\n");
   expect(fired.map(([, line]) => line)).toEqual(["error one", "error three"]);
+});
+
+it(`waits at least ${minTriggerSendCooldownSeconds} s between sends, so a Trigger cannot answer its own output in a loop`, async () => {
+  const { fired, write, advance } = screen([trigger({ pattern: "retry?", action: { type: "send", text: "y", enter: true } })]);
+  await write("retry? y\r\n");
+  advance(500);
+  await write("retry? y\r\n");
+  expect(fired).toHaveLength(1);
+  advance(500);
+  await write("retry? ");
+  expect(fired).toHaveLength(2);
 });
 
 it("fires only in the Terminals in its scope", async () => {

@@ -8,15 +8,18 @@ import { Input } from "@/components/ui/input";
 import { hostTagNames, tagKey } from "@/features/hosts/host-tags";
 import { useHosts } from "@/features/hosts/hostsStore";
 import {
+  matchesOwnSendText,
   maxTriggerCooldownSeconds,
   maxTriggerHintLength,
   maxTriggerNameLength,
   maxTriggerPatternLength,
+  maxTriggerSendLength,
   maxTriggers,
   newTrigger,
   normalizeTriggers,
   triggerActionTypes,
   triggerPatternProblem,
+  triggerSendText,
   triggerSetting,
   type Trigger,
   type TriggerScopeType,
@@ -59,7 +62,7 @@ function TriggerEditor({ trigger, isNew, onSave, onCancel }: {
   onCancel(): void;
 }) {
   const { t } = useTranslation();
-  const ids = { name: useId(), pattern: useId(), problem: useId(), cooldown: useId(), hint: useId() };
+  const ids = { name: useId(), pattern: useId(), problem: useId(), cooldown: useId(), hint: useId(), sendHelp: useId() };
   const hosts = useHosts((state) => state.tree.hosts);
   const [draft, setDraft] = useState(trigger);
   const [cooldown, setCooldown] = useState(String(trigger.cooldownSeconds));
@@ -69,7 +72,10 @@ function TriggerEditor({ trigger, isNew, onSave, onCancel }: {
   const cooldownSeconds = /^\d+$/.test(cooldown.trim()) ? Number(cooldown.trim()) : NaN;
   const { scope, action } = draft;
   const scopeEmpty = (scope.type === "tags" && !scope.tags.length) || (scope.type === "hosts" && !scope.hostIds.length);
+  const sendText = action.type === "send" ? triggerSendText(action.text) : "";
+  const sendEchoes = action.type === "send" && problem === null && matchesOwnSendText(draft.kind, draft.pattern, sendText);
   const valid = Boolean(draft.name.trim()) && problem === null && !scopeEmpty &&
+    (action.type !== "send" || (sendText !== "" && !sendEchoes)) &&
     Number.isSafeInteger(cooldownSeconds) && cooldownSeconds <= maxTriggerCooldownSeconds;
 
   const tags = hostTagNames(hosts);
@@ -90,7 +96,9 @@ function TriggerEditor({ trigger, isNew, onSave, onCancel }: {
       </DialogHeader>
       <form className="grid gap-4" onSubmit={(event) => {
         event.preventDefault();
-        if (valid) onSave({ ...draft, name: draft.name.trim(), cooldownSeconds });
+        if (!valid) return;
+        const saved = action.type === "send" ? { ...action, text: sendText } : action;
+        onSave({ ...draft, name: draft.name.trim(), action: saved, cooldownSeconds });
       }}>
         <div className="grid gap-1.5">
           <label htmlFor={ids.name} className="font-medium">{t("settings.triggers.name")}</label>
@@ -124,6 +132,7 @@ function TriggerEditor({ trigger, isNew, onSave, onCancel }: {
               const type = triggerActionTypes.find((value) => value === event.target.value);
               if (type === "highlight") update({ action: { type, hue: "yellow" } });
               else if (type === "hint") update({ action: { type, text: "" } });
+              else if (type === "send") update({ action: { type, text: "", enter: true } });
               else if (type) update({ action: { type } });
             }}>
               {triggerActionTypes.map((type) => <option key={type} value={type}>{t(`settings.triggers.actions.${type}`)}</option>)}
@@ -145,6 +154,18 @@ function TriggerEditor({ trigger, isNew, onSave, onCancel }: {
               maxLength={maxTriggerHintLength} value={action.text} autoComplete="off"
               onChange={(event) => update({ action: { type: "hint", text: event.target.value } })} />
           )}
+          {action.type === "send" && <>
+            <Input aria-label={t("settings.triggers.sendText")} placeholder={t("settings.triggers.sendText")} aria-describedby={ids.sendHelp}
+              maxLength={maxTriggerSendLength} value={action.text} autoComplete="off" spellCheck={false} className="font-mono"
+              onChange={(event) => update({ action: { ...action, text: event.target.value } })} />
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox aria-label={t("settings.triggers.sendEnter")} checked={action.enter}
+                onCheckedChange={(checked) => update({ action: { ...action, enter: checked === true } })} />
+              <span aria-hidden="true">{t("settings.triggers.sendEnter")}</span>
+            </label>
+            {sendEchoes && <p role="status" className="text-destructive text-xs">{t("settings.triggers.problems.matchesOwnText")}</p>}
+            <p id={ids.sendHelp} className="text-muted-foreground text-xs">{t("settings.triggers.sendHelp")}</p>
+          </>}
         </div>
         <div className="grid gap-1.5">
           <span className="font-medium">{t("settings.triggers.scope")}</span>

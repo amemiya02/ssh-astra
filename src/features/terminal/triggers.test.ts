@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   maxTriggers,
+  maxTriggerSendLength,
   matchesEmptyText,
+  matchesOwnSendText,
   triggerApplies,
   triggerPatternProblem,
   triggerSetting,
@@ -82,6 +84,24 @@ describe("the triggers settings section", () => {
     expect(hosts?.scope).toEqual({ type: "hosts", hostIds: ["h1"] });
   });
 
+  it("keeps a send Trigger's text on one line without control characters, and drops one with nothing to send", () => {
+    const send: Trigger = { ...valid, id: "send", pattern: "Continue? [y/N]", action: { type: "send", text: "y", enter: true } };
+    expect(triggerSetting.parse({ rules: [send] }).rules).toEqual([send]);
+
+    const parsed = triggerSetting.parse({
+      rules: [
+        { ...send, id: "repaired", action: { type: "send", text: "  make\r\ndeploy\x1b[A\x03 now\t ", enter: "no" } },
+        { ...send, id: "long", action: { type: "send", text: "x".repeat(2_000), enter: false } },
+        { ...send, id: "blank", action: { type: "send", text: " \r\n\x07 ", enter: true } },
+        { ...send, id: "missing", action: { type: "send" } },
+      ],
+    }).rules;
+    expect(parsed.map(({ id, action }) => ({ id, action }))).toEqual([
+      { id: "repaired", action: { type: "send", text: "make deploy[A now", enter: true } },
+      { id: "long", action: { type: "send", text: "x".repeat(maxTriggerSendLength), enter: false } },
+    ]);
+  });
+
   it(`keeps at most ${maxTriggers} Triggers`, () => {
     const rules = Array.from({ length: maxTriggers + 5 }, (_, index) => ({ ...valid, id: `t${index}` }));
     const parsed = triggerSetting.parse({ rules }).rules;
@@ -100,6 +120,13 @@ describe("patterns", () => {
     for (const pattern of ["a+", "error", "\\d+", "^\\$ ", "\\bfail\\b"]) {
       expect(matchesEmptyText("regex", pattern), pattern).toBe(false);
     }
+  });
+
+  it("finds a send Trigger whose pattern matches the text it types, which would fire on its own echo", () => {
+    expect(matchesOwnSendText("text", "deploy", "make DEPLOY")).toBe(true);
+    expect(matchesOwnSendText("regex", "^y$", "y")).toBe(true);
+    expect(matchesOwnSendText("text", "Continue? [y/N]", "y")).toBe(false);
+    expect(matchesOwnSendText("regex", "(", "y")).toBe(false);
   });
 
   it("names what is wrong with a pattern", () => {

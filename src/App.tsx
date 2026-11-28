@@ -45,6 +45,7 @@ import { useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { currentPlatform, paneSwapShortcuts, shortcutLabel, type WorkspaceCommand } from "@/features/workspace/shortcuts";
 import { TabPanels } from "@/features/workspace/TabPanels";
 import { ConflictDialog } from "@/features/transfers/ConflictDialog";
+import { TriggerSendDialog } from "@/features/terminal/TriggerSendDialog";
 import { showToast } from "@/features/toasts/toastStore";
 import { transferSummary, transfersStore, useTransfers } from "@/features/transfers/transfersStore";
 import { CloseTerminalsDialog } from "@/features/workspace/CloseTerminalsDialog";
@@ -659,6 +660,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
       {startupTabsAcrossWindows !== null && <OpenSshStartupOffer />}
       {hostsController.dialogs}
       <ConflictDialog />
+      <TriggerSendDialog />
       <SshLinkConfirmation onConnect={(target, host) => {
         if (host) openRemoteTerminal(host, undefined, target);
         else void openQuickConnect(target, target);

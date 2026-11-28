@@ -3,7 +3,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { showToast } from "@/features/toasts/toastStore";
 import { useOsFileDrop } from "@/features/transfers/use-os-file-drop";
-import { BroadcastPaneContext } from "@/features/workspace/broadcast";
+import { BroadcastPaneContext, isBroadcastRecipient } from "@/features/workspace/broadcast";
 import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import { incomingPane, movedTerminalReady, movingSourcePane, receiveMoveFence, registerMovableTerminal, restoreTerminalScreen } from "@/features/workspace/tab-window-move";
@@ -34,7 +34,8 @@ import { trackOutputAcks } from "./output-acks";
 import { mergeOutput, type OutputMerger } from "./output-merge";
 import { terminalSetting } from "./terminal-prefs";
 import { notifyTrigger } from "./terminal-notifications";
-import { triggerSetting } from "./triggers";
+import { looksLikeSecretPrompt, triggerSendApprovals, triggerSendInput } from "./trigger-send";
+import { triggerSetting, type Trigger, type TriggerAction } from "./triggers";
 import { attachTriggers } from "./xterm-triggers";
 
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
@@ -119,10 +120,23 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       triggers: () => getSetting(triggerSetting).rules,
       target: () => ({}),
       onFire: (trigger, line) => {
+        if (trigger.action.type === "send") void sendFromTrigger(trigger, trigger.action, line);
         if (trigger.action.type !== "notify" || !activity || activityTabId === undefined) return;
         notifyTrigger(tRef.current("tabs.localTerminal"), trigger.name, line, { id: activityTabId, ...activity.notification(activityTabId) });
       },
     });
+    // Only this Terminal's own running shell on the normal screen, never a Broadcast or a password prompt.
+    const canTriggerSend = () => id !== undefined && !disposed && xterm.buffer.active.type === "normal" &&
+      (paneId === undefined || (!movingSourcePane(paneId) && !(broadcast && isBroadcastRecipient(broadcast.store.getState(), paneId))));
+    const sendFromTrigger = async (trigger: Trigger, action: Extract<TriggerAction, { type: "send" }>, line: string) => {
+      if (looksLikeSecretPrompt(line) || !canTriggerSend()) return;
+      const source = id;
+      // All Local terminals share one answer; they have no Command history to keep the text out of.
+      const allowed = await triggerSendApprovals.ask(trigger, { key: "local", label: tRef.current("tabs.localTerminal") });
+      if (!allowed || !canTriggerSend() || id !== source) return;
+      const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
+      await writeTerminal(source!, triggerSendInput(action, { bracketed, atShellPrompt: false })).catch(() => undefined);
+    };
 
     const offerRestart = () => {
       pasteDroppedPaths.current = null;
