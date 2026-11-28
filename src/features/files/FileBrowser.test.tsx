@@ -162,13 +162,13 @@ describe("FileBrowser", () => {
     const files: FilesApi = {
       ...api,
       fileCapabilities: vi.fn(() => Promise.resolve({
-        rename: false, permissions: false, search: false, archive: false, resume: false,
+        rename: false, permissions: false, search: false, archive: false, resume: false, packed: false,
       })),
     };
     const { rows, store } = await render({ files, startPath: "/archive", enableMove: true });
 
     expect(container.querySelector('[role="note"]')?.textContent)
-      .toBe("Not available with this server's file access: Rename and move, Permissions, Find by name, and Compress and extract.");
+      .toBe("Not available with this server's file access: Rename and move, Permissions, Find by name, Compress and extract, and Packed folder transfers.");
     expect(pathButton("Find by name")).toBeNull();
     expect(pathButton("New folder")).not.toBeNull();
 

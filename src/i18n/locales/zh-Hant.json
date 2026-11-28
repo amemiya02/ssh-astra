@@ -755,7 +755,8 @@
       "rename": "重新命名和移動",
       "permissions": "權限",
       "search": "依名稱尋找",
-      "archive": "壓縮和解壓縮"
+      "archive": "壓縮和解壓縮",
+      "packed": "資料夾打包傳輸"
     }
   },
   "transfers": {
@@ -1867,6 +1868,10 @@
       "preventSleep": {
         "label": "傳輸期間阻止系統睡眠",
         "description": "電腦閒置時繼續上傳、下載和複製檔案。"
+      },
+      "packFolders": {
+        "label": "打包傳輸多檔案的資料夾",
+        "description": "伺服器有 GNU tar 且允許執行命令時，含大量檔案的資料夾作為一條封存串流傳輸。在慢速連線上快得多，傳到的內容不變。"
       }
     },
     "notifications": {

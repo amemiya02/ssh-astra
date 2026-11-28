@@ -2,10 +2,12 @@
  * Transfer speed: SSH Astra's transfer layers against OpenSSH on the same
  * links. Prints JSON lines on stdout and a Markdown summary on stderr.
  *
- *   pnpm performance:transfers [both|plain|100ms] [rounds] [--large-only]
+ *   pnpm performance:transfers [both|plain|100ms] [rounds] [--large-only] [--queue-only]
  *
  * Each round runs every measurement once; the summary shows medians.
  * `--large-only` leaves out the 1,000 small files, for quick repeated runs.
+ * `--queue-only` measures only TransferQueue and, as the lower bound for the
+ * small files, OpenSSH's `tar` through `ssh`.
  */
 import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -15,10 +17,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const largeOnly = process.argv.includes("--large-only");
-const [which = "both", roundsArg = "1"] = process.argv.slice(2).filter((arg) => arg !== "--large-only");
+const queueOnly = process.argv.includes("--queue-only");
+const [which = "both", roundsArg = "1"] = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 const rounds = Number(roundsArg);
 if (!["both", "plain", "100ms"].includes(which) || !(rounds >= 1)) {
-  throw new Error("usage: performance-transfers [both|plain|100ms] [rounds] [--large-only]");
+  throw new Error("usage: performance-transfers [both|plain|100ms] [rounds] [--large-only] [--queue-only]");
 }
 let round = 0;
 
@@ -157,13 +160,13 @@ function openssh(link, port) {
     emit({ openssh: tool, link, direction, files, bytes, seconds, mib_per_second: bytes / 1048576 / seconds });
   }
 
-  for (const [cipher, socket] of Object.entries(masters)) {
+  for (const [cipher, socket] of queueOnly ? [] : Object.entries(masters)) {
     const tool = `ssh channel, ${cipher.split("@")[0]}`;
     time(tool, "large", "upload", ssh(socket, "cat > /dev/null"), [openSync(join(source, "large.bin"), "r"), process.stderr, "inherit"]);
     time(tool, "large", "download", ssh(socket, `head -c ${LARGE_BYTES} /dev/zero`), ["ignore", openSync("/dev/null", "w"), "inherit"]);
   }
 
-  for (const [tool, flags] of [["scp", []], ["scp -O", ["-O"]]]) {
+  for (const [tool, flags] of queueOnly ? [] : [["scp", []], ["scp -O", ["-O"]]]) {
     const name = flags.length ? "scp-legacy" : "scp";
     time(tool, "large", "upload", ["scp", [...copyOptions, ...flags, join(source, "large.bin"), `${target}:${remote}/${name}-large.bin`]]);
     time(tool, "large", "download", ["scp", [...copyOptions, ...flags, `${target}:${remote}/${name}-large.bin`, join(local, `${name}-large.bin`)]],
@@ -179,13 +182,17 @@ function openssh(link, port) {
     writeFileSync(batch, `${command}\n`);
     return ["sftp", [...copyOptions, "-b", batch, target]];
   };
-  time("sftp", "large", "upload", sftp("large", "upload", `put ${join(source, "large.bin")} ${remote}/sftp-large.bin`));
-  time("sftp", "large", "download", sftp("large", "download", `get ${remote}/sftp-large.bin ${join(local, "sftp-large.bin")}`),
-    undefined, () => verifyDownload("large", join(local, "sftp-large.bin")));
+  if (!queueOnly) {
+    time("sftp", "large", "upload", sftp("large", "upload", `put ${join(source, "large.bin")} ${remote}/sftp-large.bin`));
+    time("sftp", "large", "download", sftp("large", "download", `get ${remote}/sftp-large.bin ${join(local, "sftp-large.bin")}`),
+      undefined, () => verifyDownload("large", join(local, "sftp-large.bin")));
+  }
   if (!largeOnly) {
-    time("sftp", "small", "upload", sftp("small", "upload", `put -r ${join(source, "small")} ${remote}/sftp-small`));
-    time("sftp", "small", "download", sftp("small", "download", `get -r ${remote}/sftp-small ${join(local, "sftp-small")}`),
-      undefined, () => verifyDownload("small", join(local, "sftp-small")));
+    if (!queueOnly) {
+      time("sftp", "small", "upload", sftp("small", "upload", `put -r ${join(source, "small")} ${remote}/sftp-small`));
+      time("sftp", "small", "download", sftp("small", "download", `get -r ${remote}/sftp-small ${join(local, "sftp-small")}`),
+        undefined, () => verifyDownload("small", join(local, "sftp-small")));
+    }
 
     // One archive stream per folder: the lower bound for a packed transfer.
     mkdirSync(join(local, "tar"));
@@ -215,7 +222,7 @@ const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.l
  * Small-file cells also give the time per file in round trips (the median
  * SFTP `stat` time SSH Astra saw on that link). */
 function summary() {
-  const name = (r) => r.transfer ? "SSH Astra TransferQueue" : r.layer ? `SSH Astra ${r.layer}` : r.openssh ? `OpenSSH ${r.openssh}` : null;
+  const name = (r) => r.transfer ? `SSH Astra TransferQueue${r.packed ? ", packed" : ""}` : r.layer ? `SSH Astra ${r.layer}` : r.openssh ? `OpenSSH ${r.openssh}` : null;
   const rows = new Map();
   const rtts = new Map();
   for (const r of results) if (r.rtt_ms != null) rtts.set(r.link, [...(rtts.get(r.link) ?? []), r.rtt_ms]);
@@ -260,6 +267,7 @@ function summary() {
     });
     return ratios.length ? `${Math.round(median(ratios) * 100)}%` : "";
   };
+  if (![...rows.values()].some((row) => row.label === "OpenSSH scp")) return lines.join("\n");
   lines.push("", `Speed relative to OpenSSH scp in the same round (median over rounds):`, "");
   lines.push(`| Workload | Client | ${links.join(" | ")} |`, `| --- | --- |${links.map(() => " --- |").join("")}`);
   for (const row of [...rows.values()].sort((a, b) => order.indexOf(a.workload) - order.indexOf(b.workload))) {
@@ -285,7 +293,7 @@ try {
       if (port === "-") continue;
       const ports = link === "plain" ? [port, "-"] : ["-", port];
       await example("transfer", ...ports);
-      await example("layers", ...ports);
+      if (!queueOnly) await example("layers", ...ports);
       openssh(link, port);
     }
   }

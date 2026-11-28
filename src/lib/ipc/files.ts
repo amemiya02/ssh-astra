@@ -77,6 +77,8 @@ export interface FsCapabilities {
   search: boolean;
   /** Compress and extract. */
   archive: boolean;
+  /** A folder with many files can move as one archive stream. */
+  packed: boolean;
   /** A stopped transfer continues from its staged bytes instead of starting over. */
   resume: boolean;
 }

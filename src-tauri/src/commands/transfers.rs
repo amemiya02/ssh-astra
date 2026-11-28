@@ -87,6 +87,7 @@ impl TransfersState {
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         self.activity.set_prevent_sleep(settings.prevent_sleep);
         self.queue.set_concurrency(settings.concurrency());
+        self.queue.set_pack_folders(settings.pack_folders);
     }
 }
 

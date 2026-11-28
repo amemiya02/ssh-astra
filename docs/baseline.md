@@ -107,7 +107,7 @@ The debug E2E build opened one and then two idle Home Windows in the same app pr
 
 ## Transfer speed
 
-`pnpm performance:transfers [both|plain|100ms] [rounds] [--large-only]` measures transfers alone, from the repository root, on macOS or Linux with Docker Compose v2 and the OpenSSH client. It builds the core `performance` example in release mode, starts the plain and delayed OpenSSH services in a dedicated Compose project, runs each measurement once per round (default one round), and takes the project down afterwards. Stdout gets JSON lines; stderr gets progress and, at the end, the summary table below (medians over rounds). One round on both links takes over an hour, mostly for the small files on the 100 ms link. With `--large-only`, a round takes a few minutes.
+`pnpm performance:transfers [both|plain|100ms] [rounds] [--large-only] [--queue-only]` measures transfers alone, from the repository root, on macOS or Linux with Docker Compose v2 and the OpenSSH client. It builds the core `performance` example in release mode, starts the plain and delayed OpenSSH services in a dedicated Compose project, runs each measurement once per round (default one round), and takes the project down afterwards. Stdout gets JSON lines; stderr gets progress and, at the end, the summary table below (medians over rounds). One round on both links takes over an hour, mostly for the small files on the 100 ms link. With `--large-only`, a round takes a few minutes. `--queue-only` measures only TransferQueue and OpenSSH's `tar` through `ssh`, which takes a few minutes per round with the small files.
 
 The same 32 MiB file and 1,000 1 KiB files go through each layer in turn, so the layer where time goes shows up as the first one that is much slower than the one below it:
 
@@ -205,3 +205,20 @@ Measured with one round of `pnpm performance:transfers both 1 --large-only` each
 - Downloads took the same code path in both rounds. Their 100 ms speed follows the 2 MiB receive window each Connection offers the server: the bare SSH channel with that window ran at 80% and 54% of `scp` in the two rounds, and with a 16 MiB window at 175% and 181%. Across the #244 round and these two, TransferQueue downloads at 100 ms measured 77% to 97% of `scp`. A larger window would raise them, but it is a Connection setting that also lets the server send more Terminal output ahead of the Terminal's output backpressure, so it is left for a separate change.
 - Write buffers exist only while a file uploads, at most about 4 MiB per running upload (the default concurrency of 3 gives 12 MiB). An open SFTP file also reserves room for 128 pending replies, a few KiB. Nothing is held while idle, so the idle memory in [Results](#results) is unchanged.
 - The change stays outside `russh-sftp`: it uses the library's `Config.max_concurrent_writes`. Sending close before the last write's reply would still need a change inside the library.
+
+### Packed folders
+
+A folder transfer of at least 32 files moves as one GNU `tar` stream over an exec channel when the server has GNU `tar` and allows commands, and the **Pack folders with many files** setting is on (the default). Before the stream starts, the queue asks whether the server can (one command per SFTP session), lists the destination folders that already exist, and asks every conflict. Only new files and folders go into the archive; files to overwrite then copy file by file. A download checks every entry before writing it and publishes each file through a staging name. An upload is extracted into a private folder on the server and moved into place. If anything fails, the remaining files copy file by file.
+
+Measured with one round of `pnpm performance:transfers both 1 --queue-only` each, on the Apple M2, one directly after the other. Before is `6cd9d08`, after is `d1372b3`, which also runs the small folder with packing off in the same round. The load average was 13 to 29 before and 5 to 40 after. The plain link's SFTP `stat` round trip was 0.7 ms in both rounds; the 100 ms link's was 102.0 ms before and 107.2 ms after.
+
+| 1,000 × 1 KiB, seconds | Plain before | Plain after, file by file | Plain after, packed | 100 ms before | 100 ms after, file by file | 100 ms after, packed |
+| --- | --- | --- | --- | --- | --- | --- |
+| Upload | 1.6 | 1.1 | 0.13 | 140.9 | 144.3 | 0.9 |
+| Download | 1.0 | 0.8 | 0.37 | 71.6 | 73.3 | 2.3 |
+| OpenSSH `tar` through `ssh`, upload / download | 0.3 / 0.4 | 0.1 / 0.2 | | 1.2 / 0.8 | 1.1 / 1.0 | |
+
+- At 100 ms the packed upload is 160 times faster than file by file and as fast as OpenSSH's `tar` through `ssh`; the packed download is 32 times faster. The download pays about four more round trips than the bare `tar` pipe: the capability check, resolving the source folder, listing the destination and starting the command.
+- On loopback packing is 8 times faster up and 2 times faster down than file by file in the same round. Both paths stay well within the 10 s target.
+- The 32 MiB file is one file and copies as before (9.8 MiB/s up and 7.6 MiB/s down at 100 ms after, 10.2 and 7.5 before).
+- The stream holds at most 256 KiB of the server's output waiting for the copy loop and one 256 KiB copy chunk, only while a folder transfers. Idle memory is unchanged.

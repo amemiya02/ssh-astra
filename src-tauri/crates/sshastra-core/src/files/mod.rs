@@ -8,13 +8,16 @@
 mod archive;
 mod live;
 mod local;
+mod packed;
 mod registry;
 mod sftp;
 mod staged_write;
+mod tar;
 mod transfer;
 
 pub use live::LiveHostFs;
 pub use local::{DiskBrowser, DiskFs, LocalFs};
+pub use packed::{PackedPublished, PackedRead, PackedWrite};
 pub use registry::{FsId, FsRegistry};
 pub use sftp::SftpFs;
 pub use staged_write::StagedRemoteWrite;
@@ -147,6 +150,9 @@ pub struct FsCapabilities {
     pub archive: bool,
     /// A stopped transfer continues from its staged bytes instead of starting over.
     pub resume: bool,
+    /// A folder with many files can move as one archive stream
+    /// ([`RemoteFs::read_packed`], [`RemoteFs::write_packed`]).
+    pub packed: bool,
 }
 
 impl FsCapabilities {
@@ -156,6 +162,7 @@ impl FsCapabilities {
         search: true,
         archive: true,
         resume: true,
+        packed: true,
     };
 }
 
@@ -346,6 +353,34 @@ pub trait RemoteFs: Send + Sync {
         _directory: &'a str,
         _archive: &'a str,
     ) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async { Err(FsError::ArchiveUnavailable) })
+    }
+
+    /// Whether [`Self::read_packed`] and [`Self::write_packed`] can run now:
+    /// the Connection allows commands and the Host has the tools.
+    fn packed_available(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async { false })
+    }
+
+    /// A tar stream of `members`, paths relative to the absolute folder
+    /// `root`, in order. Symlinks are followed and hard links stored whole,
+    /// as a transfer copies them. The caller checks every entry.
+    fn read_packed<'a>(
+        &'a self,
+        _root: &'a str,
+        _members: &'a [String],
+    ) -> BoxFuture<'a, FsResult<PackedRead>> {
+        Box::pin(async { Err(FsError::ArchiveUnavailable) })
+    }
+
+    /// Takes a tar stream to extract privately next to the absolute folder
+    /// `base`, then moves `roots` (paths relative to `base` that do not exist
+    /// yet, whose parents do) into place in order, never replacing anything.
+    fn write_packed<'a>(
+        &'a self,
+        _base: &'a str,
+        _roots: &'a [String],
+    ) -> BoxFuture<'a, FsResult<PackedWrite>> {
         Box::pin(async { Err(FsError::ArchiveUnavailable) })
     }
 

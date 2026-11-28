@@ -103,6 +103,7 @@ async fn sftp_declares_every_file_panel_operation() {
             search: true,
             archive: true,
             resume: true,
+            packed: true,
         }
     );
 }

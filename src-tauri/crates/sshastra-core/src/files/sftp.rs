@@ -16,7 +16,7 @@ use tokio::task::JoinSet;
 use super::{
     cancellable_scan, join, publish_by_plain_rename, sum_folder, FileEntry, FileKind, FileReader,
     FileStat, FileWriter, FsCapabilities, FsError, FsResult, NameMatch, NameSearchMode,
-    NameSearchResult, RemoteFs,
+    NameSearchResult, PackedRead, PackedWrite, RemoteFs,
 };
 use crate::agent::{DirectoryRead, FILE_BYTE_LIMIT};
 use crate::ssh::{BoxFuture, Connection};
@@ -41,6 +41,7 @@ pub struct SftpFs {
     session: Arc<SftpSession>,
     rename_session: OnceCell<Option<RawSftpSession>>,
     handle_limit: OnceCell<Option<usize>>,
+    packed: OnceCell<bool>,
     connection: Arc<Connection>,
 }
 
@@ -303,6 +304,7 @@ impl SftpFs {
             session: Arc::new(session),
             rename_session: OnceCell::new(),
             handle_limit: OnceCell::new(),
+            packed: OnceCell::new(),
             connection,
         })
     }
@@ -717,6 +719,31 @@ impl RemoteFs for SftpFs {
             directory,
             archive,
         ))
+    }
+
+    fn packed_available(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            *self
+                .packed
+                .get_or_init(|| super::packed::available(&self.connection))
+                .await
+        })
+    }
+
+    fn read_packed<'a>(
+        &'a self,
+        root: &'a str,
+        members: &'a [String],
+    ) -> BoxFuture<'a, FsResult<PackedRead>> {
+        Box::pin(super::packed::read(&self.connection, root, members))
+    }
+
+    fn write_packed<'a>(
+        &'a self,
+        base: &'a str,
+        roots: &'a [String],
+    ) -> BoxFuture<'a, FsResult<PackedWrite>> {
+        Box::pin(super::packed::write(&self.connection, base, roots))
     }
 
     fn remove_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {

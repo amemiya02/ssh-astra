@@ -3,7 +3,17 @@ import { transferSetting } from "./transfer-settings";
 
 describe("transfers settings section", () => {
   it("runs three transfers at once with the panel open by default", () => {
-    expect(transferSetting.parse(undefined)).toEqual({ concurrency: 3, panelCollapsed: false, preventSleep: true });
+    expect(transferSetting.parse(undefined)).toEqual({
+      concurrency: 3,
+      panelCollapsed: false,
+      preventSleep: true,
+      packFolders: true,
+    });
+  });
+
+  it("packs folders with older settings and keeps an explicit opt-out", () => {
+    expect(transferSetting.parse({ concurrency: 5 }).packFolders).toBe(true);
+    expect(transferSetting.parse({ packFolders: false }).packFolders).toBe(false);
   });
 
   it("prevents idle sleep with older settings and keeps an explicit opt-out", () => {

@@ -14,6 +14,7 @@ export function TransfersSection() {
     ? [...concurrencyChoices]
     : [...concurrencyChoices, settings.concurrency].sort((a, b) => a - b);
   const sleep = settingRows.preventTransferSleep;
+  const pack = settingRows.packFolders;
   return (
     <>
       <SettingRow setting={settingRows.concurrency}>
@@ -33,6 +34,17 @@ export function TransfersSection() {
             { value: "off", label: t("settings.off") },
           ]}
           onChange={(value) => setSettings({ ...settings, preventSleep: value === "on" })}
+        />
+      </SettingRow>
+      <SettingRow setting={pack}>
+        <SegmentedControl
+          label={t(pack.title)}
+          value={settings.packFolders ? "on" : "off"}
+          options={[
+            { value: "on", label: t("settings.on") },
+            { value: "off", label: t("settings.off") },
+          ]}
+          onChange={(value) => setSettings({ ...settings, packFolders: value === "on" })}
         />
       </SettingRow>
     </>

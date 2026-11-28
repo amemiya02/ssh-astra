@@ -110,7 +110,7 @@ interface RemoteClipboard {
 }
 
 /** The optional File panel entries a file system may lack, in the order the note lists them. */
-const limitedEntries = ["rename", "permissions", "search", "archive"] as const satisfies readonly (keyof FsCapabilities)[];
+const limitedEntries = ["rename", "permissions", "search", "archive", "packed"] as const satisfies readonly (keyof FsCapabilities)[];
 
 export interface FilePanelDropTarget {
   paneId?: string;

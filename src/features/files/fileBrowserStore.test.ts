@@ -111,21 +111,21 @@ const shown = (store: Awaited<ReturnType<typeof connected>>["store"]) => ({
 
 describe("fileBrowserStore", () => {
   it("takes the open file system's capabilities, and assumes all of them when the API cannot say", async () => {
-    const limited = { rename: false, permissions: false, search: false, archive: false, resume: false };
+    const limited = { rename: false, permissions: false, search: false, archive: false, resume: false, packed: false };
     const { api, store } = await connected({ fileCapabilities: vi.fn(() => Promise.resolve(limited)) });
     expect(api.fileCapabilities).toHaveBeenCalledWith(7);
     expect(store.getState().capabilities).toEqual(limited);
 
     const full = await connected();
     expect(full.store.getState().capabilities).toEqual({
-      rename: true, permissions: true, search: true, archive: true, resume: true,
+      rename: true, permissions: true, search: true, archive: true, resume: true, packed: true,
     });
   });
 
   it("refuses operations the file system does not support without asking it", async () => {
     const { api, store } = await connected({
       fileCapabilities: vi.fn(() => Promise.resolve({
-        rename: false, permissions: false, search: false, archive: false, resume: true,
+        rename: false, permissions: false, search: false, archive: false, resume: true, packed: false,
       })),
     });
 

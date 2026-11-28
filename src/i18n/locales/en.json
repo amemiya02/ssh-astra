@@ -755,7 +755,8 @@
       "rename": "Rename and move",
       "permissions": "Permissions",
       "search": "Find by name",
-      "archive": "Compress and extract"
+      "archive": "Compress and extract",
+      "packed": "Packed folder transfers"
     }
   },
   "transfers": {
@@ -1867,6 +1868,10 @@
       "preventSleep": {
         "label": "Prevent sleep during transfers",
         "description": "Keeps uploads, downloads, and copies running when the computer is idle."
+      },
+      "packFolders": {
+        "label": "Pack folders with many files",
+        "description": "A folder of many files moves as one archive stream when the server has GNU tar and allows commands. Much faster over slow links; nothing changes in what arrives."
       }
     },
     "notifications": {
