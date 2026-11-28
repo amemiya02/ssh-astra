@@ -68,6 +68,19 @@ it("records each command where its markers were drawn, with its command line, di
   expect(marks.outputText(failed)).toBe("");
 });
 
+it("finds the command a screen line belongs to, from its prompt to where it ended", async () => {
+  const { xterm, marks } = screen(30);
+  await run(xterm, marks, "make", "a\r\nb\r\n", 2, "/home/me/proj");
+  await chunk(xterm, marks, `\r\n\r\n${prompt}`, [{ type: "promptStart", promptId: 2 }], "/tmp");
+  await chunk(xterm, marks, `tail -f log\r\n${start("tail -f log")}x\r\n`, [{ type: "commandStart", commandLine: "tail -f log" }], "/tmp");
+
+  // make: prompt 0, output 1-2, ended on 3; two blank lines, then tail's prompt on 5 and its output.
+  expect([0, 1, 2, 3].map((line) => marks.commandAt(line)?.cwd)).toEqual(Array(4).fill("/home/me/proj"));
+  expect(marks.commandAt(4)).toBeUndefined();
+  expect([5, 6, 7].map((line) => marks.commandAt(line)?.commandLine)).toEqual(Array(3).fill("tail -f log"));
+  expect(marks.commandAt(-1)).toBeUndefined();
+});
+
 it("joins rows the screen wrapped back into the logical lines the command printed", async () => {
   const { xterm, marks } = screen(10);
   const long = "0123456789abcdefghij-klm";
