@@ -225,7 +225,7 @@ it("confirms menu paste before sending bracketed input to the Terminal and its B
 
 it("right-clicks straight into the same paste path when direct paste is selected", async () => {
   const original = getSetting(terminalSetting);
-  setSetting(terminalSetting, { ...original, rightClickPaste: true });
+  setSetting(terminalSetting, { ...original, rightClick: "paste" });
   const { terminal, input, cleanup } = mountTerminal();
   vi.mocked(readText).mockResolvedValue("one\ntwo");
   try {
@@ -365,6 +365,156 @@ it("uses the native image fallback from the Paste menu only when there is no pla
     vi.mocked(readText).mockReset();
     setSetting(terminalSetting, original);
   }
+});
+
+it("copies the selection on right-click and clears it, or pastes when nothing is selected", async () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, rightClick: "copyOrPaste", copyOnSelect: false });
+  const mounted = mountTerminal();
+  const { write, rightClick } = linkScreen(mounted);
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  vi.mocked(readText).mockResolvedValue("pasted");
+  try {
+    await write("Build passed");
+    act(() => mounted.terminal.select(6, 0, 6));
+    await rightClick(0);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("passed");
+    expect(mounted.terminal.hasSelection()).toBe(false);
+    expect(readText).not.toHaveBeenCalled();
+
+    await rightClick(0);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    await vi.waitFor(() => expect(mounted.input).toEqual(["pasted"]));
+    expect(writeText).toHaveBeenCalledTimes(1);
+  } finally {
+    mounted.cleanup();
+    vi.mocked(writeText).mockReset();
+    vi.mocked(readText).mockReset();
+    setSetting(terminalSetting, original);
+  }
+});
+
+it("does nothing on right-click when set to, and still shows the menu of a link", async () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, rightClick: "none" });
+  const mounted = mountTerminal();
+  const { write, hover, rightClick } = linkScreen(mounted);
+  vi.mocked(writeText).mockResolvedValue(undefined);
+  vi.mocked(readText).mockResolvedValue("pasted");
+  try {
+    await write(osc8("https://example.com/real", "Build report"));
+    await write("no link here\r\n");
+    act(() => mounted.terminal.select(0, 1, 7));
+    hover(1);
+    await rightClick(1);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(readText).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+    expect(mounted.terminal.getSelection()).toBe("no link");
+    expect(mounted.input).toEqual([]);
+
+    hover(0);
+    await rightClick(0);
+    expect(menuItem("Copy link address")).toBeDefined();
+    expect(menuItem("Paste")).toBeUndefined();
+  } finally {
+    mounted.cleanup();
+    vi.mocked(writeText).mockReset();
+    vi.mocked(readText).mockReset();
+    setSetting(terminalSetting, original);
+  }
+});
+
+it.each(["paste", "copyOrPaste", "none"] as const)(
+  "opens the whole Terminal menu with Shift+F10 when right-click is set to %s, so highlights stay reachable",
+  async (rightClick) => {
+    const original = getSetting(terminalSetting);
+    setSetting(terminalSetting, { ...original, rightClick });
+    const { terminal, input, cleanup } = mountTerminal();
+    try {
+      await act(async () => new Promise<void>((resolve) => terminal.write("timeout a", resolve)));
+      act(() => terminal.select(0, 0, 7));
+      const shiftF10 = new KeyboardEvent("keydown", { key: "F10", code: "F10", shiftKey: true, bubbles: true, cancelable: true });
+      await act(async () => terminal.textarea!.dispatchEvent(shiftF10));
+      expect(shiftF10.defaultPrevented).toBe(true);
+      expect(menuItem("Paste")).toBeDefined();
+      expect(menuItem("Highlight selection")?.getAttribute("aria-disabled")).toBeNull();
+      expect(input).toEqual([]);
+    } finally {
+      cleanup();
+      setSetting(terminalSetting, original);
+    }
+  },
+);
+
+describe("a program that reports the mouse", () => {
+  const sgrReport = (data: string) => data.startsWith("\x1b[<") && /^\d+;\d+;\d+[Mm]$/.test(data.slice(3));
+
+  it.each(["menu", "paste", "copyOrPaste", "none"] as const)(
+    "gets right-clicks, clicks and the wheel while right-click is set to %s",
+    async (rightClick) => {
+      const original = getSetting(terminalSetting);
+      setSetting(terminalSetting, { ...original, rightClick });
+      const mounted = mountTerminal();
+      const { write, click, rightClick: secondaryClick, wheel } = linkScreen(mounted);
+      vi.mocked(readText).mockResolvedValue("pasted");
+      try {
+        await write("\x1b[?1000h\x1b[?1006h");
+        await secondaryClick(0);
+        expect(document.querySelector('[role="menu"]')).toBeNull();
+        expect(readText).not.toHaveBeenCalled();
+        expect(mounted.input.filter((data) => data.startsWith("\x1b[<2;"))).toHaveLength(2);
+        click(0);
+        expect(mounted.input.filter((data) => data.startsWith("\x1b[<0;"))).toHaveLength(2);
+        await wheel(0, { deltaY: -40, deltaMode: WheelEvent.DOM_DELTA_PIXEL });
+        expect(mounted.input.some((data) => data.startsWith("\x1b[<64;"))).toBe(true);
+        expect(mounted.input.every(sgrReport)).toBe(true);
+      } finally {
+        mounted.cleanup();
+        vi.mocked(readText).mockReset();
+        setSetting(terminalSetting, original);
+      }
+    },
+  );
+
+  it("leaves Shift with a right-click, click or wheel to the app", async () => {
+    const mounted = mountTerminal();
+    const { write, click, rightClick, wheel } = linkScreen(mounted);
+    try {
+      await write(Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\r\n"));
+      await write("\x1b[?1002h\x1b[?1006h");
+      const bottom = mounted.terminal.buffer.active.viewportY;
+      expect(bottom).toBeGreaterThan(0);
+
+      click(0, { shiftKey: true });
+      await rightClick(0, { shiftKey: true });
+      expect(menuItem("Paste")).toBeDefined();
+      await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+      await wheel(0, { deltaY: -5, deltaMode: WheelEvent.DOM_DELTA_LINE, shiftKey: true });
+      expect(mounted.terminal.buffer.active.viewportY).toBe(bottom - 5);
+      // A mouse wheel with Shift held scrolls sideways on macOS.
+      await wheel(0, { deltaX: 3, deltaMode: WheelEvent.DOM_DELTA_LINE, shiftKey: true });
+      expect(mounted.terminal.buffer.active.viewportY).toBe(bottom - 2);
+      expect(mounted.input).toEqual([]);
+    } finally {
+      mounted.cleanup();
+    }
+  });
+
+  it("stops getting the mouse once it turns reporting off", async () => {
+    const mounted = mountTerminal();
+    const { write, rightClick } = linkScreen(mounted);
+    try {
+      await write("\x1b[?1000h\x1b[?1000l");
+      await rightClick(0);
+      expect(menuItem("Paste")).toBeDefined();
+      expect(mounted.input).toEqual([]);
+    } finally {
+      mounted.cleanup();
+    }
+  });
 });
 
 it("opens the Terminal menu with Shift+F10 and moves focus to Find when selected", async () => {
@@ -522,10 +672,13 @@ function linkScreen({ container, terminal }: { container: HTMLElement; terminal:
       mouse("mousedown", row, init);
       mouse("mouseup", row, init);
     }),
-    rightClick: (row: number) => act(async () => {
-      mouse("mousedown", row, { button: 2 });
-      mouse("mouseup", row, { button: 2 });
-      mouse("contextmenu", row, { button: 2 });
+    rightClick: (row: number, init: MouseEventInit = {}) => act(async () => {
+      mouse("mousedown", row, { button: 2, buttons: 2, ...init });
+      mouse("mouseup", row, { button: 2, ...init });
+      mouse("contextmenu", row, { button: 2, ...init });
+    }),
+    wheel: (row: number, init: WheelEventInit) => act(async () => {
+      surface.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: 4, clientY: 2 + row * 12, ...init }));
     }),
   };
 }
@@ -597,7 +750,7 @@ it("opens a link or copies its address from the right-click menu, without the ri
 
 it("offers the link menu on a link even when right-click pastes", async () => {
   const original = getSetting(terminalSetting);
-  setSetting(terminalSetting, { ...original, rightClickPaste: true });
+  setSetting(terminalSetting, { ...original, rightClick: "paste" });
   const mounted = mountTerminal();
   const { write, hover, rightClick } = linkScreen(mounted);
   vi.mocked(writeText).mockResolvedValue(undefined);

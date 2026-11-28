@@ -1707,12 +1707,14 @@
           "modifierClick": "{{modifier}}+点击"
         }
       },
-      "rightClickPaste": {
+      "rightClick": {
         "label": "右键操作",
-        "description": "选择在终端中点击右键时执行的操作。",
+        "description": "选择在终端中点击右键时执行的操作。“复制或粘贴”在有选区时复制，否则粘贴。使用鼠标的程序（鼠标上报）会收到右键、点击和滚轮；按住 Shift 则由应用处理。Shift+F10 或菜单键总能打开终端菜单。",
         "options": {
           "menu": "打开菜单",
-          "paste": "直接粘贴"
+          "paste": "粘贴",
+          "copyOrPaste": "复制或粘贴",
+          "none": "不处理"
         }
       },
       "commandDecorations": {

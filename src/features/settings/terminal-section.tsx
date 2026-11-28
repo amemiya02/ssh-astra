@@ -8,6 +8,7 @@ import {
   terminalBellModes,
   terminalExitBehaviors,
   terminalClipboardWriteModes,
+  terminalRightClickModes,
   terminalLinkOpenModes,
   terminalNumberFields,
   terminalTitleSources,
@@ -183,15 +184,12 @@ export function TerminalSection() {
           onChange={(clipboardWrites) => updatePrefs({ clipboardWrites })}
         />
       </SettingRow>
-      <SettingRow setting={settingRows.rightClickPaste}>
+      <SettingRow setting={settingRows.rightClick}>
         <SegmentedControl
-          label={t(settingRows.rightClickPaste.title)}
-          value={prefs.rightClickPaste ? "paste" : "menu"}
-          options={[
-            { value: "menu", label: t("settings.terminal.rightClickPaste.options.menu") },
-            { value: "paste", label: t("settings.terminal.rightClickPaste.options.paste") },
-          ]}
-          onChange={(mode) => updatePrefs({ rightClickPaste: mode === "paste" })}
+          label={t(settingRows.rightClick.title)}
+          value={prefs.rightClick}
+          options={terminalRightClickModes.map((value) => ({ value, label: t(`settings.terminal.rightClick.options.${value}`) }))}
+          onChange={(rightClick) => updatePrefs({ rightClick })}
         />
       </SettingRow>
       <SettingRow setting={settingRows.linkOpen} descriptionValues={{ modifier: linkModifier(currentPlatform() === "mac") }}>
