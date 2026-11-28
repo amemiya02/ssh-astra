@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { SshLinkTarget } from "./ssh-links";
+import type { SshLinkTarget } from "./launches";
 import type { HostId } from "./hosts";
 import { decodeTerminalMessage, type ConnectionState, type DurableTerminalAttach, type TerminalEvent, type TerminalMessage, type TerminalId, type TerminalSize } from "./terminal";
 

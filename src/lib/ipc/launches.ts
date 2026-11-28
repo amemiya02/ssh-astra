@@ -1,0 +1,46 @@
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import type { QuickConnectTarget } from "./hosts";
+
+export type SshLinkTarget = QuickConnectTarget & { user: string };
+
+/**
+ * What an `ssh://` link or the `sshastra` command line asked this window to do (`LaunchRequest`
+ * in `launch/cli.rs`). Hosts and Snippets are named by id or name, never by their contents.
+ */
+export type LaunchRequest =
+  | { kind: "link"; target: SshLinkTarget }
+  | { kind: "openHost"; host: string }
+  | { kind: "runSnippet"; snippet: string; host: string | null };
+
+export function watchLaunches(receive: (requests: LaunchRequest[]) => void): () => void {
+  let active = true;
+  let reading = false;
+  let pending = false;
+  const drain = async () => {
+    pending = true;
+    if (reading || !active) return;
+    reading = true;
+    try {
+      while (active && pending) {
+        pending = false;
+        const requests = await invoke<LaunchRequest[]>("take_launches");
+        if (active && requests.length) receive(requests);
+      }
+    } catch {
+      if (active) console.warn("Could not read pending launch requests");
+    } finally {
+      reading = false;
+    }
+  };
+
+  // Listen before draining: requests that arrive during frontend startup stay in the native inbox.
+  const subscription = getCurrentWebviewWindow().listen("launch-pending", () => void drain());
+  void subscription.then(drain, () => {
+    if (active) console.warn("Could not listen for launch requests");
+  });
+  return () => {
+    active = false;
+    void subscription.then((unlisten) => unlisten(), () => undefined);
+  };
+}

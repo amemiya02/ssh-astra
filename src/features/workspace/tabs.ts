@@ -2,7 +2,7 @@ import { hostHue } from "@/features/hosts/hostHue";
 import type { TabNotify } from "@/features/notifications/notification-policy";
 import { defaultTitleTemplate, type TerminalExitBehavior, type TerminalTitleSource } from "@/features/terminal/terminal-prefs";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
-import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
+import type { SshLinkTarget } from "@/lib/ipc/launches";
 import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
 import type { AnsiHue } from "@/theme/monogram-ink";
 import type { TmuxLayout } from "@/features/tmux/tmux-layout";

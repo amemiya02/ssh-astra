@@ -2533,6 +2533,25 @@
     "quickConnect": "使用快速连接？",
     "connect": "连接"
   },
+  "launch": {
+    "host": {
+      "notFound": "没有名称或 ID 为「{{name}}」的已保存主机。",
+      "ambiguous": "有多个名为「{{name}}」的已保存主机。请重命名其中一个，或改用其 ID。"
+    },
+    "snippet": {
+      "notFound": "没有名称或 ID 为「{{name}}」的已保存命令片段。",
+      "ambiguous": "有多个名为「{{name}}」的已保存命令片段。请重命名其中一个，或改用其 ID。",
+      "unavailable": "无法读取命令片段：{{message}}"
+    },
+    "hostNotOpen": "{{name}} 在此窗口中没有打开的终端。",
+    "noFocusedTerminal": "当前焦点不在主机的终端上。请用 --host 指定主机。",
+    "snippetNotOnHost": "命令片段「{{snippet}}」不适用于 {{host}}。",
+    "runSnippet": {
+      "title": "运行命令片段？",
+      "description": "有程序请求 SSH Astra 在 {{host}} 的终端中运行「{{snippet}}」。",
+      "run": "运行"
+    }
+  },
   "quickConnect": {
     "connectTo": "连接到 {{target}}",
     "saveAsHost": "保存为主机",

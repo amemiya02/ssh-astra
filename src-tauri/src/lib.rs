@@ -71,6 +71,9 @@ compile_error!("the `e2e` feature is for debug builds only");
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let start = Instant::now();
+    // Help, version and bad arguments exit here, before a window or a single-instance hand-off.
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    let launch_request = launch::command_line();
     let context = tauri::generate_context!();
     #[cfg(all(
         feature = "e2e",
@@ -84,7 +87,7 @@ pub fn run() {
     // Secondary launches hand off their arguments before other plugins start.
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     let builder = builder
-        .manage(launch::startup())
+        .manage(launch::startup(launch_request))
         .plugin(tauri_plugin_single_instance::init(launch::forward));
     let builder = if std::env::var_os("SSHASTRA_MEASURE_STARTUP").is_some() {
         builder
@@ -326,7 +329,7 @@ pub fn run() {
             commands::hosts::group_delete,
             commands::hosts::group_move,
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-            launch::take_ssh_links,
+            launch::take_launches,
             commands::connections::connections_watch,
             commands::connections::host_connect,
             commands::connections::host_test_connection,

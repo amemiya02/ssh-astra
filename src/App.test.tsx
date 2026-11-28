@@ -24,6 +24,7 @@ import { savedScreens } from "@/features/terminal/screen-history";
 import i18n, { startI18n } from "@/i18n";
 import type { ConnectPrompt } from "@/lib/ipc/connect";
 import type { Listing } from "@/lib/ipc/files";
+import type { LaunchRequest } from "@/lib/ipc/launches";
 import type { ForwardEvent, PortForward } from "@/lib/ipc/forwards";
 import type { Host, HostDraft, HostImportSource, HostOsChange, QuickConnectTarget } from "@/lib/ipc/hosts";
 import type { Snippet } from "@/lib/ipc/snippets";
@@ -81,7 +82,7 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
         const target = { ...args!.target!, user: args!.target!.user ?? "local-user" };
         return { ...host, ...target, id: `temporary-${++nextTemporaryId}`, name: quickConnectLabel(target), auth: { type: "auto" } };
       }
-      if (command === "take_ssh_links") return sshLinks.splice(0);
+      if (command === "take_launches") return launchRequests.splice(0);
       if (command === "temporary_host_save") {
         if (saveTemporaryError) throw saveTemporaryError;
         const saved = { ...args!.draft!, id: args!.hostId!, groupId: null, forwards: [] };
@@ -337,7 +338,7 @@ afterEach(async () => {
   panelListings.clear();
   remoteOpenFixtures.clear();
   localShellPrograms.clear();
-  sshLinks.length = 0;
+  launchRequests.length = 0;
   clearMocks();
   vi.unstubAllGlobals();
 });
@@ -359,7 +360,7 @@ async function render(initialTabs: TabsState, strict = false) {
 }
 
 const desktopIPC = vi.fn();
-const sshLinks: QuickConnectTarget[] = [];
+const launchRequests: LaunchRequest[] = [];
 
 function enableDesktopWindow() {
   vi.stubGlobal("isTauri", true);
@@ -385,7 +386,7 @@ it("waits for approval of a cold SSH link and opens the exact saved Host", async
   savedHosts = [{ ...host, id: "wrong-user", user: "another-user" }, host];
   await hostsStore.getState().load();
   enableDesktopWindow();
-  sshLinks.push(target);
+  launchRequests.push({ kind: "link", target });
   await render(emptyTabs, true);
 
   const confirmation = dialog()!;
@@ -411,8 +412,8 @@ it("handles warm SSH links individually and uses Quick connect only after approv
 
   const first = { address: "cancel.example.test", user: "cancelled", port: 22 };
   const second = { address: host.address, user: host.user, port: host.port + 1 };
-  sshLinks.push(first, second);
-  await act(async () => emit("ssh-link-pending"));
+  launchRequests.push({ kind: "link", target: first }, { kind: "link", target: second });
+  await act(async () => emit("launch-pending"));
   expect(dialog()?.textContent).toContain(first.address);
   await clickButton("Cancel", dialog()!);
   expect(dialog()?.textContent).toContain(second.port.toString());
@@ -424,6 +425,56 @@ it("handles warm SSH links individually and uses Quick connect only after approv
   expect(invoke).toHaveBeenCalledWith("temporary_host_create", { target: second });
   expect(remoteOpenHostIds()).toEqual([expect.stringMatching(/^temporary-/)]);
   expect(invoke).toHaveBeenCalledWith("remote_terminal_open", expect.objectContaining({ expectedTarget: second }));
+});
+
+it("opens a saved Host named on the command line at once and reports a name no Host has", async () => {
+  savedHosts = [host];
+  await hostsStore.getState().load();
+  enableDesktopWindow();
+  await render(emptyTabs);
+
+  launchRequests.push({ kind: "openHost", host: "test host" }, { kind: "openHost", host: "Nobody" });
+  await act(async () => emit("launch-pending"));
+  expect(remoteOpenHostIds()).toEqual([host.id]);
+  await vi.waitFor(() => expect(document.body.textContent).toContain("No saved Host has the name or id “Nobody”."));
+  expect(dialog()).toBeNull();
+  for (let toast; (toast = toastStore.getState().visible[0]);) toastStore.getState().dismiss(toast.id);
+});
+
+it("runs a Snippet named on the command line in the Host's open Terminal only after confirmation", async () => {
+  savedHosts = [host];
+  await hostsStore.getState().load();
+  snippetLibrary = [{ id: "files", name: "Show files", command: "ls -la", group: null, hostIds: [], sendEnter: true }];
+  enableDesktopWindow();
+  await render(workspace(
+    { type: "open", tabId: "work", pane: remote("shell") },
+    { type: "open", tabId: "other", pane: local("elsewhere") },
+  ));
+  const remoteId = await openedTerminalId("remote_terminal_open");
+  const writes = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write");
+
+  launchRequests.push({ kind: "runSnippet", snippet: "show files", host: null });
+  await act(async () => emit("launch-pending"));
+  // The focused Terminal is a local one, so nothing names a Host to run it on.
+  await vi.waitFor(() => expect(document.body.textContent).toContain("No Terminal on a Host has the focus."));
+
+  launchRequests.push({ kind: "runSnippet", snippet: "files", host: host.id });
+  await act(async () => emit("launch-pending"));
+  await vi.waitFor(() => expect(dialog()?.querySelector("h2")?.textContent).toBe("Run Snippet?"));
+  expect(dialog()!.textContent).toContain("“Show files” in a Terminal on Test Host");
+  expect(dialog()!.querySelector("pre")?.textContent).toBe("ls -la");
+  expect(document.activeElement?.textContent).toBe("Cancel");
+  await clickButton("Cancel", dialog()!);
+  expect(dialog()).toBeNull();
+  expect(writes()).toEqual([]);
+
+  launchRequests.push({ kind: "runSnippet", snippet: "Show files", host: "Test Host" });
+  await act(async () => emit("launch-pending"));
+  await vi.waitFor(() => expect(dialog()?.querySelector("h2")?.textContent).toBe("Run Snippet?"));
+  await clickButton("Run", dialog()!);
+  await vi.waitFor(() => expect(writes()).toEqual([["terminal_write", { id: remoteId, data: "ls -la\r", generation: 0 }]]));
+  expect(document.getElementById("tab-work")?.getAttribute("aria-selected")).toBe("true");
+  for (let toast; (toast = toastStore.getState().visible[0]);) toastStore.getState().dismiss(toast.id);
 });
 
 it("opens each startup Host once and leaves a restored split's Host disconnected in layout-only mode", async () => {

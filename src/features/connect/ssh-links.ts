@@ -1,5 +1,5 @@
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
-import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
+import type { SshLinkTarget } from "@/lib/ipc/launches";
 
 /** A link can select a saved route only when its destination names a single saved Host. */
 export function matchSshLink(hosts: readonly Host[], target: SshLinkTarget): Host | undefined {
