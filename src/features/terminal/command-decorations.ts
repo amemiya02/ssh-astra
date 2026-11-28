@@ -11,6 +11,14 @@ export function commandMarkState(mark: CommandMark): CommandMarkState {
   return mark.exitCode === 0 ? "success" : "failure";
 }
 
+/** A Command mark's state as a dot's fill, in tokens (the Command outline and the palette's `@` list). */
+export const commandMarkDot: Record<CommandMarkState, string> = {
+  running: "bg-primary",
+  success: "bg-success",
+  failure: "bg-destructive",
+  interrupted: "bg-muted-foreground",
+};
+
 /** `420 ms`, `1.5 s`, `3 min 4 s`, `2 h 5 min`. */
 export function formatCommandDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;

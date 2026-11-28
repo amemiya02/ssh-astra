@@ -655,11 +655,17 @@
     "description": "開啟 Host、切換分頁或執行操作。",
     "placeholder": "搜尋 Host、分頁和操作",
     "empty": "沒有符合的結果",
+    "open": "已開啟",
+    "openHint": "切換到它已開啟的 Terminal。按住 {{key}} 則新開一個。",
+    "hint": "輸入 > 只看操作，輸入 @ 只看目前 Terminal 的指令。{{key}}+Enter 為已開啟的 Host 新開一個。",
+    "commandFolded": "已摺疊",
+    "commandsNeedTerminal": "@ 列出目前遠端 Terminal 的指令。請先聚焦一個遠端 Terminal。",
     "groups": {
       "recent": "最近使用的 Host",
       "hosts": "Host",
       "tabs": "分頁",
-      "actions": "操作"
+      "actions": "操作",
+      "commands": "指令"
     },
     "actions": {
       "openSettings": "開啟設定",

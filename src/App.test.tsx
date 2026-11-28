@@ -1999,12 +1999,21 @@ it("puts an exact saved Host ahead of Quick connect in Home and the palette", as
   await enter(homeSearch());
   expect(vi.mocked(invoke)).toHaveBeenCalledWith("remote_terminal_open", expect.objectContaining({ hostId: saved.id }));
 
+  const opened = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "remote_terminal_open")
+    .map(([, args]) => (args as { hostId: string }).hostId);
   await openPalette();
   await search(paletteSearch(), "LAB");
   expect(paletteOptions()[0]?.textContent).toContain("lab");
+  expect(paletteOptions()[0]?.textContent).toContain("Open");
+  // Already open: Enter switches to its Terminal, the modifier opens another.
   await enter(paletteSearch());
-  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "remote_terminal_open")
-    .map(([, args]) => (args as { hostId: string }).hostId)).toEqual([saved.id, saved.id]);
+  expect(opened()).toEqual([saved.id]);
+  await openPalette();
+  await search(paletteSearch(), "LAB");
+  await act(async () => paletteSearch().dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Enter", code: "Enter", bubbles: true, cancelable: true, ...(currentPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true }),
+  })));
+  expect(opened()).toEqual([saved.id, saved.id]);
 
   await openPalette();
   await search(paletteSearch(), "testing@lab:2200");

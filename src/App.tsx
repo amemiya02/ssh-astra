@@ -26,6 +26,7 @@ import { checkOnStartup, updatesStore } from "@/features/updates/updatesStore";
 import { HostsPanel } from "@/features/hosts/HostsPanel";
 import { useHostsController } from "@/features/hosts/useHostsController";
 import { CommandPalette, type PaletteTab } from "@/features/palette/CommandPalette";
+import { openHostPanes } from "@/features/palette/open-hosts";
 import { usePaletteActions, type PaletteAction } from "@/features/palette/palette-actions";
 import { DiagnosticsPaletteActions } from "@/features/settings/diagnostics-section";
 import { AppShell } from "@/features/shell/AppShell";
@@ -452,6 +453,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
     });
   }, []);
   const activateTab = useCallback((id: string) => dispatch({ type: "activate", id }), []);
+  const focusPane = useCallback((paneId: string) => dispatch({ type: "focusPane", paneId }), []);
+  const openHosts = useMemo(() => openHostPanes(state), [state]);
   const paletteTabs = useMemo(
     (): PaletteTab[] =>
       tabs.map((tab, index) => {
@@ -943,9 +946,13 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         tabs={paletteTabs}
+        openHosts={openHosts}
+        connections={connections}
+        commandsPaneId={hasFocusedTerminal ? focusedPaneId : undefined}
         onOpenHost={openRemoteTerminal}
         onQuickConnect={openQuickConnect}
         onActivateTab={activateTab}
+        onFocusPane={focusPane}
       />
       <AgentReviewDialog />
       <QuitConfirmation interruptions={interruptions} onWindowClosed={broadcast.stop} />
