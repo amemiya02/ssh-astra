@@ -6,6 +6,7 @@ import {
   connectedHosts,
   canSplit,
   countTerminalsClosing,
+  durableTerminalsClosing,
   emptyTabs,
   reconnectingHosts,
   startupTabs,
@@ -13,6 +14,7 @@ import {
   tabPanes,
   tabHue,
   tabsReducer,
+  tabDurableState,
   tabStatus,
   tabTitle,
   type CloseAction,
@@ -612,6 +614,55 @@ describe("countTerminalsClosing", () => {
     expect(count({}, { type: "closePane", paneId: "a.2" })).toBe(1);
     const locked = tabsReducer(state(), { type: "setTabLocked", id: "a", locked: true });
     expect(countTerminalsClosing(locked, { type: "close", id: "a" }, () => undefined)).toBe(0);
+  });
+});
+
+describe("Durable Terminals", () => {
+  const web = host("web");
+  const durable = (id: string, status: Pane["status"], durableId: string): Pane =>
+    ({ id, kind: "remote-terminal", host: web, status, durable: { id: durableId, from: 0 } });
+  const state = (): TabsState => ({
+    tabs: [
+      tab("a", [durable("a.1", "connected", "0123456789abcdef"), remote("a.2", web, "connected")]),
+      tab("b", [durable("b.1", "disconnected", "fedcba9876543210")]),
+      tab("c", [local("c.1")]),
+    ],
+    activeId: "a",
+  });
+
+  it("lists the Durable Terminals a close would remove", () => {
+    const closing = (action: CloseAction) => durableTerminalsClosing(state(), action).map((pane) => pane.id);
+    expect(closing({ type: "close", id: "a" })).toEqual(["a.1"]);
+    expect(closing({ type: "closeOthers", id: "c" })).toEqual(["a.1", "b.1"]);
+    expect(closing({ type: "closePane", paneId: "a.2" })).toEqual([]);
+    const locked = tabsReducer(state(), { type: "setTabLocked", id: "b", locked: true });
+    expect(durableTerminalsClosing(locked, { type: "closeOthers", id: "c" }).map((pane) => pane.id)).toEqual(["a.1"]);
+  });
+
+  it("leaves Durable Terminals out of the running-command count: their close asks its own question", () => {
+    const busy = { shellIntegration: true, commandRunning: true, alternateScreen: false };
+    expect(countTerminalsClosing(state(), { type: "close", id: "a" }, () => busy)).toBe(1);
+  });
+
+  it("shows on the tab whether its Durable Terminal is attached, detached or ended", () => {
+    const [a, b, c] = state().tabs;
+    expect(tabDurableState(a!)).toBe("attached");
+    expect(tabDurableState(b!)).toBe("detached");
+    expect(tabDurableState(c!)).toBeUndefined();
+    const ended = tabsReducer(state(), { type: "durableTerminal", paneId: "b.1", durable: undefined, ended: true });
+    expect(tabDurableState(ended.tabs[1]!)).toBe("ended");
+    // A new Durable Terminal in the same pane is attached again.
+    const again = tabsReducer(ended, { type: "durableTerminal", paneId: "b.1", durable: { id: "0000000000000001", from: 4 } });
+    expect(tabDurableState({ ...again.tabs[1]!, layout: { type: "pane", pane: { ...activePane(again.tabs[1]!), status: "connected" } } })).toBe("attached");
+  });
+
+  it("opening a Durable Terminal that a pane already shows focuses that pane", () => {
+    const pane = newPane({ kind: "remote-terminal", host: web, durable: { id: "fedcba9876543210", from: 0 } });
+    const next = tabsReducer(state(), { type: "open", tabId: "d", pane });
+    expect(ids(next)).toEqual(["a", "b", "c"]);
+    expect(next.activeId).toBe("b");
+    const other = newPane({ kind: "remote-terminal", host: web, durable: { id: "1111111111111111", from: 0 } });
+    expect(ids(tabsReducer(state(), { type: "open", tabId: "d", pane: other }))).toEqual(["a", "b", "c", "d"]);
   });
 });
 

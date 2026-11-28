@@ -651,11 +651,15 @@ pub fn terminal_latency_stop(
     })
 }
 
+/// Closes Terminal `id`. With `detach`, a Durable Terminal keeps running on
+/// its Host (its tab closed with Keep running, or its pane went away for
+/// another reason); otherwise its shell ends. Other Terminals end either way.
 #[tauri::command]
 pub async fn terminal_close(
     window: WebviewWindow,
     registry: State<'_, TerminalRegistry>,
     id: TerminalId,
+    detach: Option<bool>,
 ) -> CommandResult<()> {
     if let Some(route) =
         windows::with_resources(&window, |resources| resources.terminals.remove(&id))?
@@ -665,7 +669,11 @@ pub async fn terminal_close(
             route.stop_live_subscriptions();
             route.invalidate_reviews();
         }
-        registry.close(id)?;
+        if detach == Some(true) {
+            registry.detach(id)?;
+        } else {
+            registry.close(id)?;
+        }
     }
     Ok(())
 }

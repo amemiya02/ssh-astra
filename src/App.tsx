@@ -51,7 +51,9 @@ import { TimedSendDialog, type TimedSendCandidate } from "@/features/terminal/Ti
 import { requestTimedSend, timedSendRequests, useTakesInput } from "@/features/terminal/timed-send-runs";
 import { showToast } from "@/features/toasts/toastStore";
 import { transferSummary, transfersStore, useTransfers } from "@/features/transfers/transfersStore";
+import { CloseDurableDialog } from "@/features/workspace/CloseDurableDialog";
 import { CloseTerminalsDialog } from "@/features/workspace/CloseTerminalsDialog";
+import { durableClose } from "@/features/terminal/durable-close";
 import { TabStrip } from "@/features/workspace/TabStrip";
 import { createTabActivity } from "@/features/workspace/tab-activity";
 import { moveTabToNewWindow, movingSourcePane } from "@/features/workspace/tab-window-move";
@@ -61,6 +63,7 @@ import {
   canSplit,
   connectedHosts,
   countTerminalsClosing,
+  durableTerminalsClosing,
   newPane,
   reconnectingHosts,
   remoteTerminalPaneIds,
@@ -85,6 +88,8 @@ import { paneTitleLive } from "@/features/workspace/title-template";
 import { paneStatus, terminalActivity } from "@/features/workspace/use-pane-statuses";
 import { createTemporaryHost, forgetTemporaryHost, isTemporaryHost, type Host, type HostId, type QuickConnectTarget } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
+import { readCommandError, refusal } from "@/lib/ipc/connect";
+import { endDurableTerminal } from "@/lib/ipc/durable";
 import { newWindow } from "@/lib/ipc/windows";
 import { getSetting, setSetting, useSetting } from "@/lib/storage";
 
@@ -140,13 +145,42 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
       setMoving(false);
     }
   };
-  const [pendingClose, setPendingClose] = useState<{ action: CloseAction; count: number } | null>(null);
+  const [pendingClose, setPendingClose] = useState<{
+    action: CloseAction;
+    count: number;
+    /** Panes showing Durable Terminals: the close asks whether to keep them running. */
+    durable?: ReturnType<typeof durableTerminalsClosing>;
+  } | null>(null);
 
   function requestClose(action: CloseAction) {
     if (pendingClose || moveInProgress.current) return;
+    const durable = durableTerminalsClosing(state, action);
+    // Keep running or End is a choice, not a confirmation: asked even with confirmations off.
+    if (durable.length > 0) {
+      setPendingClose({ action, count: countTerminalsClosing(state, action, terminalActivity), durable });
+      return;
+    }
     const count = getSetting(workspaceSetting).confirmClose ? countTerminalsClosing(state, action, terminalActivity) : 0;
     if (count > 0) setPendingClose({ action, count });
     else dispatch(action);
+  }
+
+  function closeDurable(end: boolean) {
+    if (!pendingClose?.durable) return;
+    if (end) {
+      durableClose.end(pendingClose.durable.map((pane) => pane.id));
+      // A Terminal whose Connection is away cannot end its shell itself: end it on the Host.
+      const statuses = new Map(state.tabs.flatMap(tabPanes).map((pane) => [pane.id, pane.status]));
+      for (const pane of pendingClose.durable.filter((pane) => statuses.get(pane.id) !== "connected")) {
+        const name = pane.host.name;
+        endDurableTerminal(pane.host.id, pane.durable!.id, (prompt) => Promise.resolve(refusal(prompt))).catch((e: unknown) => {
+          const { message } = readCommandError(e);
+          showToast((t) => t("tabs.durableEndFailed", { host: name, message }), "error");
+        });
+      }
+    }
+    dispatch(pendingClose.action);
+    setPendingClose(null);
   }
 
   const focused = activeTab(state);
@@ -538,7 +572,12 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
     }
     previousTemporaryHosts.current = new Set(temporaryHosts);
   }, [temporaryHosts]);
-  const hostsController = useHostsController({ open: openRemoteTerminal, openAll: openSelectedHosts, openSftp, openForwards }, (host) => {
+  const attachDurable = (host: Host, id: string) => {
+    rememberHostOpened(host.id);
+    // From 0: the whole of what the helper holds, its hidden startup left out.
+    openTab({ kind: "remote-terminal", host, durable: { id, from: 0 } });
+  };
+  const hostsController = useHostsController({ open: openRemoteTerminal, openAll: openSelectedHosts, openSftp, openForwards, attachDurable }, (host) => {
     // Saving already moved the backend entry out of the temporary registry.
     previousTemporaryHosts.current.delete(host.id);
     dispatch({ type: "saveTemporaryHost", host });
@@ -646,10 +685,10 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
             onConnectRestoredPane={(paneId) => dispatch({ type: "connectRestoredPane", paneId })}
             onTitleChange={retitle}
             onRemoteTerminal={(paneId, id, savedHost) => dispatch({ type: "attachRemoteTerminal", paneId, id, savedHost })}
-            onDurableTerminal={(paneId, durable) => {
+            onDurableTerminal={(paneId, durable, ended) => {
               // A Terminal leaving for another Window keeps its Durable Terminal there.
               if (movingSourcePane(paneId)) return;
-              dispatch({ type: "durableTerminal", paneId, durable });
+              dispatch({ type: "durableTerminal", paneId, durable, ended });
             }}
             onLocalCwd={(paneId, cwd) => dispatch({ type: "localCwd", paneId, cwd })}
             onStatusChange={setStatus}
@@ -715,7 +754,16 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
         if (host) openRemoteTerminal(host, undefined, target);
         else void openQuickConnect(target, target);
       }} />
-      {pendingClose && (
+      {pendingClose?.durable && (
+        <CloseDurableDialog
+          count={pendingClose.durable.length}
+          busy={pendingClose.count}
+          onCancel={() => setPendingClose(null)}
+          onKeep={() => closeDurable(false)}
+          onEnd={() => closeDurable(true)}
+        />
+      )}
+      {pendingClose && !pendingClose.durable && (
         <CloseTerminalsDialog
           count={pendingClose.count}
           onCancel={() => setPendingClose(null)}

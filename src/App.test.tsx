@@ -1115,6 +1115,76 @@ it.each([
   expect(terminalCloses()).toHaveLength(count + 1);
 });
 
+const durableTerminal = { id: "0123456789abcdef", from: 5 };
+const durablePane = (id: string) => ({ ...remote(id), durable: durableTerminal });
+const closesDetaching = () => terminalCloses().map(([, args]) => (args as { detach: boolean }).detach);
+
+it.each([
+  ["Keep running", [true]],
+  ["End", [false]],
+] as const)("asks whether closing a Durable Terminal's tab keeps it running, and %s does so", async (choice, detached) => {
+  await render(workspace({ type: "open", tabId: "work", pane: durablePane("a") }));
+  expect(document.querySelector("#tab-work")?.getAttribute("aria-label")).toBe("Test Host (Connected, Durable Terminal attached)");
+
+  await clickButton("Close Test Host");
+  expect(dialog()?.querySelector("h2")?.textContent).toBe("Keep the Durable Terminal running?");
+  expect(document.activeElement?.textContent).toBe("Keep running");
+  expect(terminalCloses()).toHaveLength(0);
+
+  await clickButton(choice, dialog()!);
+  expect(dialog()).toBeNull();
+  expect(tabIds()).toEqual([]);
+  expect(closesDetaching()).toEqual(detached);
+  expect(invoke).not.toHaveBeenCalledWith("durable_terminal_end", expect.anything());
+});
+
+it("asks about a Durable Terminal even with close confirmations off, and Cancel keeps the tab", async () => {
+  settingsFile = { ...settingsFile, workspacePreferences: { restoreTabs: "none", confirmClose: false } };
+  await startSettings(settingsBackend);
+  await render(workspace({ type: "open", tabId: "work", pane: durablePane("a") }, { type: "open", tabId: "other", pane: remote("b") }));
+  await selectTabMenu("work", "Close other tabs");
+  expect(dialog()).toBeNull();
+  expect(tabIds()).toEqual(["tab-work"]);
+
+  await clickButton("Close Test Host");
+  expect(dialog()?.querySelector("h2")?.textContent).toBe("Keep the Durable Terminal running?");
+  await clickButton("Cancel", dialog()!);
+  expect(tabIds()).toEqual(["tab-work"]);
+  expect(terminalCloses()).toHaveLength(1);
+});
+
+it("names the other busy Terminals a close with a Durable Terminal ends", async () => {
+  await render(workspace(
+    { type: "open", tabId: "work", pane: durablePane("a") },
+    { type: "split", pane: remote("b"), orientation: "horizontal" },
+  ));
+  await clickButton("Close Test Host");
+  expect(dialog()?.textContent).toContain("Closing also ends 1 other busy Terminal.");
+  await clickButton("Keep running", dialog()!);
+  // Detaching ends every Terminal that is not a Durable Terminal.
+  expect(closesDetaching()).toEqual([true, true]);
+});
+
+it("ends a detached Durable Terminal on its Host when its tab closes with End", async () => {
+  await render(workspace({ type: "open", tabId: "work", pane: durablePane("a") }));
+  await sendTerminalMessage({ connection: { state: "disconnected", reason: "Connection closed", reportReconnectFailure: false } });
+  expect(document.querySelector("#tab-work")?.getAttribute("aria-label")).toContain("Durable Terminal detached");
+
+  await clickButton("Close Test Host");
+  await clickButton("End", dialog()!);
+  expect(tabIds()).toEqual([]);
+  expect(invoke).toHaveBeenCalledWith("durable_terminal_end", expect.objectContaining({ hostId: host.id, id: durableTerminal.id }));
+});
+
+it("shows an ended Durable Terminal on its tab and closes it without asking", async () => {
+  await render(workspace({ type: "open", tabId: "work", pane: durablePane("a") }));
+  await sendTerminalMessage({ exitCode: 3 });
+  expect(document.querySelector("#tab-work")?.getAttribute("aria-label")).toContain("Durable Terminal ended");
+  await clickButton("Close Test Host");
+  expect(dialog()).toBeNull();
+  expect(tabIds()).toEqual([]);
+});
+
 it("confirms the close-pane shortcut for one connected split and protects the last pane of a locked tab", async () => {
   await render(workspace(
     { type: "open", tabId: "work", pane: remote("first") },
