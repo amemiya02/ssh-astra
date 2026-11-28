@@ -1,5 +1,9 @@
 import type { Terminal } from "@xterm/xterm";
-import { notifySystem } from "@/features/notifications/system-notifications";
+import type { TFunction } from "i18next";
+import { commandFinishedNotice, type TabAttention, type TabNotify } from "@/features/notifications/notification-policy";
+import { notificationSetting } from "@/features/notifications/notification-settings";
+import { notifySystem, notifyTab } from "@/features/notifications/system-notifications";
+import { getSetting } from "@/lib/storage";
 import type { FinishedShellCommand } from "./shellIntegration";
 
 function plainText(text: string): string {
@@ -9,8 +13,16 @@ function plainText(text: string): string {
   return Array.from(clean).slice(0, 240).join("");
 }
 
-export function notifyCommandFinished(host: string, { commandLine, durationMs, exitCode }: FinishedShellCommand): void {
-  notifySystem({ category: "longCommand", durationMs }, (t) => {
+/** The tab a Terminal is in: its notification settings and whether the user is looking at it. */
+export interface TerminalTab {
+  id: string;
+  notify: TabNotify;
+  attention: TabAttention;
+}
+
+/** Tells about a finished command, by the tab's own setting or else the global long command one. */
+export function notifyCommandFinished(host: string, { commandLine, durationMs, exitCode }: FinishedShellCommand, tab?: TerminalTab): void {
+  const message = (t: TFunction) => {
     const command = commandLine === null ? "" : plainText(commandLine);
     return {
       title: t("notifications.longCommand.title", { host }),
@@ -18,7 +30,28 @@ export function notifyCommandFinished(host: string, { commandLine, durationMs, e
         ? t("notifications.longCommand.body", { command, exitCode })
         : t("notifications.longCommand.exitCode", { exitCode }),
     };
+  };
+  if (!tab) {
+    notifySystem({ category: "longCommand", durationMs }, message);
+    return;
+  }
+  const settings = getSetting(notificationSetting);
+  const notice = commandFinishedNotice({
+    tab: tab.notify,
+    attention: tab.attention,
+    longCommand: { enabled: settings.longCommand, thresholdMs: settings.longCommandThresholdSeconds * 1_000 },
+    durationMs,
   });
+  if (notice === "tab") notifyTab(tab.id, message);
+  else if (notice === "longCommand") notifySystem({ category: "longCommand", durationMs }, message, tab.id);
+}
+
+/** Tells about new output in a tab that asked for it; the tab has already claimed the notice. */
+export function notifyNewOutput(host: string, tabId: string): void {
+  notifyTab(tabId, (t) => ({
+    title: t("notifications.tabOutput.title", { host }),
+    body: t("notifications.tabOutput.body"),
+  }));
 }
 
 /** Follow iTerm2 OSC 9 and rxvt OSC 777 notification requests in Terminal output. */

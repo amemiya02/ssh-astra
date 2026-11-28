@@ -442,9 +442,21 @@
     "save": "Save",
     "cancel": "Cancel",
     "lock": "Lock tab",
+    "notifyOnFinish": "Notify when a command finishes",
+    "notifyOnOutput": "Notify on new output",
     "locked": "Locked",
     "unreadOutput": "Unread Terminal output",
     "terminalBell": "Terminal bell",
+    "commandStatus": {
+      "needsInput": "Waiting for your answer",
+      "running": "Command running",
+      "succeeded": "Command succeeded",
+      "failed": "Command failed, exit code {{code}}",
+      "progress": "Progress {{percent}}%",
+      "progressIndeterminate": "In progress",
+      "progressError": "Progress stopped with an error",
+      "progressPaused": "Progress paused"
+    },
     "color": {
       "label": "Tab colour",
       "automatic": "Automatic",
@@ -723,9 +735,11 @@
       "archiveUnavailable": "Archive operations require an SSH Connection.",
       "archiveIncomplete": "Extraction stopped. Partial contents may remain in “{{path}}”. {{message}}",
       "archiveFailed": "The archive operation failed. {{message}}",
+      "commandTimedOut": "The command on the Host did not finish in time.",
       "moveIntoSelf": "A folder cannot be moved into itself.",
       "notOpen": "The File panel is not connected.",
-      "other": "The server refused: {{message}}"
+      "other": "The server refused: {{message}}",
+      "unsupported": "This server's file access can't do that."
     },
     "upload": "Upload files",
     "uploadTitle": "Upload to {{path}}",
@@ -735,7 +749,14 @@
       "copied": "Copied {{name}}",
       "failed": "Could not copy {{name}}. {{error}}"
     },
-    "dropHere": "Drop to upload to {{path}}"
+    "dropHere": "Drop to upload to {{path}}",
+    "capabilities": {
+      "unavailable": "Not available with this server's file access: {{operations}}.",
+      "rename": "Rename and move",
+      "permissions": "Permissions",
+      "search": "Find by name",
+      "archive": "Compress and extract"
+    }
   },
   "transfers": {
     "title": "Transfers",
@@ -934,6 +955,10 @@
       "body": "{{command}} · Exit code {{exitCode}}",
       "exitCode": "Exit code {{exitCode}}"
     },
+    "tabOutput": {
+      "title": "New output on {{host}}",
+      "body": "Output arrived while you were away from this tab."
+    },
     "terminal": {
       "title": "Terminal notification"
     }
@@ -964,6 +989,34 @@
     "followSystemAction": "Theme: Follow system"
   },
   "terminal": {
+    "commandMark": {
+      "started": "Started {{time}}",
+      "took": "Took {{duration}}",
+      "running": "Running",
+      "exitCode": "Exit code {{code}}",
+      "noExitCode": "Ended without an exit code",
+      "menu": "Command",
+      "copyCommand": "Copy command",
+      "copyOutput": "Copy output",
+      "copyCommandAndOutput": "Copy command and output",
+      "rerun": "Run again"
+    },
+    "stickyCommand": {
+      "goTo": "Go to command"
+    },
+    "commandOutline": {
+      "title": "Command outline",
+      "tab": "Commands",
+      "show": "Show Command outline",
+      "hide": "Hide Command outline",
+      "filter": "Filter commands",
+      "empty": "No commands yet.",
+      "noMatches": "No matching commands.",
+      "needsShellIntegration": "Commands appear here once Shell integration is available in this Terminal.",
+      "unknownCommand": "Unknown command",
+      "noOutput": "No output",
+      "actions": "Command actions"
+    },
     "imagePaste": {
       "failed": "Could not save or paste the clipboard image."
     },
@@ -1307,6 +1360,12 @@
         "find": "Find in Terminal",
         "commandHistory": "Command history",
         "completionList": "Completion list",
+        "previousCommand": "Go to previous command",
+        "nextCommand": "Go to next command",
+        "selectToPreviousCommand": "Select to previous command",
+        "selectToNextCommand": "Select to next command",
+        "selectCommandOutput": "Select last command output",
+        "copyCommandOutput": "Copy last command output",
         "fileBack": "Go back in File panel",
         "fileForward": "Go forward in File panel",
         "fileCopy": "Copy in File panel",
@@ -1527,6 +1586,22 @@
           "menu": "Open menu",
           "paste": "Paste directly"
         }
+      },
+      "commandDecorations": {
+        "label": "Command marks",
+        "description": "Mark each command at the start of its prompt line and on the scrollbar: success, failure or still running. Point at a mark to see when it started, how long it took and its exit code. Requires Shell integration."
+      },
+      "commandRange": {
+        "label": "Command range",
+        "description": "Point at a command's output to see a line at the left edge from its prompt to its last line. Not drawn for very long outputs. Requires Shell integration."
+      },
+      "stickyCommand": {
+        "label": "Pin command while scrolling",
+        "description": "While you scroll through a long output, its command line stays at the top of the Terminal. Click it to go back to the command. Requires Shell integration."
+      },
+      "stickyCommandExclude": {
+        "label": "Commands not to pin",
+        "description": "Program names, separated by spaces. Their output never pins its command line."
       },
       "confirmMultilinePaste": {
         "label": "Confirm multi-line paste",

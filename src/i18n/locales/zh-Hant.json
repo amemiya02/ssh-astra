@@ -442,9 +442,21 @@
     "save": "儲存",
     "cancel": "取消",
     "lock": "鎖定分頁",
+    "notifyOnFinish": "指令結束時通知",
+    "notifyOnOutput": "有新輸出時通知",
     "locked": "已鎖定",
     "unreadOutput": "終端機有未讀輸出",
     "terminalBell": "終端機提示音",
+    "commandStatus": {
+      "needsInput": "等待你回答",
+      "running": "命令執行中",
+      "succeeded": "命令成功",
+      "failed": "命令失敗，結束代碼 {{code}}",
+      "progress": "進度 {{percent}}%",
+      "progressIndeterminate": "正在進行",
+      "progressError": "進度因錯誤停止",
+      "progressPaused": "進度已暫停"
+    },
     "color": {
       "label": "分頁顏色",
       "automatic": "自動",
@@ -723,9 +735,11 @@
       "archiveUnavailable": "壓縮和解壓縮需要 SSH 連線。",
       "archiveIncomplete": "解壓縮已中止。「{{path}}」中可能留有部分內容。{{message}}",
       "archiveFailed": "壓縮檔操作失敗。{{message}}",
+      "commandTimedOut": "主機上的命令沒有在時限內完成。",
       "moveIntoSelf": "不能將資料夾移入自身。",
       "notOpen": "檔案面板未連線。",
-      "other": "伺服器拒絕操作：{{message}}"
+      "other": "伺服器拒絕操作：{{message}}",
+      "unsupported": "此伺服器的檔案存取不支援此操作。"
     },
     "upload": "上傳檔案",
     "uploadTitle": "上傳到 {{path}}",
@@ -735,7 +749,14 @@
       "copied": "已複製 {{name}}",
       "failed": "無法複製 {{name}}。{{error}}"
     },
-    "dropHere": "放開以上傳至 {{path}}"
+    "dropHere": "放開以上傳至 {{path}}",
+    "capabilities": {
+      "unavailable": "此伺服器的檔案存取不支援：{{operations}}。",
+      "rename": "重新命名和移動",
+      "permissions": "權限",
+      "search": "依名稱尋找",
+      "archive": "壓縮和解壓縮"
+    }
   },
   "transfers": {
     "title": "傳輸",
@@ -934,6 +955,10 @@
       "body": "{{command}} · 結束代碼 {{exitCode}}",
       "exitCode": "結束代碼 {{exitCode}}"
     },
+    "tabOutput": {
+      "title": "{{host}} 有新輸出",
+      "body": "你離開這個分頁時有新的輸出。"
+    },
     "terminal": {
       "title": "終端機通知"
     }
@@ -964,6 +989,34 @@
     "followSystemAction": "主題：依照系統"
   },
   "terminal": {
+    "commandMark": {
+      "started": "開始於 {{time}}",
+      "took": "耗時 {{duration}}",
+      "running": "執行中",
+      "exitCode": "結束代碼 {{code}}",
+      "noExitCode": "結束時沒有結束代碼",
+      "menu": "命令",
+      "copyCommand": "複製命令",
+      "copyOutput": "複製輸出",
+      "copyCommandAndOutput": "複製命令和輸出",
+      "rerun": "重新執行"
+    },
+    "stickyCommand": {
+      "goTo": "回到這條命令"
+    },
+    "commandOutline": {
+      "title": "命令大綱",
+      "tab": "命令",
+      "show": "顯示命令大綱",
+      "hide": "隱藏命令大綱",
+      "filter": "篩選命令",
+      "empty": "尚未執行任何命令。",
+      "noMatches": "沒有符合的命令。",
+      "needsShellIntegration": "此終端機的 Shell 整合可用後，執行過的命令會列在這裡。",
+      "unknownCommand": "未知的命令",
+      "noOutput": "沒有輸出",
+      "actions": "命令操作"
+    },
     "imagePaste": {
       "failed": "無法儲存或貼上剪貼簿圖片。"
     },
@@ -1307,6 +1360,12 @@
         "find": "在終端機中尋找",
         "commandHistory": "命令歷史",
         "completionList": "補全清單",
+        "previousCommand": "跳到上一個命令",
+        "nextCommand": "跳到下一個命令",
+        "selectToPreviousCommand": "選取到上一個命令",
+        "selectToNextCommand": "選取到下一個命令",
+        "selectCommandOutput": "選取上一個命令的輸出",
+        "copyCommandOutput": "複製上一個命令的輸出",
         "fileBack": "在檔案面板中後退",
         "fileForward": "在檔案面板中前進",
         "fileCopy": "在檔案面板中複製",
@@ -1527,6 +1586,22 @@
           "menu": "開啟選單",
           "paste": "直接貼上"
         }
+      },
+      "commandDecorations": {
+        "label": "命令標記",
+        "description": "在每條命令的提示字元行首和捲軸上標出它成功、失敗還是仍在執行。滑鼠停在標記上可查看開始時間、耗時和結束代碼。需要 Shell 整合。"
+      },
+      "commandRange": {
+        "label": "命令範圍",
+        "description": "滑鼠停在某條命令的輸出上時，左側顯示一條豎線，從它的提示字元一直到輸出的最後一行。輸出過長時不顯示。需要 Shell 整合。"
+      },
+      "stickyCommand": {
+        "label": "捲動時固定命令",
+        "description": "翻看長輸出時，產生它的命令列固定在 Terminal 頂端。點按可回到這條命令。需要 Shell 整合。"
+      },
+      "stickyCommandExclude": {
+        "label": "不固定的命令",
+        "description": "程式名稱，以空格分隔。這些程式的輸出不會固定它們的命令列。"
       },
       "confirmMultilinePaste": {
         "label": "多行貼上前確認",

@@ -52,6 +52,14 @@ export const terminalSearchDecorations = {
   activeMatchColorOverviewRuler: "#3b6fe0",
 };
 
+export type CommandMarkState = "running" | "success" | "failure" | "interrupted";
+export type CommandMarkColors = Record<CommandMarkState, string>;
+
+/** Command mark colours from the painted theme's state roles; `themes.test.ts` holds them to 3:1 on its Terminal. */
+export function commandMarkColors({ ui }: AppTheme): CommandMarkColors {
+  return { running: ui.primary, success: ui.success, failure: ui.destructive, interrupted: ui.mutedForeground };
+}
+
 export type TerminalSchemeId = keyof typeof terminalSchemes;
 type BuiltInTerminalScheme = "app" | TerminalSchemeId;
 export type ImportedTerminalSchemeId = `imported:${string}`;

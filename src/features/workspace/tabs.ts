@@ -1,4 +1,5 @@
 import { hostHue } from "@/features/hosts/hostHue";
+import type { TabNotify } from "@/features/notifications/notification-policy";
 import type { TerminalTitleSource } from "@/features/terminal/terminal-prefs";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
@@ -44,6 +45,9 @@ function singletonKey(pane: PaneKind): string | undefined {
   }
 }
 
+/** Which tab a remote Terminal's dock shows: File panel, Resource panel or Command outline. */
+export type TerminalDockView = "files" | "resources" | "outline";
+
 /** One Terminal in a tab. A tab has one pane, or several side by side when split. */
 export type Pane = {
   id: string;
@@ -55,8 +59,8 @@ export type Pane = {
   terminalId?: TerminalId;
   /** Changes when a remote pane leaves a connected shell. */
   connectionGeneration?: number;
-  /** The user selected the Resource panel in this Window. */
-  showResources?: boolean;
+  /** The dock tab the user selected for this pane in this Window; Files when unset. */
+  dockView?: TerminalDockView;
   /** A registered Terminal that opened on a saved Host. */
   savedHostTerminal?: boolean;
   /** A remote pane waiting for a manual click after restore or for its turn in the startup queue. */
@@ -91,6 +95,8 @@ export interface Tab {
   customTitle?: string;
   color?: AnsiHue;
   locked?: boolean;
+  /** Desktop notifications this tab asks for; absent when it asks for none. */
+  notify?: TabNotify;
 }
 
 export interface TabsState {
@@ -102,6 +108,7 @@ export type TabMenuAction =
   | { type: "renameTab"; id: string; title: string }
   | { type: "setTabColor"; id: string; color: AnsiHue | undefined }
   | { type: "setTabLocked"; id: string; locked: boolean }
+  | { type: "setTabNotify"; id: string; event: keyof TabNotify; on: boolean }
   | { type: "duplicateTab"; id: string; tabId: string; paneIds: string[] }
   | { type: "close"; id: string }
   | { type: "closeOthers"; id: string }
@@ -125,7 +132,7 @@ export type TabsAction =
   | { type: "connectRestoredPane"; paneId: string }
   | { type: "retitle"; paneId: string; title: string }
   | { type: "attachRemoteTerminal"; paneId: string; id: TerminalId | null; savedHost: boolean }
-  | { type: "showResources"; paneId: string; show: boolean }
+  | { type: "showDockView"; paneId: string; view: TerminalDockView }
   | { type: "localCwd"; paneId: string; cwd: string }
   | { type: "status"; paneId: string; status: ConnectionStatus; reconnecting?: ReconnectProgress };
 
@@ -309,6 +316,13 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       return updateTab(state, action.id, { color: action.color });
     case "setTabLocked":
       return updateTab(state, action.id, { locked: action.locked });
+    case "setTabNotify": {
+      const tab = state.tabs.find((tab) => tab.id === action.id);
+      if (!tab) return state;
+      const notify: TabNotify = { ...tab.notify, [action.event]: true };
+      if (!action.on) delete notify[action.event];
+      return updateTab(state, action.id, { notify: Object.keys(notify).length ? notify : undefined });
+    }
     case "activate":
       if (!state.tabs.some((t) => t.id === action.id)) return state;
       return { ...state, activeId: action.id };
@@ -399,9 +413,9 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       return updatePane(state, action.paneId, (pane) => pane.kind === "remote-terminal"
         ? { ...pane, terminalId: action.id ?? undefined, savedHostTerminal: action.savedHost }
         : pane);
-    case "showResources":
+    case "showDockView":
       return updatePane(state, action.paneId, (pane) => pane.kind === "remote-terminal"
-        ? { ...pane, showResources: action.show }
+        ? { ...pane, dockView: action.view }
         : pane);
     case "localCwd":
       return updatePane(state, action.paneId, (pane) => pane.kind === "local-terminal" ? { ...pane, cwd: action.cwd } : pane);
@@ -446,10 +460,21 @@ function duplicateTab(state: TabsState, { id, tabId, paneIds }: Extract<TabsActi
     activePaneId: copies.get(activePane(source).id)!.id,
     customTitle: source.customTitle,
     color: source.color,
+    notify: source.notify,
   };
   const tabs = [...state.tabs];
   tabs.splice(index + 1, 0, copy);
   return { tabs, activeId: tabId };
+}
+
+/** What each tab asks to be notified about, for the window's tab activity. */
+export function tabNotifySettings(tabs: readonly Tab[]): Map<string, TabNotify> {
+  return new Map(tabs.flatMap((tab) => tab.notify ? [[tab.id, tab.notify] as const] : []));
+}
+
+/** A tab whose notifications mean something: one with a Terminal in it. */
+export function hasTerminal(tab: Tab): boolean {
+  return tabPanes(tab).some((pane) => pane.kind === "local-terminal" || pane.kind === "remote-terminal");
 }
 
 /** Preview the same close the workspace will apply, including its locked-tab guards. */
@@ -513,7 +538,7 @@ function replaceLeaf(layout: PaneLayout, paneId: string, replace: (pane: Pane) =
 /** A moved tab receives fresh renderer attachments and dock choices in its destination Window. */
 export function movedTabLayout(layout: PaneLayout): PaneLayout {
   return mapLeaves(layout, (leaf) => leaf.pane.kind === "remote-terminal"
-    ? { ...leaf, pane: { ...leaf.pane, terminalId: undefined, connectionGeneration: undefined, showResources: undefined } }
+    ? { ...leaf, pane: { ...leaf.pane, terminalId: undefined, connectionGeneration: undefined, dockView: undefined } }
     : leaf)!;
 }
 

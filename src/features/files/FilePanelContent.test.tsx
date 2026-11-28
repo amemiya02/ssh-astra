@@ -88,7 +88,7 @@ function render(state: TabsState) {
   const show = (s: TabsState) =>
     act(() =>
       root!.render(
-        <FilePanelDockContext value={{ dock: "right", collapsed: false, collapse() {} }}>
+        <FilePanelDockContext value={{ dock: "right", collapsed: false, collapse() {}, expand() {} }}>
           <TooltipProvider>
             <DockForTabs state={s} />
           </TooltipProvider>
@@ -147,7 +147,7 @@ describe("a File panel following its Terminal's cd", () => {
     root = createRoot(container);
     await act(async () =>
       root!.render(
-        <FilePanelDockContext value={{ dock: "right", collapsed: false, collapse() {} }}>
+        <FilePanelDockContext value={{ dock: "right", collapsed: false, collapse() {}, expand() {} }}>
           <TooltipProvider>
             <FilePanelContent pane={{ id: pane.id, host, status: "connected" }} />
           </TooltipProvider>
@@ -172,7 +172,7 @@ it("uses a remapped history shortcut while the file list is focused", async () =
   const previous = getSetting(shortcutSetting);
   try {
     await act(async () => root!.render(
-      <FilePanelDockContext value={{ dock: "right", collapsed: false, collapse() {} }}>
+      <FilePanelDockContext value={{ dock: "right", collapsed: false, collapse() {}, expand() {} }}>
         <TooltipProvider>
           <FilePanelContent pane={{ id: pane.id, host, status: "connected" }} />
         </TooltipProvider>
@@ -208,7 +208,7 @@ describe("copying between Hosts", () => {
     document.body.append(container);
     root = createRoot(container);
     const show = (pane: typeof source | typeof target) => act(async () => root!.render(
-      <FilePanelDockContext value={{ dock: "right", collapsed: false, collapse() {} }}>
+      <FilePanelDockContext value={{ dock: "right", collapsed: false, collapse() {}, expand() {} }}>
         <TooltipProvider>
           <FilePanelContent pane={pane} />
         </TooltipProvider>

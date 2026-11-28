@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use sshastra_core::hosts::HostId;
-use sshastra_core::terminal::TerminalId;
+use sshastra_core::terminal::{TerminalId, TerminalRegistry};
 use tauri::ipc::{Channel, InvokeResponseBody, JavaScriptChannelId};
 use tauri::{AppHandle, Manager, Webview, WebviewWindow};
 use tokio::sync::watch;
@@ -244,8 +244,11 @@ pub(crate) fn window_complete_tab_move(window: WebviewWindow) -> Result<(), Stri
     target
         .temporary_hosts
         .extend(pending.temporary_hosts.iter().cloned());
+    let registry = window.state::<TerminalRegistry>();
     for (id, route) in &mut routes {
-        route.adopt(pending.staged[*id].clone());
+        let outstanding = route.adopt(pending.staged[*id].clone());
+        // The source Window stops acknowledging output it was sent.
+        let _ = registry.restart_output_flow(**id, outstanding);
     }
     pending.result.send_replace(Some(true));
     drop(routes);

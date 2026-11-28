@@ -45,6 +45,10 @@ An application window with its own tabs, sidebar, and focus. Hosts, settings, Co
 One interactive shell running over a Connection, shown as a tab or a split pane.
 _Avoid_: Session, console, shell tab
 
+**Durable Terminal**:
+A Terminal whose shell keeps running on the Host while the app is detached from it, after a dropped Connection or after the app quits, so the user can attach to the same shell again and see what it printed meanwhile. It is attached, detached or ended. It is turned on per Host.
+_Avoid_: Persistent session, tmux session, screen session
+
 **Agent access**:
 Allows a local external MCP client to observe selected open Terminals on saved Hosts and, with Approval required, ask the user to review individual command proposals and file writes. It is off by default and enabled per Host.
 _Avoid_: AI assistant, automation
@@ -56,6 +60,14 @@ _Avoid_: Macro, script, quick command
 **Command history**:
 Command lines the app records locally for each saved Host after the user runs them in a Terminal.
 _Avoid_: Shell history, which belongs to the shell
+
+**Command mark**:
+The place of one executed command in a Terminal's screen history: its prompt, command line, directory, where its output starts and ends, its start and end times and its exit code. It exists only while Shell integration is available, and goes away when its lines are trimmed from the screen history.
+_Avoid_: Block, cell
+
+**Command outline**:
+The Commands tab beside a remote Terminal: a list of that Terminal's Command marks, newest first, to filter by command line, jump to, copy from or run again.
+_Avoid_: Command history, which is saved per Host; command list, blocks panel
 
 **Local terminal**:
 A Terminal running a shell on the user's own machine, with no Connection.
@@ -89,6 +101,10 @@ _Avoid_: Favorite, pinned folder
 A file from a Host opened in the local editor with automatic upload on save. File panels editing the same path on that Host share the Remote edit until the last one closes it. When the remote file changes before an upload, the user can open the remote version as a separate Remote edit while keeping the local changes.
 _Avoid_: Download, transfer
 
+**Elevated file access**:
+Reading and writing a Host's files as another user, usually root, with `sudo` on that Host granting the access. It applies either to a whole File panel or to one Remote edit save. The user enters the `sudo` password every time Elevated file access starts, and the app never keeps it. Agent access never uses Elevated file access.
+_Avoid_: Root mode, sudo SFTP
+
 **Port forward**:
 A saved rule on a Host that tunnels traffic through its Connection. The available kinds are local, remote, SOCKS5, and HTTP CONNECT. A rule marked "start when connected" (auto-start) runs whenever its Host connects.
 _Avoid_: Tunnel, port mapping
@@ -96,3 +112,17 @@ _Avoid_: Tunnel, port mapping
 **Connect only**:
 Connecting to a Host without opening a Terminal: the Connection stays open (with its auto-start Port forwards) until the user disconnects it.
 _Avoid_: Background connection, headless session
+
+### Carrying data between computers
+
+**Backup**:
+A passphrase-encrypted file holding the Hosts, Groups, Tags, Snippets, Bookmarks and portable settings, without any credentials.
+_Avoid_: Export (that is the unencrypted Host list export)
+
+**Sync target**:
+A location the user owns where several computers share one Backup: a folder, a WebDAV address or a git repository.
+_Avoid_: Cloud, account
+
+**Portable setting**:
+A setting that travels in a Backup and through a Sync target. Every other setting is local to the computer it was made on.
+_Avoid_: Synced setting, global setting

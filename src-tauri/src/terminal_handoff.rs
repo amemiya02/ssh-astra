@@ -52,6 +52,8 @@ struct PendingOutput {
     result: MoveResult,
     messages: Vec<InvokeResponseBody>,
     bytes: usize,
+    /// Terminal output among `bytes`, which the destination will acknowledge.
+    output_bytes: usize,
 }
 
 impl TerminalRoute {
@@ -225,6 +227,7 @@ impl Route {
             result: result.clone(),
             messages: Vec::new(),
             bytes: 0,
+            output_bytes: 0,
         });
         true
     }
@@ -235,9 +238,16 @@ impl Route {
             .is_some_and(|pending| pending.token == token)
     }
 
-    pub(crate) fn adopt(&mut self, delivery: TerminalDelivery) {
+    /// Sends the held output to `delivery` and returns how many output bytes
+    /// that was: the new renderer acknowledges those, the old one never will.
+    pub(crate) fn adopt(&mut self, delivery: TerminalDelivery) -> usize {
         self.delivery = delivery;
+        let output_bytes = self
+            .pending
+            .as_ref()
+            .map_or(0, |pending| pending.output_bytes);
         self.flush();
+        output_bytes
     }
 
     pub(crate) fn rollback(&mut self, token: &str) {
@@ -249,7 +259,10 @@ impl Route {
     fn send(&mut self, message: InvokeResponseBody) {
         if let Some(pending) = &mut self.pending {
             let bytes = match &message {
-                InvokeResponseBody::Raw(data) => data.len(),
+                InvokeResponseBody::Raw(data) => {
+                    pending.output_bytes = pending.output_bytes.saturating_add(data.len());
+                    data.len()
+                }
                 InvokeResponseBody::Json(json) => json.len(),
             };
             pending.bytes = pending.bytes.saturating_add(bytes);
@@ -401,7 +414,7 @@ mod tests {
         assert!(old.try_recv().is_err());
         assert!(new.try_recv().is_err());
 
-        route.lock().adopt(target);
+        assert_eq!(route.lock().adopt(target), b"during".len());
         route.send(InvokeResponseBody::Raw(b"after".to_vec()));
         assert_eq!(output(&mut new), b"during");
         assert_eq!(output(&mut new), b"after");

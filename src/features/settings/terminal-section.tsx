@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
-import { cursorStyles, terminalBellModes, terminalNumberFields, type TerminalPrefs, type TerminalTitleSource } from "@/features/terminal/terminal-prefs";
+import { cursorStyles, normalizeCommandNames, terminalBellModes, terminalNumberFields, type TerminalPrefs, type TerminalTitleSource } from "@/features/terminal/terminal-prefs";
 import { TerminalSchemeSelect } from "@/features/terminal/TerminalSchemeSelect";
 import { showToast } from "@/features/toasts/toastStore";
 import { readCommandError } from "@/lib/ipc/connect";
@@ -14,7 +14,7 @@ import { settingRows } from "./setting-rows";
 import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
 import { TerminalSchemeSettings } from "./terminal-scheme-settings";
 
-type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "autoLog" | "inlineImages" | "showLatency";
+type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency";
 
 export function TerminalSection() {
   const { t } = useTranslation();
@@ -169,6 +169,18 @@ export function TerminalSection() {
         : undefined)}
       {toggle("inlineSuggestions")}
       {toggle("completionList")}
+      {toggle("commandDecorations")}
+      {toggle("commandRange")}
+      {toggle("stickyCommand")}
+      <SettingRow setting={settingRows.stickyCommandExclude}>
+        <CommitField
+          id="settings-terminal-sticky-command-exclude"
+          label={t(settingRows.stickyCommandExclude.title)}
+          value={prefs.stickyCommandExclude.join(" ")}
+          onCommit={(raw) => updatePrefs({ stickyCommandExclude: normalizeCommandNames(raw.split(/\s+/)) })}
+          className="h-8 w-56 font-mono"
+        />
+      </SettingRow>
       {toggle("autoLog")}
       <SettingRow setting={settingRows.logDirectory}>
         <div className="flex min-w-0 max-w-72 flex-wrap items-center justify-end gap-2">

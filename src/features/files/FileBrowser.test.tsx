@@ -100,7 +100,8 @@ afterEach(() => {
   container.remove();
 });
 
-async function render({ showSettings, exchange, startPath, enableMove, bookmarkHostId, onNavigate }: {
+async function render({ showSettings, exchange, startPath, enableMove, bookmarkHostId, onNavigate, files = api }: {
+  files?: FilesApi;
   showSettings?: boolean;
   exchange?: FileExchange;
   startPath?: string;
@@ -108,7 +109,7 @@ async function render({ showSettings, exchange, startPath, enableMove, bookmarkH
   bookmarkHostId?: string;
   onNavigate?(path: string): void;
 } = {}) {
-  const store = createFileBrowserStore(api, "host", startPath, undefined, undefined, undefined, onNavigate);
+  const store = createFileBrowserStore(files, "host", startPath, undefined, undefined, undefined, onNavigate);
   const FilesSection = settingsPageSections.find((section) => section.id === "files")?.Component;
   await store.getState().connect();
   container = document.createElement("div");
@@ -157,6 +158,44 @@ const openBookmarks = () => act(async () => pathButton("Bookmarks").dispatchEven
 ));
 
 describe("FileBrowser", () => {
+  it("hides the entries a file system cannot do and says which ones", async () => {
+    const files: FilesApi = {
+      ...api,
+      fileCapabilities: vi.fn(() => Promise.resolve({
+        rename: false, permissions: false, search: false, archive: false, resume: false,
+      })),
+    };
+    const { rows, store } = await render({ files, startPath: "/archive", enableMove: true });
+
+    expect(container.querySelector('[role="note"]')?.textContent)
+      .toBe("Not available with this server's file access: Rename and move, Permissions, Find by name, and Compress and extract.");
+    expect(pathButton("Find by name")).toBeNull();
+    expect(pathButton("New folder")).not.toBeNull();
+
+    const archive = rows()[1]!;
+    await act(async () => archive.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent);
+    expect(items).toContain("Copy path");
+    expect(items).toContain("Delete…");
+    expect(items).not.toContain("Rename");
+    expect(items).not.toContain("Permissions…");
+    expect(items).not.toContain("Compress…");
+    expect(items).not.toContain("Extract…");
+    expect(items.some((item) => item?.startsWith("Cut"))).toBe(false);
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+    await act(async () => archive.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => press("F2"));
+    expect(archive.querySelector("input")).toBeNull();
+    expect(store.getState().cut).toBeNull();
+  });
+
+  it("says nothing about capabilities when every entry works", async () => {
+    await render({ startPath: "/archive" });
+    expect(container.querySelector('[role="note"]')).toBeNull();
+    expect(pathButton("Find by name")).not.toBeNull();
+  });
+
   it("stars the current directory and jumps to another Bookmark through history", async () => {
     seedBookmarkHost();
     const onNavigate = vi.fn();

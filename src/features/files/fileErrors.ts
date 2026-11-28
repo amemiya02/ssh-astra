@@ -52,8 +52,12 @@ export function operationErrorText(t: TFunction, error: CommandError): string {
       return t("files.operationErrors.archiveIncomplete", { path, message: error.message });
     case "archiveFailed":
       return t("files.operationErrors.archiveFailed", { message: error.message });
+    case "commandTimedOut":
+      return t("files.operationErrors.commandTimedOut");
     case "moveIntoSelf":
       return t("files.operationErrors.moveIntoSelf");
+    case "unsupported":
+      return t("files.operationErrors.unsupported");
     case "notConnected":
     case "notOpen":
       return t("files.operationErrors.notOpen");

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { commandMarkColors } from "./terminal-themes";
 import { ansiColorKeys, appThemeList, appThemes, darkThemeIds, lightThemeIds } from "./themes";
 
 /** WCAG relative luminance of `#rrggbb`. */
@@ -50,6 +51,12 @@ describe("app themes", () => {
         ["terminal foreground on background", terminal.foreground, terminal.background],
       ];
       for (const [what, fg, bg] of pairs) expect.soft(contrast(fg, bg), what).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it("keeps Command marks visible on its Terminal (WCAG non-text, 3:1)", () => {
+      for (const [state, color] of Object.entries(commandMarkColors(theme))) {
+        expect.soft(contrast(color, theme.terminal.background), state).toBeGreaterThanOrEqual(3);
+      }
     });
   });
 });

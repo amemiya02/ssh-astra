@@ -5,9 +5,16 @@ export interface NotificationText {
   body: string;
 }
 
-/** Posts an app-local notification if the native window is still in the background. */
-export function showDesktopNotification(text: NotificationText): Promise<void> {
-  return invoke("notification_show", { ...text });
+/** The tab a click on the notification goes back to, in this Window. */
+export interface NotificationTarget {
+  tab: string;
+  /** Show it even while an app Window has focus: the caller found the tab hidden. */
+  whileFocused?: boolean;
+}
+
+/** Posts an app-local notification, by default only if the native window is still in the background. */
+export function showDesktopNotification(text: NotificationText, target?: NotificationTarget): Promise<void> {
+  return invoke("notification_show", { ...text, ...target });
 }
 
 /** Requests an informational taskbar or Dock alert for this Window. */

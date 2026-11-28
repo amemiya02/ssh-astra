@@ -4,6 +4,7 @@
 
 mod command_history;
 mod encoding;
+mod flow;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod local_cwd;
 mod local_pty;
@@ -17,6 +18,7 @@ mod shell_integration;
 pub use command_history::CommandHistory;
 pub(crate) use encoding::OutputDecoder;
 pub use encoding::{TerminalBackspace, TerminalCharset};
+pub use flow::OutputFlow;
 pub use local_pty::{LocalPty, ShellCommand};
 pub use local_shells::{local_shell_command, local_shells, local_wsl_paths, LocalShell};
 pub use log_text::TerminalLogText;

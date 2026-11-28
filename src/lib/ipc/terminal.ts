@@ -176,6 +176,14 @@ export async function listTerminalPaths(id: TerminalId, generation: number, quer
   }
 }
 
+/**
+ * Tells the core that xterm has written `bytes` more of this Terminal's output.
+ * The core stops reading the shell while too much output is unacknowledged.
+ */
+export function acknowledgeTerminalOutput(id: TerminalId, bytes: number): Promise<void> {
+  return invoke("terminal_output_ack", { id, bytes });
+}
+
 export function resizeTerminal(id: TerminalId, size: TerminalSize): Promise<void> {
   return invoke("terminal_resize", { id, size });
 }

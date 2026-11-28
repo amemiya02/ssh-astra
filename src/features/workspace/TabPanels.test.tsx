@@ -7,12 +7,15 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import { getSetting, setSetting } from "@/lib/storage";
 import { startI18n } from "@/i18n";
+import { appThemes } from "@/theme/themes";
 import type { Host } from "@/lib/ipc/hosts";
 import { TabPanels } from "./TabPanels";
 import { TabStrip } from "./TabStrip";
-import { createTabActivity } from "./tab-activity";
-import { emptyTabs, newPane, tabsReducer, type Pane, type TabsAction } from "./tabs";
+import { createTabActivity, statusClearDelay } from "./tab-activity";
+import { emptyTabs, newPane, tabNotifySettings, tabsReducer, type Pane, type TabsAction } from "./tabs";
 import { workspaceSetting } from "./workspace-prefs";
+
+const { testTerminals } = vi.hoisted(() => ({ testTerminals: new Set<Terminal>() }));
 
 // Keep the real workspace and reducer while substituting a Terminal that can hold user input.
 vi.mock("@/features/terminal/LocalTerminalView", () => ({
@@ -21,15 +24,22 @@ vi.mock("@/features/terminal/LocalTerminalView", () => ({
 vi.mock("@/features/terminal/XtermView", () => ({
   XtermView: ({ attach }: { attach(terminal: Terminal): () => void }) => {
     useEffect(() => {
-      const terminal = new Terminal();
+      const terminal = new Terminal({ allowProposedApi: true });
+      testTerminals.add(terminal);
       const detach = attach(terminal);
       return () => {
         detach();
+        testTerminals.delete(terminal);
         terminal.dispose();
       };
     }, [attach]);
     return null;
   },
+}));
+// The mocked XtermView leaves no ThemeProvider to need; the Command marks still read the painted theme.
+vi.mock("@/theme/theme-context", async (original) => ({
+  ...await original<typeof import("@/theme/theme-context")>(),
+  useTheme: () => ({ theme: appThemes.light }),
 }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
@@ -70,7 +80,7 @@ function renderWorkspace(initialPane: Pane = local("a")) {
   const activity = createTabActivity();
   function dispatch(action: TabsAction) {
     state = tabsReducer(state, action);
-    activity.updateWorkspace(state.activeId, state.tabs.map((tab) => tab.id));
+    activity.updateWorkspace(state.activeId, state.tabs.map((tab) => tab.id), tabNotifySettings(state.tabs));
     root!.render(
       <TooltipProvider>
         <TabStrip
@@ -107,7 +117,7 @@ function renderWorkspace(initialPane: Pane = local("a")) {
   }
   const send = (action: TabsAction) => act(() => dispatch(action));
   send({ type: "open", tabId: "work", pane: initialPane });
-  return { container, send, activity };
+  return { container, send, activity, state: () => state };
 }
 
 function selectTabMenu(tabId: string, label: string) {
@@ -132,6 +142,29 @@ describe("TabPanels", () => {
 
     expect([...container.querySelectorAll('[role="tab"][id^="tab-"]')].map((tab) => tab.id)).toEqual(survivors);
     expect(container.querySelector('[role="tab"][id^="tab-"][aria-selected="true"]')?.id).toBe("tab-anchor");
+  });
+
+  it("turns a Terminal tab's notifications on from its menu and tells the window's activity", () => {
+    const { send, activity, state } = renderWorkspace();
+    send({ type: "open", tabId: "transfers", pane: newPane({ kind: "transfers" }, "transfers-pane") });
+    const openMenu = (tabId: string) => {
+      act(() => document.getElementById(`tab-${tabId}`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
+    };
+    const item = (items: HTMLElement[], label: string) => items.find((item) => item.textContent === label);
+
+    expect(item(openMenu("transfers"), "Notify when a command finishes")).toBeUndefined();
+    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+    const finish = item(openMenu("work"), "Notify when a command finishes")!;
+    expect(finish.getAttribute("aria-checked")).toBe("false");
+    act(() => finish.click());
+    const items = openMenu("work");
+    expect(item(items, "Notify when a command finishes")!.getAttribute("aria-checked")).toBe("true");
+    act(() => item(items, "Notify on new output")!.click());
+
+    expect(state().tabs.find((tab) => tab.id === "work")!.notify).toEqual({ finish: true, output: true });
+    expect(activity.notification("work").notify).toEqual({ finish: true, output: true });
   });
 
   it("folds Host groups while keeping activity and navigates tabs in their displayed order", () => {
@@ -175,6 +208,8 @@ describe("TabPanels", () => {
       act(() => first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
       expect(document.activeElement).toBe(second);
       expect(second.getAttribute("aria-selected")).toBe("true");
+      expect(second.querySelector("[data-unread-output]")).not.toBeNull();
+      act(() => vi.advanceTimersByTime(statusClearDelay));
       expect(second.querySelector("[data-unread-output]")).toBeNull();
 
       selectTabMenu("second", "Close tabs below");
@@ -290,5 +325,65 @@ describe("TabPanels", () => {
 
     expect(divider.getAttribute("aria-valuenow")).toBe("75");
     expect(container.querySelector('[role="separator"][aria-orientation="vertical"]')?.getAttribute("aria-valuenow")).toBe("50");
+  });
+});
+
+describe("tab status", () => {
+  const host: Host = {
+    id: "status-host", name: "Build server", address: "example.com", port: 22, user: "deploy",
+    auth: { type: "password" }, jumpHost: null, groupId: null, forwards: [],
+  };
+  const flush = () => act(async () => {
+    await Promise.all([...testTerminals].map((terminal) => new Promise<void>((resolve) => terminal.write("", resolve))));
+  });
+
+  it.each([
+    ["horizontal tabs", { tabOrientation: "horizontal", verticalTabsCompact: false }],
+    ["vertical tabs", { tabOrientation: "vertical", verticalTabsCompact: false }],
+    ["icon-only vertical tabs", { tabOrientation: "vertical", verticalTabsCompact: true }],
+  ] as const)("shows a command running, its progress, and its failure in %s until the tab is seen", async (_, layout) => {
+    setSetting(workspaceSetting, { ...getSetting(workspaceSetting), ...layout });
+    const { send } = renderWorkspace(newPane({ kind: "remote-terminal", host }, "build"));
+    await act(async () => {});
+    const { onEvent } = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+      onEvent: { onmessage(message: unknown): void };
+    };
+    const emit = async (message: unknown) => {
+      act(() => onEvent.onmessage(message));
+      await flush();
+    };
+    const shell = (event: unknown) => emit({ shellIntegration: event });
+    send({ type: "open", tabId: "other", pane: local("other") });
+    const tab = document.getElementById("tab-work")!;
+    const status = () => tab.querySelector("[data-tab-status]")?.getAttribute("data-tab-status");
+
+    await shell({ type: "availability", status: "available" });
+    await shell({ type: "promptStart", promptId: 1 });
+    expect(status()).toBeUndefined();
+    await shell({ type: "commandStart", commandLine: "make" });
+    expect(status()).toBe("running");
+    expect(tab.getAttribute("aria-label")).toContain("Command running");
+
+    await emit([...new TextEncoder().encode("\x1b]9;4;1;40\x07")]);
+    expect(tab.querySelector("[data-progress]")?.getAttribute("data-progress")).toBe("40");
+    expect(tab.getAttribute("aria-label")).toContain("Progress 40%");
+
+    await shell({ type: "commandEnd", exitCode: 2 });
+    expect(status()).toBe("failed");
+    expect(tab.getAttribute("aria-label")).toContain("Command failed, exit code 2");
+    expect(tab.getAttribute("aria-label")).not.toContain("Unread Terminal output");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      send({ type: "activate", id: "work" });
+      act(() => vi.advanceTimersByTime(statusClearDelay - 1));
+      expect(status()).toBe("failed");
+      act(() => vi.advanceTimersByTime(1));
+      expect(status()).toBe("progress");
+    } finally {
+      vi.useRealTimers();
+    }
+    await emit([...new TextEncoder().encode("\x1b]9;4;0\x07")]);
+    expect(status()).toBeUndefined();
   });
 });

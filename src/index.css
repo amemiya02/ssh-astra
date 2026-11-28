@@ -183,6 +183,81 @@
   box-shadow: inset 0 0 0 2px var(--primary);
 }
 
+/* A Command mark sits in the Terminal's left padding, beside its prompt line; xterm sets the cell's own left and width inline. */
+.xterm .terminal-command-mark {
+  left: -10px !important;
+  width: 7px !important;
+  cursor: pointer;
+}
+
+.xterm .terminal-command-mark::before {
+  content: "";
+  position: absolute;
+  inset: 15% 2px;
+  border-radius: 9999px;
+  background: var(--command-mark-color);
+}
+
+/* The rows of the command under the pointer, beside its Command mark in the left padding; xterm-screen is its containing block. */
+.xterm .terminal-command-range {
+  position: absolute;
+  left: -7px;
+  width: 2px;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: 1px;
+  background: var(--command-mark-color);
+}
+
+.xterm .terminal-command-range[hidden] {
+  display: none;
+}
+
+/* A command revealed from the Command outline: its prompt and command line, for a moment. */
+.xterm .terminal-command-highlight {
+  pointer-events: none;
+  background: color-mix(in oklch, var(--primary) 22%, transparent);
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .xterm .terminal-command-highlight {
+    animation: terminal-command-highlight 1200ms ease-out both;
+  }
+}
+
+@keyframes terminal-command-highlight {
+  0%, 60% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* The command line pinned over the top rows of its output; the Terminal's font and colours are set inline. */
+.xterm .terminal-sticky-command {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 8;
+  overflow: hidden;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 2px 6px -2px color-mix(in oklch, var(--foreground) 24%, transparent);
+}
+
+.xterm .terminal-sticky-command[hidden] {
+  display: none;
+}
+
+.xterm .terminal-sticky-command:hover {
+  background-image: linear-gradient(color-mix(in oklch, var(--primary) 12%, transparent), color-mix(in oklch, var(--primary) 12%, transparent));
+}
+
+.xterm .terminal-sticky-command-row {
+  direction: ltr;
+  unicode-bidi: isolate-override;
+  white-space: pre;
+  overflow: hidden;
+  user-select: none;
+}
+
 .xterm .terminal-history-suggestion {
   direction: ltr;
   unicode-bidi: isolate-override;

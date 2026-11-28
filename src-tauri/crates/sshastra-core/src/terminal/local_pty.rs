@@ -8,7 +8,7 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::local_cwd::LocalCwdReader;
-use super::{Result, Terminal, TerminalError, TerminalEvent, TerminalSize};
+use super::{OutputFlow, Result, Terminal, TerminalError, TerminalEvent, TerminalSize};
 
 const READ_BUFFER: usize = 64 * 1024;
 
@@ -83,7 +83,7 @@ impl ShellCommand {
 /// a Local terminal.
 ///
 /// Output is pushed to the event sink from a background thread as soon as the
-/// shell produces it. On macOS and Linux the reader also reports changes to
+/// shell produces it, unless an [`OutputFlow`] holds the reader back. On macOS and Linux the reader also reports changes to
 /// the shell process's working directory.
 pub struct LocalPty {
     shell_program: String,
@@ -92,10 +92,26 @@ pub struct LocalPty {
     /// Windows the output pipe only reaches EOF after that).
     master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    flow: OutputFlow,
 }
 
 impl LocalPty {
-    pub fn spawn<F>(command: ShellCommand, size: TerminalSize, mut sink: F) -> Result<Self>
+    pub fn spawn<F>(command: ShellCommand, size: TerminalSize, sink: F) -> Result<Self>
+    where
+        F: FnMut(TerminalEvent) + Send + 'static,
+    {
+        Self::spawn_with_flow(command, size, OutputFlow::unlimited(), sink)
+    }
+
+    /// Like [`spawn`](Self::spawn), with the reader pausing after each read
+    /// while `flow` says the screen is too far behind. The shell's writes then
+    /// block once the PTY buffer is full.
+    pub fn spawn_with_flow<F>(
+        command: ShellCommand,
+        size: TerminalSize,
+        flow: OutputFlow,
+        mut sink: F,
+    ) -> Result<Self>
     where
         F: FnMut(TerminalEvent) + Send + 'static,
     {
@@ -122,6 +138,7 @@ impl LocalPty {
         let writer = pair.master.take_writer().map_err(spawn_err)?;
         let master = Arc::new(Mutex::new(Some(pair.master)));
 
+        let reader_flow = flow.clone();
         let reader_thread = thread::Builder::new()
             .name("local-pty-reader".into())
             .spawn(move || {
@@ -130,7 +147,10 @@ impl LocalPty {
                     match reader.read(&mut buf, &mut sink) {
                         // EOF, or EIO on Linux once the shell side is closed.
                         Ok(0) | Err(_) => break,
-                        Ok(n) => sink(TerminalEvent::Output(buf[..n].to_vec())),
+                        Ok(n) => {
+                            sink(TerminalEvent::Output(buf[..n].to_vec()));
+                            reader_flow.wait();
+                        }
                     }
                 }
                 sink
@@ -155,6 +175,7 @@ impl LocalPty {
             writer,
             master,
             killer,
+            flow,
         })
     }
 
@@ -217,6 +238,8 @@ impl Terminal for LocalPty {
     }
 
     fn close(&mut self) -> Result<()> {
+        // The reader must not wait for a screen that is going away.
+        self.flow.close();
         // Killing an already-exited shell is not an error worth reporting.
         let _ = self.killer.kill();
         Ok(())

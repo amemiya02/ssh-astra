@@ -168,6 +168,7 @@ describe("workspace startup", () => {
           customTitle: "  Ops  ",
           color: "green",
           locked: true,
+          notify: { finish: true, output: "yes", extra: true },
           layout: {
             type: "split",
             orientation: "vertical",
@@ -194,7 +195,7 @@ describe("workspace startup", () => {
     expect(state.activeId).toBe("work");
     expect(state.tabs).toHaveLength(1);
     expect(state.tabs[0]).toMatchObject({
-      id: "work", activePaneId: "live", customTitle: "Ops", color: "green", locked: true,
+      id: "work", activePaneId: "live", customTitle: "Ops", color: "green", locked: true, notify: { finish: true },
     });
     expect(tabPanes(state.tabs[0]!)).toEqual([
       { id: "live", kind: "remote-terminal", host, status: "disconnected", restoreConnection: "manual" },
@@ -208,6 +209,7 @@ describe("workspace startup", () => {
         customTitle: "Ops",
         color: "green",
         locked: true,
+        notify: { finish: true },
         layout: {
           type: "split",
           orientation: "vertical",

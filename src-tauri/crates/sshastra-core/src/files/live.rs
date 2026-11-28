@@ -10,8 +10,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::oneshot;
 
 use super::{
-    FileEntry, FileReader, FileStat, FileWriter, FsResult, NameSearchMode, NameSearchResult,
-    OpenRemote, RemoteFs,
+    FileEntry, FileReader, FileStat, FileWriter, FsCapabilities, FsResult, NameSearchMode,
+    NameSearchResult, OpenRemote, RemoteFs,
 };
 use crate::ssh::BoxFuture;
 
@@ -34,6 +34,11 @@ impl LiveHostFs {
 }
 
 impl RemoteFs for LiveHostFs {
+    /// Every session `open` hands out is SFTP.
+    fn capabilities(&self) -> FsCapabilities {
+        FsCapabilities::ALL
+    }
+
     fn home(&self) -> BoxFuture<'_, FsResult<String>> {
         Box::pin(async move { self.fs().await?.home().await })
     }

@@ -36,7 +36,8 @@ mod remote_terminal;
 mod shell;
 
 pub use auth::Agent;
-pub use exec::{shell_quote, ExecError, ExecOutput};
+pub(crate) use exec::ExecChannel;
+pub use exec::{shell_quote, ExecError, ExecLimits, ExecOutput};
 pub use held::{HeldConnections, HeldEvent};
 pub use host_keys::HostKeyRecord;
 pub use outbound_proxy::ProxyError;
@@ -1198,39 +1199,39 @@ impl Connection {
     pub async fn open_shell<F>(
         self: &Arc<Self>,
         size: TerminalSize,
-        sink: F,
+        mut sink: F,
     ) -> Result<RemoteShell, ConnectError>
     where
         F: FnMut(TerminalEvent) + Send + 'static,
     {
-        let mut sink = sink;
-        self.start_shell(size, move |event| {
-            sink(match event {
-                ShellEvent::Output(bytes) => TerminalEvent::Output(bytes),
-                ShellEvent::Exit { code } => TerminalEvent::Exit { code },
-                ShellEvent::Lost => TerminalEvent::Exit { code: None },
-            })
-        })
-        .await
+        let (events, mut received) = tokio::sync::mpsc::channel(shell::SHELL_EVENT_QUEUE);
+        let shell = self.start_shell(size, events).await?;
+        tokio::spawn(async move {
+            while let Some(event) = received.recv().await {
+                sink(match event {
+                    ShellEvent::Output(bytes) => TerminalEvent::Output(bytes),
+                    ShellEvent::Exit { code } => TerminalEvent::Exit { code },
+                    ShellEvent::Lost => TerminalEvent::Exit { code: None },
+                });
+            }
+        });
+        Ok(shell)
     }
 
     /// Like [`open_shell`](Self::open_shell), telling a dropped Connection
-    /// apart from the shell ending.
-    async fn start_shell<F>(
+    /// apart from the shell ending. Events wait in `events` until taken.
+    async fn start_shell(
         self: &Arc<Self>,
         size: TerminalSize,
-        sink: F,
-    ) -> Result<RemoteShell, ConnectError>
-    where
-        F: FnMut(ShellEvent) + Send + 'static,
-    {
+        events: tokio::sync::mpsc::Sender<ShellEvent>,
+    ) -> Result<RemoteShell, ConnectError> {
         let mut channel = self.handle.channel_open_session().await?;
         if let Some(forwarding) = &self.agent_forwarding {
             forwarding
                 .request(&mut channel, self.handle.agent_session_binding())
                 .await?;
         }
-        shell::start(Arc::clone(self), channel, size, sink).await
+        shell::start(Arc::clone(self), channel, size, events).await
     }
 
     /// Opens an SFTP session on this Connection, for a File panel. It keeps

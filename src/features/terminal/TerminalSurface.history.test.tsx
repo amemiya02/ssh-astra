@@ -1,16 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { beforeAll, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
 import { listCommandHistory, watchCommandHistory } from "@/lib/ipc/command-history";
+import { writeClipboardText } from "@/lib/ipc/system";
 import type { TerminalEvent } from "@/lib/ipc/terminal";
 import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeContext } from "@/theme/theme-context";
 import { appearanceSetting } from "@/theme/theme";
 import { appThemes } from "@/theme/themes";
+import { CommandOutline } from "./CommandOutline";
+import { OUTPUT_MERGE_MS } from "./output-merge";
 import { TerminalSurface } from "./TerminalSurface";
 import { terminalSetting } from "./terminal-prefs";
 
@@ -19,6 +22,7 @@ vi.hoisted(() => {
 });
 vi.mock("@tauri-apps/api/core", { spy: true });
 vi.mock("@/lib/ipc/command-history", { spy: true });
+vi.mock("@/lib/ipc/system", { spy: true });
 vi.mock("@xterm/addon-webgl", () => ({
   WebglAddon: class {
     onContextLoss() {}
@@ -29,14 +33,18 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 beforeAll(startI18n);
 
-async function mount(history = Promise.resolve(["echo saved command"]), completionList = false) {
+async function mount(history = Promise.resolve(["echo saved command"]), completionList = false, beside?: ReactNode) {
   const original = getSetting(terminalSetting);
   setSetting(terminalSetting, { ...original, commandHistory: !completionList, completionList });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("__TAURI_INTERNALS__", { transformCallback: () => 12 });
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ addListener() {}, removeListener() {} }));
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  // jsdom has no canvas; the scrollbar's overview ruler needs a context to draw Command marks on.
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
+    if (!this.classList.contains("xterm-decoration-overview-ruler")) return null;
+    return { clearRect() {}, fillRect() {} } as unknown as CanvasRenderingContext2D;
+  } as never);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(32 * 8);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(10);
   const openXterm = vi.spyOn(Terminal.prototype, "open");
@@ -60,6 +68,7 @@ async function mount(history = Promise.resolve(["echo saved command"]), completi
       <TooltipProvider>
         <TerminalSurface paneId="pane" host={{ id: "host", name: "Test Host" }} label="Test Host" historyHostId="host"
           open={async (_size, onEvent) => { emit = onEvent; return 42; }} />
+        {beside}
       </TooltipProvider>
     </ThemeContext.Provider>,
   ));
@@ -76,6 +85,8 @@ async function mount(history = Promise.resolve(["echo saved command"]), completi
   const shellText = () => terminal.buffer.active.getLine(terminal.buffer.active.cursorY)?.translateToString(true);
   const receive = (text: string) => act(async () => {
     output(text);
+    // Output close behind earlier output waits for the merged write.
+    await new Promise((resolve) => setTimeout(resolve, OUTPUT_MERGE_MS * 2));
     await new Promise<void>((resolve) => terminal.write("", resolve));
   });
   const prompt = (verified = true, cwd?: string) => act(async () => {
@@ -314,4 +325,242 @@ it("lists paths on the current Connection and discards a completion from a previ
     act(() => candidate?.click());
     expect(bytes()).toEqual([{ id: 42, generation: 1, data: "\x1b[200~'port $HOME' \x1b[201~" }]);
   } finally { close(); }
+});
+
+it("copies the last command's output and jumps to its prompt from the keyboard", async () => {
+  const { container, emit, key, prompt, receive, close } = await mount();
+  vi.mocked(writeClipboardText).mockResolvedValue(undefined);
+  try {
+    await prompt(true, "/srv");
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode("make\r\n\x1b]6973;start;1;make\x07built\r\n\x1b]6973;end;0\x07") });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "make" } });
+      emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: 0 } });
+    });
+    await prompt();
+    await receive("");
+
+    key("C", 67, { code: "KeyC", ctrlKey: true, altKey: true, shiftKey: true });
+    expect(writeClipboardText).toHaveBeenCalledWith("built");
+
+    key("ArrowUp", 38, { code: "ArrowUp", ctrlKey: true });
+    key("ArrowUp", 38, { code: "ArrowUp", ctrlKey: true, shiftKey: true });
+    expect(container.querySelector(".xterm")).not.toBeNull();
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write")).toEqual([]);
+  } finally { close(); }
+});
+
+it("shows a command's exit code and duration on its mark, and hides the marks when turned off", async () => {
+  const { container, emit, prompt, receive, close } = await mount();
+  const now = vi.spyOn(Date, "now");
+  try {
+    await prompt(true, "/srv");
+    now.mockReturnValue(10_000);
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode("make\r\n\x1b]6973;start;1;make\x07built\r\n") });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "make" } });
+    });
+    await receive("");
+    now.mockReturnValue(11_500);
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode("\x1b]6973;end;2\x07") });
+      emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: 2 } });
+    });
+    await prompt();
+    await receive("");
+
+    const mark = await vi.waitFor(() => {
+      const element = container.querySelector<HTMLElement>(".terminal-command-mark");
+      expect(element?.dataset.state).toBe("failure");
+      return element!;
+    });
+    act(() => { mark.dispatchEvent(new MouseEvent("mouseenter")); });
+    const tooltip = container.querySelector("[role=tooltip]");
+    expect(tooltip?.textContent).toContain("make");
+    expect(tooltip?.textContent).toContain("Took 1.5 s");
+    expect(tooltip?.textContent).toContain("Exit code 2");
+    act(() => { mark.dispatchEvent(new MouseEvent("mouseleave")); });
+    expect(container.querySelector("[role=tooltip]")).toBeNull();
+
+    act(() => setSetting(terminalSetting, { ...getSetting(terminalSetting), commandDecorations: false }));
+    await vi.waitFor(() => expect(container.querySelector(".terminal-command-mark")).toBeNull());
+  } finally {
+    now.mockRestore();
+    close();
+  }
+});
+
+describe("the Command mark menu", () => {
+  type Mounted = Awaited<ReturnType<typeof mount>>;
+  const run = async ({ emit, prompt, receive }: Mounted, line: string, output: string, code: number) => {
+    await prompt(true, "/srv");
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07${output}\r\n\x1b]6973;end;${code}\x07`) });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+      emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: code } });
+    });
+    await prompt();
+    await receive("");
+  };
+  const openMenu = async (container: HTMLElement, index = 0) => {
+    const mark = await vi.waitFor(() => {
+      const element = container.querySelectorAll<HTMLElement>(".terminal-command-mark")[index];
+      expect(element).toBeDefined();
+      return element!;
+    });
+    await act(async () => { mark.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  };
+  const item = (items: HTMLElement[], label: string) => items.find((entry) => entry.textContent === label)!;
+  const choose = async (container: HTMLElement, label: string, index = 0) => {
+    const entry = item(await openMenu(container, index), label);
+    await act(async () => {
+      entry.click();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  const writes = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write").map(([, args]) => args);
+
+  it("copies a command, its output, or both, and runs it again at an empty prompt", async () => {
+    const mounted = await mount();
+    const { container, close } = mounted;
+    vi.mocked(writeClipboardText).mockResolvedValue(undefined);
+    try {
+      await run(mounted, "ls -a", "one\r\ntwo", 0);
+      await run(mounted, "make", "built", 2);
+
+      await choose(container, "Copy command", 0);
+      expect(writeClipboardText).toHaveBeenLastCalledWith("ls -a");
+      await choose(container, "Copy output", 0);
+      expect(writeClipboardText).toHaveBeenLastCalledWith("one\ntwo");
+      await choose(container, "Copy command and output", 0);
+      expect(writeClipboardText).toHaveBeenLastCalledWith("ls -a\none\ntwo");
+      await choose(container, "Copy output", 1);
+      expect(writeClipboardText).toHaveBeenLastCalledWith("built");
+      expect(writes()).toEqual([]);
+
+      await choose(container, "Run again", 0);
+      expect(writes()).toEqual([{ id: 42, data: "\x1b[200~ls -a\x1b[201~\r", generation: 0 }]);
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+    } finally { close(); }
+  });
+
+  it("offers Run again only while the Terminal shows an empty prompt", async () => {
+    const mounted = await mount();
+    const { container, emit, key, receive, close } = mounted;
+    try {
+      await run(mounted, "make", "built", 0);
+      key("x", 88);
+      await receive("x");
+      let items = await openMenu(container);
+      expect(item(items, "Run again").getAttribute("aria-disabled")).toBe("true");
+      expect(item(items, "Copy command").getAttribute("aria-disabled")).toBeNull();
+      await act(async () => item(items, "Run again").click());
+      expect(writes()).toEqual([{ id: 42, data: "x" }]);
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+
+      await receive("\r\n");
+      await act(async () => {
+        emit({ type: "output", data: new TextEncoder().encode("\x1b]6973;start;1;sleep 9\x07") });
+        emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "sleep 9" } });
+      });
+      await receive("");
+      items = await openMenu(container, 1);
+      expect(item(items, "Run again").getAttribute("aria-disabled")).toBe("true");
+    } finally { close(); }
+  });
+});
+
+describe("the Command outline", () => {
+  type Mounted = Awaited<ReturnType<typeof mount>>;
+  const run = async ({ emit, prompt, receive }: Mounted, line: string, output: string, code: number) => {
+    await prompt(true, "/srv");
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07${output}\r\n\x1b]6973;end;${code}\x07`) });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+      emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: code } });
+    });
+    await prompt();
+    await receive("");
+  };
+  const outline = () => document.querySelector<HTMLElement>('[aria-label="Command outline"]')!;
+  const rows = () => [...outline().querySelectorAll<HTMLButtonElement>("li > button:first-child")];
+  const listed = () => rows().map((row) => row.textContent);
+  const filter = (text: string) => act(async () => {
+    const input = outline().querySelector<HTMLInputElement>('input[type="search"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const openActions = async (index: number) => {
+    const more = outline().querySelectorAll<HTMLButtonElement>('li button[aria-label="Command actions"]')[index]!;
+    await act(async () => more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  };
+  const writes = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write").map(([, args]) => args);
+
+  it("lists the Terminal's commands as they run, newest first, and filters them by command line", async () => {
+    const mounted = await mount(undefined, false, <CommandOutline paneId="pane" />);
+    try {
+      expect(outline().textContent).toContain("No commands yet");
+      await run(mounted, "ls -a", "one\r\ntwo", 0);
+      await vi.waitFor(() => expect(listed()).toEqual(["ls -a"]));
+      await run(mounted, "make test", "failed", 2);
+      await vi.waitFor(() => expect(listed()).toEqual(["make test2", "ls -a"]));
+
+      await filter("LS");
+      expect(listed()).toEqual(["ls -a"]);
+      await filter("nothing like it");
+      expect(listed()).toEqual([]);
+      expect(outline().textContent).toContain("No matching commands");
+    } finally { mounted.close(); }
+  });
+
+  it("jumps to a command and highlights it for a moment", async () => {
+    const mounted = await mount(undefined, false, <CommandOutline paneId="pane" />);
+    try {
+      await run(mounted, "ls -a", "one", 0);
+      await vi.waitFor(() => expect(rows()).toHaveLength(1));
+      await act(async () => rows()[0]!.click());
+      await vi.waitFor(() => expect(mounted.container.querySelector(".terminal-command-highlight")).not.toBeNull());
+    } finally { mounted.close(); }
+  });
+
+  it("previews the start of a command's output", async () => {
+    const mounted = await mount(undefined, false, <CommandOutline paneId="pane" />);
+    try {
+      const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
+      await run(mounted, "seq", lines.join("\r\n"), 0);
+      await vi.waitFor(() => expect(rows()).toHaveLength(1));
+      await act(async () => rows()[0]!.focus());
+      const preview = await vi.waitFor(() => {
+        const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]');
+        expect(tooltip).not.toBeNull();
+        return tooltip!;
+      });
+      expect(preview.textContent).toContain("line 1\nline 2");
+      expect(preview.textContent).toContain("line 8");
+      expect(preview.textContent).not.toContain("line 9");
+    } finally { mounted.close(); }
+  });
+
+  it("copies a command's output and runs it again from its row's menu, by keyboard", async () => {
+    const mounted = await mount(undefined, false, <CommandOutline paneId="pane" />);
+    vi.mocked(writeClipboardText).mockResolvedValue(undefined);
+    try {
+      await run(mounted, "ls -a", "one\r\ntwo", 0);
+      await vi.waitFor(() => expect(rows()).toHaveLength(1));
+
+      let items = await openActions(0);
+      expect(items.map((item) => item.textContent)).toEqual(["Copy command", "Copy output", "Copy command and output", "Run again"]);
+      await act(async () => {
+        items[1]!.click();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      });
+      expect(writeClipboardText).toHaveBeenLastCalledWith("one\ntwo");
+
+      items = await openActions(0);
+      await act(async () => items[3]!.click());
+      expect(writes()).toEqual([{ id: 42, data: "\x1b[200~ls -a\x1b[201~\r", generation: 0 }]);
+    } finally { mounted.close(); }
+  });
 });

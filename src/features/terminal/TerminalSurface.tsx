@@ -1,9 +1,12 @@
 import type { Terminal as XTerm } from "@xterm/xterm";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { dismissAgentReview, invalidateAgentReview, openAgentReview } from "@/features/agent/agent-review";
 import { notifySystem } from "@/features/notifications/system-notifications";
+import { copyTextWithToast } from "@/features/toasts/copyFeedback";
 import { BroadcastPaneContext } from "@/features/workspace/broadcast";
+import type { TerminalCommand } from "@/features/workspace/shortcuts";
+import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import { incomingPane, movedTerminalReady, movingSourcePane, receiveMoveFence, registerMovableTerminal, restoreTerminalScreen } from "@/features/workspace/tab-window-move";
 import { terminalCwds } from "@/features/files/terminalCwds";
@@ -21,18 +24,48 @@ import {
 } from "@/lib/ipc/terminal";
 import type { TransferHost } from "@/lib/ipc/transfers";
 import { getSetting, watchSetting } from "@/lib/storage";
+import { useTheme } from "@/theme/theme-context";
+import { commandMarkColors } from "@/theme/terminal-themes";
 import { readAgentScreen } from "./agent-screen";
+import { attachCommandDecorations, type CommandDecorations } from "./command-decorations";
+import { attachCommandMarks, type CommandMark, type CommandMarks } from "./command-marks";
+import { CommandMarkMenu } from "./CommandMarkMenu";
+import { commandOutlines } from "./command-outline";
+import { CommandMarkTooltip } from "./CommandMarkTooltip";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { terminalPasteInput } from "./terminal-input";
 import { XtermView } from "./XtermView";
 import { shellIntegration, useShellIntegration } from "./shellIntegration";
+import { attachStickyCommand } from "./sticky-command";
+import { attachCommandRange, type CommandRange } from "./command-range";
 import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
-import { notifyCommandFinished, watchTerminalNotifications } from "./terminal-notifications";
+import { trackOutputAcks } from "./output-acks";
+import { mergeOutput } from "./output-merge";
+import { notifyCommandFinished, notifyNewOutput, watchTerminalNotifications } from "./terminal-notifications";
+import { watchTerminalProgress } from "./terminal-progress";
 import { TerminalCompletionList } from "./TerminalCompletionList";
 import { trackTerminalCompletion, type CompletionView } from "./terminal-completion";
 import { terminalSetting } from "./terminal-prefs";
 import { attachHistorySuggestions } from "./xterm-history-suggestions";
+
+/** Runs a Command mark shortcut; false leaves the key to the program. */
+function runCommandMarkShortcut(marks: CommandMarks, shortcut: TerminalCommand): boolean {
+  switch (shortcut) {
+    case "previousCommand": return marks.jump("previous");
+    case "nextCommand": return marks.jump("next");
+    case "selectToPreviousCommand": return marks.jump("previous", true);
+    case "selectToNextCommand": return marks.jump("next", true);
+    case "selectCommandOutput": return marks.selectOutput();
+    case "copyCommandOutput": {
+      const output = marks.lastOutput();
+      if (output === undefined) return false;
+      void copyTextWithToast(output).catch(() => undefined);
+      return true;
+    }
+    default: return false;
+  }
+}
 
 export type OpenTerminal = (
   size: TerminalSize,
@@ -81,7 +114,7 @@ export function TerminalSurface({
   const { t } = useTranslation();
   const { broadcast, tabId } = useContext(BroadcastPaneContext) ?? {};
   const { activity, tabId: activityTabId } = useContext(TabActivityContext) ?? {};
-  const { status } = useShellIntegration(paneId);
+  const { status, atEmptyPrompt } = useShellIntegration(paneId);
   const unavailable = status === "disabled" || status === "unsupported" || status === "timedOut";
   // Read through refs: the Terminal is opened once per mount; later prop changes don't reopen it.
   const openRef = useRef(open);
@@ -96,6 +129,23 @@ export function TerminalSurface({
   const historyHostRef = useRef(historyHostId);
   const suggestionsRef = useRef<ReturnType<typeof attachHistorySuggestions> | null>(null);
   const completionRef = useRef<ReturnType<typeof trackTerminalCompletion> | null>(null);
+  const marksRef = useRef<CommandMarks | null>(null);
+  const xtermRef = useRef<XTerm | null>(null);
+  const rerunRef = useRef<((commandLine: string) => boolean) | null>(null);
+  const { theme } = useTheme();
+  const markColors = useMemo(() => commandMarkColors(theme), [theme]);
+  const markColorsRef = useRef(markColors);
+  const decorationsRef = useRef<CommandDecorations | null>(null);
+  const rangeRef = useRef<CommandRange | null>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const [hoveredMark, setHoveredMark] = useState<{ mark: CommandMark; left: number; top: number }>();
+  const [markMenu, setMarkMenu] = useState<{ mark: CommandMark; left: number; top: number; height: number }>();
+  // Hiding the tab closes the menu rather than leaving it to reappear.
+  const [shownActive, setShownActive] = useState(active);
+  if (shownActive !== active) {
+    setShownActive(active);
+    if (!active) setMarkMenu(undefined);
+  }
   const [completionView, setCompletionView] = useState<{ view: CompletionView; textarea: HTMLTextAreaElement | undefined }>();
   const tRef = useRef(t);
 
@@ -114,6 +164,13 @@ export function TerminalSurface({
     invalidateAgentReview(paneId);
   });
 
+  useEffect(() => {
+    markColorsRef.current = markColors;
+    const prefs = getSetting(terminalSetting);
+    decorationsRef.current?.update({ colors: markColors, enabled: prefs.commandDecorations });
+    rangeRef.current?.update({ colors: markColors, enabled: prefs.commandRange });
+  }, [markColors]);
+
   const attach = useCallback((xterm: XTerm) => {
     let id: TerminalId | undefined;
     const lifetime = new AbortController();
@@ -121,8 +178,9 @@ export function TerminalSurface({
       notifySystem({ category: "terminal", terminal: lifetime.signal }, (t) => ({
         title: t("notifications.terminal.title"),
         body,
-      }));
+      }), activityTabId);
     });
+    const stopProgress = watchTerminalProgress(xterm, (progress) => paneSignals.progress(paneId, progress));
     let exited = false;
     let connected = true;
     const moved = incomingPane(paneId);
@@ -140,6 +198,49 @@ export function TerminalSurface({
       return e2eHooks ? write.then(() => e2eHooks?.trackInput(xterm, data.length)) : write;
     };
     const promptInput = trackShellPromptInput(xterm);
+    const marks = attachCommandMarks(xterm);
+    marksRef.current = marks;
+    xtermRef.current = xterm;
+    const decorations = attachCommandDecorations(xterm, marks, {
+      colors: markColorsRef.current,
+      enabled: getSetting(terminalSetting).commandDecorations,
+      onHover: (mark, element) => {
+        const surface = surfaceRef.current;
+        if (!mark || !element || !surface) {
+          setHoveredMark(undefined);
+          return;
+        }
+        const at = element.getBoundingClientRect();
+        const base = surface.getBoundingClientRect();
+        setHoveredMark({ mark, left: at.right - base.left + 6, top: at.top - base.top });
+      },
+      onClick: (mark, element) => {
+        const surface = surfaceRef.current;
+        if (!surface) return;
+        const at = element.getBoundingClientRect();
+        const base = surface.getBoundingClientRect();
+        setHoveredMark(undefined);
+        setMarkMenu({ mark, left: at.right - base.left, top: at.top - base.top, height: at.height });
+      },
+    });
+    decorationsRef.current = decorations;
+    const range = attachCommandRange(xterm, marks, {
+      colors: markColorsRef.current,
+      enabled: getSetting(terminalSetting).commandRange,
+    });
+    rangeRef.current = range;
+    const stickyOptions = () => {
+      const prefs = getSetting(terminalSetting);
+      return { enabled: prefs.stickyCommand, excluded: prefs.stickyCommandExclude };
+    };
+    const sticky = attachStickyCommand(xterm, marks, {
+      ...stickyOptions(),
+      label: tRef.current("terminal.stickyCommand.goTo"),
+      onClick: (mark) => {
+        decorations.reveal(mark);
+        xterm.focus();
+      },
+    });
     const historyHost = () => {
       const prefs = getSetting(terminalSetting);
       if (id !== undefined && connected && !exited && !lifetime.signal.aborted && activeRef.current &&
@@ -158,6 +259,24 @@ export function TerminalSurface({
       },
     });
     suggestionsRef.current = suggestions;
+    // Runs a command line again, only at an empty prompt of this Terminal (never through Broadcast).
+    const rerun = (commandLine: string) => {
+      if (id === undefined || !connected || exited || lifetime.signal.aborted || movingSourcePane(paneId) ||
+        xterm.buffer.active.type !== "normal" || !shellIntegration.get(paneId).atEmptyPrompt) return false;
+      const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
+      void sendInput(id, terminalPasteInput(commandLine, bracketed, true), generation).catch(() => undefined);
+      return true;
+    };
+    rerunRef.current = rerun;
+    const unregisterOutline = commandOutlines.register(paneId, {
+      marks,
+      reveal: (mark) => decorations.reveal(mark),
+      rerun: (commandLine) => {
+        if (!rerun(commandLine)) return false;
+        xterm.focus();
+        return true;
+      },
+    });
     const completion = trackTerminalCompletion(xterm, {
       enabled: () => getSetting(terminalSetting).completionList && activeRef.current && !lifetime.signal.aborted,
       source: () => {
@@ -175,6 +294,9 @@ export function TerminalSurface({
     });
     completionRef.current = completion;
     const stopSuggestionSettings = watchSetting(terminalSetting, () => {
+      decorations.update({ colors: markColorsRef.current, enabled: getSetting(terminalSetting).commandDecorations });
+      sticky.update(stickyOptions());
+      range.update({ colors: markColorsRef.current, enabled: getSetting(terminalSetting).commandRange });
       suggestions.refresh();
       completion.refresh();
     });
@@ -217,6 +339,18 @@ export function TerminalSurface({
     shellIntegration.open(paneId);
     const stopReview = shellIntegration.store.subscribe(() => invalidateAgentReview(paneId));
     const output = terminalOutputs.track(paneId);
+    const acks = trackOutputAcks();
+    const screenOutput = mergeOutput((data, messages) => {
+      promptInput.beforeWrite();
+      suggestions.hide();
+      const bytes = data.byteLength;
+      const written = () => {
+        acks.written(bytes);
+        afterOutput();
+      };
+      if (e2eHooks) e2eHooks.trackOutput(xterm, data, written, messages);
+      else xterm.write(data, written);
+    });
     if (moved?.log) output.status("log", { state: "active" });
     if (moved?.recording) output.status("recording", { state: "active" });
     const size = () => ({ cols: xterm.cols, rows: xterm.rows });
@@ -225,7 +359,7 @@ export function TerminalSurface({
       if (moved) {
         await Promise.resolve();
         lifetime.signal.throwIfAborted();
-        await restoreTerminalScreen(xterm, moved, lifetime.signal);
+        await restoreTerminalScreen(xterm, moved, lifetime.signal, () => marks.restore(moved.marks));
         if (moved.shell) {
           const { command } = moved.shell;
           shellIntegration.restore(paneId, {
@@ -239,18 +373,20 @@ export function TerminalSurface({
 
     void openSurface((event) => {
       if (lifetime.signal.aborted || exited) return;
+      if (event.type === "output") {
+        if (activity && activityTabId !== undefined && event.data.length > 0) {
+          activity.output(activityTabId);
+          if (activity.claimOutputNotice(activityTabId)) notifyNewOutput(labelRef.current, activityTabId);
+        }
+        screenOutput.push(event.data);
+        return;
+      }
+      // Whatever follows output acts on the screen once that output is on it.
+      screenOutput.flush();
       if (event.type === "moveFence") {
         invalidateAgentReview(paneId, true);
         resetSuggestions();
         receiveMoveFence(paneId, event.token);
-        return;
-      }
-      if (event.type === "output") {
-        if (activityTabId !== undefined && event.data.length > 0) activity?.output(activityTabId);
-        promptInput.beforeWrite();
-        suggestions.hide();
-        if (e2eHooks) e2eHooks.trackOutput(xterm, event.data, afterOutput);
-        else xterm.write(event.data, afterOutput);
         return;
       }
       if (event.type === "cwd") {
@@ -268,7 +404,13 @@ export function TerminalSurface({
           reportedCwd = undefined;
         }
         const finished = shellIntegration.event(paneId, event.event, xterm.buffer.active.type === "normal");
-        if (finished) notifyCommandFinished(labelRef.current, finished);
+        if (event.event.type === "availability") marks.interrupt();
+        else if (shellIntegration.get(paneId).status === "available") marks.event(event.event, cwd);
+        if (finished) {
+          notifyCommandFinished(labelRef.current, finished, activity && activityTabId !== undefined
+            ? { id: activityTabId, ...activity.notification(activityTabId) }
+            : undefined);
+        }
         suggestions.refresh();
         completion.refresh();
         return;
@@ -278,6 +420,7 @@ export function TerminalSurface({
         cwd = undefined;
         reportedCwd = undefined;
         resetSuggestions();
+        marks.interrupt();
         invalidateAgentReview(paneId, true);
         if (connected) {
           generation++;
@@ -322,13 +465,16 @@ export function TerminalSurface({
       if (event.type !== "exit") return;
       exited = true;
       resetSuggestions();
+      marks.interrupt();
       invalidateAgentReview(paneId, true);
       imagePasteRef.current = null;
       removeWriter();
       output.close();
+      paneSignals.progress(paneId, null);
       unregisterMove?.();
       if (id !== undefined) void closeTerminal(id).catch(() => undefined);
       id = undefined;
+      acks.detach();
       shellIntegration.close(paneId);
       const message =
         event.code === null
@@ -345,6 +491,7 @@ export function TerminalSurface({
           return;
         }
         id = opened;
+        acks.attach(opened);
         shellIntegration.attach(paneId, opened);
         suggestions.refresh();
         output.attach(opened);
@@ -357,6 +504,7 @@ export function TerminalSurface({
           return {
             cwd: terminalCwds.lastReported(paneId),
             generation,
+            marks: marks.snapshot(),
             shell: shell && {
               ...shell,
               command: shell.command && { ...shell.command, startedAt: performance.timeOrigin + shell.command.startedAt },
@@ -396,8 +544,21 @@ export function TerminalSurface({
 
     return () => {
       lifetime.abort();
+      screenOutput.dispose();
+      acks.detach();
       suggestionsRef.current = null;
       completionRef.current = null;
+      marksRef.current = null;
+      xtermRef.current = null;
+      rerunRef.current = null;
+      decorationsRef.current = null;
+      rangeRef.current = null;
+      unregisterOutline();
+      setMarkMenu(undefined);
+      sticky.dispose();
+      range.dispose();
+      decorations.dispose();
+      marks.dispose();
       completion.dispose();
       stopSuggestionSettings();
       suggestions.dispose();
@@ -407,6 +568,8 @@ export function TerminalSurface({
       imagePasteRef.current = null;
       output.close();
       stopNotifications();
+      stopProgress();
+      paneSignals.progress(paneId, null);
       removeWriter();
       unregisterMove?.();
       onData.dispose();
@@ -420,16 +583,25 @@ export function TerminalSurface({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="relative min-h-0 flex-1">
+      <div ref={surfaceRef} className="relative min-h-0 flex-1">
         <XtermView label={label} active={active} colorScheme={colorScheme} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach}
           historyHostId={historyHostId} canPasteHistory={() => shellIntegration.canPasteAtPrompt(paneId)}
           onTerminalKey={(event, shortcut) => {
             if (shortcut === "completionList" && completionRef.current?.open(event.repeat)) return true;
             if (completionRef.current?.key(event)) return true;
+            if (shortcut && marksRef.current && runCommandMarkShortcut(marksRef.current, shortcut)) return true;
             return suggestionsRef.current?.accept(event) ?? false;
           }} />
         {completionView && active && <TerminalCompletionList {...completionView}
           accept={(candidate) => { completionRef.current?.accept(candidate); }} />}
+        {hoveredMark && active && !markMenu && <CommandMarkTooltip {...hoveredMark} />}
+        {markMenu && active && <CommandMarkMenu {...markMenu} canRerun={atEmptyPrompt}
+          output={() => marksRef.current?.outputText(markMenu.mark)}
+          rerun={(commandLine) => { rerunRef.current?.(commandLine); }}
+          onClose={() => {
+            setMarkMenu(undefined);
+            xtermRef.current?.focus();
+          }} />}
       </div>
       {unavailable && (
         <p className="border-border text-muted-foreground shrink-0 border-t px-3 py-1 text-xs" role="status">

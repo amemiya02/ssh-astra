@@ -12,7 +12,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::recording::RecordingWriter;
-use super::{Result, TerminalError, TerminalEvent, TerminalLogText, TerminalSize};
+use super::{OutputFlow, Result, TerminalError, TerminalEvent, TerminalLogText, TerminalSize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {
@@ -36,6 +36,7 @@ pub struct TerminalOutput {
     state: Mutex<OutputState>,
     // An idle Terminal does not lock, parse, copy or allocate per output chunk.
     capturing: AtomicBool,
+    flow: OutputFlow,
 }
 
 struct OutputState {
@@ -65,7 +66,14 @@ impl TerminalOutput {
                 ended: false,
             }),
             capturing,
+            flow: OutputFlow::new(),
         }
+    }
+
+    /// The backpressure on this Terminal's output: every output byte passed on
+    /// by [`wrap`](Self::wrap) counts until the screen acknowledges it.
+    pub fn flow(&self) -> OutputFlow {
+        self.flow.clone()
     }
 
     /// Taps ordered PTY output before passing the original events to the caller.
@@ -76,6 +84,9 @@ impl TerminalOutput {
         let output = Arc::clone(self);
         move |event| {
             output.observe(&event);
+            if let TerminalEvent::Output(bytes) = &event {
+                output.flow.delivered(bytes.len());
+            }
             sink(event);
         }
     }

@@ -29,6 +29,8 @@ import type { TerminalMessage } from "@/lib/ipc/terminal";
 import type { Transfer } from "@/lib/ipc/transfers";
 import { getSetting, startSettings, type SettingsBackend } from "@/lib/storage";
 import { ThemeProvider } from "@/theme/ThemeProvider";
+import { statusClearDelay } from "@/features/workspace/tab-activity";
+import { OUTPUT_MERGE_MS } from "@/features/terminal/output-merge";
 import { App } from "./App";
 
 vi.hoisted(() => {
@@ -95,6 +97,7 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
       if (command === "files_open" && args?.hostId && panelListings.has(args.hostId)) return args.hostId;
       if (command === "files_open" || command === "files_connect" || command === "files_local_open") return command;
       if (command === "files_list") return panelListings.get(args?.id ?? "") ?? { path: "/", entries: [] };
+      if (command === "files_capabilities") return { rename: true, permissions: true, search: true, archive: true, resume: true };
       if (command === "files_remote_home") return "/home/deploy";
       if (command === "transfers_upload" || command === "transfers_copy_remote") return [1];
       if (command === "transfers_watch") return initialTransfers;
@@ -563,6 +566,8 @@ it("asks for a destination after reconnecting when the replacement shell has yet
 
 async function flushTerminalOutput() {
   await act(async () => {
+    // Output close behind earlier output waits for the merged write.
+    await new Promise((resolve) => setTimeout(resolve, OUTPUT_MERGE_MS * 2));
     await Promise.all([...testTerminals].map((terminal) => new Promise<void>((resolve) => terminal.write("", resolve))));
   });
 }
@@ -572,7 +577,7 @@ async function ringTerminal(openCommand = "remote_terminal_open") {
   await flushTerminalOutput();
 }
 
-it("marks background Terminal output until the tab is visited, including when the active tab is split", async () => {
+it("marks background Terminal output until the tab has been visited for a moment, including when the active tab is split", async () => {
   await render(workspace(
     { type: "open", tabId: "background", pane: remote("background") },
     { type: "open", tabId: "work", pane: remote("visible") },
@@ -591,7 +596,14 @@ it("marks background Terminal output until the tab is visited, including when th
   await sendTerminalMessage([66]);
   expect(background.querySelector("[data-unread-output]")).toBe(dot);
 
-  await act(async () => background.click());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => background.click());
+    expect(background.querySelector("[data-unread-output]")).not.toBeNull();
+    act(() => vi.advanceTimersByTime(statusClearDelay));
+  } finally {
+    vi.useRealTimers();
+  }
   expect(background.querySelector("[data-unread-output]")).toBeNull();
   expect(background.getAttribute("aria-label")).not.toContain("Unread Terminal output");
   await sendTerminalMessage([67]);

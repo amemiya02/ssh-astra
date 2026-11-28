@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { showToast } from "@/features/toasts/toastStore";
 import { useOsFileDrop } from "@/features/transfers/use-os-file-drop";
 import { BroadcastPaneContext } from "@/features/workspace/broadcast";
+import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import { incomingPane, movedTerminalReady, movingSourcePane, receiveMoveFence, registerMovableTerminal, restoreTerminalScreen } from "@/features/workspace/tab-window-move";
 import { stageMovedTerminal } from "@/lib/ipc/windows";
@@ -21,7 +22,10 @@ import { getSetting } from "@/lib/storage";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { XtermView } from "./XtermView";
 import { terminalPasteInput } from "./terminal-input";
+import { watchTerminalProgress } from "./terminal-progress";
 import { terminalOutputs } from "./terminal-outputs";
+import { trackOutputAcks } from "./output-acks";
+import { mergeOutput, type OutputMerger } from "./output-merge";
 import { terminalSetting } from "./terminal-prefs";
 
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;
@@ -75,6 +79,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     let canResize = false;
     let unregisterWriter: (() => void) | undefined;
     let releaseOutput: (() => void) | undefined;
+    let screenOutput: OutputMerger | undefined;
     // ConPTY can ask xterm for its cursor position before the open call returns an id.
     let pendingInput = "";
     /** No shell attached: the next Enter starts one. */
@@ -91,6 +96,8 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       unregisterMove = undefined;
       releaseOutput?.();
       releaseOutput = undefined;
+      screenOutput?.dispose();
+      screenOutput = undefined;
       id = undefined;
       canResize = false;
       pendingInput = "";
@@ -105,19 +112,27 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       xterm.options.cursorBlink = true;
       // The exit message can arrive before the open call resolves; this shell must not be adopted then.
       let exited = false;
+      const acks = trackOutputAcks();
+      const merged = mergeOutput((data) => {
+        const bytes = data.byteLength;
+        xterm.write(data, () => acks.written(bytes));
+      });
+      screenOutput = merged;
       const output = paneId === undefined ? undefined : terminalOutputs.track(paneId);
       releaseOutput = output?.close;
       if (moved?.log) output?.status("log", { state: "active" });
       if (moved?.recording) output?.status("recording", { state: "active" });
       const onEvent = (event: TerminalEvent) => {
         if (disposed || exited) return;
-        if (event.type === "moveFence") {
-          if (paneId !== undefined) receiveMoveFence(paneId, event.token);
-          return;
-        }
         if (event.type === "output") {
           if (activityTabId !== undefined && event.data.length > 0) activity?.output(activityTabId);
-          xterm.write(event.data);
+          merged.push(event.data);
+          return;
+        }
+        // Whatever follows output acts on the screen once that output is on it.
+        merged.flush();
+        if (event.type === "moveFence") {
+          if (paneId !== undefined) receiveMoveFence(paneId, event.token);
           return;
         }
         if (event.type === "cwd") {
@@ -137,6 +152,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         // Local terminals have no Connection and no ShellIntegration.
         if (event.type !== "exit") return;
         exited = true;
+        acks.detach();
         if (id !== undefined) void closeTerminal(id).catch(() => undefined);
         const message =
           event.code === null
@@ -164,6 +180,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
             return;
           }
           id = opened;
+          acks.attach(opened);
           canResize = moved === undefined;
           const isCurrent = () => !disposed && !exited && id === opened;
           const pastePaths = async (paths: string[]) => {
@@ -215,6 +232,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         },
         (error: unknown) => {
           if (disposed || exited) return;
+          merged.flush();
           const detail =
             typeof error === "object" && error && "message" in error ? String(error.message) : String(error);
           xterm.write(`\x1b[31m${tRef.current("terminal.failedToStart")}\x1b[0m\r\n`);
@@ -240,15 +258,21 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     const onBell = xterm.onBell(() => {
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
+    const stopProgress = paneId === undefined
+      ? undefined
+      : watchTerminalProgress(xterm, (progress) => paneSignals.progress(paneId, progress));
     start(initialCwdRef.current, paneId === undefined ? undefined : incomingPane(paneId));
 
     return () => {
       disposed = true;
+      stopProgress?.();
+      if (paneId !== undefined) paneSignals.progress(paneId, null);
       lifetime.abort();
       unregisterMove?.();
       pasteDroppedPaths.current = null;
       imagePasteRef.current = null;
       releaseOutput?.();
+      screenOutput?.dispose();
       unregisterWriter?.();
       pendingInput = "";
       onData.dispose();

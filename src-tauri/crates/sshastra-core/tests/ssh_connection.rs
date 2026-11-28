@@ -17,12 +17,14 @@ use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::{HostKey, KnownHosts};
 use sshastra_core::ssh::{
     AuthMethod, BoxFuture, ConnectError, ConnectProgress, ConnectStage, Connection,
-    ConnectionManager, HostKeyDecision, HostKeyPrompt, HostKeyRecord, PasswordPrompt,
+    ConnectionManager, ExecLimits, HostKeyDecision, HostKeyPrompt, HostKeyRecord, PasswordPrompt,
     ProgressStatus, Prompter, RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{Terminal, TerminalEvent, TerminalSize};
 use support::{Service, Sshd};
 use tokio::net::TcpListener;
+
+const EXEC: ExecLimits = ExecLimits::within(Duration::from_secs(20));
 
 const OTHER_ED25519_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIcBDB1UjHN/eesqq7DdD1lWjjN3fCPWh4CoYJ5wJZ3R";
@@ -346,7 +348,7 @@ async fn legacy_algorithms_require_opt_in_before_host_key_verification_and_login
         prompter.asked(),
         [host_key_question(&sshd), password_question(&sshd, false)]
     );
-    let output = connection.exec("hostname").await.unwrap();
+    let output = connection.exec("hostname", EXEC).await.unwrap();
     assert_eq!(output.status, 0);
     assert_eq!(output.stdout, b"legacy\n");
 }
@@ -368,7 +370,7 @@ async fn modern_algorithms_win_when_legacy_algorithms_are_also_offered() {
         .await
         .unwrap();
     assert_eq!(
-        connection.exec("hostname").await.unwrap().stdout,
+        connection.exec("hostname", EXEC).await.unwrap().stdout,
         b"mixed\n"
     );
 
@@ -1478,7 +1480,7 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
         .all(|link| link.receive_rate.is_some() && link.send_rate.is_some()));
 
     set_interval.send(ResourceInterval::FiveSeconds).unwrap();
-    let running = connection.exec(sampler_pids).await.unwrap();
+    let running = connection.exec(sampler_pids, EXEC).await.unwrap();
     assert_eq!(running.status, 0);
     assert_eq!(String::from_utf8_lossy(&running.stdout).lines().count(), 1);
 
@@ -1493,7 +1495,7 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
         .expect("the shorter interval should replace the old deadline");
     assert!(faster.cpu_percent.is_some());
     assert_eq!(
-        connection.exec(sampler_pids).await.unwrap().stdout,
+        connection.exec(sampler_pids, EXEC).await.unwrap().stdout,
         running.stdout
     );
 
@@ -1502,7 +1504,90 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
         .await
         .unwrap()
         .unwrap();
-    let gone = connection.exec(sampler_pids).await.unwrap();
+    let gone = connection.exec(sampler_pids, EXEC).await.unwrap();
     assert_eq!(gone.status, 0);
     assert!(gone.stdout.is_empty(), "Sampler still running: {gone:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_terminal_stops_reading_until_the_screen_catches_up() {
+    use sshastra_core::terminal::OutputFlow;
+
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let kh = KnownHostsFile::empty();
+    let manager = Arc::new(kh.manager());
+    let target = host(&sshd);
+    let prompter = ScriptedPrompter::trusting(&sshd);
+    let flow = OutputFlow::new();
+    let options = RemoteTerminalOptions {
+        flow: flow.clone(),
+        ..RemoteTerminalOptions::default()
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut terminal = RemoteTerminal::open_with(
+        move || {
+            let (manager, target, prompter) = (manager.clone(), target.clone(), prompter.clone());
+            async move { manager.connect(&target, prompter).await }
+        },
+        options,
+        TerminalSize { cols: 80, rows: 24 },
+        {
+            let flow = flow.clone();
+            move |event| {
+                if let TerminalEvent::Output(bytes) = &event {
+                    flow.delivered(bytes.len());
+                }
+                let _ = tx.send(event);
+            }
+        },
+    )
+    .await
+    .unwrap();
+
+    // Numbered lines from a marker on, built by the shell so the echo never matches.
+    terminal
+        .write(b"stty -echo; echo START-$((1+1)); seq 1 300000; echo END-$((1+1))\n")
+        .unwrap();
+    let mut seen = Vec::new();
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await {
+        if let TerminalEvent::Output(bytes) = event {
+            seen.extend(bytes);
+        }
+    }
+    assert!(seen.len() > OutputFlow::HIGH_WATER, "{}", seen.len());
+    // Shell events queued between the SSH channel and the screen are bounded.
+    assert!(
+        seen.len() <= OutputFlow::HIGH_WATER + 256 * 1024,
+        "{}",
+        seen.len()
+    );
+
+    let mut acknowledged = 0;
+    let text = loop {
+        flow.acknowledge(seen.len() - acknowledged);
+        acknowledged = seen.len();
+        let text = String::from_utf8_lossy(&seen).into_owned();
+        if text.contains("END-2") {
+            break text;
+        }
+        match tokio::time::timeout(TIMEOUT_AFTER_ACK, rx.recv()).await {
+            Ok(Some(TerminalEvent::Output(bytes))) => seen.extend(bytes),
+            Ok(Some(_)) => {}
+            other => panic!("no output after acknowledging: {other:?}"),
+        }
+    };
+    let start = text.find("START-2").unwrap();
+    let lines: Vec<&str> = text[start..]
+        .lines()
+        .skip(1)
+        .take(300000)
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
+    let expected: Vec<String> = (1..=300000).map(|n| n.to_string()).collect();
+    assert!(lines == expected, "output was lost or reordered");
+    terminal.close().unwrap();
+}
+
+const TIMEOUT_AFTER_ACK: Duration = Duration::from_secs(10);

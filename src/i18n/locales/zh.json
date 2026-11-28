@@ -442,9 +442,21 @@
     "save": "保存",
     "cancel": "取消",
     "lock": "锁定标签",
+    "notifyOnFinish": "命令结束时通知",
+    "notifyOnOutput": "有新输出时通知",
     "locked": "已锁定",
     "unreadOutput": "终端有未读输出",
     "terminalBell": "终端响铃",
+    "commandStatus": {
+      "needsInput": "等待你回答",
+      "running": "命令运行中",
+      "succeeded": "命令成功",
+      "failed": "命令失败，退出码 {{code}}",
+      "progress": "进度 {{percent}}%",
+      "progressIndeterminate": "正在进行",
+      "progressError": "进度因错误停止",
+      "progressPaused": "进度已暂停"
+    },
     "color": {
       "label": "标签颜色",
       "automatic": "自动",
@@ -723,9 +735,11 @@
       "archiveUnavailable": "压缩和解压需要 SSH 连接。",
       "archiveIncomplete": "解压已中止。「{{path}}」中可能留有部分内容。{{message}}",
       "archiveFailed": "压缩包操作失败。{{message}}",
+      "commandTimedOut": "主机上的命令没有在时限内完成。",
       "moveIntoSelf": "不能将文件夹移入自身。",
       "notOpen": "File panel 未连接。",
-      "other": "服务器拒绝了操作：{{message}}"
+      "other": "服务器拒绝了操作：{{message}}",
+      "unsupported": "此服务器的文件访问不支持该操作。"
     },
     "upload": "上传文件",
     "uploadTitle": "上传到 {{path}}",
@@ -735,7 +749,14 @@
       "copied": "已复制 {{name}}",
       "failed": "无法复制 {{name}}。{{error}}"
     },
-    "dropHere": "松开即可上传到 {{path}}"
+    "dropHere": "松开即可上传到 {{path}}",
+    "capabilities": {
+      "unavailable": "此服务器的文件访问不支持：{{operations}}。",
+      "rename": "重命名和移动",
+      "permissions": "权限",
+      "search": "按名称查找",
+      "archive": "压缩和解压"
+    }
   },
   "transfers": {
     "title": "传输",
@@ -934,6 +955,10 @@
       "body": "{{command}} · 退出码 {{exitCode}}",
       "exitCode": "退出码 {{exitCode}}"
     },
+    "tabOutput": {
+      "title": "{{host}} 有新输出",
+      "body": "你离开这个标签时有新的输出。"
+    },
     "terminal": {
       "title": "Terminal 通知"
     }
@@ -964,6 +989,34 @@
     "followSystemAction": "主题：跟随系统"
   },
   "terminal": {
+    "commandMark": {
+      "started": "开始于 {{time}}",
+      "took": "耗时 {{duration}}",
+      "running": "运行中",
+      "exitCode": "退出码 {{code}}",
+      "noExitCode": "结束时没有退出码",
+      "menu": "命令",
+      "copyCommand": "复制命令",
+      "copyOutput": "复制输出",
+      "copyCommandAndOutput": "复制命令和输出",
+      "rerun": "重新执行"
+    },
+    "stickyCommand": {
+      "goTo": "回到这条命令"
+    },
+    "commandOutline": {
+      "title": "命令大纲",
+      "tab": "命令",
+      "show": "显示命令大纲",
+      "hide": "隐藏命令大纲",
+      "filter": "过滤命令",
+      "empty": "还没有执行过命令。",
+      "noMatches": "没有匹配的命令。",
+      "needsShellIntegration": "此终端的 Shell 集成可用后，执行过的命令会列在这里。",
+      "unknownCommand": "未知命令",
+      "noOutput": "没有输出",
+      "actions": "命令操作"
+    },
     "imagePaste": {
       "failed": "无法保存或粘贴剪贴板图片。"
     },
@@ -1307,6 +1360,12 @@
         "find": "在终端中查找",
         "commandHistory": "命令历史",
         "completionList": "补全列表",
+        "previousCommand": "跳到上一条命令",
+        "nextCommand": "跳到下一条命令",
+        "selectToPreviousCommand": "选中到上一条命令",
+        "selectToNextCommand": "选中到下一条命令",
+        "selectCommandOutput": "选中上一条命令的输出",
+        "copyCommandOutput": "复制上一条命令的输出",
         "fileBack": "在文件面板中后退",
         "fileForward": "在文件面板中前进",
         "fileCopy": "在文件面板中复制",
@@ -1527,6 +1586,22 @@
           "menu": "打开菜单",
           "paste": "直接粘贴"
         }
+      },
+      "commandDecorations": {
+        "label": "命令标记",
+        "description": "在每条命令的提示符行首和滚动条上标出它成功、失败还是仍在运行。鼠标停在标记上可查看开始时间、耗时和退出码。需要 Shell 集成。"
+      },
+      "commandRange": {
+        "label": "命令范围",
+        "description": "鼠标停在某条命令的输出上时，左侧显示一条竖线，从它的提示符一直到输出的最后一行。输出过长时不显示。需要 Shell 集成。"
+      },
+      "stickyCommand": {
+        "label": "滚动时固定命令",
+        "description": "翻看长输出时，产生它的命令行固定在 Terminal 顶部。点击可回到这条命令。需要 Shell 集成。"
+      },
+      "stickyCommandExclude": {
+        "label": "不固定的命令",
+        "description": "程序名，用空格分隔。这些程序的输出不会固定它们的命令行。"
       },
       "confirmMultilinePaste": {
         "label": "多行粘贴前确认",

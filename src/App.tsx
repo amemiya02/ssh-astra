@@ -60,6 +60,7 @@ import {
   newPane,
   reconnectingHosts,
   remoteTerminalPaneIds,
+  tabNotifySettings,
   tabPanes,
   tabTitle,
   tabsReducer,
@@ -72,6 +73,7 @@ import {
   type TabsState,
 } from "@/features/workspace/tabs";
 import { useTray } from "@/features/workspace/use-tray";
+import { useNotificationTabs } from "@/features/notifications/use-notification-tabs";
 import { ShortcutCaptureContext, useWorkspaceShortcuts } from "@/features/workspace/use-workspace-shortcuts";
 import { serializeWorkspaceLayout, workspaceLayoutSetting } from "@/features/workspace/workspace-layout";
 import { workspaceSetting } from "@/features/workspace/workspace-prefs";
@@ -155,7 +157,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
   const broadcastMode = useStore(broadcast.store, (snapshot) => snapshot.mode);
   useLayoutEffect(() => {
     const tabIds = tabs.map((tab) => tab.id);
-    tabActivity.updateWorkspace(activeId, tabIds);
+    tabActivity.updateWorkspace(activeId, tabIds, tabNotifySettings(tabs));
     broadcast.updateWorkspace(
       moving ? undefined : focusedPaneId,
       tabIds,
@@ -217,6 +219,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
     [openTab],
   );
   useTray(openRemoteTerminal);
+  useNotificationTabs((id) => dispatch({ type: "activate", id }));
   const openSelectedHosts = (hosts: readonly Host[]) => {
     // Queue these like restored Terminals so each Host can show its prompts in turn.
     let order = nextQueuedOrder(tabs);
@@ -606,9 +609,10 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
             terminalId={focusedPane.status === "connected" ? focusedPane.terminalId ?? null : null}
             generation={focusedPane.connectionGeneration}
             histories={resourceHistories}
-            resources={focusedPane.showResources === true}
+            paneId={focusedPane.id}
+            view={focusedPane.dockView ?? "files"}
             paused={moving}
-            onSelect={(show) => dispatch({ type: "showResources", paneId: focusedPane.id, show })}
+            onSelect={(view) => dispatch({ type: "showDockView", paneId: focusedPane.id, view })}
           >
             <FilePanelContent pane={filePanelPane} peers={filePanelPeers} onOpenSftp={openSftp} tabbed />
           </TerminalDock>
