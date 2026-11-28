@@ -17,12 +17,14 @@ use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::{HostKey, KnownHosts};
 use sshastra_core::ssh::{
     AuthMethod, BoxFuture, ConnectError, ConnectProgress, ConnectStage, Connection,
-    ConnectionManager, HostKeyDecision, HostKeyPrompt, HostKeyRecord, PasswordPrompt,
+    ConnectionManager, ExecLimits, HostKeyDecision, HostKeyPrompt, HostKeyRecord, PasswordPrompt,
     ProgressStatus, Prompter, RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{Terminal, TerminalEvent, TerminalSize};
 use support::{Service, Sshd};
 use tokio::net::TcpListener;
+
+const EXEC: ExecLimits = ExecLimits::within(Duration::from_secs(20));
 
 const OTHER_ED25519_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIcBDB1UjHN/eesqq7DdD1lWjjN3fCPWh4CoYJ5wJZ3R";
@@ -346,7 +348,7 @@ async fn legacy_algorithms_require_opt_in_before_host_key_verification_and_login
         prompter.asked(),
         [host_key_question(&sshd), password_question(&sshd, false)]
     );
-    let output = connection.exec("hostname").await.unwrap();
+    let output = connection.exec("hostname", EXEC).await.unwrap();
     assert_eq!(output.status, 0);
     assert_eq!(output.stdout, b"legacy\n");
 }
@@ -368,7 +370,7 @@ async fn modern_algorithms_win_when_legacy_algorithms_are_also_offered() {
         .await
         .unwrap();
     assert_eq!(
-        connection.exec("hostname").await.unwrap().stdout,
+        connection.exec("hostname", EXEC).await.unwrap().stdout,
         b"mixed\n"
     );
 
@@ -1478,7 +1480,7 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
         .all(|link| link.receive_rate.is_some() && link.send_rate.is_some()));
 
     set_interval.send(ResourceInterval::FiveSeconds).unwrap();
-    let running = connection.exec(sampler_pids).await.unwrap();
+    let running = connection.exec(sampler_pids, EXEC).await.unwrap();
     assert_eq!(running.status, 0);
     assert_eq!(String::from_utf8_lossy(&running.stdout).lines().count(), 1);
 
@@ -1493,7 +1495,7 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
         .expect("the shorter interval should replace the old deadline");
     assert!(faster.cpu_percent.is_some());
     assert_eq!(
-        connection.exec(sampler_pids).await.unwrap().stdout,
+        connection.exec(sampler_pids, EXEC).await.unwrap().stdout,
         running.stdout
     );
 
@@ -1502,7 +1504,7 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
         .await
         .unwrap()
         .unwrap();
-    let gone = connection.exec(sampler_pids).await.unwrap();
+    let gone = connection.exec(sampler_pids, EXEC).await.unwrap();
     assert_eq!(gone.status, 0);
     assert!(gone.stdout.is_empty(), "Sampler still running: {gone:?}");
 }

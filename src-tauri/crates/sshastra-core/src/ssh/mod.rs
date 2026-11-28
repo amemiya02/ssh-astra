@@ -36,7 +36,8 @@ mod remote_terminal;
 mod shell;
 
 pub use auth::Agent;
-pub use exec::{shell_quote, ExecError, ExecOutput};
+pub(crate) use exec::ExecChannel;
+pub use exec::{shell_quote, ExecError, ExecLimits, ExecOutput};
 pub use held::{HeldConnections, HeldEvent};
 pub use host_keys::HostKeyRecord;
 pub use outbound_proxy::ProxyError;

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::Connection;
+use super::{Connection, ExecLimits};
 use crate::hosts::DetectedOs;
 
 // Read the system name and, when available, a bounded part of the OS release file.
@@ -8,16 +8,13 @@ use crate::hosts::DetectedOs;
 const OS_PROBE: &str = "uname -s || exit; \
     if [ -r /etc/os-release ]; then head -c 8192 /etc/os-release; \
     elif [ -r /usr/lib/os-release ]; then head -c 8192 /usr/lib/os-release; fi";
-const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-const PROBE_OUTPUT_LIMIT: usize = 12 * 1024;
+const PROBE_LIMITS: ExecLimits =
+    ExecLimits::within(Duration::from_secs(3)).with_output_limit(12 * 1024);
 
 impl Connection {
     /// Runs the fixed OS identity probe on this authenticated Connection.
     pub async fn detect_os(&self) -> DetectedOs {
-        match self
-            .exec_bounded(OS_PROBE, PROBE_OUTPUT_LIMIT, PROBE_TIMEOUT)
-            .await
-        {
+        match self.exec(OS_PROBE, PROBE_LIMITS).await {
             Ok(output) if output.status == 0 => parse_os(&output.stdout),
             _ => DetectedOs::Unknown,
         }

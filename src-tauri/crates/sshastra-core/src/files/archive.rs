@@ -1,5 +1,11 @@
+use std::time::Duration;
+
 use super::{join, FsError, FsResult};
-use crate::ssh::{shell_quote, Connection};
+use crate::ssh::{shell_quote, Connection, ExecError, ExecLimits};
+
+/// Long enough for a large folder, short enough that a frozen server
+/// cannot leave the operation running forever.
+const ARCHIVE_LIMITS: ExecLimits = ExecLimits::within(Duration::from_secs(30 * 60));
 
 // Custom exit statuses belong to the script. Utility failures are normalized
 // to 1 so a tool's exit code cannot masquerade as one of these outcomes.
@@ -165,9 +171,12 @@ occupied() {{ [ -e "$1" ] || [ -L "$1" ]; }}
         command.push_str(&shell_quote(&format!("./{name}")));
     }
     let output = connection
-        .exec(&command)
+        .exec(&command, ARCHIVE_LIMITS)
         .await
-        .map_err(|error| FsError::ArchiveFailed(error.to_string()))?;
+        .map_err(|error| match error {
+            ExecError::TimedOut => FsError::CommandTimedOut,
+            error => FsError::ArchiveFailed(error.to_string()),
+        })?;
     match output.status {
         0 => Ok(()),
         CONFLICT => Err(FsError::AlreadyExists(join(directory, destination))),

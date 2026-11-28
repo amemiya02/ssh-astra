@@ -723,6 +723,7 @@
       "archiveUnavailable": "壓縮和解壓縮需要 SSH 連線。",
       "archiveIncomplete": "解壓縮已中止。「{{path}}」中可能留有部分內容。{{message}}",
       "archiveFailed": "壓縮檔操作失敗。{{message}}",
+      "commandTimedOut": "主機上的命令沒有在時限內完成。",
       "moveIntoSelf": "不能將資料夾移入自身。",
       "notOpen": "檔案面板未連線。",
       "other": "伺服器拒絕操作：{{message}}"

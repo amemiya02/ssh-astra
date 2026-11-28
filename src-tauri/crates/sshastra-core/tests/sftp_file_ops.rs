@@ -7,6 +7,7 @@
 mod support;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use sshastra_core::files::{
     self, FileKind, FsError, PermissionChange, PermissionScope, RemoteFs, SftpFs, StagedRemoteWrite,
@@ -14,8 +15,8 @@ use sshastra_core::files::{
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::ssh::{
-    BoxFuture, Connection, ConnectionManager, HostKeyDecision, HostKeyPrompt, PasswordPrompt,
-    Prompter, Secret,
+    BoxFuture, Connection, ConnectionManager, ExecError, ExecLimits, HostKeyDecision,
+    HostKeyPrompt, PasswordPrompt, Prompter, Secret,
 };
 use support::{Service, Sshd};
 
@@ -467,7 +468,10 @@ async fn exec_captures_stdout_stderr_and_status_on_the_existing_connection() {
     };
     let (connection, _dir) = connect(&sshd).await;
     let output = connection
-        .exec("cat; printf 'stdout\\n'; printf 'stderr\\n' >&2; exit 23")
+        .exec(
+            "cat; printf 'stdout\\n'; printf 'stderr\\n' >&2; exit 23",
+            ExecLimits::within(Duration::from_secs(20)),
+        )
         .await
         .unwrap();
     assert_eq!(output.stdout, b"stdout\n");
@@ -476,6 +480,38 @@ async fn exec_captures_stdout_stderr_and_status_on_the_existing_connection() {
 
     let fs = connection.open_sftp().await.unwrap();
     assert_eq!(fs.home().await.unwrap(), "/home/tester");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_past_its_deadline_fails_and_is_ended_on_the_host() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (connection, _dir) = connect(&sshd).await;
+    let started = Instant::now();
+    let result = connection
+        .exec("sleep 4171", ExecLimits::within(Duration::from_secs(1)))
+        .await;
+    assert!(matches!(result, Err(ExecError::TimedOut)), "{result:?}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+
+    let limits = ExecLimits::within(Duration::from_secs(20));
+    let check = r#"for cmd in /proc/[0-9]*/cmdline; do
+        if { mapfile -d '' -t arguments < "$cmd"; } 2>/dev/null &&
+           [[ "${arguments[0]}" == sleep && "${arguments[1]}" == 4171 ]]; then
+            printf '%s\n' "$cmd"
+        fi
+    done
+    true"#;
+    let mut still_running = Vec::new();
+    for _ in 0..20 {
+        still_running = connection.exec(check, limits).await.unwrap().stdout;
+        if still_running.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(still_running.is_empty(), "the command still runs");
 }
 
 #[tokio::test(flavor = "multi_thread")]
