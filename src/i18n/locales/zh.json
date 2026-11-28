@@ -725,7 +725,8 @@
       "archiveFailed": "压缩包操作失败。{{message}}",
       "moveIntoSelf": "不能将文件夹移入自身。",
       "notOpen": "File panel 未连接。",
-      "other": "服务器拒绝了操作：{{message}}"
+      "other": "服务器拒绝了操作：{{message}}",
+      "unsupported": "此服务器的文件访问不支持该操作。"
     },
     "upload": "上传文件",
     "uploadTitle": "上传到 {{path}}",
@@ -735,7 +736,14 @@
       "copied": "已复制 {{name}}",
       "failed": "无法复制 {{name}}。{{error}}"
     },
-    "dropHere": "松开即可上传到 {{path}}"
+    "dropHere": "松开即可上传到 {{path}}",
+    "capabilities": {
+      "unavailable": "此服务器的文件访问不支持：{{operations}}。",
+      "rename": "重命名和移动",
+      "permissions": "权限",
+      "search": "按名称查找",
+      "archive": "压缩和解压"
+    }
   },
   "transfers": {
     "title": "传输",

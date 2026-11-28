@@ -110,6 +110,44 @@ const shown = (store: Awaited<ReturnType<typeof connected>>["store"]) => ({
 });
 
 describe("fileBrowserStore", () => {
+  it("takes the open file system's capabilities, and assumes all of them when the API cannot say", async () => {
+    const limited = { rename: false, permissions: false, search: false, archive: false, resume: false };
+    const { api, store } = await connected({ fileCapabilities: vi.fn(() => Promise.resolve(limited)) });
+    expect(api.fileCapabilities).toHaveBeenCalledWith(7);
+    expect(store.getState().capabilities).toEqual(limited);
+
+    const full = await connected();
+    expect(full.store.getState().capabilities).toEqual({
+      rename: true, permissions: true, search: true, archive: true, resume: true,
+    });
+  });
+
+  it("refuses operations the file system does not support without asking it", async () => {
+    const { api, store } = await connected({
+      fileCapabilities: vi.fn(() => Promise.resolve({
+        rename: false, permissions: false, search: false, archive: false, resume: true,
+      })),
+    });
+
+    expect((await store.getState().rename("notes.txt", "todo.txt"))?.kind).toBe("unsupported");
+    expect((await store.getState().compress("/home/me", ["notes.txt"], "n.tar.gz"))?.kind).toBe("unsupported");
+    expect((await store.getState().extractArchive("/home/me", "n.tar.gz"))?.kind).toBe("unsupported");
+    expect((await store.getState().setPermissions("/home/me", "notes.txt", { mode: 0o600, scope: "entry" }))?.kind)
+      .toBe("unsupported");
+    await store.getState().searchNames("main", "substring");
+    store.getState().cutEntries(["notes.txt"]);
+    expect(await store.getState().dropIntoFolder({ directory: "/home/me", names: ["notes.txt"] }, "src")).toEqual([]);
+
+    expect(store.getState().search).toBeNull();
+    expect(store.getState().cut).toBeNull();
+    expect(api.renameFile).not.toHaveBeenCalled();
+    expect(api.compressFiles).not.toHaveBeenCalled();
+    expect(api.extractArchive).not.toHaveBeenCalled();
+    expect(api.chmodFile).not.toHaveBeenCalled();
+    expect(api.searchNames).not.toHaveBeenCalled();
+    expect(shown(store).names).toEqual(["notes.txt", "src"]);
+  });
+
   it("offers only one ordinary file from the current remote listing for drag out", async () => {
     const { store } = await connected({ listFiles: vi.fn(async (): Promise<Listing> => ({
       path: "/home/me",

@@ -725,7 +725,8 @@
       "archiveFailed": "The archive operation failed. {{message}}",
       "moveIntoSelf": "A folder cannot be moved into itself.",
       "notOpen": "The File panel is not connected.",
-      "other": "The server refused: {{message}}"
+      "other": "The server refused: {{message}}",
+      "unsupported": "This server's file access can't do that."
     },
     "upload": "Upload files",
     "uploadTitle": "Upload to {{path}}",
@@ -735,7 +736,14 @@
       "copied": "Copied {{name}}",
       "failed": "Could not copy {{name}}. {{error}}"
     },
-    "dropHere": "Drop to upload to {{path}}"
+    "dropHere": "Drop to upload to {{path}}",
+    "capabilities": {
+      "unavailable": "Not available with this server's file access: {{operations}}.",
+      "rename": "Rename and move",
+      "permissions": "Permissions",
+      "search": "Find by name",
+      "archive": "Compress and extract"
+    }
   },
   "transfers": {
     "title": "Transfers",

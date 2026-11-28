@@ -64,6 +64,23 @@ export interface NameSearchResult {
   skippedDirectories: boolean;
 }
 
+/**
+ * Mirrors `sshastra_core::files::FsCapabilities`: the optional operations an open file system
+ * supports. The File panel hides the entries for the rest and says so.
+ */
+export interface FsCapabilities {
+  /** Renaming, which cut / paste and drag moves also use. */
+  rename: boolean;
+  /** Mode and ownership edits. */
+  permissions: boolean;
+  /** Name search. */
+  search: boolean;
+  /** Compress and extract. */
+  archive: boolean;
+  /** A stopped transfer continues from its staged bytes instead of starting over. */
+  resume: boolean;
+}
+
 /** Mirrors `sshastra_core::files::PermissionChange`. */
 export interface PermissionChange {
   mode?: number;
@@ -78,6 +95,11 @@ export interface PermissionChange {
  */
 export function openFiles(hostId: HostId): Promise<FsId> {
   return invoke<FsId>("files_open", { hostId });
+}
+
+/** The optional operations the open file system `id` supports. */
+export function fileCapabilities(id: FsId): Promise<FsCapabilities> {
+  return invoke<FsCapabilities>("files_capabilities", { id });
 }
 
 /** Resolves the remote Home folder over the Host's live Connection. */
