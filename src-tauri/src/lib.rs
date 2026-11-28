@@ -393,6 +393,7 @@ pub fn run() {
             commands::screens::screen_snapshots_delete,
             commands::screens::screen_snapshots_retain,
             commands::screens::screen_snapshots_clear,
+            commands::text_file::text_file_save,
             commands::clipboard::terminal_save_clipboard_image,
             commands::files::files_open,
             commands::files::files_connect,

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { CommandError, ConnectProgress } from "@/lib/ipc/connect";
 import type { Host, HostId } from "@/lib/ipc/hosts";
 import { ConnectErrorPanel } from "./ConnectErrorPanel";
+import { ConnectionDetailsButton } from "./ConnectionDetailsButton";
 
 type Stage = ConnectProgress["stage"];
 export type ObservedProgress = ConnectProgress & { receivedAt: number };
@@ -102,15 +103,18 @@ interface Props {
   onRetry(): void;
   onEditHost?(): void;
   onClose(): void;
+  /** The Connection's details as text (`formatConnectionDetails`), offered to read and copy. */
+  details?(): string;
 }
 
-export function ConnectionView({ host, steps, error, onRetry, onEditHost, onClose }: Props) {
+export function ConnectionView({ host, steps, error, onRetry, onEditHost, onClose, details }: Props) {
   const { t } = useTranslation();
   return (
     <div className="bg-surface absolute inset-0 overflow-auto px-4 py-5 sm:px-6">
       <div className="mx-auto max-w-lg space-y-3">
         <h2 className="text-base font-semibold">{t(error ? "connect.progress.failed" : "connect.progress.connecting")}</h2>
         <ConnectionSteps host={host} steps={steps} />
+        {!error && details && <ConnectionDetailsButton details={details} />}
         {error && (
           <>
             <div className="[&>*]:m-0">
@@ -120,6 +124,7 @@ export function ConnectionView({ host, steps, error, onRetry, onEditHost, onClos
               <Button size="sm" onClick={onRetry}>{t("connect.progress.retry")}</Button>
               {onEditHost && <Button size="sm" variant="outline" onClick={onEditHost}>{t("hosts.edit")}</Button>}
               <Button size="sm" variant="ghost" onClick={onClose}>{t("connect.progress.close")}</Button>
+              {details && <ConnectionDetailsButton details={details} />}
             </div>
           </>
         )}

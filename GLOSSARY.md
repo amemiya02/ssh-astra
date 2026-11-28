@@ -32,6 +32,10 @@ _Avoid_: Bastion, proxy, gateway
 One live, authenticated SSH transport to a Host; it carries every Terminal and File panel opened on that Host.
 _Avoid_: Session, link
 
+**Connection details**:
+The timed record of a remote Terminal's current Connection: each step of each hop with its result, the questions asked and how they were answered (never what was typed), state changes and the final error. Kept in memory only and started over when the Connection drops; addresses are hidden in privacy mode.
+_Avoid_: Connection log, debug log
+
 **Known host**:
 A server identity (host key fingerprint) the user has accepted, shared with the system's OpenSSH `known_hosts`.
 _Avoid_: Trusted host, fingerprint cache
