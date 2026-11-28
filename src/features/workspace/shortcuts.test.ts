@@ -5,9 +5,11 @@ import {
   matchFileHistoryShortcut,
   matchShortcut,
   matchTerminalShortcut,
+  paneNumberModifiers,
   resolveShortcuts,
   shortcutLabel,
   type KeyChord,
+  type ShortcutName,
 } from "./shortcuts";
 
 const chord = (key: string, mods: Partial<Omit<KeyChord, "key" | "code">> = {}, code?: string): KeyChord => ({
@@ -188,6 +190,32 @@ describe("focus by direction shortcuts", () => {
   it("reports the swap it would displace when rebound onto a swap chord", () => {
     const swapLeft = { code: "ArrowLeft", key: "ArrowLeft", mods: ["meta", "alt"] } as const;
     expect(editShortcut("mac", {}, "focusPaneLeft", swapLeft)).toEqual({ conflicts: ["swapPaneLeft"] });
+  });
+});
+
+describe("pane number shortcuts", () => {
+  it.each([
+    ["mac", { ctrlKey: true, metaKey: true }, "⌃⌘", ["ctrl", "meta"]],
+    ["other", { altKey: true, shiftKey: true }, "Alt+Shift+", ["alt", "shift"]],
+  ] as const)("go to pane 1 to 8 from a focused Terminal on %s, with the focus-by-direction modifiers", (platform, mods, prefix, held) => {
+    for (let number = 1; number <= 8; number++) {
+      expect(matchShortcut(chord(String(number), mods, `Digit${number}`), platform)).toEqual({ type: "focusPaneNumber", index: number - 1 });
+      expect(shortcutLabel(`pane${number}` as ShortcutName, platform)).toBe(`${prefix}${number}`);
+    }
+    expect(matchShortcut(chord("9", mods, "Digit9"), platform)).toBeNull();
+    expect(paneNumberModifiers(resolveShortcuts(platform, {}))).toEqual(held);
+  });
+
+  it.each(["mac", "other"] as const)("takes no chord another default binds on %s", (platform) => {
+    for (let number = 1; number <= 8; number++) {
+      expect(editShortcut(platform, {}, `pane${number}` as ShortcutName, undefined)).toEqual({ overrides: {} });
+    }
+  });
+
+  it("follows pane 1's binding for the modifiers to hold, and has none when it is unassigned", () => {
+    const rebound = resolveShortcuts("mac", { pane1: { code: "Digit1", key: "1", mods: ["alt", "meta"] } });
+    expect(paneNumberModifiers(rebound)).toEqual(["alt", "meta"]);
+    expect(paneNumberModifiers(resolveShortcuts("mac", { pane1: null }))).toBeUndefined();
   });
 });
 

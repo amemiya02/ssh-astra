@@ -145,6 +145,8 @@ export type TabsAction =
   | { type: "cyclePane"; step: 1 | -1 }
   /** Focuses the active tab's pane next to the focused one (`paneInDirection`), ending a maximized view. */
   | { type: "focusPaneInDirection"; direction: PaneDirection }
+  /** Focuses the active tab's pane at `index` in layout order (its pane number less one), ending a maximized view. */
+  | { type: "focusPaneNumber"; index: number }
   | { type: "toggleMaximizePane" }
   | { type: "swapPane"; direction: PaneDirection }
   | { type: "closePane"; paneId: string }
@@ -451,6 +453,12 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
       const tab = activeTab(state);
       const next = tab && paneInDirection(tab.layout, tab.activePaneId, action.direction, tab.focusHistory);
       if (!tab || !next) return state;
+      return replaceTab(state, { ...tab, activePaneId: next.id, paneMaximized: undefined });
+    }
+    case "focusPaneNumber": {
+      const tab = activeTab(state);
+      const next = tab && tabPanes(tab)[action.index];
+      if (!tab || !next || next.id === tab.activePaneId) return state;
       return replaceTab(state, { ...tab, activePaneId: next.id, paneMaximized: undefined });
     }
     case "toggleMaximizePane": {
