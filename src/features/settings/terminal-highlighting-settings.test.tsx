@@ -60,3 +60,30 @@ it("edits and removes a custom rule, keeping an invalid regex out of the saved p
     vi.unstubAllGlobals();
   }
 });
+
+it("turns single built-in rules on and off, listing them while the built-in rules are on", () => {
+  const original = getSetting(terminalSetting);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const checkbox = (label: string) => container.querySelector<HTMLButtonElement>(`[role="checkbox"][aria-label="${label}"]`);
+  const saved = () => getSetting(terminalSetting).highlighting;
+
+  try {
+    act(() => root.render(<TerminalSection />));
+    expect(checkbox("Web addresses")?.getAttribute("aria-checked")).toBe("false");
+    expect(checkbox("Errors")?.getAttribute("aria-checked")).toBe("true");
+    act(() => checkbox("Web addresses")!.click());
+    act(() => checkbox("Errors")!.click());
+    expect(saved().builtInRules).toMatchObject({ url: true, errors: false, info: false, ipv4: true });
+
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Built-in rules"] [data-value="off"]')!.click());
+    expect(checkbox("Web addresses")).toBeNull();
+    expect(saved()).toMatchObject({ builtIn: false, builtInRules: { url: true, errors: false } });
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    setSetting(terminalSetting, original);
+    vi.unstubAllGlobals();
+  }
+});
