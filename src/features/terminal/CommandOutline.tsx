@@ -117,7 +117,7 @@ export function CommandOutline({ paneId, previewSide = "left" }: { paneId: strin
                       if (ran.current) event.preventDefault();
                       ran.current = false;
                     }}>
-                    <CommandMarkMenuItems mark={mark} canRerun={atEmptyPrompt}
+                    <CommandMarkMenuItems mark={mark} canRerun={atEmptyPrompt} folds={source.marks}
                       output={() => source.marks.outputText(mark)}
                       rerun={(commandLine) => { ran.current = source.rerun(commandLine); }} />
                   </DropdownMenuContent>

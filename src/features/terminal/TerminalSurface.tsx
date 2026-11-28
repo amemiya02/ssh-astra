@@ -28,8 +28,9 @@ import { useTheme } from "@/theme/theme-context";
 import { commandMarkColors } from "@/theme/terminal-themes";
 import { readAgentScreen } from "./agent-screen";
 import { attachCommandDecorations, type CommandDecorations } from "./command-decorations";
+import { attachCommandFolds } from "./command-folds";
 import { attachCommandMarks, type CommandMark, type CommandMarks } from "./command-marks";
-import { CommandMarkMenu } from "./CommandMarkMenu";
+import { CommandMarkMenu, type CommandFolds } from "./CommandMarkMenu";
 import { commandOutlines } from "./command-outline";
 import { CommandMarkTooltip } from "./CommandMarkTooltip";
 import { quoteDroppedPaths } from "./dropped-paths";
@@ -139,7 +140,7 @@ export function TerminalSurface({
   const rangeRef = useRef<CommandRange | null>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [hoveredMark, setHoveredMark] = useState<{ mark: CommandMark; left: number; top: number }>();
-  const [markMenu, setMarkMenu] = useState<{ mark: CommandMark; left: number; top: number; height: number }>();
+  const [markMenu, setMarkMenu] = useState<{ mark: CommandMark; folds: CommandFolds; left: number; top: number; height: number }>();
   // Hiding the tab closes the menu rather than leaving it to reappear.
   const [shownActive, setShownActive] = useState(active);
   if (shownActive !== active) {
@@ -220,7 +221,7 @@ export function TerminalSurface({
         const at = element.getBoundingClientRect();
         const base = surface.getBoundingClientRect();
         setHoveredMark(undefined);
-        setMarkMenu({ mark, left: at.right - base.left, top: at.top - base.top, height: at.height });
+        setMarkMenu({ mark, folds: marks, left: at.right - base.left, top: at.top - base.top, height: at.height });
       },
     });
     decorationsRef.current = decorations;
@@ -229,6 +230,10 @@ export function TerminalSurface({
       enabled: getSetting(terminalSetting).commandRange,
     });
     rangeRef.current = range;
+    const folds = attachCommandFolds(xterm, marks, {
+      label: (rows) => tRef.current("terminal.commandFold.rows", { count: rows }),
+      title: tRef.current("terminal.commandFold.unfold"),
+    });
     const stickyOptions = () => {
       const prefs = getSetting(terminalSetting);
       return { enabled: prefs.stickyCommand, excluded: prefs.stickyCommandExclude };
@@ -556,6 +561,7 @@ export function TerminalSurface({
       unregisterOutline();
       setMarkMenu(undefined);
       sticky.dispose();
+      folds.dispose();
       range.dispose();
       decorations.dispose();
       marks.dispose();

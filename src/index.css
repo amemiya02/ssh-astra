@@ -231,6 +231,24 @@
   100% { opacity: 0; }
 }
 
+/* The row a folded command's output left: how many rows it hides; a click unfolds it. The Terminal's font and colour are set inline. */
+.xterm .terminal-command-fold {
+  box-sizing: border-box;
+  padding-inline: 1ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  opacity: 0.65;
+  border-radius: 3px;
+  background: color-mix(in oklch, currentColor 8%, transparent);
+}
+
+.xterm .terminal-command-fold:hover {
+  opacity: 0.9;
+  background: color-mix(in oklch, currentColor 14%, transparent);
+}
+
 /* The command line pinned over the top rows of its output; the Terminal's font and colours are set inline. */
 .xterm .terminal-sticky-command {
   position: absolute;

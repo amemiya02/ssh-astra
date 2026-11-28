@@ -1,8 +1,8 @@
-import { ClipboardCopy, Copy, RotateCcw, ScrollText } from "lucide-react";
+import { ClipboardCopy, Copy, FoldVertical, RotateCcw, ScrollText, UnfoldVertical } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { copyTextWithToast } from "@/features/toasts/copyFeedback";
-import type { CommandMark } from "./command-marks";
+import type { CommandMark, CommandMarks } from "./command-marks";
 
 interface ItemsProps {
   mark: CommandMark;
@@ -11,7 +11,11 @@ interface ItemsProps {
   /** Whether the Terminal shows an empty prompt to run the command at. */
   canRerun: boolean;
   rerun(commandLine: string): void;
+  /** Folds or unfolds the command's output. */
+  folds: CommandFolds;
 }
+
+export type CommandFolds = Pick<CommandMarks, "canFold" | "folded" | "fold" | "unfold">;
 
 interface Props extends ItemsProps {
   /** The mark's box, relative to the Terminal surface. */
@@ -21,8 +25,8 @@ interface Props extends ItemsProps {
   onClose(): void;
 }
 
-/** Copy a command, its output or both, or run it again: the items of a Command mark's menu. */
-export function CommandMarkMenuItems({ mark, output, canRerun, rerun }: ItemsProps) {
+/** Copy a command, its output or both, fold its output, or run it again: the items of a Command mark's menu. */
+export function CommandMarkMenuItems({ mark, output, canRerun, rerun, folds }: ItemsProps) {
   const { t } = useTranslation();
   const commandLine = mark.commandLine || undefined;
   const text = output();
@@ -44,6 +48,17 @@ export function CommandMarkMenuItems({ mark, output, canRerun, rerun }: ItemsPro
         <ClipboardCopy />{t("terminal.commandMark.copyCommandAndOutput")}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
+      {folds.folded(mark)
+        ? (
+          <DropdownMenuItem onSelect={() => folds.unfold(mark)}>
+            <UnfoldVertical />{t("terminal.commandMark.unfold")}
+          </DropdownMenuItem>
+        )
+        : (
+          <DropdownMenuItem disabled={!folds.canFold(mark)} onSelect={() => folds.fold(mark)}>
+            <FoldVertical />{t("terminal.commandMark.fold")}
+          </DropdownMenuItem>
+        )}
       <DropdownMenuItem disabled={!commandLine || !canRerun} onSelect={() => { if (commandLine) rerun(commandLine); }}>
         <RotateCcw />{t("terminal.commandMark.rerun")}
       </DropdownMenuItem>

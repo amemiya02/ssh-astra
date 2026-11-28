@@ -999,7 +999,16 @@
       "copyCommand": "Copy command",
       "copyOutput": "Copy output",
       "copyCommandAndOutput": "Copy command and output",
-      "rerun": "Run again"
+      "rerun": "Run again",
+      "fold": "Fold output",
+      "unfold": "Unfold output"
+    },
+    "commandFold": {
+      "rows_one": "{{count}} row folded",
+      "rows_other": "{{count}} rows folded",
+      "unfold": "Click to unfold",
+      "foldAll": "Fold all command output",
+      "unfoldAll": "Unfold all command output"
     },
     "stickyCommand": {
       "goTo": "Go to command"

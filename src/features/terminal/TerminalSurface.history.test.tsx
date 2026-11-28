@@ -467,6 +467,33 @@ describe("the Command mark menu", () => {
       await receive("");
       items = await openMenu(container, 1);
       expect(item(items, "Run again").getAttribute("aria-disabled")).toBe("true");
+      expect(item(items, "Fold output").getAttribute("aria-disabled")).toBe("true");
+    } finally { close(); }
+  });
+
+  it("folds a command's output behind a labelled row, which unfolds it on a click", async () => {
+    const mounted = await mount();
+    const { container, close } = mounted;
+    vi.mocked(writeClipboardText).mockResolvedValue(undefined);
+    const placeholder = () => container.querySelector<HTMLElement>(".terminal-command-fold");
+    try {
+      await run(mounted, "ls -a", "one\r\ntwo", 0);
+      await run(mounted, "true", "", 0);
+      expect(item(await openMenu(container, 1), "Fold output").getAttribute("aria-disabled")).toBe("true");
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+
+      await choose(container, "Fold output", 0);
+      await vi.waitFor(() => expect(placeholder()?.textContent).toBe("2 rows folded"));
+      expect(placeholder()?.title).toBe("Click to unfold");
+      await choose(container, "Copy output", 0);
+      expect(writeClipboardText).toHaveBeenLastCalledWith("one\ntwo");
+
+      await choose(container, "Unfold output", 0);
+      await vi.waitFor(() => expect(placeholder()).toBeNull());
+      await choose(container, "Fold output", 0);
+      await vi.waitFor(() => expect(placeholder()).not.toBeNull());
+      await act(async () => { placeholder()!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await vi.waitFor(() => expect(placeholder()).toBeNull());
     } finally { close(); }
   });
 });
@@ -551,7 +578,7 @@ describe("the Command outline", () => {
       await vi.waitFor(() => expect(rows()).toHaveLength(1));
 
       let items = await openActions(0);
-      expect(items.map((item) => item.textContent)).toEqual(["Copy command", "Copy output", "Copy command and output", "Run again"]);
+      expect(items.map((item) => item.textContent)).toEqual(["Copy command", "Copy output", "Copy command and output", "Fold output", "Run again"]);
       await act(async () => {
         items[1]!.click();
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -559,7 +586,7 @@ describe("the Command outline", () => {
       expect(writeClipboardText).toHaveBeenLastCalledWith("one\ntwo");
 
       items = await openActions(0);
-      await act(async () => items[3]!.click());
+      await act(async () => items[4]!.click());
       expect(writes()).toEqual([{ id: 42, data: "\x1b[200~ls -a\x1b[201~\r", generation: 0 }]);
     } finally { mounted.close(); }
   });

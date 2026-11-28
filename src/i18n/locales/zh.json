@@ -999,7 +999,16 @@
       "copyCommand": "复制命令",
       "copyOutput": "复制输出",
       "copyCommandAndOutput": "复制命令和输出",
-      "rerun": "重新执行"
+      "rerun": "重新执行",
+      "fold": "折叠输出",
+      "unfold": "展开输出"
+    },
+    "commandFold": {
+      "rows_one": "已折叠 {{count}} 行",
+      "rows_other": "已折叠 {{count}} 行",
+      "unfold": "点击展开",
+      "foldAll": "折叠全部命令输出",
+      "unfoldAll": "展开全部命令输出"
     },
     "stickyCommand": {
       "goTo": "回到这条命令"

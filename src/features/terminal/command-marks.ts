@@ -1,5 +1,6 @@
 import type { IMarker, Terminal } from "@xterm/xterm";
 import type { ShellIntegrationEvent } from "@/lib/ipc/terminal";
+import { hideRows, showRows, type HiddenRow } from "./buffer-fold";
 
 /** One executed command's place in a Terminal's screen history. */
 export interface CommandMark {
@@ -26,6 +27,8 @@ export interface CommandMarkSnapshot {
   cwd?: string;
   command?: Cell & { commandLine: string | null; startedAt: number };
   end?: Cell & { exitCode?: number; endedAt: number };
+  /** Its output was folded; the screen it travels with shows it unfolded. */
+  folded?: true;
 }
 
 type MarkerKind = "prompt" | "start" | "end";
@@ -41,7 +44,18 @@ interface Mark {
   cwd?: string;
   command?: Position & { commandLine: string | null; startedAt: number };
   end?: Position & { exitCode?: number; endedAt: number };
+  /** Its output rows taken out of the screen, and the blank row left in their place. */
+  fold?: { marker: IMarker; rows: HiddenRow[] };
   view: CommandMark;
+}
+
+/** Where a folded command's output was. */
+export interface Folded {
+  /** The normal-buffer line of the row left in place of its output, and its marker. */
+  line: number;
+  marker: IMarker;
+  /** How many rows of output it hides. */
+  rows: number;
 }
 
 const markerKinds: Partial<Record<ShellIntegrationEvent["type"], MarkerKind>> = {
@@ -104,10 +118,17 @@ export function attachCommandMarks(xterm: Terminal) {
     const index = marks.indexOf(mark);
     if (index === -1) return;
     marks.splice(index, 1);
+    forgetFold(mark);
     disposePosition(mark.prompt);
     disposePosition(mark.command);
     disposePosition(mark.end);
     if (mark.command) changed();
+  };
+
+  const forgetFold = (mark: Mark) => {
+    const fold = mark.fold;
+    mark.fold = undefined;
+    fold?.marker.dispose();
   };
 
   const watch = (mark: Mark, position: Position) => {
@@ -194,19 +215,36 @@ export function attachCommandMarks(xterm: Terminal) {
     changed();
   };
 
+  /** The rows from `from` to `to`, with every folded command's rows where its blank row stands. */
+  function* rowsBetween(from: Cell, to: Cell): Generator<{ row: HiddenRow; start: number; end: number; last: boolean }> {
+    const buffer = xterm.buffer.normal;
+    const folds = new Map(marks.flatMap(({ fold }) => fold ? [[fold.marker.line, fold.rows] as const] : []));
+    for (let line = from.line; line <= to.line; line++) {
+      const start = line === from.line ? from.column : 0;
+      const hidden = folds.get(line);
+      if (hidden) {
+        for (const [i, row] of hidden.entries()) yield { row, start: i === 0 ? start : 0, end: xterm.cols, last: false };
+        continue;
+      }
+      const row = buffer.getLine(line);
+      if (!row) return;
+      const last = line === to.line;
+      yield { row, start, end: last ? to.column : xterm.cols, last };
+    }
+  }
+
   /** The text between two cells, with soft-wrapped rows joined into logical lines; at most `maxLines` of them. */
   const textBetween = (from: Cell, to: Cell, maxLines = Infinity): string => {
-    const buffer = xterm.buffer.normal;
     const lines: string[] = [];
     let text = "";
-    for (let row = from.line; row <= to.line && lines.length < maxLines; row++) {
-      const line = buffer.getLine(row);
-      if (!line) break;
-      const start = row === from.line ? from.column : 0;
-      const last = row === to.line;
-      if (last && to.column <= start && text === "") break;
-      const wraps = !last && buffer.getLine(row + 1)?.isWrapped === true;
-      text += line.translateToString(!wraps, start, last ? to.column : xterm.cols);
+    const rows = rowsBetween(from, to);
+    let next = rows.next();
+    while (!next.done && lines.length < maxLines) {
+      const { row, start, end, last } = next.value;
+      if (last && end <= start && text === "") break;
+      next = rows.next();
+      const wraps = !last && !next.done && next.value.row.isWrapped;
+      text += row.translateToString(!wraps, start, end);
       if (!wraps) {
         lines.push(text.replace(/ +$/, ""));
         text = "";
@@ -214,6 +252,58 @@ export function attachCommandMarks(xterm: Terminal) {
     }
     return lines.join("\n");
   };
+
+  /** The rows a finished command's output takes: whole logical lines from its first to before its end. */
+  const foldable = (mark: Mark): { first: number; last: number } | undefined => {
+    if (!mark.command || !mark.end || mark.fold) return;
+    const buffer = xterm.buffer.normal;
+    let first = mark.command.marker.line + (mark.command.column > 0 ? 1 : 0);
+    while (buffer.getLine(first)?.isWrapped) first++;
+    let last = mark.end.marker.line - 1;
+    // A last line the next prompt continues stays, whole.
+    while (last >= first && buffer.getLine(last + 1)?.isWrapped) last--;
+    return last > first ? { first, last } : undefined;
+  };
+
+  const fold = (mark: Mark): boolean => {
+    const rows = foldable(mark);
+    if (!rows) return false;
+    xterm.clearSelection();
+    const hidden = hideRows(xterm, rows.first, rows.last);
+    if (!hidden) return false;
+    const record = { marker: hidden.marker, rows: hidden.rows };
+    mark.fold = record;
+    hidden.marker.onDispose(() => {
+      // Trimmed or cleared history takes the hidden rows along.
+      if (mark.fold !== record) return;
+      mark.fold = undefined;
+      changed();
+    });
+    return true;
+  };
+
+  const unfold = (mark: Mark, followBottom: boolean): boolean => {
+    const record = mark.fold;
+    if (!record) return false;
+    xterm.clearSelection();
+    mark.fold = undefined;
+    showRows(xterm, record.marker.line, record.rows, followBottom);
+    record.marker.dispose();
+    return true;
+  };
+
+  const folded = () => marks.filter((mark) => mark.fold);
+
+  // Rows taken out of the screen would miss its reflow: put them back for it and fold again after.
+  const resize = xterm.resize;
+  const resizeOpen = (cols: number, rows: number) => {
+    const open = cols === xterm.cols ? [] : folded();
+    open.forEach((mark) => unfold(mark, true));
+    resize.call(xterm, cols, rows);
+    open.forEach(fold);
+    if (open.length > 0) changed();
+  };
+  xterm.resize = resizeOpen;
 
   const outputText = (mark: Mark | undefined, maxLines?: number): string | undefined => {
     if (!mark?.command) return;
@@ -342,26 +432,80 @@ export function attachCommandMarks(xterm: Terminal) {
       const rows = mark.command.marker.line - marker.line + (mark.command.column > 0 ? 1 : 0);
       return { marker, rows: Math.min(Math.max(rows, 1), xterm.rows) };
     },
-    /** Selects the output of the newest finished command. */
+    /** Selects the output of the newest finished command, unfolding it first. */
     selectOutput(): boolean {
       const mark = finished();
       if (xterm.buffer.active.type !== "normal" || !mark?.command || !mark.end) return false;
+      if (unfold(mark, false)) changed();
       const { command, end } = mark;
       const length = (end.marker.line - command.marker.line) * xterm.cols + end.column - command.column;
       if (length > 0) xterm.select(command.column, command.marker.line, length);
       else xterm.clearSelection();
       return true;
     },
+    /**
+     * Whether a command's output can be folded now: it has finished, takes at
+     * least two rows and the normal buffer is shown.
+     */
+    canFold(view: CommandMark): boolean {
+      const mark = marks.find((candidate) => candidate.view === view);
+      return xterm.buffer.active.type === "normal" && mark !== undefined && foldable(mark) !== undefined;
+    },
+    /**
+     * Hides a finished command's output, leaving its prompt and command line
+     * and one blank row where the output was. The selection is cleared; search
+     * and selection see only the blank row until it is unfolded. False if it
+     * cannot be folded.
+     */
+    fold(view: CommandMark): boolean {
+      const mark = marks.find((candidate) => candidate.view === view);
+      if (xterm.buffer.active.type !== "normal" || !mark || !fold(mark)) return false;
+      changed();
+      return true;
+    },
+    /** Shows a folded command's output again, keeping the view's top row. False if it was not folded. */
+    unfold(view: CommandMark): boolean {
+      const mark = marks.find((candidate) => candidate.view === view);
+      if (xterm.buffer.active.type !== "normal" || !mark || !unfold(mark, false)) return false;
+      changed();
+      return true;
+    },
+    /** Where a folded command's blank row stands and how many rows it hides; nothing if it is not folded. */
+    folded(view: CommandMark): Folded | undefined {
+      const fold = marks.find((candidate) => candidate.view === view)?.fold;
+      return fold && { line: fold.marker.line, marker: fold.marker, rows: fold.rows.length };
+    },
+    /** Folds every finished command that can be; false if none could. */
+    foldAll(): boolean {
+      if (xterm.buffer.active.type !== "normal") return false;
+      // Newest first, so a fold never moves the rows of one still to come.
+      const done = [...marks].reverse().filter(fold).length > 0;
+      if (done) changed();
+      return done;
+    },
+    /** Unfolds every folded command, staying at the bottom if the view was there; false if none was folded. */
+    unfoldAll(): boolean {
+      if (xterm.buffer.active.type !== "normal") return false;
+      const done = folded().reverse().filter((mark) => unfold(mark, true)).length > 0;
+      if (done) changed();
+      return done;
+    },
+    /** Unfolds every command first: the screen is read after this, for the Tab move. */
     snapshot(): CommandMarkSnapshot[] {
-      return marks.map(({ prompt, cwd, command, end }) => ({
-        prompt: cell(prompt),
-        cwd,
-        command: command && { ...cell(command), commandLine: command.commandLine, startedAt: command.startedAt },
-        end: end && { ...cell(end), exitCode: end.exitCode, endedAt: end.endedAt },
+      const open = new Set(folded());
+      open.forEach((mark) => unfold(mark, true));
+      if (open.size > 0) changed();
+      return marks.map((mark) => ({
+        prompt: cell(mark.prompt),
+        cwd: mark.cwd,
+        command: mark.command && { ...cell(mark.command), commandLine: mark.command.commandLine, startedAt: mark.command.startedAt },
+        end: mark.end && { ...cell(mark.end), exitCode: mark.end.exitCode, endedAt: mark.end.endedAt },
+        ...(open.has(mark) && { folded: true as const }),
       }));
     },
     /** Call once the moved screen is written, before it is resized to its new home. */
     restore(snapshot: readonly CommandMarkSnapshot[] | undefined) {
+      const toFold: Mark[] = [];
       for (const saved of snapshot ?? []) {
         const prompt = at(saved.prompt);
         const command = saved.command && at(saved.command);
@@ -379,10 +523,14 @@ export function attachCommandMarks(xterm: Terminal) {
           mark.end = { ...end, exitCode: saved.end.exitCode, endedAt: saved.end.endedAt };
           watch(mark, end);
         }
+        if (saved.folded) toFold.push(mark);
       }
+      // Newest first, so a fold never moves the rows of one still to come.
+      toFold.reverse().forEach(fold);
       changed();
     },
     dispose() {
+      if (xterm.resize === resizeOpen) Reflect.deleteProperty(xterm, "resize");
       osc.dispose();
       pending.splice(0).forEach(({ position }) => disposePosition(position));
       listeners.clear();

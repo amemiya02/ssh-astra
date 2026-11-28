@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { useTheme } from "@/theme/theme-context";
 import { resolveTerminalTheme, terminalSearchDecorations } from "@/theme/terminal-themes";
 import type { HostId } from "@/lib/ipc/hosts";
+import { CommandFoldMenuItems } from "./CommandFoldMenuItems";
 import { CommandHistoryDialog } from "./CommandHistoryDialog";
 import { PasteConfirmDialog } from "./PasteConfirmDialog";
 import { TerminalOutputMenuItems } from "./TerminalOutputMenuItems";
@@ -426,6 +427,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
             <ContextMenuItem onSelect={() => xtermRef.current?.clear()}>
               <Eraser />{t("terminal.menu.clear")}
             </ContextMenuItem>
+            {paneId !== undefined && <CommandFoldMenuItems paneId={paneId} />}
             {paneMenu && (
               <>
                 <ContextMenuSeparator />
