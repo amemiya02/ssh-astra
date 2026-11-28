@@ -10,6 +10,7 @@ import { fileBrowsers } from "@/features/files/fileBrowsers";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { BroadcastPaneContext, createBroadcast } from "@/features/workspace/broadcast";
 import { paneSignals } from "@/features/workspace/pane-signals";
+import { createTabActivity, TabActivityContext } from "@/features/workspace/tab-activity";
 import { startI18n } from "@/i18n";
 import type { ConnectProgress } from "@/lib/ipc/connect";
 import type { Host } from "@/lib/ipc/hosts";
@@ -662,4 +663,64 @@ it("tells its tab while a sign-in question waits for an answer", async () => {
     });
   }
   expect(paneSignals.get("asking")?.needsInput).toBeFalsy();
+});
+
+it("notifies for its tab's own settings and points the notification at the tab", async () => {
+  await startSettings({ load: async () => ({}), save: async () => undefined });
+  const focused = true;
+  const activity = createTabActivity({ windowFocused: () => focused });
+  activity.updateWorkspace("other", ["other", "work"], new Map([["work", { finish: true, output: true }]]));
+  const focus = vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  act(() => root.render(
+    <TabActivityContext.Provider value={{ activity, tabId: "work" }}>
+      <RemoteTerminalView paneId="watched" host={host} active={false} onEditHost={() => {}} onClose={() => {}} />
+    </TabActivityContext.Provider>,
+  ));
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal); });
+    const [, args] = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")!;
+    const { onEvent } = args as { onEvent: { onmessage: (message: TerminalMessage) => void } };
+    const emit = (message: TerminalMessage) => act(() => onEvent.onmessage(message));
+    const notifications = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "notification_show");
+
+    // A short command in a hidden tab of the focused window: the tab's setting wins over the threshold.
+    emit({ shellIntegration: { type: "availability", status: "available" } });
+    emit({ shellIntegration: { type: "commandStart", commandLine: "ls" } });
+    clock.mockReturnValue(1_200);
+    emit({ shellIntegration: { type: "commandEnd", exitCode: 0 } });
+    expect(notifications()).toEqual([["notification_show", {
+      title: "Command finished on Production",
+      body: "ls · Exit code 0",
+      tab: "work",
+      whileFocused: true,
+    }]]);
+
+    emit(Array.from(new TextEncoder().encode("line 1\r\n")));
+    emit(Array.from(new TextEncoder().encode("line 2\r\n")));
+    expect(notifications().slice(1)).toEqual([["notification_show", {
+      title: "New output on Production",
+      body: "Output arrived while you were away from this tab.",
+      tab: "work",
+      whileFocused: true,
+    }]]);
+
+    // Shown in the focused window: nothing.
+    activity.updateWorkspace("work", ["other", "work"], new Map([["work", { finish: true, output: true }]]));
+    emit({ shellIntegration: { type: "commandStart", commandLine: "ls" } });
+    emit({ shellIntegration: { type: "commandEnd", exitCode: 0 } });
+    emit(Array.from(new TextEncoder().encode("line 3\r\n")));
+    expect(notifications()).toHaveLength(2);
+  } finally {
+    focus.mockRestore();
+    clock.mockRestore();
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+  }
 });

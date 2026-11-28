@@ -1,4 +1,5 @@
 import { hostHue } from "@/features/hosts/hostHue";
+import type { TabNotify } from "@/features/notifications/notification-policy";
 import type { TerminalTitleSource } from "@/features/terminal/terminal-prefs";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
@@ -94,6 +95,8 @@ export interface Tab {
   customTitle?: string;
   color?: AnsiHue;
   locked?: boolean;
+  /** Desktop notifications this tab asks for; absent when it asks for none. */
+  notify?: TabNotify;
 }
 
 export interface TabsState {
@@ -105,6 +108,7 @@ export type TabMenuAction =
   | { type: "renameTab"; id: string; title: string }
   | { type: "setTabColor"; id: string; color: AnsiHue | undefined }
   | { type: "setTabLocked"; id: string; locked: boolean }
+  | { type: "setTabNotify"; id: string; event: keyof TabNotify; on: boolean }
   | { type: "duplicateTab"; id: string; tabId: string; paneIds: string[] }
   | { type: "close"; id: string }
   | { type: "closeOthers"; id: string }
@@ -312,6 +316,13 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       return updateTab(state, action.id, { color: action.color });
     case "setTabLocked":
       return updateTab(state, action.id, { locked: action.locked });
+    case "setTabNotify": {
+      const tab = state.tabs.find((tab) => tab.id === action.id);
+      if (!tab) return state;
+      const notify: TabNotify = { ...tab.notify, [action.event]: true };
+      if (!action.on) delete notify[action.event];
+      return updateTab(state, action.id, { notify: Object.keys(notify).length ? notify : undefined });
+    }
     case "activate":
       if (!state.tabs.some((t) => t.id === action.id)) return state;
       return { ...state, activeId: action.id };
@@ -449,10 +460,21 @@ function duplicateTab(state: TabsState, { id, tabId, paneIds }: Extract<TabsActi
     activePaneId: copies.get(activePane(source).id)!.id,
     customTitle: source.customTitle,
     color: source.color,
+    notify: source.notify,
   };
   const tabs = [...state.tabs];
   tabs.splice(index + 1, 0, copy);
   return { tabs, activeId: tabId };
+}
+
+/** What each tab asks to be notified about, for the window's tab activity. */
+export function tabNotifySettings(tabs: readonly Tab[]): Map<string, TabNotify> {
+  return new Map(tabs.flatMap((tab) => tab.notify ? [[tab.id, tab.notify] as const] : []));
+}
+
+/** A tab whose notifications mean something: one with a Terminal in it. */
+export function hasTerminal(tab: Tab): boolean {
+  return tabPanes(tab).some((pane) => pane.kind === "local-terminal" || pane.kind === "remote-terminal");
 }
 
 /** Preview the same close the workspace will apply, including its locked-tab guards. */

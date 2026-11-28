@@ -442,6 +442,8 @@
     "save": "保存",
     "cancel": "取消",
     "lock": "锁定标签",
+    "notifyOnFinish": "命令结束时通知",
+    "notifyOnOutput": "有新输出时通知",
     "locked": "已锁定",
     "unreadOutput": "终端有未读输出",
     "terminalBell": "终端响铃",
@@ -952,6 +954,10 @@
       "title": "{{host}} 上的命令已结束",
       "body": "{{command}} · 退出码 {{exitCode}}",
       "exitCode": "退出码 {{exitCode}}"
+    },
+    "tabOutput": {
+      "title": "{{host}} 有新输出",
+      "body": "你离开这个标签时有新的输出。"
     },
     "terminal": {
       "title": "Terminal 通知"

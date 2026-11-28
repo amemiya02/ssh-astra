@@ -13,8 +13,11 @@ type NotificationSource =
 
 const lastTerminalMessage = new WeakMap<AbortSignal, number>();
 
-/** Localized, best-effort desktop notifications. Callers also keep their in-app feedback. */
-export function notifySystem(source: NotificationSource, message: (t: TFunction) => NotificationText): void {
+/**
+ * Localized, best-effort desktop notifications. Callers also keep their in-app feedback.
+ * With a `tab`, a click on the notification goes back to that tab.
+ */
+export function notifySystem(source: NotificationSource, message: (t: TFunction) => NotificationText, tab?: string): void {
   if (!isTauri()) return;
 
   const terminal = source.category === "terminal" ? source.terminal : undefined;
@@ -31,5 +34,14 @@ export function notifySystem(source: NotificationSource, message: (t: TFunction)
   })) return;
 
   if (terminal) lastTerminalMessage.set(terminal, now);
-  void showDesktopNotification(message(i18n.t)).catch(() => undefined);
+  void showDesktopNotification(message(i18n.t), tab === undefined ? undefined : { tab }).catch(() => undefined);
+}
+
+/**
+ * A notification a tab asked for from its menu. The caller has already applied the policy
+ * (`commandFinishedNotice`, `shouldNotifyOutput`), so it shows while a hidden tab's Window has focus too.
+ */
+export function notifyTab(tab: string, message: (t: TFunction) => NotificationText): void {
+  if (!isTauri()) return;
+  void showDesktopNotification(message(i18n.t), { tab, whileFocused: true }).catch(() => undefined);
 }
