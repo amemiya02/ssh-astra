@@ -183,7 +183,7 @@ export function TabStrip({
     if (event.key === "Delete") {
       event.preventDefault();
       const tab = visible[index];
-      if (tab && !tab.locked && !tab.tmux) onTabAction({ type: "close", id: tab.id });
+      if (tab && !tab.locked) onTabAction({ type: "close", id: tab.id });
       return;
     }
     const step = vertical ? { ArrowDown: 1, ArrowUp: -1 }[event.key] : { ArrowRight: 1, ArrowLeft: -1 }[event.key];
@@ -298,7 +298,7 @@ export function TabStrip({
             ? "bg-surface text-foreground border-border"
             : "text-muted-foreground hover:bg-accent/60 hover:text-foreground active:bg-accent border-transparent",
         )}
-        onAuxClick={() => !tab.locked && !tab.tmux && onTabAction({ type: "close", id: tab.id })}
+        onAuxClick={() => !tab.locked && onTabAction({ type: "close", id: tab.id })}
         menu={<TabMenu
           tab={tab}
           vertical={vertical}
@@ -332,7 +332,7 @@ export function TabStrip({
           role="tab"
           aria-selected={active}
           aria-controls={tabPanelId(tab.id)}
-          aria-keyshortcuts={tab.locked || tab.tmux ? undefined : "Delete"}
+          aria-keyshortcuts={tab.locked ? undefined : "Delete"}
           aria-label={label}
           tabIndex={!hidden && tab.id === focusableTabId ? 0 : -1}
           title={label}
@@ -400,8 +400,7 @@ export function TabStrip({
             style={tab.color ? { backgroundColor: `var(--ansi-${tab.color}-ink)` } : undefined}
           />
         )}
-        {/* tmux closes a tmux window's tab. */}
-        {renaming || tab.tmux ? null : tab.locked ? (
+        {renaming ? null : tab.locked ? (
           <span aria-hidden className={cn(
             "text-muted-foreground grid shrink-0 place-items-center",
             compact ? "absolute right-0.5 bottom-0.5 size-3" : "mr-1 size-5",

@@ -89,7 +89,9 @@ import {
   type TabsState,
 } from "@/features/workspace/tabs";
 import { useTray } from "@/features/workspace/use-tray";
-import { closedTabPaneIds, workspaceReducer, type WorkspaceState } from "@/features/workspace/closed-tabs";
+import { closedTabPaneIds, workspaceReducer, type WorkspaceAction, type WorkspaceState } from "@/features/workspace/closed-tabs";
+import { tmuxViews } from "@/features/tmux/tmux-view";
+import { tmuxRequestFor } from "@/features/tmux/tmux-workspace";
 import { useNotificationTabs } from "@/features/notifications/use-notification-tabs";
 import { ShortcutCaptureContext, useWorkspaceShortcuts } from "@/features/workspace/use-workspace-shortcuts";
 import { serializeWorkspaceLayout, workspaceLayoutSetting } from "@/features/workspace/workspace-layout";
@@ -131,12 +133,28 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   const { prefs: { titleSource, titleTemplate } } = useTerminalPrefs();
   // Privacy mode keeps no closed tabs to reopen.
   // A tab moved here is shown at once: panes waiting for their tab to be shown start connecting.
-  const [state, dispatch] = useReducer(workspaceReducer, initialTabs, (initial): WorkspaceState => {
+  const [state, applyWorkspace] = useReducer(workspaceReducer, initialTabs, (initial): WorkspaceState => {
     const tabs = queueShownTab(initial);
     return getSetting(privacyModeSetting) ? { ...tabs, closedTabsOff: true } : tabs;
   });
+  // tmux lays out its windows' tabs: what the user does to one is asked of tmux too (`tmuxRequestFor`).
+  const stateRef = useRef(state);
+  useLayoutEffect(() => {
+    stateRef.current = state;
+  });
+  const dispatch = useCallback((action: WorkspaceAction) => {
+    const request = action.type === "reopenClosedTab" || action.type === "keepClosedTabs"
+      ? undefined
+      : tmuxRequestFor(stateRef.current, action);
+    if (request) {
+      void tmuxViews.get(request.view)?.run(request.actions).then((refused) => {
+        if (refused !== undefined) showToast((t) => t("terminal.tmuxView.refused", { message: refused }), "error");
+      }, () => undefined);
+    }
+    applyWorkspace(action);
+  }, []);
   const { tabs, activeId } = state;
-  useEffect(() => dispatch({ type: "keepClosedTabs", keep: !privacyMode }), [privacyMode]);
+  useEffect(() => dispatch({ type: "keepClosedTabs", keep: !privacyMode }), [dispatch, privacyMode]);
   const [resourceHistories] = useState<ResourceHistories>(() => new Map());
   const [moving, setMoving] = useState(incomingMove !== undefined);
   // A Terminal pane that closes takes its saved screen with it, once its tab can no longer be reopened.
@@ -218,7 +236,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
     // Reopening is restoring: its panes show the screens they had.
     savedScreens.expect(closedTabPaneIds([next]));
     dispatch({ type: "reopenClosedTab", hosts: hostsStore.getState().tree.hosts, mode: getSetting(workspaceSetting).restoreTabs });
-  }, [closedTabs]);
+  }, [closedTabs, dispatch]);
 
   const focused = activeTab(state);
   const canSplitFocused = focused !== undefined && canSplit(focused);
@@ -342,7 +360,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       dispatch({ type: "open", tabId, pane });
       return tabId;
     },
-    [],
+    [dispatch],
   );
   const openLocalTerminal = useCallback(() => openTab(localTerminal), [openTab]);
   const openRemoteTerminal = useCallback(
@@ -412,13 +430,13 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   useEffect(() => {
     if (updatable && startupTabsAcrossWindows !== null) return checkOnStartup(updatesStore, () => getSetting(updateSetting));
   }, [startupTabsAcrossWindows]);
-  const retitle = useCallback((paneId: string, title: string) => dispatch({ type: "retitle", paneId, title }), []);
+  const retitle = useCallback((paneId: string, title: string) => dispatch({ type: "retitle", paneId, title }), [dispatch]);
   const setStatus = useCallback(
     (paneId: string, status: ConnectionStatus, reconnecting?: ReconnectProgress) => {
       fileBrowsers.connectionChanged(paneId, status);
       dispatch({ type: "status", paneId, status, reconnecting });
     },
-    [],
+    [dispatch],
   );
 
   /**
@@ -452,8 +470,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       showToast((t) => t("window.openFailed"), "error");
     });
   }, []);
-  const activateTab = useCallback((id: string) => dispatch({ type: "activate", id }), []);
-  const focusPane = useCallback((paneId: string) => dispatch({ type: "focusPane", paneId }), []);
+  const activateTab = useCallback((id: string) => dispatch({ type: "activate", id }), [dispatch]);
+  const focusPane = useCallback((paneId: string) => dispatch({ type: "focusPane", paneId }), [dispatch]);
   const openHosts = useMemo(() => openHostPanes(state), [state]);
   const paletteTabs = useMemo(
     (): PaletteTab[] =>
@@ -592,7 +610,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
             run: () => dispatch({ type: "resizePane", direction }),
           })),
       ];
-    }, [focusedLayout, focusedPaneId, paneMaximized, shortcuts, t]),
+    }, [dispatch, focusedLayout, focusedPaneId, paneMaximized, shortcuts, t]),
   );
 
   function runWorkspaceCommand(command: WorkspaceCommand) {
@@ -626,8 +644,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       case "renameTab": {
         // The tab with keyboard focus on the strip, else the active one.
         const target = tabs.find(({ id }) => document.activeElement?.id === tabButtonId(id)) ?? tab;
-        // tmux names a tmux window's tab.
-        if (target && !target.tmux) setRenamingTabId(target.id);
+        if (target) setRenamingTabId(target.id);
         return;
       }
       case "toggleFocusMode":
@@ -822,7 +839,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
               onLocalCwd={(paneId, cwd) => dispatch({ type: "localCwd", paneId, cwd })}
               onTmux={(paneId, change) => dispatch(change.type === "view"
                 ? { type: "tmuxView", paneId, active: change.active }
-                : { type: "tmuxWindows", paneId, windows: change.windows, current: change.current })}
+                : { type: "tmuxWindows", paneId, windows: change.windows, current: change.current, chrome: change.chrome })}
               onStatusChange={setStatus}
               onTerminalEnded={(paneId, end) => {
                 // A Terminal leaving for another Window ends here without its shell ending.

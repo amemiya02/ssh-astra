@@ -1299,7 +1299,9 @@
       "inTerminalNotAtPrompt": "在终端内上传需要 shell 停在空提示符处。",
       "inTerminalFailed": "无法在这个终端里开始上传。",
       "actionBodyInTerminal": "把拖入的文件上传到 {{host}}，或在这个终端里用 trz 上传到 shell 的当前文件夹，或把它们在本机上的路径输入到 shell。",
-      "inTerminalBroadcasting": "广播正在向这个终端输入时，无法在终端内上传。"
+      "inTerminalBroadcasting": "广播正在向这个终端输入时，无法在终端内上传。",
+      "tmuxTitle": "上传这些文件吗？",
+      "tmuxBody": "tmux 正以控制模式在此终端中运行，应用无法在这里向 shell 输入路径或在终端中上传。改为将拖入的文件上传到 {{host}} 吗？"
     },
     "commandHistory": {
       "title": "命令历史",
@@ -1526,7 +1528,9 @@
     "tmuxView": {
       "active": "tmux 视图：tmux 正以控制模式在此终端中运行，在这里输入不会送到 shell。它的窗口是旁边的 tmux 标签。",
       "detach": "分离",
-      "paneLabel": "tmux 窗格 %{{pane}}"
+      "paneLabel": "tmux 窗格 %{{pane}}",
+      "unavailable": "在 tmux 窗格中，广播不会输入，不设置 Shell 集成，拖入的文件也不会在终端中上传。",
+      "refused": "tmux 没有执行：{{message}}"
     }
   },
   "proxy": {

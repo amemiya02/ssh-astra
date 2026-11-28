@@ -147,7 +147,7 @@ describe("TabStrip: renaming in place", () => {
 });
 
 describe("TabStrip: tmux view", () => {
-  it("groups a tmux view's window tabs, named by tmux, with no close button", () => {
+  it("groups a tmux view's window tabs, named by tmux, closed by asking tmux", () => {
     const tmuxHost = { id: "web", name: "web", address: "10.0.0.5", port: 22, user: "deploy", auth: { type: "password" as const }, jumpHost: null, groupId: null, forwards: [] };
     let state = tabsReducer(twoTabs, { type: "open", tabId: "gw", pane: { ...newPane({ kind: "remote-terminal", host: tmuxHost }, "g"), status: "connected" } });
     state = tabsReducer(state, { type: "tmuxView", paneId: "g", active: true });
@@ -155,7 +155,7 @@ describe("TabStrip: tmux view", () => {
       { id: 1, name: "vim", layout: parseTmuxLayout("b25d,80x24,0,0,1")! },
       { id: 2, name: "logs", layout: parseTmuxLayout("b25d,80x24,0,0,2")! },
     ] });
-    const { tab } = render(state);
+    const { tab, actions } = render(state);
 
     const vim = tab(tmuxTabId("g", 1));
     const group = vim.closest("[data-tmux-group]")!;
@@ -163,6 +163,9 @@ describe("TabStrip: tmux view", () => {
       "vim (tmux window)", "logs (tmux window)",
     ]);
     expect(tab("gw").closest("[data-tmux-group]")).toBeNull();
-    expect(group.querySelector('button[aria-label^="Close"]')).toBeNull();
+    act(() => group.querySelector<HTMLButtonElement>('button[aria-label="Close logs"]')!.click());
+    // The close goes to tmux (`tmuxRequestFor`); the tab goes once tmux closes the window.
+    expect(actions).toEqual([{ type: "close", id: tmuxTabId("g", 2) }]);
+    expect(tab(tmuxTabId("g", 2))).toBeTruthy();
   });
 });

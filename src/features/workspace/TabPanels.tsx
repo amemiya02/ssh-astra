@@ -16,6 +16,7 @@ import { TerminalPaneMenuContext } from "@/features/terminal/terminal-pane-menu"
 import { RemoteTerminalView } from "@/features/terminal/RemoteTerminalView";
 import { TmuxPaneView } from "@/features/tmux/TmuxPaneView";
 import type { TmuxWorkspaceChange } from "@/features/tmux/tmux-view";
+import { useTmuxArea } from "@/features/tmux/use-tmux-area";
 import type { Host, QuickConnectTarget } from "@/lib/ipc/hosts";
 import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
 import { cn } from "@/lib/utils";
@@ -239,9 +240,11 @@ function SplitPanes({ broadcast, tab, state, active, numbered, paneNode, onResiz
     onDragCancel: reset,
   });
   const targetBounds = target && panes.find(({ pane }) => pane.id === target.paneId)?.bounds;
+  // tmux's client takes the size of the tmux window's tab shown.
+  const tmuxArea = useTmuxArea(active ? tab.tmux : undefined);
 
   return (
-    <div className="absolute inset-0 overflow-hidden">
+    <div ref={tmuxArea} className="absolute inset-0 overflow-hidden">
       {panes.map(({ pane, bounds }, index) => {
         const focused = pane.id === tab.activePaneId;
         const shown = active && (!maximized || focused);
@@ -276,12 +279,11 @@ function SplitPanes({ broadcast, tab, state, active, numbered, paneNode, onResiz
                 className="bg-primary text-primary-foreground shadow-overlay pointer-events-none absolute top-1/2 left-1/2 z-20 grid size-10 -translate-x-1/2 -translate-y-1/2 place-content-center rounded-md text-lg font-semibold tabular-nums"
               >{index + 1}</span>
             )}
-            {split && !maximized && active && onPaneDrop && !tab.tmux && <PaneHandle paneId={pane.id} />}
+            {split && !maximized && active && onPaneDrop && <PaneHandle paneId={pane.id} />}
           </PaneFrame>
         );
       })}
-      {/* tmux lays out a tmux window's panes: no divider to drag. */}
-      {!maximized && !tab.tmux && dividers.map((divider) => (
+      {!maximized && dividers.map((divider) => (
         <PaneDivider
           key={divider.id}
           divider={divider}

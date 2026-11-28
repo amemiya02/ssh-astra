@@ -4,6 +4,8 @@ import type { Host } from "@/lib/ipc/hosts";
 import {
   canDuplicateTab,
   canSplit,
+  countTerminalsClosing,
+  paneDropAction,
   tabPanes,
   tabsReducer,
   tabTitle,
@@ -85,6 +87,18 @@ describe("tmux view: windows become tabs and panes become panes", () => {
     expect(closed.tabs.map((tab) => tab.id)).toEqual(["a", tmuxTabId("g", 2), "b"]);
   });
 
+  it("gives each pane room for its padding and scrollbar besides tmux's cells", () => {
+    const state = run(inTmuxView(), { type: "tmuxWindows", paneId: "g", chrome: { cols: 3, rows: 1 }, windows: [
+      window(1, "c0de,80x24,0,0{40x24,0,0,1,39x24,41,0[39x12,41,0,2,39x11,41,13,3]}"),
+    ] });
+
+    // 40 + 3 against 39 + 3, and 12 + 1 against 11 + 1.
+    expect(shape(state.tabs[1]!.layout)).toEqual({ horizontal: [
+      [0.506, "%1 40x24"],
+      [0.494, { vertical: [[0.52, "%2 39x12"], [0.48, "%3 39x11"]] }],
+    ] });
+  });
+
   it("holds more panes than a tab of the app may", () => {
     const cells = Array.from({ length: 10 }, (_, i) => `8x24,${i * 9},0,${i}`).join(",");
     const state = run(inTmuxView(), { type: "tmuxWindows", paneId: "g", windows: [window(1, `c0de,89x24,0,0{${cells}}`)] });
@@ -126,14 +140,23 @@ describe("tmux view: windows become tabs and panes become panes", () => {
     expect(run(left, { type: "tmuxWindows", paneId: "g", windows: [window(1, "b25d,80x24,0,0,1")] })).toBe(left);
   });
 
-  it("leaves a tmux window's layout, name and life to tmux", () => {
+  it("leaves a tmux window's layout, name and life to tmux, which the app asks", () => {
     const state = run(inTmuxView(),
       { type: "tmuxWindows", paneId: "g", windows: [window(1, "c0de,80x24,0,0{40x24,0,0,1,39x24,41,0,2}")], current: 1 });
     const tab = state.tabs[1]!;
     const [one, two] = tabPanes(tab);
 
-    expect(canSplit(tab)).toBe(false);
+    // Offered, but done by tmux (`tmuxRequestFor`).
+    expect(canSplit(tab)).toBe(true);
     expect(canDuplicateTab(tab)).toBe(false);
+    expect(tabsReducer(state, { type: "split", orientation: "vertical", pane: { id: "x", kind: "local-terminal" } })).toEqual(state);
+    expect(paneDropAction(state, { type: "pane", paneId: one!.id }, two!.id, "center")).toEqual(
+      { type: "movePane", paneId: one!.id, targetPaneId: two!.id, zone: "center" });
+    expect(paneDropAction(state, { type: "pane", paneId: one!.id }, one!.id, "left")).toBeUndefined();
+    expect(paneDropAction(state, { type: "tab", tabId: "b" }, one!.id, "left")).toBeUndefined();
+    // What tmux closes counts as Terminals closing, for the close confirmation.
+    expect(countTerminalsClosing(state, { type: "close", id: tab.id }, () => undefined)).toBe(2);
+    expect(countTerminalsClosing(state, { type: "closePane", paneId: one!.id }, () => undefined)).toBe(1);
     for (const action of [
       { type: "closePane", paneId: one!.id },
       { type: "close", id: tab.id },

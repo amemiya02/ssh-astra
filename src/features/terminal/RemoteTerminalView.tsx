@@ -65,10 +65,10 @@ function updateConnectionSteps(previous: ObservedProgress[], progress: ObservedP
 
 /**
  * Files dropped on the Terminal: first whether to upload them (`inTerminal`: an In-terminal transfer is offered,
- * the Host has `trz`), then (if the shell has not said) where to.
+ * the Host has `trz`; `tmux`: in tmux view, where only the upload works), then (if the shell has not said) where to.
  */
 type DropQuestion =
-  | { step: "action"; paths: string[]; inTerminal: boolean }
+  | { step: "action"; paths: string[]; inTerminal: boolean; tmux?: true }
   | { step: "destination"; paths: string[]; panelPath: string | null };
 
 interface PendingPrompt {
@@ -150,6 +150,8 @@ export function RemoteTerminalView({
   const [steps, setSteps] = useState<ObservedProgress[]>([]);
   const [dropQuestion, setDropQuestion] = useState<DropQuestion | null>(null);
   const [rememberDrop, setRememberDrop] = useState(false);
+  // In tmux view the core types nothing into the shell: dropped files can only be uploaded.
+  const inTmux = useRef(false);
 
   // Set while the Connection is down; the Terminal stays mounted under the overlay.
   const [recovery, setRecovery] = useState<Recovery | null>(null);
@@ -207,6 +209,10 @@ export function RemoteTerminalView({
   const dropped = async (paths: string[]) => {
     const action = getSetting(terminalSetting).remoteFileDrop;
     if (action === "upload") return uploadDropped(paths);
+    if (inTmux.current) {
+      setRememberDrop(false);
+      return setDropQuestion({ step: "action", paths, inTerminal: false, tmux: true });
+    }
     if (action === "path") return void typePaths(paths);
     // Offered only when the Host has the program; otherwise the question leaves it out.
     const inTerminal = await hasTrz();
@@ -424,7 +430,13 @@ export function RemoteTerminalView({
             uploadRef={uploadRef}
             durable={durable}
             savesScreen={!temporary}
-            onTmux={onTmux}
+            onTmux={(change) => {
+              if (change.type === "view") {
+                inTmux.current = change.active;
+                setDropQuestion(null);
+              }
+              onTmux?.(change);
+            }}
             onTitleChange={(title) => {
               const updated = shellTitle.current !== title;
               shellTitle.current = title;
@@ -449,19 +461,25 @@ export function RemoteTerminalView({
         {dropQuestion?.step === "action" && (
           <DialogContent showCloseButton={false}>
             <DialogHeader>
-              <DialogTitle>{t("terminal.fileDrop.actionTitle")}</DialogTitle>
+              <DialogTitle>{t(dropQuestion.tmux ? "terminal.fileDrop.tmuxTitle" : "terminal.fileDrop.actionTitle")}</DialogTitle>
               <DialogDescription>
-                {t(dropQuestion.inTerminal ? "terminal.fileDrop.actionBodyInTerminal" : "terminal.fileDrop.actionBody",
-                  { host: displayHost.name })}
+                {t(dropQuestion.tmux ? "terminal.fileDrop.tmuxBody"
+                  : dropQuestion.inTerminal ? "terminal.fileDrop.actionBodyInTerminal" : "terminal.fileDrop.actionBody",
+                { host: displayHost.name })}
               </DialogDescription>
             </DialogHeader>
-            <div className="flex items-center gap-2">
-              <Checkbox id={`${paneId}-drop-remember`} checked={rememberDrop} onCheckedChange={(next) => setRememberDrop(next === true)} />
-              <Label htmlFor={`${paneId}-drop-remember`} className="text-xs font-normal">{t("terminal.fileDrop.remember")}</Label>
-            </div>
+            {/* In tmux view uploading is the only choice: nothing to remember. */}
+            {!dropQuestion.tmux && (
+              <div className="flex items-center gap-2">
+                <Checkbox id={`${paneId}-drop-remember`} checked={rememberDrop} onCheckedChange={(next) => setRememberDrop(next === true)} />
+                <Label htmlFor={`${paneId}-drop-remember`} className="text-xs font-normal">{t("terminal.fileDrop.remember")}</Label>
+              </div>
+            )}
             <DialogFooter>
               <Button variant="outline" autoFocus onClick={() => setDropQuestion(null)}>{t("terminal.fileDrop.cancel")}</Button>
-              <Button variant="outline" onClick={() => chooseDropAction("path")}>{t("terminal.fileDrop.typePaths")}</Button>
+              {!dropQuestion.tmux && (
+                <Button variant="outline" onClick={() => chooseDropAction("path")}>{t("terminal.fileDrop.typePaths")}</Button>
+              )}
               {dropQuestion.inTerminal && (
                 <Button variant="outline" onClick={() => chooseDropAction("inTerminal")}>{t("terminal.fileDrop.inTerminal")}</Button>
               )}
