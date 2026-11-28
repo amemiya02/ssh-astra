@@ -10,7 +10,7 @@
 //! the string terminator `ESC \`. Lines end with `\n`, or `\r\n` where the
 //! terminal translates newlines.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The start of a pane output line, as tmux prints it.
 const OUTPUT: &[u8] = b"%output %";
@@ -29,12 +29,12 @@ pub(crate) fn is_pane_output_line(line: &[u8]) -> bool {
 }
 
 /// A tmux window, `@<n>` in the protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WindowId(pub u32);
 
 /// A tmux pane, `%<n>` in the protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PaneId(pub u32);
 
