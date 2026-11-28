@@ -204,7 +204,9 @@ export function TerminalSurface({
       return e2eHooks ? write.then(() => e2eHooks?.trackInput(xterm, data.length)) : write;
     };
     const promptInput = trackShellPromptInput(xterm);
-    const marks = attachCommandMarks(xterm);
+    const marks = attachCommandMarks(xterm, {
+      integrated: () => ["available", "starting"].includes(shellIntegration.get(paneId).status),
+    });
     marksRef.current = marks;
     xtermRef.current = xterm;
     const decorations = attachCommandDecorations(xterm, marks, {
@@ -564,7 +566,9 @@ export function TerminalSurface({
     );
 
     const onData = xterm.onData((data) => {
-      if (id !== undefined) void sendInput(id, data);
+      if (id === undefined) return;
+      if (data === "\r") marks.enter();
+      void sendInput(id, data);
     });
     const onBufferChange = xterm.buffer.onBufferChange((buffer) => {
       if (buffer.type === "alternate") shellIntegration.invalidatePrompt(paneId);

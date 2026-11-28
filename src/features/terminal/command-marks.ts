@@ -29,6 +29,13 @@ export interface CommandMarkSnapshot {
   end?: Cell & { exitCode?: number; endedAt: number };
   /** Its output was folded; the screen it travels with shows it unfolded. */
   folded?: true;
+  /** Guessed from Enter without markers: only `prompt` is known. */
+  guess?: true;
+}
+
+export interface CommandMarkOptions {
+  /** Shell integration reports this Terminal's commands; Enter and other shells' markers then add none. */
+  integrated?: () => boolean;
 }
 
 type MarkerKind = "prompt" | "start" | "end";
@@ -89,13 +96,39 @@ function findLast<T>(items: readonly T[], matches: (item: T) => boolean): T | un
 
 const cell = ({ marker, column }: Position): Cell => ({ line: marker.line, column });
 
+/** A command line in OSC 633 `E`, where `\\` and `\xAB` escape bytes. */
+function unescapeCommandLine(text: string): string {
+  return text.replace(/\\(\\|x([0-9a-fA-F]{2}))/g, (_, escaped: string, hex?: string) =>
+    hex ? String.fromCharCode(parseInt(hex, 16)) : escaped);
+}
+
+function percentDecode(text: string): string | undefined {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The directory in an OSC 7 `file://host/path` report. */
+function cwdFromUrl(url: string): string | undefined {
+  const rest = url.startsWith("file://") ? url.slice("file://".length) : undefined;
+  const slash = rest?.indexOf("/") ?? -1;
+  return slash === -1 ? undefined : percentDecode(rest!.slice(slash));
+}
+
 /**
  * The Command marks of one Terminal. The parser records where each Shell
  * integration marker was drawn; the core's event for it, which arrives after
  * its whole chunk of output, supplies the command line and exit code.
+ * Without Shell integration, the OSC 133 / 633 markers a shell sends by
+ * itself make whole marks, and failing those `enter()` guesses them.
  */
-export function attachCommandMarks(xterm: Terminal) {
+export function attachCommandMarks(xterm: Terminal, options: CommandMarkOptions = {}) {
+  const integrated = options.integrated ?? (() => false);
   const marks: Mark[] = [];
+  /** Low-confidence marks where Enter was pressed, kept apart: they only serve jumping. */
+  const guesses: Mark[] = [];
   const pending: { kind: MarkerKind; position?: Position }[] = [];
   let lastJump: { mark: Mark; viewportY: number } | undefined;
   let selection: { anchor: number; start: number; end: number } | undefined;
@@ -131,6 +164,29 @@ export function attachCommandMarks(xterm: Terminal) {
     fold?.marker.dispose();
   };
 
+  const dropGuess = (mark: Mark) => {
+    const index = guesses.indexOf(mark);
+    if (index === -1) return;
+    guesses.splice(index, 1);
+    disposePosition(mark.prompt);
+  };
+
+  const viewOf = (mark: Mark): CommandMark => ({
+    get line() { return mark.prompt.marker.line; },
+    get commandLine() { return mark.command?.commandLine ?? null; },
+    get cwd() { return mark.cwd; },
+    get startedAt() { return mark.command?.startedAt ?? 0; },
+    get endedAt() { return mark.end?.endedAt; },
+    get exitCode() { return mark.end?.exitCode; },
+  });
+
+  const guess = (prompt: Position) => {
+    const mark: Mark = { prompt, view: undefined! };
+    mark.view = viewOf(mark);
+    guesses.push(mark);
+    prompt.marker.onDispose(() => dropGuess(mark));
+  };
+
   const watch = (mark: Mark, position: Position) => {
     // Trimmed screen history disposes the marker; the whole mark goes with it.
     position.marker.onDispose(() => drop(mark));
@@ -138,14 +194,7 @@ export function attachCommandMarks(xterm: Terminal) {
 
   const add = (prompt: Position, cwd: string | undefined): Mark => {
     const mark: Mark = { prompt, cwd, view: undefined! };
-    mark.view = {
-      get line() { return mark.prompt.marker.line; },
-      get commandLine() { return mark.command?.commandLine ?? null; },
-      get cwd() { return mark.cwd; },
-      get startedAt() { return mark.command?.startedAt ?? 0; },
-      get endedAt() { return mark.end?.endedAt; },
-      get exitCode() { return mark.end?.exitCode; },
-    };
+    mark.view = viewOf(mark);
     marks.push(mark);
     watch(mark, prompt);
     return mark;
@@ -172,6 +221,67 @@ export function attachCommandMarks(xterm: Terminal) {
   };
 
   const current = (): Mark | undefined => marks.at(-1);
+
+  // Prompt markers the shell sends for other terminals (OSC 133; OSC 633 also names the command line).
+  const shell: { seen: boolean; cwd?: string; input?: Position; commandLine?: string } = { seen: false };
+  const forgetInput = () => {
+    disposePosition(shell.input);
+    shell.input = undefined;
+    shell.commandLine = undefined;
+  };
+
+  const promptMarker = (data: string): boolean => {
+    if (integrated() || xterm.buffer.active.type !== "normal") return false;
+    const [kind, ...fields] = data.split(";");
+    const last = current();
+    if (kind === "A") {
+      shell.seen = true;
+      forgetInput();
+      if (last && !last.command) drop(last);
+      else if (last?.command && !last.end) finish(last, undefined);
+      const position = at(cursor());
+      if (position) add(position, shell.cwd);
+    } else if (kind === "B") {
+      forgetInput();
+      shell.input = at(cursor());
+    } else if (kind === "E" && fields[0] !== undefined) {
+      shell.commandLine = unescapeCommandLine(fields[0]);
+    } else if (kind === "C" && last && !last.command) {
+      const position = at(cursor());
+      if (position) {
+        const url = fields.find((field) => field.startsWith("cmdline_url="));
+        const typed = shell.input && textBetween(cell(shell.input), cursor()).trim();
+        const commandLine = shell.commandLine ?? (url && percentDecode(url.slice("cmdline_url=".length))) ?? typed;
+        last.command = { ...position, commandLine: commandLine || null, startedAt: Date.now() };
+        watch(last, position);
+        changed();
+      }
+      forgetInput();
+    } else if (kind === "D" && last?.command && !last.end) {
+      const code = fields[0] !== undefined && /^-?\d+$/.test(fields[0]) ? Number(fields[0]) : undefined;
+      finish(last, code);
+    } else if (kind === "P" && fields[0]?.startsWith("Cwd=")) {
+      shell.cwd = fields[0].slice("Cwd=".length);
+    }
+    return false;
+  };
+
+  /** Ends a running command where the cursor stands. */
+  const finish = (mark: Mark, exitCode: number | undefined) => {
+    const position = at(cursor());
+    if (!position) return;
+    mark.end = { ...position, exitCode, endedAt: Date.now() };
+    watch(mark, position);
+    changed();
+  };
+
+  const finalTerm = xterm.parser.registerOscHandler(133, promptMarker);
+  const vscode = xterm.parser.registerOscHandler(633, promptMarker);
+  const directory = xterm.parser.registerOscHandler(7, (data) => {
+    const cwd = cwdFromUrl(data);
+    if (cwd !== undefined) shell.cwd = cwd;
+    return false;
+  });
 
   const apply = (event: ShellIntegrationEvent, cwd: string | undefined) => {
     const kind = markerKinds[event.type];
@@ -201,18 +311,12 @@ export function attachCommandMarks(xterm: Terminal) {
 
   /** Ends a running command where the screen stands; its shell is gone. */
   const interrupt = () => {
+    shell.seen = false;
+    forgetInput();
     const last = current();
     if (!last) return;
-    if (!last.command) {
-      drop(last);
-      return;
-    }
-    if (last.end) return;
-    const position = at(cursor());
-    if (!position) return;
-    last.end = { ...position, endedAt: Date.now() };
-    watch(last, position);
-    changed();
+    if (!last.command) drop(last);
+    else if (!last.end) finish(last, undefined);
   };
 
   /** The rows from `from` to `to`, with every folded command's rows where its blank row stands. */
@@ -311,6 +415,9 @@ export function attachCommandMarks(xterm: Terminal) {
   };
 
   const executed = () => marks.filter((mark) => mark.command);
+  /** Every place to jump to, by line: executed commands and the guessed ones. */
+  const stops = () => guesses.length === 0 ? executed()
+    : [...executed(), ...guesses].sort((a, b) => a.prompt.marker.line - b.prompt.marker.line);
   const finished = () => findLast(marks, (mark) => mark.end !== undefined);
 
   /** The line just past the newest command: the current prompt, or below the cursor while a command runs. */
@@ -368,6 +475,18 @@ export function attachCommandMarks(xterm: Terminal) {
     event(event: ShellIntegrationEvent, cwd?: string) {
       xterm.write("", () => apply(event, cwd));
     },
+    /**
+     * The user pressed Enter. Without Shell integration or prompt markers from
+     * the shell, a cursor off the start of a line is taken as a command
+     * entered there: a low-confidence mark that only `jump` uses.
+     */
+    enter() {
+      if (integrated() || shell.seen || xterm.buffer.active.type !== "normal") return;
+      const here = cursor();
+      if (here.column === 0 || guesses.some((mark) => mark.prompt.marker.line === here.line)) return;
+      const position = at(here);
+      if (position) guess(position);
+    },
     /** The shell went away (its Connection dropped or a new shell started) once the output before now is shown. */
     interrupt() {
       xterm.write("", interrupt);
@@ -404,7 +523,7 @@ export function attachCommandMarks(xterm: Terminal) {
      * full-screen program has the screen, so the key can go to the program.
      */
     jump(direction: "previous" | "next", select = false): boolean {
-      const commands = executed();
+      const commands = stops();
       if (xterm.buffer.active.type !== "normal" || commands.length === 0) return false;
       const mark = target(commands, direction);
       if (select) selectTo(mark ? mark.prompt.marker.line : bottomLine(), commands);
@@ -495,19 +614,26 @@ export function attachCommandMarks(xterm: Terminal) {
       const open = new Set(folded());
       open.forEach((mark) => unfold(mark, true));
       if (open.size > 0) changed();
-      return marks.map((mark) => ({
-        prompt: cell(mark.prompt),
-        cwd: mark.cwd,
-        command: mark.command && { ...cell(mark.command), commandLine: mark.command.commandLine, startedAt: mark.command.startedAt },
-        end: mark.end && { ...cell(mark.end), exitCode: mark.end.exitCode, endedAt: mark.end.endedAt },
-        ...(open.has(mark) && { folded: true as const }),
-      }));
+      return [
+        ...marks.map((mark) => ({
+          prompt: cell(mark.prompt),
+          cwd: mark.cwd,
+          command: mark.command && { ...cell(mark.command), commandLine: mark.command.commandLine, startedAt: mark.command.startedAt },
+          end: mark.end && { ...cell(mark.end), exitCode: mark.end.exitCode, endedAt: mark.end.endedAt },
+          ...(open.has(mark) && { folded: true as const }),
+        })),
+        ...guesses.map((mark) => ({ prompt: cell(mark.prompt), guess: true as const })),
+      ];
     },
     /** Call once the moved screen is written, before it is resized to its new home. */
     restore(snapshot: readonly CommandMarkSnapshot[] | undefined) {
       const toFold: Mark[] = [];
       for (const saved of snapshot ?? []) {
         const prompt = at(saved.prompt);
+        if (saved.guess) {
+          if (prompt) guess(prompt);
+          continue;
+        }
         const command = saved.command && at(saved.command);
         const end = saved.end && at(saved.end);
         if (!prompt || (saved.command && !command) || (saved.end && !end)) {
@@ -532,9 +658,14 @@ export function attachCommandMarks(xterm: Terminal) {
     dispose() {
       if (xterm.resize === resizeOpen) Reflect.deleteProperty(xterm, "resize");
       osc.dispose();
+      finalTerm.dispose();
+      vscode.dispose();
+      directory.dispose();
+      forgetInput();
       pending.splice(0).forEach(({ position }) => disposePosition(position));
       listeners.clear();
       [...marks].forEach(drop);
+      [...guesses].forEach(dropGuess);
     },
   };
 }
