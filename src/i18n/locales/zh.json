@@ -755,7 +755,8 @@
       "rename": "重命名和移动",
       "permissions": "权限",
       "search": "按名称查找",
-      "archive": "压缩和解压"
+      "archive": "压缩和解压",
+      "packed": "文件夹打包传输"
     }
   },
   "transfers": {
@@ -1858,6 +1859,10 @@
       "preventSleep": {
         "label": "传输期间阻止系统睡眠",
         "description": "电脑空闲时继续上传、下载和复制文件。"
+      },
+      "packFolders": {
+        "label": "打包传输多文件的文件夹",
+        "description": "服务器有 GNU tar 且允许执行命令时，含大量文件的文件夹作为一条归档流传输。在慢速链路上快得多，传到的内容不变。"
       }
     },
     "notifications": {

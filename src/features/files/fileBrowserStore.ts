@@ -157,7 +157,14 @@ export interface FileBrowserState {
 }
 
 /** What SFTP supports. */
-const allCapabilities: FsCapabilities = { rename: true, permissions: true, search: true, archive: true, resume: true };
+const allCapabilities: FsCapabilities = {
+  rename: true,
+  permissions: true,
+  search: true,
+  archive: true,
+  resume: true,
+  packed: true,
+};
 const notOpen: CommandError = { kind: "notOpen", message: "the File panel is not open" };
 const unsupported = (operation: keyof FsCapabilities): CommandError =>
   ({ kind: "unsupported", message: `this file system does not support ${operation}` });

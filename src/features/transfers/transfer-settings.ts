@@ -1,19 +1,27 @@
 import { defineSection } from "@/lib/storage";
 
 /**
- * The `transfers` section of the settings file. The backend applies `concurrency` and
- * `preventSleep` as soon as they are saved. `panelCollapsed` is the transfer panel's UI state.
+ * The `transfers` section of the settings file. The backend applies `concurrency`,
+ * `preventSleep` and `packFolders` as soon as they are saved. `panelCollapsed` is the transfer
+ * panel's UI state.
  */
 export interface TransferSettings {
   /** How many transfers run at once; the rest wait in order. */
   concurrency: number;
   preventSleep: boolean;
+  /** A folder with many files moves as one archive stream where the server allows it. */
+  packFolders: boolean;
   panelCollapsed: boolean;
 }
 
 export const maxConcurrency = 10;
 
-export const defaultTransferSettings: TransferSettings = { concurrency: 3, preventSleep: true, panelCollapsed: false };
+export const defaultTransferSettings: TransferSettings = {
+  concurrency: 3,
+  preventSleep: true,
+  packFolders: true,
+  panelCollapsed: false,
+};
 
 /** The choices on the Settings tab. */
 export const concurrencyChoices = [1, 2, 3, 5, 8] as const;
@@ -24,5 +32,10 @@ export const transferSetting = defineSection<TransferSettings>("transfers", defa
     typeof value.concurrency === "number" && Number.isFinite(value.concurrency)
       ? Math.min(maxConcurrency, Math.max(1, Math.round(value.concurrency)))
       : defaultTransferSettings.concurrency;
-  return { concurrency, preventSleep: value.preventSleep !== false, panelCollapsed: value.panelCollapsed === true };
+  return {
+    concurrency,
+    preventSleep: value.preventSleep !== false,
+    packFolders: value.packFolders !== false,
+    panelCollapsed: value.panelCollapsed === true,
+  };
 });
