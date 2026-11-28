@@ -1115,6 +1115,49 @@ it.each([
   }
 });
 
+it("pastes a single line without its trailing line break to the Terminal and its Broadcast peers", async () => {
+  const { terminal, input, inTab, otherTab, cleanup } = broadcastFixture();
+  try {
+    pasteText(terminal, "sudo reboot\r\n");
+    expect(pasteDialog()).toBeNull();
+    expect(input).toEqual(["sudo reboot"]);
+    expect(inTab.mock.calls).toEqual([["sudo reboot"]]);
+    expect(otherTab).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+  }
+});
+
+it("pastes several lines into a full-screen program without asking, unless a Broadcast peer is at its shell", async () => {
+  const { terminal, input, inTab, broadcast, removePeer, cleanup } = broadcastFixture();
+  try {
+    await act(async () => new Promise<void>((resolve) => terminal.write("\x1b[?1049h", resolve)));
+    pasteText(terminal, "first\nsecond");
+    expect(pasteDialog()?.querySelector("h2")?.textContent).toBe("Paste 2 lines?");
+    await answerPaste("Cancel");
+    expect(input).toEqual([]);
+
+    removePeer();
+    broadcast.register("work", "peer", inTab, () => false, () => true);
+    pasteText(terminal, "first\nsecond");
+    expect(pasteDialog()).toBeNull();
+    expect(input).toEqual(["first\rsecond"]);
+    expect(inTab.mock.calls).toEqual([["first\rsecond"]]);
+
+    broadcast.stop();
+    pasteText(terminal, "third\nfourth");
+    expect(pasteDialog()).toBeNull();
+    expect(input).toEqual(["first\rsecond", "third\rfourth"]);
+
+    await act(async () => new Promise<void>((resolve) => terminal.write("\x1b[?1049l", resolve)));
+    pasteText(terminal, "fifth\nsixth");
+    expect(pasteDialog()?.querySelector("h2")?.textContent).toBe("Paste 2 lines?");
+    await answerPaste("Cancel");
+  } finally {
+    cleanup();
+  }
+});
+
 it("does not add new or reconnected peers to a paste that is awaiting approval", async () => {
   const { terminal, input, inTab, otherTab, broadcast, removePeer, cleanup } = broadcastFixture();
   const reconnected = vi.fn();

@@ -272,6 +272,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
             unregisterWriter = broadcast.register(
               tabId, paneId, (data) => writeTerminal(opened, data),
               () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
+          () => xterm.buffer.active.type === "alternate",
             );
           }
           if (paneId !== undefined) {

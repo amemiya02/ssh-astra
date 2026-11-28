@@ -184,7 +184,8 @@ export function XtermView({
 
   const requestPaste = useCallback((text: string, recipients: BroadcastRecipients) => {
     if (recipients && !recipients.canPaste()) return;
-    const plan = planPaste(text, prefsRef.current.confirmMultilinePaste);
+    const alternateScreen = xtermRef.current?.buffer.active.type === "alternate" && (!recipients || recipients.alternateScreen());
+    const plan = planPaste(text, { confirm: prefsRef.current.confirmMultilinePaste, alternateScreen });
     if (!plan) return;
     if ("ask" in plan) setPendingPaste({ preview: plan.ask, recipients });
     else applyPaste(plan.paste, recipients);
