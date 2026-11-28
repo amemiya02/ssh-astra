@@ -13,6 +13,8 @@ import { FileBrowser, type FileExchange } from "./FileBrowser";
 import { PermissionsDialog } from "./FileOperationDialogs";
 import { createFileBrowserStore, type FilesApi } from "./fileBrowserStore";
 import { filesSetting } from "./file-prefs";
+import { privacyModeSetting } from "@/features/workspace/privacy-mode";
+import { recentDirectoriesSetting } from "./recent-directories";
 
 vi.mock("@/lib/ipc/files", async (original) => ({
   ...(await original<typeof import("@/lib/ipc/files")>()),
@@ -96,6 +98,8 @@ afterEach(() => {
   vi.clearAllMocks();
   act(() => root?.unmount());
   setSetting(filesSetting, filesSetting.defaults);
+  setSetting(recentDirectoriesSetting, {});
+  setSetting(privacyModeSetting, false);
   hostsStore.setState({ tree: { groups: [], hosts: [] } });
   container.remove();
 });
@@ -162,13 +166,13 @@ describe("FileBrowser", () => {
     const files: FilesApi = {
       ...api,
       fileCapabilities: vi.fn(() => Promise.resolve({
-        rename: false, permissions: false, search: false, archive: false, resume: false, packed: false,
+        rename: false, permissions: false, search: false, archive: false, resume: false, packed: false, environment: false,
       })),
     };
     const { rows, store } = await render({ files, startPath: "/archive", enableMove: true });
 
     expect(container.querySelector('[role="note"]')?.textContent)
-      .toBe("Not available with this server's file access: Rename and move, Permissions, Find by name, Compress and extract, and Packed folder transfers.");
+      .toBe("Not available with this server's file access: Rename and move, Permissions, Find by name, Compress and extract, Packed folder transfers, and Environment variables in the path.");
     expect(pathButton("Find by name")).toBeNull();
     expect(pathButton("New folder")).not.toBeNull();
 
@@ -797,11 +801,11 @@ describe("FileBrowser", () => {
     showHidden(false);
     expect(counts()).toEqual(["2 items", "1 selected", "1 hidden selection"]);
     act(() => type(filter, "b.txt"));
-    expect(counts()).toEqual(["1 item", "0 selected", "2 hidden selections"]);
+    expect(counts()).toEqual(["1 item", "1 selected", "1 selected outside the filter", "1 hidden selection"]);
     select("b.txt");
     expect(counts()).toEqual(["1 item", "1 selected"]);
     act(() => type(filter, "missing"));
-    expect(counts()).toEqual(["0 items", "0 selected", "1 hidden selection"]);
+    expect(counts()).toEqual(["0 items", "1 selected", "1 selected outside the filter"]);
   });
 });
 
@@ -853,3 +857,110 @@ describe("PermissionsDialog", () => {
   });
 
 });
+
+describe("FileBrowser typing and the path bar", () => {
+  const grid = () => container.querySelector<HTMLElement>('[role="grid"]')!;
+  const key = (key: string, init: KeyboardEventInit = {}, target: Element = grid()) =>
+    act(() => { target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init })); });
+  const names = (rows: () => Element[]) => rows().map((row) => row.querySelector('[role="gridcell"]')?.textContent);
+  const filterField = () => container.querySelector<HTMLInputElement>('input[aria-label="Filter this folder"]');
+
+  it("filters the folder as letters are typed on the list, and Escape clears it", async () => {
+    const { rows, store } = await render({ startPath: "/move" });
+    act(() => grid().focus());
+    expect(filterField()).toBeNull();
+
+    await key("B");
+    await key(".");
+    expect(store.getState().filter).toBe("B.");
+    expect(names(rows)).toEqual(["b.txt"]);
+    expect(filterField()?.value).toBe("B.");
+    expect(document.activeElement).toBe(grid());
+
+    await key("Backspace");
+    expect(store.getState().filter).toBe("B");
+    expect(store.getState().path).toBe("/move");
+    await key("Escape");
+    expect(store.getState().filter).toBe("");
+    expect(filterField()).toBeNull();
+    expect(names(rows)).toEqual(["sub", "a.txt", "b.txt", "c.txt"]);
+
+    await key("Backspace");
+    expect(store.getState().path).toBe("/");
+  });
+
+  it("leaves shortcuts, a leading space and the rename field alone", async () => {
+    const { rows, store } = await render({ startPath: "/move" });
+    act(() => grid().focus());
+    await key("c", { metaKey: true, code: "KeyC" });
+    await key("c", { ctrlKey: true, code: "KeyC" });
+    await key("a", { altKey: true });
+    await key(" ");
+    expect(store.getState().filter).toBe("");
+
+    act(() => rows()[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await key("F2");
+    const input = rows()[1]!.querySelector("input")!;
+    await key("x", {}, input);
+    expect(store.getState().filter).toBe("");
+  });
+
+  it("keeps the selection through the filter and deletes what is selected", async () => {
+    const { rows, store } = await render({ startPath: "/move" });
+    act(() => rows()[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    act(() => grid().focus());
+    await key("c");
+    expect(names(rows)).toEqual(["c.txt"]);
+    expect([...store.getState().selection]).toEqual(["a.txt"]);
+
+    await act(async () => press("Delete"));
+    expect(api.countFiles).toHaveBeenCalledWith(1, ["/move/a.txt"]);
+  });
+
+  it("refreshes the folder with F5", async () => {
+    await render({ startPath: "/move" });
+    act(() => grid().focus());
+    const listed = vi.mocked(api.listFiles).mock.calls.length;
+    await act(async () => { grid().dispatchEvent(new KeyboardEvent("keydown", { key: "F5", bubbles: true, cancelable: true })); });
+    expect(api.listFiles).toHaveBeenCalledTimes(listed + 1);
+    expect(api.listFiles).toHaveBeenLastCalledWith(1, "/move");
+  });
+
+  it("expands environment variables typed into the path and names an unset one", async () => {
+    const files: FilesApi = {
+      ...api,
+      environmentVariable: vi.fn((_id: number, name: string) => Promise.resolve(name === "TOP" ? "/big" : null)),
+    };
+    const { store } = await render({ files, startPath: "/move" });
+    const submit = (value: string) => act(async () => {
+      const input = pathInput();
+      type(input, value);
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+
+    act(() => pathButton("Edit path").click());
+    await submit("$MISSING/sub");
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe("MISSING is not set on web-1.");
+    expect(pathInput()).not.toBeNull();
+    await submit("${TOP}/sub");
+    expect(store.getState().path).toBe("/big/sub");
+    expect(pathInput()).toBeNull();
+  });
+
+  it("offers the Host's recent directories from the path bar, except in privacy mode", async () => {
+    seedBookmarkHost();
+    setSetting(recentDirectoriesSetting, { host: [{ path: "/archive", at: 2 }, { path: "/move", at: 1 }] });
+    const { store } = await render({ bookmarkHostId: "host" });
+    await act(async () => pathButton("Recent directories").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    ));
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["/archive", "/move"]);
+    await act(async () => items[1]!.click());
+    await act(async () => { await vi.waitFor(() => expect(store.getState().path).toBe("/move")); });
+
+    act(() => setSetting(privacyModeSetting, true));
+    expect(pathButton("Recent directories")).toBeNull();
+  });
+});
+

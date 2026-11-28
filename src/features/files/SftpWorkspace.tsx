@@ -29,6 +29,7 @@ import { filesSetting } from "./file-prefs";
 import { errorText } from "./fileErrors";
 import { childPath } from "./fileList";
 import { followUploads } from "./followUploads";
+import { directoryVisits, followDirectoryVisits } from "./recent-directories";
 import { sharedRemoteEdits } from "./sharedRemoteEdits";
 import { RemoteEdits } from "./RemoteEdits";
 
@@ -102,15 +103,17 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, onStatus
     });
     const stopLocal = followUploads(local, transfersStore, "download", windows);
     const stopRemote = followUploads(remote, transfersStore, "upload", false, host.id);
+    const stopVisits = followDirectoryVisits(remote, host.id, `sftp:${id}`, directoryVisits);
     return () => {
       cancelled = true;
       stopPrompts();
       stopLocal();
       stopRemote();
+      stopVisits();
       local.getState().dispose();
       remote.getState().dispose();
     };
-  }, [host.id, listenForPrompts, local, remote]);
+  }, [id, host.id, listenForPrompts, local, remote]);
 
   const remotePhase = useStore(remote, (s) => s.phase);
   const remotePath = useStore(remote, (s) => s.path);

@@ -19,6 +19,12 @@ export function errorText(
       return t("files.errors.notADirectory", { path });
     case "timedOut":
       return t("files.errors.timedOut");
+    case "undefinedVariable":
+      return t("files.errors.undefinedVariable", { name: String(error.details?.name ?? ""), host: hostName });
+    case "commandTimedOut":
+      return t("files.operationErrors.commandTimedOut");
+    case "environmentUnavailable":
+      return t("files.errors.environmentUnavailable", { host: hostName, message: error.message });
     default:
       return t("files.errors.other", { message: error.message });
   }

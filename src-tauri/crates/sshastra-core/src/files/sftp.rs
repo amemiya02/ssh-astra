@@ -696,6 +696,13 @@ impl RemoteFs for SftpFs {
         })
     }
 
+    fn environment_variable<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> BoxFuture<'a, FsResult<Option<String>>> {
+        Box::pin(super::environment::variable(&self.connection, name))
+    }
+
     fn compress<'a>(
         &'a self,
         directory: &'a str,
