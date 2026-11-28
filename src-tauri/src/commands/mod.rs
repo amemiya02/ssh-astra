@@ -16,6 +16,7 @@ pub mod hosts;
 pub mod in_terminal_transfer;
 pub mod known_hosts;
 pub mod notifications;
+pub mod privacy;
 pub mod resources;
 pub mod screens;
 mod session_folder;

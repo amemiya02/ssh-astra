@@ -40,3 +40,8 @@ export function pickOpenPath(options: { title: string; defaultPath?: string; fil
 export function saveTextFile(path: string, text: string): Promise<void> {
   return invoke("text_file_save", { path, text });
 }
+
+/** Privacy mode's salt for this run, the same in every Window (`privacy_salt`). */
+export function privacySalt(): Promise<string> {
+  return invoke<string>("privacy_salt");
+}

@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/command";
 import { ConnectionDot } from "@/features/connect/ConnectionDot";
 import type { HostConnection } from "@/features/connect/hostConnection";
-import { connectionSearch, quickConnectLabel } from "@/features/connect/quick-connect";
+import { connectionSearch } from "@/features/connect/quick-connect";
 import { HostMonogram } from "@/features/hosts/HostMonogram";
 import { recentHostIds, recentHostsSetting } from "@/features/hosts/host-history";
 import { useHosts } from "@/features/hosts/hostsStore";
@@ -20,7 +20,7 @@ import { commandMarkDot, commandMarkState } from "@/features/terminal/command-de
 import type { CommandMark } from "@/features/terminal/command-marks";
 import { useCommandOutlineSource, useOutlineCommands } from "@/features/terminal/command-outline";
 import { useShellIntegration } from "@/features/terminal/shellIntegration";
-import { hideAddresses, privacyModeSetting } from "@/features/workspace/privacy-mode";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import type { Host, HostId, QuickConnectTarget } from "@/lib/ipc/hosts";
 import { useSetting } from "@/lib/storage";
@@ -56,7 +56,7 @@ interface Row extends PaletteEntry {
   host?: Host;
   /** A command row shows the mark's state dot. */
   mark?: CommandMark;
-  /** Shown after the title, also in privacy mode (unlike `detail`). */
+  /** Shown after the title. */
   note?: string;
   shortcut?: string;
   /** `newTab`: the platform's modifier was held (a Host opens another Terminal). */
@@ -99,7 +99,7 @@ function PaletteContent({
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const hosts = useHosts((s) => s.tree.hosts);
-  const [privacyMode] = useSetting(privacyModeSetting);
+  const privacy = usePrivacy();
   const [recent] = useSetting(recentHostsSetting);
   const actions = useRegisteredActions();
   const source = useCommandOutlineSource(commandsPaneId ?? "");
@@ -110,8 +110,6 @@ function PaletteContent({
 
   const rows = useMemo((): Row[] => {
     const recency = new Map(recentHostIds(recent).map((id, i) => [id, i]));
-    const addresses = hosts.map((host) => host.address);
-    const shown = (line: string) => privacyMode ? hideAddresses(line, addresses, t("connect.details.hiddenAddress")) : line;
     return [
       ...hosts.map((host): Row => {
         const paneId = openHosts.get(host.id);
@@ -142,13 +140,13 @@ function PaletteContent({
       ...commands.map((mark, index): Row => ({
         id: `command:${index}`,
         group: "commands",
-        title: mark.commandLine === null ? t("terminal.commandOutline.unknownCommand") : shown(mark.commandLine),
+        title: mark.commandLine === null ? t("terminal.commandOutline.unknownCommand") : privacy.text(mark.commandLine),
         mark,
         note: source?.marks.folded(mark) ? t("palette.commandFolded") : undefined,
         run: () => void source?.reveal(mark),
       })).reverse(),
     ];
-  }, [hosts, recent, tabs, actions, commands, source, openHosts, privacyMode, t, onOpenHost, onFocusPane, onActivateTab]);
+  }, [hosts, recent, tabs, actions, commands, source, openHosts, privacy, t, onOpenHost, onFocusPane, onActivateTab]);
 
   const sections = useMemo(() => {
     const ranked = rankPalette(rows, query);
@@ -160,7 +158,7 @@ function PaletteContent({
         const entry: Row = {
           id: "action:quickConnect",
           group: "actions",
-          title: privacyMode ? t("quickConnect.action") : t("quickConnect.connectTo", { target: quickConnectLabel(quick) }),
+          title: t("quickConnect.connectTo", { target: privacy.target(quick) }),
           run: () => onQuickConnect(quick),
         };
         ranked.unshift({ entry, id: entry.id, titleMatches: [] });
@@ -178,7 +176,7 @@ function PaletteContent({
       else out.push({ section, items: [item] });
     }
     return out;
-  }, [rows, query, scope, text, hosts, onQuickConnect, privacyMode, t]);
+  }, [rows, query, scope, text, hosts, onQuickConnect, privacy, t]);
 
   /** What `@` shows instead of a list when the focused Terminal has no Command marks. */
   let commandsMessage: string | undefined;
@@ -222,8 +220,12 @@ function PaletteContent({
                       : <Icon aria-hidden />}
                   <span className={cn("min-w-0 flex-1 truncate", entry.mark && "font-mono text-xs", entry.mark?.commandLine === null && "text-muted-foreground italic")}
                     dir={entry.mark ? "ltr" : undefined}>
-                    <Highlighted text={entry.title} indexes={titleMatches} />
-                    {!privacyMode && entry.detail && <span className="text-muted-foreground ml-2 font-mono text-xs">{entry.detail}</span>}
+                    {entry.host && privacy.hostName(entry.host) !== entry.title
+                      ? privacy.hostName(entry.host)
+                      : <Highlighted text={entry.title} indexes={titleMatches} />}
+                    {entry.detail && (
+                      <span className="text-muted-foreground ml-2 font-mono text-xs">{entry.host ? privacy.target(entry.host) : entry.detail}</span>
+                    )}
                     {entry.note && <span className="text-muted-foreground ml-2 font-sans text-xs not-italic">{entry.note}</span>}
                   </span>
                   {connection && (

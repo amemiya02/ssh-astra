@@ -5,8 +5,8 @@ import { describeForward } from "./forwardForm";
 import { forwardKind } from "./kinds";
 
 /** A running rule as the status bar lists it: `localhost:15432 → db:5432`, `SOCKS localhost:1080`. */
-export function forwardStatusText(rule: PortForward, t: TFunction): string {
-  const { from, to } = describeForward(rule);
+export function forwardStatusText(rule: PortForward, t: TFunction, privacyMode = false): string {
+  const { from, to } = describeForward(rule, privacyMode);
   return t(forwardKind(rule.type).status, { from, to: to ?? "" });
 }
 

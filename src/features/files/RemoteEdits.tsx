@@ -7,6 +7,7 @@ import type { StoreApi } from "zustand/vanilla";
 import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { cn } from "@/lib/utils";
 import type { EditConflictAction, RemoteEditItem, RemoteEditKey } from "./sharedRemoteEdits";
 import type { FileBrowserState } from "./fileBrowserStore";
@@ -18,6 +19,7 @@ import { errorText } from "./fileErrors";
  */
 export function RemoteEdits({ store, hostName }: { store: StoreApi<FileBrowserState>; hostName: string }) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   const edits = useStore(store, (s) => s.edits);
   const [reviewing, setReviewing] = useState<RemoteEditKey | null>(null);
   const conflict = edits.find((edit) => edit.key === reviewing && edit.conflictId !== null);
@@ -38,7 +40,7 @@ export function RemoteEdits({ store, hostName }: { store: StoreApi<FileBrowserSt
                 role={failed(edit) || edit.status === "conflict" ? "alert" : "status"}
                 className={cn("truncate text-xs", failed(edit) || edit.error ? "text-destructive" : "text-muted-foreground")}
               >
-                {statusText(t, edit, hostName)}
+                {privacy.text(statusText(t, edit, hostName))}
               </p>
             </div>
             {failed(edit) && (

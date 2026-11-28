@@ -5,6 +5,8 @@ import { Dialog } from "@/components/ui/dialog";
 import { startI18n } from "@/i18n";
 import type { HostFiles, RunningDurable } from "@/lib/ipc/durable";
 import type { Host } from "@/lib/ipc/hosts";
+import { privacyModeSetting } from "@/features/workspace/privacy-mode";
+import { setSetting } from "@/lib/storage";
 import { DurableTerminalsDialogContent, HostAppFilesDialogContent } from "./DurableDialogs";
 
 const host: Host = {
@@ -87,6 +89,21 @@ it("says when nothing runs on the Host, and why looking failed", async () => {
   await render(<DurableTerminalsDialogContent host={host} list={async () => { throw { kind: "timedOut", message: "timed out" }; }}
     end={vi.fn()} attach={vi.fn()} onClose={vi.fn()} />);
   expect(dialog().querySelector('[role="alert"]')?.textContent).toBe("Could not look on the Host: timed out");
+});
+
+it("shows stand-ins for addresses in the Host's name and why looking failed in privacy mode", async () => {
+  setSetting(privacyModeSetting, true);
+  try {
+    const named = { ...host, name: "deploy@10.9.8.7" };
+    await render(<DurableTerminalsDialogContent host={named} list={async () => { throw { kind: "io", message: "no route to 10.9.8.7" }; }}
+      end={vi.fn()} attach={vi.fn()} onClose={vi.fn()} />);
+    expect(dialog().innerHTML).not.toContain("10.9.8.7");
+    const [ip] = /(192\.0\.2|198\.51\.100|203\.0\.113)\.\d+/.exec(dialog().textContent!) ?? [];
+    expect(dialog().querySelector("h2")?.textContent).toContain(`deploy@${ip}`);
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(`Could not look on the Host: no route to ${ip}`);
+  } finally {
+    setSetting(privacyModeSetting, false);
+  }
 });
 
 it("shows what SSH Astra keeps on a Host and clears it", async () => {

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConnectionDot } from "@/features/connect/ConnectionDot";
 import type { HostConnection } from "@/features/connect/hostConnection";
-import { connectionSearch, quickConnectLabel } from "@/features/connect/quick-connect";
+import { connectionSearch } from "@/features/connect/quick-connect";
 import { HostMonogram } from "@/features/hosts/HostMonogram";
 import { OpenSshMissing } from "@/features/hosts/openSshSync";
 import { Highlighted } from "@/features/hosts/HostList";
@@ -22,7 +22,7 @@ import type { HostMatches } from "@/features/hosts/hostTree";
 import { RowContextMenu, RowMoreMenu } from "@/features/hosts/RowMenu";
 import { useHosts } from "@/features/hosts/hostsStore";
 import type { HostsController } from "@/features/hosts/useHostsController";
-import { privacyModeSetting } from "@/features/workspace/privacy-mode";
+import { privacyModeSetting, privateTarget, workspaceHostName } from "@/features/workspace/privacy-mode";
 import { reportHomeFirstPaint } from "@/lib/ipc/home";
 import type { Host, HostId, QuickConnectTarget } from "@/lib/ipc/hosts";
 import { defineSection, useSetting } from "@/lib/storage";
@@ -170,7 +170,7 @@ export function HomeView({ active, controller, connections, onOpenLocalTerminal,
         {quick && (
           <Button variant="outline" className="w-fit" onClick={() => runQuickConnect(quick)}>
             <SquareTerminal aria-hidden />
-            {privacyMode ? t("quickConnect.action") : t("quickConnect.connectTo", { target: quickConnectLabel(quick) })}
+            {t("quickConnect.connectTo", { target: privateTarget(quick, privacyMode) })}
           </Button>
         )}
         {exact && (
@@ -253,6 +253,7 @@ function HomeHost({
   const { t } = useTranslation();
   const { actions } = controller;
   const entries = hostMenuEntries(host, actions, t);
+  const shownName = workspaceHostName(host, privacyMode);
   return (
     <RowContextMenu entries={entries}>
       <div className="group/card relative">
@@ -276,15 +277,17 @@ function HomeHost({
           <span className={cn("min-w-0 flex-1", listView && "flex flex-wrap items-center gap-x-3 gap-y-1")}>
             <span className={cn("block min-w-0", listView && "grow basis-40")}>
               <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                <span className="truncate"><Highlighted text={host.name} indexes={matches?.name} /></span>
+                <span className="truncate">{shownName === host.name ? <Highlighted text={host.name} indexes={matches?.name} /> : shownName}</span>
                 <OpenSshMissing host={host} />
               </span>
-              {!privacyMode && (
-                <span className="text-muted-foreground block truncate font-mono text-xs">
-                  <Highlighted text={host.user} indexes={matches?.user} />@<Highlighted text={host.address} indexes={matches?.address} />
-                  {host.port === 22 ? "" : `:${host.port}`}
-                </span>
-              )}
+              <span className="text-muted-foreground block truncate font-mono text-xs">
+                {privacyMode ? privateTarget(host, true) : (
+                  <>
+                    <Highlighted text={host.user} indexes={matches?.user} />@<Highlighted text={host.address} indexes={matches?.address} />
+                    {host.port === 22 ? "" : `:${host.port}`}
+                  </>
+                )}
+              </span>
             </span>
             {listView && host.tags && host.tags.length > 0 && (
               <span className="flex min-w-0 max-w-full flex-wrap gap-1">

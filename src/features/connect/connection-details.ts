@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { hideAddresses } from "@/features/workspace/privacy-mode";
+import { privateAddress, privateText } from "@/features/workspace/privacy-mode";
 import type { CommandError, ConnectProgress, ConnectPrompt, PromptAnswer } from "@/lib/ipc/connect";
 import type { Host } from "@/lib/ipc/hosts";
 import type { ConnectionState } from "@/lib/ipc/terminal";
@@ -57,10 +57,10 @@ export function promptAnswered(prompt: ConnectPrompt, answer: PromptAnswer, at: 
 
 interface FormatOptions {
   host: Pick<Host, "id" | "name" | "address" | "port" | "user">;
-  /** Hides the target and every address (`hideAddresses`). */
+  /** Shows a stand-in for every address (`hideAddresses`). */
   privacyMode: boolean;
   t: TFunction;
-  /** Other addresses to hide in privacy mode besides the Host's own, e.g. its Jump hosts'. */
+  /** Other addresses to replace in privacy mode besides the Host's own, e.g. its Jump hosts'. */
   addresses?: readonly string[];
 }
 
@@ -71,12 +71,11 @@ const clock = (at: number) => {
 };
 
 /**
- * The details as plain text to read or copy: a heading, the target (left out in
- * privacy mode), then one timed line per entry, each naming the hop it is about.
+ * The details as plain text to read or copy: a heading, the target, then one timed line per
+ * entry, each naming the hop it is about. In privacy mode every address shows its stand-in.
  */
 export function formatConnectionDetails(details: readonly ConnectionDetail[], { host, privacyMode, t, addresses = [] }: FormatOptions): string {
-  const placeholder = t("connect.details.hiddenAddress");
-  const shown = (text: string) => privacyMode ? hideAddresses(text, [host.address, ...addresses], placeholder) : text;
+  const shown = (text: string) => privateText(text, privacyMode, [host.address, ...addresses]);
   const seconds = (ms: number) => t("connect.progress.seconds", { duration: (ms / 1000).toFixed(1) });
   /** The hop the last step was about, for the questions and answers that follow it. */
   let hop = "";
@@ -135,7 +134,11 @@ export function formatConnectionDetails(details: readonly ConnectionDetail[], { 
     return "";
   };
 
-  const heading = [t("connect.details.heading", { host: shown(host.name) })];
-  if (!privacyMode) heading.push(t("connect.details.target", { target: `${host.user}@${host.address}:${host.port}` }));
+  const heading = [
+    t("connect.details.heading", { host: shown(host.name) }),
+    t("connect.details.target", {
+      target: privacyMode ? `${privateAddress(host.address, true)}:${host.port}` : `${host.user}@${host.address}:${host.port}`,
+    }),
+  ];
   return [...heading, "", ...details.map((detail) => `${clock(detail.at)}  ${line(detail)}`), ""].join("\n");
 }

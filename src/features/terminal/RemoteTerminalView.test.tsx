@@ -682,7 +682,7 @@ it("shows progress for each hop and keeps the failed attempt visible until Recon
   }
 });
 
-it("opens a dropped Connection's details from the overlay, from the drop on, without addresses in privacy mode", async () => {
+it("opens a dropped Connection's details from the overlay, from the drop on, with stand-in addresses in privacy mode", async () => {
   await startSettings({ load: async () => ({ privacyMode: true }), save: async () => undefined });
   const container = document.createElement("div");
   document.body.append(container);
@@ -706,11 +706,13 @@ it("opens a dropped Connection's details from the overlay, from the drop on, wit
     act(() => button("Connection details")!.click());
     const text = document.querySelector("pre")!.textContent!;
     expect(text).toContain("Connection details: Production");
-    expect(text).toMatch(/Connection lost\. Reconnecting, try 1 of 3\n.*Production · Reach server: Failed \(1\.5 s\)\n.*Disconnected: \[address hidden\] refused the connection/);
+    expect(text).toMatch(/Connection lost\. Reconnecting, try 1 of 3\n.*Production · Reach server: Failed \(1\.5 s\)\n.*Disconnected: host-[0-9a-f]{6}\.example\.com refused the connection/);
     // The first attempt belonged to the Connection that dropped.
     expect(text.match(/Reach server/g)).toHaveLength(1);
-    expect(text).not.toContain("prod.local");
-    expect(text).not.toContain("Target:");
+    expect(container.innerHTML).not.toContain("prod.local");
+    const [standIn] = /host-[0-9a-f]{6}\.example\.com/.exec(text)!;
+    expect(text).toContain(`Target: ${standIn}:22`);
+    expect(document.querySelector('[role="status"]')!.textContent, "the overlay's reason").toContain(`${standIn} refused the connection`);
 
     await act(async () => button("Copy")!.click());
     expect(writeText).toHaveBeenCalledWith(text);

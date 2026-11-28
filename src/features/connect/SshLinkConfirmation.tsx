@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useHosts } from "@/features/hosts/hostsStore";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import type { Host } from "@/lib/ipc/hosts";
 import { watchSshLinks, type SshLinkTarget } from "@/lib/ipc/ssh-links";
 import { matchSshLink } from "./ssh-links";
@@ -14,6 +15,7 @@ export function SshLinkConfirmation({ onConnect }: {
   onConnect(target: SshLinkTarget, host: Host | undefined): void;
 }) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   const hosts = useHosts((state) => state.tree.hosts);
   const [links, setLinks] = useState<{ id: number; target: SshLinkTarget }[]>([]);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -40,12 +42,12 @@ export function SshLinkConfirmation({ onConnect }: {
         <DialogHeader>
           <DialogTitle>{t("sshLink.title")}</DialogTitle>
           <DialogDescription>
-            {host ? t("sshLink.savedHost", { name: host.name }) : t("sshLink.quickConnect")}
+            {host ? t("sshLink.savedHost", { name: privacy.hostName(host) }) : t("sshLink.quickConnect")}
           </DialogDescription>
         </DialogHeader>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">{t("hosts.fields.address")}</dt>
-          <dd className="font-mono break-all" dir="ltr">{target.address}</dd>
+          <dd className="font-mono break-all" dir="ltr">{privacy.address(target.address)}</dd>
           <dt className="text-muted-foreground">{t("hosts.fields.port")}</dt>
           <dd className="font-mono">{target.port}</dd>
           <dt className="text-muted-foreground">{t("hosts.fields.user")}</dt>

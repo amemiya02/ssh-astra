@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatSize } from "@/features/files/fileList";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { readCommandError } from "@/lib/ipc/connect";
 import type { HostFiles, RunningDurable } from "@/lib/ipc/durable";
 import type { Host } from "@/lib/ipc/hosts";
@@ -43,6 +44,7 @@ export function DurableTerminalsDialogContent({ host, list, end, attach, onClose
   onClose(): void;
 }) {
   const { t, i18n } = useTranslation();
+  const privacy = usePrivacy();
   const [loaded, reload] = useLoaded(list);
   const [ending, setEnding] = useState<string | null>(null);
   const [endError, setEndError] = useState<string | null>(null);
@@ -63,12 +65,12 @@ export function DurableTerminalsDialogContent({ host, list, end, attach, onClose
   return (
     <DialogContent className="max-w-[calc(100%-2rem)] p-5 sm:max-w-130">
       <DialogHeader>
-        <DialogTitle>{t("hosts.durableTerminals.title", { host: host.name })}</DialogTitle>
+        <DialogTitle>{t("hosts.durableTerminals.title", { host: privacy.hostName(host) })}</DialogTitle>
         <DialogDescription>{t("hosts.durableTerminals.description")}</DialogDescription>
       </DialogHeader>
       {loaded.state === "loading" && <p role="status" className="text-muted-foreground text-sm">{t("hosts.durableTerminals.loading")}</p>}
       {loaded.state === "failed" && (
-        <p role="alert" className="text-destructive text-sm">{t("hosts.durableTerminals.failed", { message: loaded.message })}</p>
+        <p role="alert" className="text-destructive text-sm">{t("hosts.durableTerminals.failed", { message: privacy.text(loaded.message) })}</p>
       )}
       {loaded.state === "loaded" && (loaded.value.length === 0 ? (
         <p className="text-muted-foreground text-sm">{t("hosts.durableTerminals.empty")}</p>
@@ -99,7 +101,7 @@ export function DurableTerminalsDialogContent({ host, list, end, attach, onClose
           ))}
         </ul>
       ))}
-      {endError && <p role="alert" className="text-destructive text-sm">{endError}</p>}
+      {endError && <p role="alert" className="text-destructive text-sm">{privacy.text(endError)}</p>}
       <DialogFooter>
         <Button type="button" variant="outline" size="sm" disabled={loaded.state === "loading"} onClick={() => void reload()}>
           {t("hosts.durableTerminals.refresh")}
@@ -122,6 +124,7 @@ export function HostAppFilesDialogContent({ host, load, clear, onCleared, onClos
   onClose(): void;
 }) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   const [loaded] = useLoaded(load);
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
@@ -144,12 +147,12 @@ export function HostAppFilesDialogContent({ host, load, clear, onCleared, onClos
   return (
     <DialogContent showCloseButton={false} className="max-w-[calc(100%-2rem)] p-5 sm:max-w-130">
       <DialogHeader>
-        <DialogTitle>{t("hosts.appFiles.title", { host: host.name })}</DialogTitle>
+        <DialogTitle>{t("hosts.appFiles.title", { host: privacy.hostName(host) })}</DialogTitle>
         <DialogDescription>{t("hosts.appFiles.description")}</DialogDescription>
       </DialogHeader>
       {loaded.state === "loading" && <p role="status" className="text-muted-foreground text-sm">{t("hosts.appFiles.loading")}</p>}
       {loaded.state === "failed" && (
-        <p role="alert" className="text-destructive text-sm">{t("hosts.appFiles.failed", { message: loaded.message })}</p>
+        <p role="alert" className="text-destructive text-sm">{t("hosts.appFiles.failed", { message: privacy.text(loaded.message) })}</p>
       )}
       {files && (empty ? (
         <p className="text-muted-foreground text-sm">{t("hosts.appFiles.empty")}</p>
@@ -171,7 +174,7 @@ export function HostAppFilesDialogContent({ host, load, clear, onCleared, onClos
           )}
         </div>
       ))}
-      {clearError && <p role="alert" className="text-destructive text-sm">{clearError}</p>}
+      {clearError && <p role="alert" className="text-destructive text-sm">{privacy.text(clearError)}</p>}
       <DialogFooter>
         <Button type="button" variant="outline" size="sm" autoFocus onClick={onClose}>{t("hosts.appFiles.cancel")}</Button>
         <Button type="button" variant="destructive" size="sm" disabled={!files || empty || clearing} onClick={() => void clearAll()}>

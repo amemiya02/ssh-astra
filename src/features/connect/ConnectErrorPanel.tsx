@@ -1,5 +1,6 @@
 import { CircleAlert, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import type { CommandError } from "@/lib/ipc/connect";
 
 const alertClass =
@@ -7,16 +8,19 @@ const alertClass =
 
 /**
  * Why a connect failed. A changed host key gets a prominent red warning and,
- * deliberately, no way to replace the recorded key from here.
+ * deliberately, no way to replace the recorded key from here. In privacy mode addresses show
+ * their stand-ins: saved Hosts', IP literals and `addresses` (e.g. a Temporary Host's).
  */
-export function ConnectErrorPanel({ error }: { error: CommandError }) {
+export function ConnectErrorPanel({ error, addresses = [] }: { error: CommandError; addresses?: readonly string[] }) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
+  const shown = (text: string) => privacy.text(text, addresses);
   if (error.kind === "sshLinkTargetChanged") {
     return <p role="alert" className={alertClass}>{t("connect.errors.sshLinkTargetChanged")}</p>;
   }
   // Set when a Jump host on the way failed rather than the Host itself.
   const jumpHost = error.details?.jumpHost;
-  const hop = jumpHost === undefined ? null : <p className="mt-1.5 font-medium">{t("connect.atJumpHost", { name: jumpHost })}</p>;
+  const hop = jumpHost === undefined ? null : <p className="mt-1.5 font-medium">{t("connect.atJumpHost", { name: shown(String(jumpHost)) })}</p>;
 
   if (error.kind === "hostKeyMismatch" && error.details) {
     const d = error.details;
@@ -28,7 +32,7 @@ export function ConnectErrorPanel({ error }: { error: CommandError }) {
           {t("connect.mismatch.title")}
         </h2>
         {hop}
-        <p className="mt-1.5">{t("connect.mismatch.body", { host: d.host })}</p>
+        <p className="mt-1.5">{t("connect.mismatch.body", { host: privacy.address(String(d.host)) })}</p>
         <dl className="mt-3 grid gap-2">
           <div className="bg-muted rounded-lg border px-3.5 py-3">
             <dt className="text-muted-foreground text-xs">
@@ -74,7 +78,8 @@ export function ConnectErrorPanel({ error }: { error: CommandError }) {
   ] as const;
   const kind = known.find((k) => k === error.kind);
   // Authentication errors carry `keyPath`, `reason` or `methods` for their copy.
-  const details = error.details ?? {};
+  const details = Object.fromEntries(Object.entries(error.details ?? {}).map(([key, value]) =>
+    [key, typeof value === "string" ? shown(value) : value]));
   return (
     <div role="alert" className={alertClass}>
       <p className="text-destructive flex items-center gap-2 font-semibold">
@@ -82,7 +87,7 @@ export function ConnectErrorPanel({ error }: { error: CommandError }) {
         <span className="break-all">{kind ? t(`connect.errors.${kind}`, details) : t("connect.errors.generic")}</span>
       </p>
       {hop}
-      <p className="text-muted-foreground mt-1 break-all whitespace-pre-wrap">{error.message}</p>
+      <p className="text-muted-foreground mt-1 break-all whitespace-pre-wrap">{shown(error.message)}</p>
     </div>
   );
 }
