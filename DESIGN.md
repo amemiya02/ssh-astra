@@ -561,7 +561,8 @@ The panel groups CPU usage and core count, 1-, 5-, and 15-minute load, memory, s
 ### File panel path bar
 
 - Back, Forward and Up sit beside a compact `muted` field. Each monospaced breadcrumb opens that directory. Long paths scroll horizontally and show the current directory at the right.
-- Click the blank space or edit icon to select the path for editing. Enter opens an absolute path, `~` or `~/x`. Escape or leaving the field restores the breadcrumbs. Navigation errors appear below the path bar.
+- Click the blank space or edit icon to select the path for editing. Enter opens an absolute path, `~` or `~/x`; `$NAME` and `${NAME}` take the variable's value on the Host, and an unset one is named below the path bar with the field kept open. Escape or leaving the field restores the breadcrumbs. Navigation errors appear below the path bar.
+- Recent directories (a history icon, beside Bookmarks) lists the saved Host's recent directories, newest first, in monospace; it is absent in privacy mode.
 - New file opens a name dialog and creates an empty file in the current directory. Show conflicts in the dialog.
 - Find by name opens an inline search below the remote path bar. Match a substring or a wildcard pattern with `*` and `?`. Show each result's parent path and report when only part of the tree could be searched. Selecting a result returns to the file list with the entry selected and in view.
 - Alt+Left and Alt+Right browse history when focus is in the File panel outside text fields. Each panel keeps its own history in memory. Opening a different directory from a previous point in history replaces the forward entries.
@@ -575,7 +576,8 @@ The panel groups CPU usage and core count, 1-, 5-, and 15-minute load, memory, s
 - Use a folder icon in ANSI blue, link icons in cyan, archives in yellow, images in magenta, code in green, and audio and video in red. Documents and other files use muted foreground. Draw coloured icons with the theme's `--ansi-*-ink` tokens. Classify regular files by their extension and use the folder or link shape for those entry kinds.
 - F2 and the row menu’s Rename action edit the name within the row. Enter saves, and Escape cancels. Show validation and rename errors below the list and keep the name editable.
 - In the remote row menu, Compress takes the selection and opens a name dialog for a new .tar.gz in the current folder. Extract appears for a single supported archive and confirms the new sibling folder. Keep conflicts, missing tools and other operation errors in the dialog.
-- The footer shows item and selected counts after filtering. When selected entries are hidden, show their count alongside the visible selection.
+- Typing on the focused list filters it by name: the filter field appears above the list with the typed text, focus stays on the list, Backspace edits and Esc clears; the SFTP tab keeps the field shown. F5 refreshes.
+- The footer shows item and selected counts after filtering. Selected entries outside the filter stay selected and are counted as such; operations still act on them. When selected entries are hidden files, show their count alongside the visible selection.
 - **Show another Host's File panel** opens a second File panel for a connected Host with an open Terminal. The panels stack in the right dock and sit side by side in the bottom dock. Drop selected entries into the other panel or onto a folder row there. Copy and Paste also work when switching Terminal tabs. Transfers shows both Host names, with both full paths in the row tooltip.
 
 ### Transfer row

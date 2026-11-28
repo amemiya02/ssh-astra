@@ -12,14 +12,14 @@ import {
   type RemoteEditItem,
   type RemoteEditKey,
 } from "./sharedRemoteEdits";
-import { archiveFolderName, childPath, isDirLike, isFileLike, parentPath } from "./fileList";
+import { archiveFolderName, childPath, expandPathVariables, isDirLike, isFileLike, parentPath, pathVariables } from "./fileList";
 
 /** The SFTP, file operation and remote edit commands a File panel uses (`@/lib/ipc/files`, `@/lib/ipc/edit`); a fake in tests. */
 export type FilesApi = Pick<
   typeof ipc,
   "openFiles" | "listFiles" | "closeFiles" | "createDir" | "createEmptyFile" | "renameFile" | "countFiles" | "deleteFiles" | "chmodFile"
   | "folderSize" | "searchNames" | "compressFiles" | "extractArchive"
-> & Partial<Pick<typeof ipc, "fileCapabilities">> & EditCommands;
+> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable">> & EditCommands;
 
 /**
  * A file `open` did not open in the editor without asking: over the size limit (offer a download)
@@ -79,6 +79,18 @@ export interface FileBrowserState {
   connect(): Promise<void>;
   /** Shows `path`: absolute, `~`, `~/x`, or relative to home. */
   navigate(path: string, source?: "user" | "terminal"): Promise<void>;
+  /**
+   * Shows a path typed into the path bar: `navigate`, after replacing `$NAME` / `${NAME}` with
+   * the variable's value on the Host (as text) when the file system can look them up. An unset
+   * variable is the `error` `undefinedVariable` (`details.name`), and nothing is listed.
+   */
+  goToPath(text: string): Promise<void>;
+  /**
+   * Typed text narrowing the entries shown (`matchingEntries`); cleared when another directory is
+   * shown. It never changes the selection, which file operations act on.
+   */
+  filter: string;
+  setFilter(filter: string): void;
   canGoBack: boolean;
   canGoForward: boolean;
   goBack(): Promise<void>;
@@ -164,6 +176,7 @@ const allCapabilities: FsCapabilities = {
   archive: true,
   resume: true,
   packed: true,
+  environment: true,
 };
 const notOpen: CommandError = { kind: "notOpen", message: "the File panel is not open" };
 const unsupported = (operation: keyof FsCapabilities): CommandError =>
@@ -266,6 +279,7 @@ export function createFileBrowserStore(
         set({
           path: listing.path,
           entries: listing.entries,
+          ...(samePath ? {} : { filter: "" }),
           folderSizes: retainFolderSizes(samePath ? listing.entries : []),
           selection,
           revealedName: revealedName ?? (keepSelection && samePath ? get().revealedName : null),
@@ -399,6 +413,7 @@ export function createFileBrowserStore(
       folderSizes: new Map(),
       search: null,
       revealedName: null,
+      filter: "",
 
       filePromise(directory, names) {
         const { path, entries } = get();
@@ -447,6 +462,32 @@ export function createFileBrowserStore(
       },
 
       navigate: (path, source = "user") => list(path, false, { userNavigation: source === "user" }),
+      async goToPath(text) {
+        const id = fsId;
+        const lookup = api.environmentVariable;
+        const names = id !== null && lookup && get().capabilities.environment ? pathVariables(text) : [];
+        if (id === null || !lookup || names.length === 0) return list(text, false, { userNavigation: true });
+        // Any listing started meanwhile (another path, a refresh, a disconnect) wins over this one.
+        const mine = request;
+        set({ loading: true });
+        let values: (string | null)[];
+        try {
+          values = await Promise.all(names.map((name) => lookup(id, name)));
+        } catch (e) {
+          if (mine === request) set({ loading: false, error: readCommandError(e) });
+          return;
+        }
+        if (mine !== request) return;
+        const unset = names.find((_, index) => values[index] === null);
+        if (unset !== undefined) {
+          set({ loading: false, error: { kind: "undefinedVariable", message: unset, details: { name: unset } } });
+          return;
+        }
+        await list(expandPathVariables(text, new Map(names.map((name, index) => [name, values[index]!]))), false, {
+          userNavigation: true,
+        });
+      },
+      setFilter: (filter) => set({ filter }),
       goBack: () => traverse(-1),
       goForward: () => traverse(1),
       up: () => {

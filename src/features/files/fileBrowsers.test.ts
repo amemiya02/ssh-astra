@@ -4,6 +4,7 @@ import type { FileEntry } from "@/lib/ipc/files";
 import { createFileBrowsers } from "./fileBrowsers";
 import type { FilesApi } from "./fileBrowserStore";
 import { filesSetting } from "./file-prefs";
+import { createDirectoryVisits, recentDirectoryDwell } from "./recent-directories";
 
 const api = (): FilesApi => ({
   openFiles: vi.fn(() => Promise.resolve(1)),
@@ -32,6 +33,37 @@ const notes: FileEntry = {
 const path = "/home/me/notes.txt";
 
 describe("fileBrowsers", () => {
+  it("counts a directory as recent once its File panel has shown it for a while", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = api();
+      fake.listFiles = vi.fn(async (_id, path) => ({ path: path || "/home/me", entries: [] }));
+      const record = vi.fn();
+      const browsers = createFileBrowsers(fake, undefined, undefined, undefined, createDirectoryVisits(record));
+      const panel = browsers.get("A", "web");
+      await panel.getState().connect();
+
+      await vi.advanceTimersByTimeAsync(recentDirectoryDwell - 1);
+      await panel.getState().navigate("/srv");
+      await panel.getState().refresh();
+      await vi.advanceTimersByTimeAsync(recentDirectoryDwell - 1);
+      expect(record).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(record).toHaveBeenCalledExactlyOnceWith("web", "/srv");
+
+      await panel.getState().navigate("/etc");
+      browsers.connectionChanged("A", "connecting");
+      await vi.advanceTimersByTimeAsync(recentDirectoryDwell);
+      await panel.getState().connect();
+      await panel.getState().navigate("/tmp");
+      browsers.retain(new Set());
+      await vi.advanceTimersByTimeAsync(recentDirectoryDwell);
+      expect(record).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps one File panel per Terminal pane", () => {
     const browsers = createFileBrowsers(api());
 

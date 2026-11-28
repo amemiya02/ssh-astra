@@ -83,6 +83,33 @@ fn uploads_keep_at_least_two_mib_of_writes_in_flight() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn environment_variables_come_from_the_host_as_plain_text() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, _dir) = sftp(&sshd).await;
+
+    assert_eq!(
+        fs.environment_variable("HOME").await.unwrap().as_deref(),
+        Some("/home/tester")
+    );
+    assert_eq!(
+        fs.environment_variable("SSHASTRA_SURELY_UNSET")
+            .await
+            .unwrap(),
+        None
+    );
+    // Only a plain variable name reaches the Host.
+    for name in ["", "1X", "HOME;id", "$(id)", "A B", "HOME\nX"] {
+        assert_eq!(
+            fs.environment_variable(name).await,
+            Err(FsError::InvalidName),
+            "{name:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn home_is_the_users_home_directory() {
     let Some(sshd) = support::sshd(Service::Ssh) else {
         return;

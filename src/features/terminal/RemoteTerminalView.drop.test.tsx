@@ -79,7 +79,7 @@ async function view(remoteFileDrop: TerminalRemoteFileDrop, browse = notBrowsing
   const terminal = new Terminal({ allowProposedApi: true });
   act(() => root.render(<RemoteTerminalView paneId={paneId} host={host} onEditHost={() => {}} onClose={() => {}} />));
   let detach: (() => void) | undefined;
-  await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal, { hover() {} }, browse); });
+  await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal, { hover() {} }, browse, () => {}); });
   const calls = (name: string) => vi.mocked(invoke).mock.calls.filter(([command]) => command === name).map(([, args]) => args);
   return {
     drop: async (dropped: string[]) => {

@@ -37,7 +37,7 @@ it("forwards the early ConPTY cursor reply and typed input when the local termin
   const terminal = new Terminal();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   act(() => root.render(<LocalTerminalView />));
-  const detach = vi.mocked(XtermView).mock.calls[0]![0].attach(terminal, { hover() {} }, notBrowsing);
+  const detach = vi.mocked(XtermView).mock.calls[0]![0].attach(terminal, { hover() {} }, notBrowsing, () => {});
   try {
     const [, receive] = vi.mocked(openLocalTerminal).mock.calls[0]!;
     receive({ type: "output", data: new TextEncoder().encode("\x1b[6n") });
@@ -70,7 +70,7 @@ it("sends an explicit Snippet through the open local shell with its bracketed pa
       <LocalTerminalView />
     </BroadcastPaneContext.Provider>,
   ));
-  const detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing);
+  const detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing, () => {});
   try {
     await act(async () => { await vi.mocked(openLocalTerminal).mock.results[0]!.value; });
     await new Promise<void>((resolve) => terminal.write("\x1b[?2004h", resolve));
@@ -101,7 +101,7 @@ it("pastes the private PNG path into the initiating Local terminal without submi
     </BroadcastPaneContext.Provider>,
   ));
   const view = vi.mocked(XtermView).mock.lastCall![0];
-  const detach = view.attach(terminal, { hover() {} }, notBrowsing);
+  const detach = view.attach(terminal, { hover() {} }, notBrowsing, () => {});
   try {
     await act(async () => {});
     await new Promise<void>((resolve) => terminal.write("\x1b[?2004h", resolve));
@@ -126,7 +126,7 @@ it("acknowledges written output to the core in batches, including output from be
   const terminal = new Terminal({ allowProposedApi: true });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   act(() => root.render(<LocalTerminalView />));
-  const detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing);
+  const detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing, () => {});
   // Waits out the merge window too, so output merged into a later write is on the screen.
   const parsed = async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -171,7 +171,7 @@ it("writes the first output after a quiet spell at once, merges what follows and
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   act(() => root.render(<LocalTerminalView />));
   let detach: (() => void) | undefined;
-  await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing); });
+  await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing, () => {}); });
   const settled = async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     await new Promise<void>((done) => terminal.write("", done));
@@ -208,7 +208,7 @@ it("moves to a new Window with the output offset its screen shows, and the new W
     </BroadcastPaneContext.Provider>
   );
   act(() => source.render(inPane(<LocalTerminalView />)));
-  const detachSource = vi.mocked(XtermView).mock.lastCall![0].attach(sourceTerminal, { hover() {} }, notBrowsing);
+  const detachSource = vi.mocked(XtermView).mock.lastCall![0].attach(sourceTerminal, { hover() {} }, notBrowsing, () => {});
   let detachTarget: (() => void) | undefined;
   try {
     await act(async () => { await vi.mocked(openLocalTerminal).mock.results[0]!.value; });
@@ -230,7 +230,7 @@ it("moves to a new Window with the output offset its screen shows, and the new W
     vi.mocked(readIncomingTabMove).mockResolvedValue({ tab, panes: payload!.panes });
     await incomingTabMove();
     act(() => target.render(inPane(<LocalTerminalView />)));
-    detachTarget = vi.mocked(XtermView).mock.lastCall![0].attach(targetTerminal, { hover() {} }, notBrowsing);
+    detachTarget = vi.mocked(XtermView).mock.lastCall![0].attach(targetTerminal, { hover() {} }, notBrowsing, () => {});
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
     expect(vi.mocked(stageMovedTerminal).mock.lastCall?.slice(0, 2)).toEqual([9, 8]);
   } finally {
@@ -261,7 +261,7 @@ it("asks once before a Trigger types into Local terminals, then sends to this Te
       <LocalTerminalView />
     </BroadcastPaneContext.Provider>,
   ));
-  const detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing);
+  const detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing, () => {});
   try {
     await act(async () => {});
     await new Promise<void>((resolve) => terminal.write("Continue? [y/N] ", resolve));

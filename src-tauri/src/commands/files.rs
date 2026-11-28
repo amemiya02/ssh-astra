@@ -222,6 +222,19 @@ pub fn files_capabilities(
     Ok(fs.capabilities())
 }
 
+/// The value of the environment variable `name` where the file system `id`
+/// lives (`null` when unset), for `$NAME` in the path bar. Rejects with
+/// `invalidName` for anything but a plain variable name.
+#[tauri::command]
+pub async fn files_environment_variable(
+    registry: State<'_, FsRegistry>,
+    id: FsId,
+    name: String,
+) -> CommandResult<Option<String>> {
+    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
+    Ok(fs.environment_variable(&name).await?)
+}
+
 /// Creates the directory `path`. Rejects with `alreadyExists` if the name
 /// is taken.
 #[tauri::command]

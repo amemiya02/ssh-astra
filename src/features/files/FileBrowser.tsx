@@ -24,10 +24,13 @@ import {
   FolderPlus,
   FolderSymlink,
   FolderOpen,
+  History,
   KeyRound,
   LoaderCircle,
   Pencil,
   Scissors,
+  SquareTerminal,
+  TextCursorInput,
   Trash2,
   Upload,
   Search,
@@ -40,6 +43,13 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/IconButton";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
@@ -48,12 +58,13 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { getResolvedShortcuts, useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
-import { matchFileHistoryShortcut, matchFileClipboardShortcut, shortcutAriaLabel, shortcutLabel, type ResolvedShortcuts } from "@/features/workspace/shortcuts";
+import { matchFileHistoryShortcut, matchFileClipboardShortcut, matchFileTerminalShortcut, shortcutAriaLabel, shortcutLabel, type ResolvedShortcuts } from "@/features/workspace/shortcuts";
 import type { CommandError } from "@/lib/ipc/connect";
 import type { FileEntry, FilePromise, FsCapabilities } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import { copyTextWithToast } from "@/features/toasts/copyFeedback";
 import { showToast } from "@/features/toasts/toastStore";
+import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import type { FileBrowserStore } from "./fileBrowsers";
@@ -63,6 +74,8 @@ import { FileOperationDialog, MoveFailureDialog, type FileOperation } from "./Fi
 import { FileBookmarks } from "./FileBookmarks";
 import { FileNameSearch } from "./FileNameSearch";
 import { filesSetting } from "./file-prefs";
+import { recentDirectories, recentDirectoriesSetting } from "./recent-directories";
+import type { FileTerminal } from "./terminalPaths";
 import { useNativeFileDrag } from "./useNativeFileDrag";
 import {
   archiveFolderName,
@@ -72,6 +85,7 @@ import {
   formatSize,
   isDirLike,
   isFileLike,
+  matchingEntries,
   nameProblem,
   shownEntries,
   visibleRows,
@@ -110,7 +124,7 @@ interface RemoteClipboard {
 }
 
 /** The optional File panel entries a file system may lack, in the order the note lists them. */
-const limitedEntries = ["rename", "permissions", "search", "archive", "packed"] as const satisfies readonly (keyof FsCapabilities)[];
+const limitedEntries = ["rename", "permissions", "search", "archive", "packed", "environment"] as const satisfies readonly (keyof FsCapabilities)[];
 
 export interface FilePanelDropTarget {
   paneId?: string;
@@ -121,6 +135,7 @@ export interface FilePanelDropTarget {
 /**
  * The path bar and the file table of one File panel. `onDownload` downloads the named
  * entries of the current folder (the row's context menu offers it for the selection).
+ * `terminal` is the File panel's own Terminal, which it types paths and `cd` into.
  */
 export function FileBrowser({
   store,
@@ -130,6 +145,7 @@ export function FileBrowser({
   enableMove = false,
   remoteClipboard,
   bookmarkHostId,
+  terminal,
 }: {
   store: FileBrowserStore;
   hostName: string;
@@ -138,6 +154,7 @@ export function FileBrowser({
   enableMove?: boolean;
   remoteClipboard?: RemoteClipboard;
   bookmarkHostId?: HostId;
+  terminal?: FileTerminal;
 }) {
   const { t, i18n } = useTranslation();
   const path = useStore(store, (s) => s.path);
@@ -167,7 +184,20 @@ export function FileBrowser({
     const target = event.target;
     if (event.defaultPrevented || event.nativeEvent.isComposing || !(target instanceof Element) ||
       !event.currentTarget.contains(target) || target.closest("input, textarea, select, [contenteditable]")) return;
+    if (event.key === "F5" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) void store.getState().refresh();
+      return;
+    }
     const shortcuts = getResolvedShortcuts();
+    const { path: shown } = store.getState();
+    if (terminal && shown !== null && matchFileTerminalShortcut(event, shortcuts) === "fileTerminalCd") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) terminal.cd(shown);
+      return;
+    }
     if (paste && matchFileClipboardShortcut(event, shortcuts) === "filePaste") {
       event.preventDefault();
       event.stopPropagation();
@@ -213,7 +243,7 @@ export function FileBrowser({
       ) : (
         <FileTable key={`table:${path}`} store={store} path={path}
           onOperation={setOperation} onDownload={onDownload} exchange={exchange}
-          enableMove={enableMove} onPaste={paste} remoteClipboard={remoteClipboard} capabilities={capabilities} />
+          enableMove={enableMove} onPaste={paste} remoteClipboard={remoteClipboard} capabilities={capabilities} terminal={terminal} />
       ))}
       {operation && (
         <FileOperationDialog
@@ -302,7 +332,7 @@ function PathBar({ store, focusPanel, onOperation, searchOpen, onToggleSearch, b
         event.preventDefault();
         if (!draft?.trim()) return;
         const editor = input.current;
-        await store.getState().navigate(draft.trim());
+        await store.getState().goToPath(draft.trim());
         const { error, loading } = store.getState();
         if (error || loading) return;
         if (document.activeElement === editor || (!editor?.isConnected && document.activeElement === document.body)) {
@@ -389,6 +419,10 @@ function PathBar({ store, focusPanel, onOperation, searchOpen, onToggleSearch, b
         )}
       </div>
       {bookmarkHostId !== undefined && path !== null && (
+        <RecentDirectories hostId={bookmarkHostId} path={path}
+          onNavigate={(target) => navigate(() => store.getState().navigate(target, "user"))} />
+      )}
+      {bookmarkHostId !== undefined && path !== null && (
         <FileBookmarks hostId={bookmarkHostId} path={path}
           onNavigate={(target) => navigate(() => store.getState().navigate(target, "user"))} />
       )}
@@ -436,6 +470,7 @@ function FileTable({
   onPaste,
   remoteClipboard,
   capabilities,
+  terminal,
 }: {
   store: FileBrowserStore;
   path: string;
@@ -446,6 +481,7 @@ function FileTable({
   onPaste?: () => void;
   remoteClipboard?: RemoteClipboard;
   capabilities: FsCapabilities;
+  terminal?: FileTerminal;
 }) {
   const { t, i18n } = useTranslation();
   const shortcuts = useResolvedShortcuts();
@@ -459,7 +495,7 @@ function FileTable({
     s.revealedName !== null && s.selection.has(s.revealedName) ? s.revealedName : null);
   const canStartMove = enableMove && !moving;
   const [prefs, setPrefs] = useSetting(filesSetting);
-  const [filter, setFilter] = useState("");
+  const filter = useStore(store, (s) => s.filter);
   const columns: SortKey[] = ["name", "size"];
   if (prefs.showModified) columns.push("modified");
   if (prefs.showPermissions) columns.push("permissions");
@@ -468,11 +504,12 @@ function FileTable({
   const gridTemplate = columns.map((key) => key === "name"
     ? `minmax(${columnWidths.name}rem, 1fr)`
     : `${columnWidths[key]}rem`).join(" ");
-  const rows = useMemo(() => {
-    const query = filter.trim().toLocaleLowerCase();
-    const shown = shownEntries(entries, sort, prefs.showHidden, revealed);
-    return query ? shown.filter((entry) => entry.name.toLocaleLowerCase().includes(query)) : shown;
-  }, [entries, sort, prefs.showHidden, filter, revealed]);
+  /** Every entry the sort and hidden-file settings show; the typed filter narrows these to `rows`. */
+  const shown = useMemo(
+    () => shownEntries(entries, sort, prefs.showHidden, revealed),
+    [entries, sort, prefs.showHidden, revealed],
+  );
+  const rows = useMemo(() => matchingEntries(shown, filter.trim()), [shown, filter]);
   const order = useMemo(() => rows.map((r) => r.name), [rows]);
   const dateFormat = useMemo(
     () => new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "short" }),
@@ -581,10 +618,18 @@ function FileTable({
     setPrefs({ ...prefs, sort: { key, direction } });
   };
 
-  /** The visible selection in display order, for row actions and the footer. */
-  const selected = useMemo(() => order.filter((name) => selection.has(name)), [order, selection]);
+  /**
+   * The selection in display order, for row actions and the footer: what the hidden-file
+   * setting shows, whether or not the typed filter matches it.
+   */
+  const selected = useMemo(() => shown.filter(({ name }) => selection.has(name)).map(({ name }) => name), [shown, selection]);
   const hiddenSelected = selection.size - selected.length;
+  const filteredSelected = selected.filter((name) => !order.includes(name)).length;
   const cutNames = useMemo(() => new Set(cut?.directory === path ? cut.names : []), [cut, path]);
+  /** The selection's paths, typed into the Terminal: the selection, not what the filter shows. */
+  const insertPaths = terminal && ((names: string[]) => {
+    if (names.length > 0) terminal.insertPaths(names.map((name) => childPath(path, name)));
+  });
   const askDelete = () => {
     const names = selected;
     if (names.length > 0) onOperation({ kind: "delete", names });
@@ -600,8 +645,34 @@ function FileTable({
     showToast((t) => t("toast.filesCopied"));
   });
 
+  const changeFilter = (next: string) => {
+    store.getState().setFilter(next);
+    setScrollTop(0);
+    if (scroller.current) scroller.current.scrollTop = 0;
+  };
+  /** Printable text with no command modifier (AltGr characters count as text). */
+  const typedText = (event: KeyboardEvent) =>
+    [...event.key].length === 1 && !event.metaKey &&
+    (!(event.ctrlKey || event.altKey) || event.getModifierState("AltGraph"));
+
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+    if (typedText(event) && (filter !== "" || event.key !== " ")) {
+      event.preventDefault();
+      changeFilter(filter + event.key);
+      return;
+    }
+    if (filter !== "" && (event.key === "Escape" || (event.key === "Backspace" && !event.metaKey))) {
+      event.preventDefault();
+      event.stopPropagation();
+      changeFilter(event.key === "Escape" ? "" : [...filter].slice(0, -1).join(""));
+      return;
+    }
+    if (insertPaths && matchFileTerminalShortcut(event, getResolvedShortcuts()) === "fileInsertPath") {
+      event.preventDefault();
+      if (!event.repeat) insertPaths(selected);
+      return;
+    }
     const shortcut = matchFileClipboardShortcut(event, getResolvedShortcuts());
     if (selected.length > 0) {
       if (canStartMove && shortcut === "fileCut") {
@@ -668,19 +739,29 @@ function FileTable({
 
   return (
     <>
-      {exchange && (
+      {(exchange || filter !== "") && (
         <div className="relative mx-2 mb-2">
           <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2 size-3.5" aria-hidden />
-          <Input type="search" aria-label={t("sftp.filter")} placeholder={t("sftp.filter")}
-            value={filter} className="h-7 pl-7 text-xs" onChange={(event) => {
-              setFilter(event.target.value);
-              setScrollTop(0);
-              if (scroller.current) scroller.current.scrollTop = 0;
+          <Input type="search" aria-label={t("sftp.filter")} placeholder={t("files.filterHint")}
+            value={filter} className="h-7 pl-7 text-xs"
+            onChange={(event) => {
+              changeFilter(event.target.value);
+              // The field goes away with the filter in a File panel; the list keeps the focus.
+              if (!exchange && event.target.value === "") grid.current?.focus({ preventScroll: true });
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape" || event.key === "ArrowDown" || event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.key === "Escape") changeFilter("");
+                grid.current?.focus({ preventScroll: true });
+              }
             }} />
         </div>
       )}
       <ContextMenu>
-        <ContextMenuTrigger asChild disabled={!onPaste}>
+        <ContextMenuTrigger asChild disabled={!onPaste && !terminal}>
           <div
             ref={grid}
             role="grid"
@@ -734,6 +815,8 @@ function FileTable({
                             onClipboardCopy={copyEntries && (() => copyEntries(names))}
                             onPaste={onPaste}
                             onCopy={paths && (() => exchange?.copy?.(paths))}
+                            onInsertPath={insertPaths && (() => insertPaths(names))}
+                            onTerminalCd={terminal && isDirLike(entry) ? () => terminal.cd(childPath(path, entry.name)) : undefined}
                             selected={selection.has(entry.name)}
                             focused={index === focusIndex}
                             nameEditor={rename?.name === entry.name ? (
@@ -795,7 +878,18 @@ function FileTable({
             </div>
           </div>
         </ContextMenuTrigger>
-        {onPaste && <ContextMenuContent><PasteItem onPaste={onPaste} /></ContextMenuContent>}
+        {(onPaste || terminal) && (
+          <ContextMenuContent>
+            {onPaste && <PasteItem onPaste={onPaste} />}
+            {terminal && (
+              <ContextMenuItem onSelect={() => terminal.cd(path)}>
+                <SquareTerminal />
+                {t("files.terminal.cd")}
+                <ContextMenuShortcut>{shortcutLabel("fileTerminalCd", shortcuts)}</ContextMenuShortcut>
+              </ContextMenuItem>
+            )}
+          </ContextMenuContent>
+        )}
       </ContextMenu>
       {renameError && (
         <p id={renameErrorId} role="alert" className="text-destructive shrink-0 px-3 pb-1 text-xs">
@@ -805,6 +899,7 @@ function FileTable({
       <div role="status" className="text-muted-foreground flex shrink-0 flex-wrap gap-x-3 gap-y-0.5 border-t px-3 py-1 text-xs tabular-nums">
         <span>{t("files.entryCount", { count: rows.length })}</span>
         <span>{t("files.selectedCount", { count: selected.length })}</span>
+        {filteredSelected > 0 && <span>{t("files.filteredSelectedCount", { count: filteredSelected })}</span>}
         {hiddenSelected > 0 && <span>{t("files.hiddenSelectedCount", { count: hiddenSelected })}</span>}
         {moving && <span>{t("files.move.moving")}</span>}
       </div>
@@ -882,6 +977,8 @@ function FileRow({
   onClipboardCopy,
   onCut,
   onPaste,
+  onInsertPath,
+  onTerminalCd,
   folderSize,
 }: {
   id: string;
@@ -911,6 +1008,8 @@ function FileRow({
   onClipboardCopy?: () => void;
   onCut?: () => void;
   onPaste?: () => void;
+  onInsertPath?: () => void;
+  onTerminalCd?: () => void;
   folderSize?: { current?: FolderSize; calculate(): void; cancel(): void };
 }) {
   const { t } = useTranslation();
@@ -1040,6 +1139,19 @@ function FileRow({
           <Copy />
           {t("files.copyPath")}
         </ContextMenuItem>
+        {onInsertPath && (
+          <ContextMenuItem onSelect={onInsertPath}>
+            <TextCursorInput />
+            {t("files.terminal.insertPath")}
+            <ContextMenuShortcut>{shortcutLabel("fileInsertPath", shortcuts)}</ContextMenuShortcut>
+          </ContextMenuItem>
+        )}
+        {onTerminalCd && (
+          <ContextMenuItem onSelect={onTerminalCd}>
+            <SquareTerminal />
+            {t("files.terminal.cdFolder")}
+          </ContextMenuItem>
+        )}
         {onClipboardCopy && (
           <ContextMenuItem onSelect={onClipboardCopy}>
             <Copy />
@@ -1109,5 +1221,41 @@ function PasteItem({ onPaste }: { onPaste(): void }) {
       {t("files.move.paste")}
       <ContextMenuShortcut>{shortcutLabel("filePaste", shortcuts)}</ContextMenuShortcut>
     </ContextMenuItem>
+  );
+}
+
+/** The saved Host's recent directories, to go back to one; nothing in privacy mode. */
+function RecentDirectories({ hostId, path, onNavigate }: { hostId: HostId; path: string; onNavigate(path: string): void }) {
+  const { t } = useTranslation();
+  const [history] = useSetting(recentDirectoriesSetting);
+  const [privacyMode] = useSetting(privacyModeSetting);
+  const afterMenuClose = useRef<string | null>(null);
+  if (privacyMode) return null;
+  const directories = recentDirectories(history, hostId);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton type="button" label={t("files.recentDirectories.menu")} className="size-6">
+          <History />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-w-[min(24rem,90vw)]"
+        onCloseAutoFocus={(event) => {
+          const target = afterMenuClose.current;
+          if (target === null) return;
+          afterMenuClose.current = null;
+          event.preventDefault();
+          onNavigate(target);
+        }}>
+        {directories.length === 0 ? <DropdownMenuLabel>{t("files.recentDirectories.empty")}</DropdownMenuLabel>
+          : directories.map((directory) => (
+            <DropdownMenuItem key={directory} title={directory} className="font-mono text-xs"
+              aria-current={directory === path ? "location" : undefined}
+              onSelect={() => { afterMenuClose.current = directory; }}>
+              <span className="truncate">{directory}</span>
+            </DropdownMenuItem>
+          ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

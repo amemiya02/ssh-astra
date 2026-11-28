@@ -45,7 +45,7 @@ import { getSetting, setSetting, useSetting } from "@/lib/storage";
 import type { ConnectionStatus, ReconnectProgress, TerminalEnd } from "@/features/workspace/tabs";
 import { incomingPane } from "@/features/workspace/tab-window-move";
 import { stageMovedTerminal } from "@/lib/ipc/windows";
-import { quoteDroppedPaths } from "./dropped-paths";
+import { quoteRemotePaths } from "./dropped-paths";
 import { terminalSetting } from "./terminal-prefs";
 import { TerminalSurface, type InTerminalUpload, type OpenTerminal } from "./TerminalSurface";
 
@@ -200,10 +200,9 @@ export function RemoteTerminalView({
       showToast((t) => t("terminal.fileDrop.inTerminalFailed"), "error");
     }
   };
-  // The remote shell is not known; bash, zsh, sh and ksh all read POSIX single quotes literally.
   const typePaths = async (paths: string[]) => {
     try {
-      const text = quoteDroppedPaths("sh", paths);
+      const text = quoteRemotePaths(paths);
       if (text === null || !typeRef.current) throw new Error("Cannot type these paths into the shell");
       await typeRef.current(text);
     } catch {

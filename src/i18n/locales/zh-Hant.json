@@ -753,6 +753,18 @@
       "save": "儲存",
       "saveFailed": "無法儲存書籤變更。"
     },
+    "terminal": {
+      "insertPath": "將路徑插入終端機",
+      "cd": "在終端機中進入此資料夾",
+      "cdFolder": "在終端機中進入該資料夾",
+      "cdNotRun": "終端機不在空的提示字元處，cd 命令已輸入但沒有執行。在終端機裡按 Enter 即可執行。",
+      "refused": "沒有輸入任何內容：終端機未連線、正在顯示 tmux 檢視或執行著全螢幕程式。",
+      "unquotable": "沒有輸入任何內容：這個名稱含有換行或控制字元，shell 無法原樣讀回。"
+    },
+    "recentDirectories": {
+      "menu": "最近目錄",
+      "empty": "此 Host 暫無最近目錄"
+    },
     "showHidden": "顯示隱藏檔案",
     "open": "開啟",
     "listLabel": "{{path}} 中的檔案",
@@ -792,6 +804,8 @@
     "selectedCount": "已選 {{count, number}} 項",
     "hiddenSelectedCount_one": "{{count, number}} 項選取內容已隱藏",
     "hiddenSelectedCount_other": "{{count, number}} 項選取內容已隱藏",
+    "filteredSelectedCount_one": "{{count, number}} 項選取內容不在篩選結果中",
+    "filteredSelectedCount_other": "{{count, number}} 項選取內容不在篩選結果中",
     "connecting": "正在連線…",
     "disconnected": "與 {{host}} 的連線已中斷。",
     "retry": "重試",
@@ -841,7 +855,9 @@
       "permissionDenied": "沒有權限：{{path}}",
       "notADirectory": "不是資料夾：{{path}}",
       "timedOut": "伺服器沒有及時回應。",
-      "other": "無法列出資料夾：{{message}}"
+      "other": "無法列出資料夾：{{message}}",
+      "undefinedVariable": "{{host}} 上沒有設定 {{name}}。",
+      "environmentUnavailable": "無法讀取 {{host}} 上的環境變數：{{message}}"
     },
     "newFile": "新增檔案",
     "newFolder": "新增資料夾",
@@ -936,8 +952,10 @@
       "permissions": "權限",
       "search": "依名稱尋找",
       "archive": "壓縮和解壓縮",
-      "packed": "資料夾打包傳輸"
-    }
+      "packed": "資料夾打包傳輸",
+      "environment": "路徑中的環境變數"
+    },
+    "filterHint": "直接輸入即可篩選，按 Esc 清除"
   },
   "transfers": {
     "title": "傳輸",
@@ -1837,7 +1855,9 @@
         "fileForward": "在檔案面板中前進",
         "fileCopy": "在檔案面板中複製",
         "fileCut": "在檔案面板中剪下",
-        "filePaste": "在檔案面板中貼上"
+        "filePaste": "在檔案面板中貼上",
+        "fileInsertPath": "從檔案面板向終端機插入路徑",
+        "fileTerminalCd": "在終端機中進入檔案面板的資料夾"
       }
     },
     "confirmClose": {

@@ -438,6 +438,7 @@ pub fn run() {
             commands::files::files_folder_size,
             commands::files::files_search_names,
             commands::files::files_capabilities,
+            commands::files::files_environment_variable,
             commands::files::files_cancel_scan,
             commands::files::files_delete,
             commands::files::files_chmod,

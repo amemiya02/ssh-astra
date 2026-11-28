@@ -753,6 +753,18 @@
       "save": "保存",
       "saveFailed": "无法保存书签更改。"
     },
+    "terminal": {
+      "insertPath": "将路径插入终端",
+      "cd": "在终端中进入此文件夹",
+      "cdFolder": "在终端中进入该文件夹",
+      "cdNotRun": "终端不在空的提示符处，cd 命令已输入但没有执行。在终端里按回车即可执行。",
+      "refused": "没有输入任何内容：终端未连接、正在显示 tmux 视图或运行着全屏程序。",
+      "unquotable": "没有输入任何内容：这个名称含有换行或控制字符，shell 无法原样读回。"
+    },
+    "recentDirectories": {
+      "menu": "最近目录",
+      "empty": "此 Host 暂无最近目录"
+    },
     "showHidden": "显示隐藏文件",
     "open": "打开",
     "listLabel": "{{path}} 中的文件",
@@ -792,6 +804,8 @@
     "selectedCount": "已选 {{count, number}} 项",
     "hiddenSelectedCount_one": "{{count, number}} 项选中内容已隐藏",
     "hiddenSelectedCount_other": "{{count, number}} 项选中内容已隐藏",
+    "filteredSelectedCount_one": "{{count, number}} 项选中内容不在筛选结果中",
+    "filteredSelectedCount_other": "{{count, number}} 项选中内容不在筛选结果中",
     "connecting": "正在连接…",
     "disconnected": "与 {{host}} 的连接已断开。",
     "retry": "重试",
@@ -841,7 +855,9 @@
       "permissionDenied": "没有权限：{{path}}",
       "notADirectory": "不是文件夹：{{path}}",
       "timedOut": "服务器没有及时响应。",
-      "other": "无法列出文件夹：{{message}}"
+      "other": "无法列出文件夹：{{message}}",
+      "undefinedVariable": "{{host}} 上没有设置 {{name}}。",
+      "environmentUnavailable": "无法读取 {{host}} 上的环境变量：{{message}}"
     },
     "newFile": "新建文件",
     "newFolder": "新建文件夹",
@@ -936,8 +952,10 @@
       "permissions": "权限",
       "search": "按名称查找",
       "archive": "压缩和解压",
-      "packed": "文件夹打包传输"
-    }
+      "packed": "文件夹打包传输",
+      "environment": "路径中的环境变量"
+    },
+    "filterHint": "直接输入即可筛选，按 Esc 清除"
   },
   "transfers": {
     "title": "传输",
@@ -1837,7 +1855,9 @@
         "fileForward": "在文件面板中前进",
         "fileCopy": "在文件面板中复制",
         "fileCut": "在文件面板中剪切",
-        "filePaste": "在文件面板中粘贴"
+        "filePaste": "在文件面板中粘贴",
+        "fileInsertPath": "从文件面板向终端插入路径",
+        "fileTerminalCd": "在终端中进入文件面板的文件夹"
       }
     },
     "confirmClose": {

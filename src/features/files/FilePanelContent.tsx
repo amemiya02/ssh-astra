@@ -1,6 +1,6 @@
 import { DndContext, PointerSensor, pointerWithin, useDndContext, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
-import { ArrowRightLeft, Download, Eye, EyeOff, FolderSync, LoaderCircle, PanelsTopLeft, RefreshCw, Unplug, Upload } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowRightLeft, Download, Eye, EyeOff, FolderSync, LoaderCircle, PanelsTopLeft, RefreshCw, SquareTerminal, Unplug, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useFilePanelDock } from "@/features/shell/file-panel-dock";
 import { privacyModeSetting, workspaceHostName } from "@/features/workspace/privacy-mode";
+import { useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
+import { shortcutLabel } from "@/features/workspace/shortcuts";
 import type { ConnectionStatus } from "@/features/workspace/tabs";
 import { transfersStore } from "@/features/transfers/transfersStore";
 import { useOsFileDrop } from "@/features/transfers/use-os-file-drop";
@@ -28,6 +30,7 @@ import { filesSetting } from "./file-prefs";
 import { FilePanel } from "./FilePanel";
 import { RemoteEdits } from "./RemoteEdits";
 import { terminalCwds } from "./terminalCwds";
+import { fileTerminal } from "./terminalPaths";
 import { useNativeFileDrag } from "./useNativeFileDrag";
 
 /** The focused remote Terminal pane, whose Host the File panel browses. */
@@ -157,6 +160,8 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
   const error = useStore(store, (s) => s.error);
   const [prefs, setPrefs] = useSetting(filesSetting);
   const clipboard = useStore(fileClipboard);
+  const terminal = useMemo(() => fileTerminal(pane.id), [pane.id]);
+  const shortcuts = useResolvedShortcuts();
 
   useEffect(() => {
     if (!collapsed) return fileBrowsers.show(pane.id, pane.status);
@@ -228,6 +233,10 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
       <IconButton label={t("files.syncToTerminal")} disabled={!ready} onClick={() => terminalCwds.sync(pane.id)}>
         <FolderSync />
       </IconButton>
+      <IconButton label={t("files.terminal.cd")} shortcut={shortcutLabel("fileTerminalCd", shortcuts)} disabled={!ready}
+        onClick={() => path !== null && terminal.cd(path)}>
+        <SquareTerminal />
+      </IconButton>
       <IconButton label={t("files.refresh")} disabled={!ready} onClick={() => void store.getState().refresh()}>
         <RefreshCw className={cn(loading && "motion-safe:animate-spin")} />
       </IconButton>
@@ -244,7 +253,7 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
   } else if (ready) {
     body = (
       <div ref={setDropZone} className="relative h-full">
-        <FileBrowser store={store} hostName={hostName} bookmarkHostId={pane.host.id} onDownload={(names) => void download(names)} enableMove
+        <FileBrowser store={store} hostName={hostName} bookmarkHostId={pane.host.id} terminal={terminal} onDownload={(names) => void download(names)} enableMove
           remoteClipboard={{
             paneId: pane.id,
             copy: (paths) => fileClipboard.setState({ host: transferHost(pane.host), paths }, true),

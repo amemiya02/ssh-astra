@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { FileEntry } from "@/lib/ipc/files";
 import {
   childPath,
+  expandPathVariables,
   fileIconKind,
+  matchingEntries,
   formatPermissions,
   formatSize,
   isDirLike,
@@ -10,6 +12,7 @@ import {
   octalMode,
   parentPath,
   parseOctalMode,
+  pathVariables,
   shownEntries,
   visibleRows,
 } from "./fileList";
@@ -221,5 +224,26 @@ describe("octal modes", () => {
     expect(octalMode(0o600)).toBe("600");
     expect(octalMode(0o4755)).toBe("4755");
     expect(octalMode(0o7)).toBe("007");
+  });
+});
+
+describe("matchingEntries", () => {
+  it("keeps the names containing the typed text, ignoring case, in their order", () => {
+    const entries = [file("Makefile"), file("main.rs"), file("README.md")];
+    expect(matchingEntries(entries, "MA").map(({ name }) => name)).toEqual(["Makefile", "main.rs"]);
+    expect(matchingEntries(entries, "")).toBe(entries);
+    expect(matchingEntries(entries, "zzz")).toEqual([]);
+  });
+});
+
+describe("path variables", () => {
+  it("finds $NAME and ${NAME}, each name once", () => {
+    expect(pathVariables("$HOME/${APP_DIR}/$HOME/x")).toEqual(["HOME", "APP_DIR"]);
+    expect(pathVariables("/srv/$/price$5/${}/${1x}/a$")).toEqual([]);
+  });
+
+  it("puts each value in as text", () => {
+    const values = new Map([["HOME", "/home/me"], ["ODD", "$HOME"]]);
+    expect(expandPathVariables("$HOME/${ODD}x/$5", values)).toBe("/home/me/$HOMEx/$5");
   });
 });

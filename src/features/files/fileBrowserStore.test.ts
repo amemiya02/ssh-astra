@@ -111,21 +111,23 @@ const shown = (store: Awaited<ReturnType<typeof connected>>["store"]) => ({
 
 describe("fileBrowserStore", () => {
   it("takes the open file system's capabilities, and assumes all of them when the API cannot say", async () => {
-    const limited = { rename: false, permissions: false, search: false, archive: false, resume: false, packed: false };
+    const limited = {
+      rename: false, permissions: false, search: false, archive: false, resume: false, packed: false, environment: false,
+    };
     const { api, store } = await connected({ fileCapabilities: vi.fn(() => Promise.resolve(limited)) });
     expect(api.fileCapabilities).toHaveBeenCalledWith(7);
     expect(store.getState().capabilities).toEqual(limited);
 
     const full = await connected();
     expect(full.store.getState().capabilities).toEqual({
-      rename: true, permissions: true, search: true, archive: true, resume: true, packed: true,
+      rename: true, permissions: true, search: true, archive: true, resume: true, packed: true, environment: true,
     });
   });
 
   it("refuses operations the file system does not support without asking it", async () => {
     const { api, store } = await connected({
       fileCapabilities: vi.fn(() => Promise.resolve({
-        rename: false, permissions: false, search: false, archive: false, resume: true, packed: false,
+        rename: false, permissions: false, search: false, archive: false, resume: true, packed: false, environment: false,
       })),
     });
 
@@ -781,5 +783,111 @@ describe("followConnection", () => {
     followConnection(store, "connected", true);
     await vi.waitFor(() => expect(store.getState().error?.kind).toBe("notConnected"));
     expect(store.getState().phase).toBe("closed");
+  });
+});
+
+describe("type-to-filter", () => {
+  it("keeps the typed filter for the directory shown and leaves the selection alone", async () => {
+    const { store } = await connected();
+    store.getState().select("notes.txt", "only", ["notes.txt", "src"]);
+
+    store.getState().setFilter("sr");
+    expect(store.getState().filter).toBe("sr");
+    expect([...store.getState().selection]).toEqual(["notes.txt"]);
+    await store.getState().refresh();
+    expect(store.getState().filter).toBe("sr");
+
+    store.getState().setFilter("");
+    expect(store.getState().filter).toBe("");
+    expect([...store.getState().selection]).toEqual(["notes.txt"]);
+  });
+
+  it("clears the filter when another directory is shown", async () => {
+    const { store } = await connected();
+    store.getState().setFilter("src");
+
+    await store.getState().navigate("/home/me/src");
+    expect(store.getState().filter).toBe("");
+
+    store.getState().setFilter("main");
+    await store.getState().navigate("/missing");
+    expect(store.getState().filter).toBe("main");
+  });
+
+  it("acts on the selection even when the filter hides it", async () => {
+    const { api, store } = await connected();
+    store.getState().select("notes.txt", "only", ["notes.txt", "src"]);
+    store.getState().setFilter("src");
+
+    expect(await store.getState().remove([...store.getState().selection])).toBeNull();
+    expect(api.deleteFiles).toHaveBeenCalledWith(7, ["/home/me/notes.txt"]);
+    expect(store.getState().filter).toBe("src");
+  });
+});
+
+describe("goToPath", () => {
+  const environment: Record<string, string> = { HOME: "/home/me", DIR: "src", ODD: "$HOME" };
+  const withEnvironment = (overrides: Partial<FilesApi> = {}) => connected({
+    environmentVariable: vi.fn((_id: number, name: string) => Promise.resolve(environment[name] ?? null)),
+    ...overrides,
+  });
+
+  it("expands $NAME and ${NAME} on the Host before listing", async () => {
+    const { api, store } = await withEnvironment();
+
+    await store.getState().goToPath("$HOME/${DIR}");
+
+    expect(api.environmentVariable).toHaveBeenCalledWith(7, "HOME");
+    expect(api.environmentVariable).toHaveBeenCalledWith(7, "DIR");
+    expect(api.listFiles).toHaveBeenLastCalledWith(7, "/home/me/src");
+    expect(store.getState().path).toBe("/home/me/src");
+    expect(store.getState().error).toBeNull();
+  });
+
+  it("asks once per name and treats a value as path text, never expanding it again", async () => {
+    const { api, store } = await withEnvironment();
+
+    await store.getState().goToPath("$ODD/$ODD");
+
+    expect(api.environmentVariable).toHaveBeenCalledTimes(1);
+    expect(api.listFiles).toHaveBeenLastCalledWith(7, "$HOME/$HOME");
+  });
+
+  it("says which variable is not set and stays where it was", async () => {
+    const { api, store } = await withEnvironment();
+    const listed = vi.mocked(api.listFiles).mock.calls.length;
+
+    await store.getState().goToPath("$HOME/$NOPE/x");
+
+    expect(store.getState().error).toEqual({ kind: "undefinedVariable", message: "NOPE", details: { name: "NOPE" } });
+    expect(store.getState().path).toBe("/home/me");
+    expect(api.listFiles).toHaveBeenCalledTimes(listed);
+  });
+
+  it("reports a failed lookup as the listing's error", async () => {
+    const { store } = await withEnvironment({
+      environmentVariable: vi.fn(() => Promise.reject({ kind: "commandTimedOut", message: "late" })),
+    });
+
+    await store.getState().goToPath("$HOME");
+
+    expect(store.getState().error?.kind).toBe("commandTimedOut");
+    expect(store.getState().path).toBe("/home/me");
+  });
+
+  it("leaves text without a variable name, and every path on a file system without variables, as typed", async () => {
+    const { api, store } = await withEnvironment();
+    await store.getState().goToPath("/srv/$/price$5");
+    expect(api.environmentVariable).not.toHaveBeenCalled();
+    expect(api.listFiles).toHaveBeenLastCalledWith(7, "/srv/$/price$5");
+
+    const plain = await withEnvironment({
+      fileCapabilities: vi.fn(() => Promise.resolve({
+        rename: true, permissions: true, search: true, archive: true, resume: true, packed: true, environment: false,
+      })),
+    });
+    await plain.store.getState().goToPath("$HOME/src");
+    expect(plain.api.environmentVariable).not.toHaveBeenCalled();
+    expect(plain.api.listFiles).toHaveBeenLastCalledWith(7, "$HOME/src");
   });
 });

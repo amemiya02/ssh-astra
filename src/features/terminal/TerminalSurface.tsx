@@ -68,6 +68,7 @@ import { CommandMarkMenu, type CommandFolds } from "./CommandMarkMenu";
 import { commandOutlines } from "./command-outline";
 import { CommandMarkTooltip } from "./CommandMarkTooltip";
 import { quoteDroppedPaths } from "./dropped-paths";
+import { paneTypings, planPaneTyping, type PaneTyped, type PaneTypingKind } from "./pane-typing";
 import { createOutputWatch } from "./step-run";
 import { terminalPasteInput } from "./terminal-input";
 import { XtermView, type TerminalBrowse } from "./XtermView";
@@ -274,7 +275,7 @@ export function TerminalSurface({
     rangeRef.current?.update({ colors: markColors, enabled: prefs.commandRange });
   }, [markColors]);
 
-  const attach = useCallback((xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse) => {
+  const attach = useCallback((xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse, paste: (text: string) => void) => {
     let id: TerminalId | undefined;
     const lifetime = new AbortController();
     const stopNotifications = watchTerminalNotifications(xterm, (body) => {
@@ -440,6 +441,25 @@ export function TerminalSurface({
     const rerun = (commandLine: string) => typeAtPrompt(commandLine, true);
     rerunRef.current = rerun;
     fillRef.current = (text) => typeAtPrompt(text, false);
+    // The File panel's paths and `cd`, into this Terminal alone.
+    const typeFromApp = (kind: PaneTypingKind, text: string): PaneTyped => {
+      const plan = planPaneTyping(kind, {
+        live: id !== undefined && connected && !exited && !lifetime.signal.aborted && !movingSourcePane(paneId),
+        browse: browse.active,
+        tmuxView: tmuxViews.get(paneId) !== undefined,
+        alternateScreen: xterm.buffer.active.type !== "normal",
+        atEmptyPrompt: shellIntegration.get(paneId).atEmptyPrompt,
+      });
+      if (plan === "run") return typeAtPrompt(text, true) ? "ran" : "refused";
+      if (plan === "browse") return "browse";
+      if (plan === "refuse") return "refused";
+      paste(text);
+      return "typed";
+    };
+    const unregisterTyping = paneTypings.register(paneId, {
+      insert: (text) => typeFromApp("insert", text),
+      command: (commandLine) => typeFromApp("command", commandLine),
+    });
     // The fix for the newest finished command, looked for once per command; dismissing it keeps it away.
     let fixFor: CommandMark | undefined;
     const checkFix = () => {
@@ -1031,6 +1051,7 @@ export function TerminalSurface({
       decorationsRef.current = null;
       rangeRef.current = null;
       unregisterOutline();
+      unregisterTyping();
       setMarkMenu(undefined);
       sticky.dispose();
       pathLinks.dispose();

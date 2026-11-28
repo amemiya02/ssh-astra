@@ -102,7 +102,7 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
       if (command === "files_open" && args?.hostId && panelListings.has(args.hostId)) return args.hostId;
       if (command === "files_open" || command === "files_connect" || command === "files_local_open") return command;
       if (command === "files_list") return panelListings.get(args?.id ?? "") ?? { path: "/", entries: [] };
-      if (command === "files_capabilities") return { rename: true, permissions: true, search: true, archive: true, resume: true, packed: true };
+      if (command === "files_capabilities") return { rename: true, permissions: true, search: true, archive: true, resume: true, packed: true, environment: true };
       if (command === "files_remote_home") return "/home/deploy";
       if (command === "transfers_upload" || command === "transfers_copy_remote") return [1];
       if (command === "transfers_watch") return initialTransfers;
@@ -234,7 +234,7 @@ vi.mock("@/features/terminal/XtermView", async (importOriginal) => {
     useEffect(() => {
       const terminal = new Terminal();
       testTerminals.add(terminal);
-      const detach = attach(terminal, { hover() {} }, { active: false, onChange: () => ({ dispose() {} }) });
+      const detach = attach(terminal, { hover() {} }, { active: false, onChange: () => ({ dispose() {} }) }, () => {});
       return () => {
         testTerminals.delete(terminal);
         detach();

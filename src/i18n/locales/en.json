@@ -753,6 +753,18 @@
       "save": "Save",
       "saveFailed": "Could not save the Bookmark change."
     },
+    "terminal": {
+      "insertPath": "Insert path into Terminal",
+      "cd": "Go to this folder in Terminal",
+      "cdFolder": "Go to folder in Terminal",
+      "cdNotRun": "The Terminal is not at an empty prompt, so the cd command was typed but not run. Press Enter in the Terminal to run it.",
+      "refused": "Nothing was typed: the Terminal is not connected, shows tmux view or runs a full-screen program.",
+      "unquotable": "Nothing was typed: this name has a line break or control character the shell cannot read back."
+    },
+    "recentDirectories": {
+      "menu": "Recent directories",
+      "empty": "No recent directories for this Host"
+    },
     "showHidden": "Show hidden files",
     "open": "Open",
     "listLabel": "Files in {{path}}",
@@ -792,6 +804,8 @@
     "selectedCount": "{{count, number}} selected",
     "hiddenSelectedCount_one": "{{count, number}} hidden selection",
     "hiddenSelectedCount_other": "{{count, number}} hidden selections",
+    "filteredSelectedCount_one": "{{count, number}} selected outside the filter",
+    "filteredSelectedCount_other": "{{count, number}} selected outside the filter",
     "connecting": "Connecting…",
     "disconnected": "The Connection to {{host}} was lost.",
     "retry": "Try again",
@@ -841,7 +855,9 @@
       "permissionDenied": "Permission denied: {{path}}",
       "notADirectory": "Not a folder: {{path}}",
       "timedOut": "The server did not answer in time.",
-      "other": "Could not list the folder: {{message}}"
+      "other": "Could not list the folder: {{message}}",
+      "undefinedVariable": "{{name}} is not set on {{host}}.",
+      "environmentUnavailable": "Environment variables could not be read on {{host}}: {{message}}"
     },
     "newFile": "New file",
     "newFolder": "New folder",
@@ -936,8 +952,10 @@
       "permissions": "Permissions",
       "search": "Find by name",
       "archive": "Compress and extract",
-      "packed": "Packed folder transfers"
-    }
+      "packed": "Packed folder transfers",
+      "environment": "Environment variables in the path"
+    },
+    "filterHint": "Type to filter, Esc to clear"
   },
   "transfers": {
     "title": "Transfers",
@@ -1837,7 +1855,9 @@
         "fileForward": "Go forward in File panel",
         "fileCopy": "Copy in File panel",
         "fileCut": "Cut in File panel",
-        "filePaste": "Paste in File panel"
+        "filePaste": "Paste in File panel",
+        "fileInsertPath": "Insert path into Terminal from File panel",
+        "fileTerminalCd": "Go to File panel folder in Terminal"
       }
     },
     "confirmClose": {

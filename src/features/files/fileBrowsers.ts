@@ -11,6 +11,7 @@ import { createFileBrowserStore, followConnection, type FileBrowserState, type F
 import { filesSetting } from "./file-prefs";
 import { parentPath } from "./fileList";
 import { followTransferFinishes } from "./followUploads";
+import { directoryVisits, followDirectoryVisits, type DirectoryVisits } from "./recent-directories";
 import { createSharedRemoteEdits, sharedRemoteEdits } from "./sharedRemoteEdits";
 
 export type FileBrowserStore = StoreApi<FileBrowserState>;
@@ -34,11 +35,14 @@ export function createFileBrowsers(
   editsForPanel = createSharedRemoteEdits(api),
   transfers?: StoreApi<{ transfers: Transfer[] }>,
   followDirectory?: (paneId: string, path: string) => void,
+  /** Where the directories panels stay in count as the Host's recent directories. */
+  visits?: DirectoryVisits,
 ): FileBrowsers {
   const panes = new Map<string, {
     hostId: HostId;
     store: FileBrowserStore;
     status?: ConnectionStatus;
+    stopVisits?: () => void;
   }>();
   const visible = new Map<string, ConnectionStatus>();
   if (transfers) followTransferFinishes(transfers, (settled) => {
@@ -70,7 +74,8 @@ export function createFileBrowsers(
           const shown = visible.get(paneId);
           if (shown && (panes.get(paneId)?.status ?? shown) === "connected") followDirectory?.(paneId, path);
         });
-        pane = { hostId, store };
+        const stopVisits = visits && followDirectoryVisits(store, hostId, `files:${paneId}`, visits);
+        pane = { hostId, store, stopVisits };
         panes.set(paneId, pane);
       }
       return pane.store;
@@ -94,6 +99,7 @@ export function createFileBrowsers(
     retain(paneIds) {
       for (const [paneId, pane] of panes) {
         if (paneIds.has(paneId)) continue;
+        pane.stopVisits?.();
         pane.store.getState().dispose();
         panes.delete(paneId);
         visible.delete(paneId);
@@ -105,4 +111,4 @@ export function createFileBrowsers(
 /** The app's File panels, over the real SFTP and remote edit commands. */
 export const fileBrowsers = createFileBrowsers({ ...ipc, ...editIpc }, sharedRemoteEdits, transfersStore, (paneId, path) => {
   if (getSetting(filesSetting).terminalFollowsFilePanel) followTerminalDirectory(paneId, path);
-});
+}, directoryVisits);
