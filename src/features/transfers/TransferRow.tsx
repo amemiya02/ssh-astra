@@ -2,7 +2,7 @@ import { ArrowDown, ArrowRight, ArrowUp, Check, FolderOpen, Pause, Play, RotateC
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
-import { formatSize } from "@/features/files/fileList";
+import { formatSize, formatSpeed } from "@/features/files/fileList";
 import { showToast } from "@/features/toasts/toastStore";
 import { privacyModeSetting, privateText, workspaceHostName } from "@/features/workspace/privacy-mode";
 import { revealDownload, type Transfer } from "@/lib/ipc/transfers";
@@ -15,10 +15,13 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
   speed: number | undefined;
   canReveal?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [privacyMode] = useSetting(privacyModeSetting);
   const { state } = transfer;
   const failed = state.type === "failed";
+  const stalled = state.type === "stalled";
+  // Sizes are not known while a folder is walked: no percentage until they are.
+  const calculating = state.type === "calculating";
   const percent =
     transfer.bytesTotal > 0
       ? Math.floor((transfer.bytesDone / transfer.bytesTotal) * 100)
@@ -33,6 +36,7 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
   const route = `${source} → ${target}`;
   const left = timeLeft(transfer, speed);
 
+  const count = new Intl.NumberFormat(i18n.resolvedLanguage);
   let detail: string;
   switch (state.type) {
     case "queued":
@@ -50,17 +54,33 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
     case "cancelled":
       detail = t("transfers.state.cancelled");
       break;
+    case "calculating":
+      detail = t("transfers.state.calculating", { files: count.format(state.files) });
+      break;
     default: {
       const parts = [
         t("transfers.progress", { done: formatSize(transfer.bytesDone), total: formatSize(transfer.bytesTotal) }),
       ];
+      if (stalled) parts.unshift(t("transfers.state.stalled"));
       if (transfer.filesTotal > 1)
-        parts.push(t("transfers.files", { done: transfer.filesDone, total: transfer.filesTotal }));
-      if (state.type === "running" && speed !== undefined) parts.push(`${formatSize(Math.round(speed))}/s`);
+        parts.push(t("transfers.files", { done: count.format(transfer.filesDone), total: count.format(transfer.filesTotal) }));
+      if (state.type === "running" && speed !== undefined) parts.push(formatSpeed(speed));
       if (state.type === "running" && left !== null) parts.push(t("transfers.timeLeft", { time: formatDuration(left) }));
       detail = parts.join(" · ");
     }
   }
+
+  const retry = (
+    <Button
+      variant="ghost"
+      size="xs"
+      className="h-6"
+      onClick={() => void transfersStore.getState().retry(transfer.id)}
+    >
+      <RotateCw aria-hidden />
+      {t("transfers.retry")}
+    </Button>
+  );
 
   return (
     <li className="group py-2">
@@ -88,10 +108,10 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
             <FolderOpen />
           </IconButton>
         )}
-        {state.type !== "done" && !failed && (
+        {state.type !== "done" && !failed && !calculating && (
           <span className="text-muted-foreground text-xs tabular-nums">{percent}%</span>
         )}
-        {(state.type === "queued" || state.type === "running") && (
+        {(state.type === "queued" || state.type === "running" || calculating || stalled) && (
           <IconButton
             label={t("transfers.pause")}
             className="size-6"
@@ -109,19 +129,10 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
             <Play />
           </IconButton>
         )}
+        {stalled && !transfer.privateSource && retry}
         {failed || state.type === "cancelled" ? (
           <>
-            {!transfer.privateSource && (
-              <Button
-                variant="ghost"
-                size="xs"
-                className="h-6"
-                onClick={() => void transfersStore.getState().retry(transfer.id)}
-              >
-                <RotateCw aria-hidden />
-                {t("transfers.retry")}
-              </Button>
-            )}
+            {!transfer.privateSource && retry}
             <IconButton
               label={t("transfers.dismiss")}
               className="size-6"
@@ -153,16 +164,27 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
           aria-label={transfer.name}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={percent}
+          aria-valuenow={calculating ? undefined : percent}
+          aria-valuetext={calculating ? detail : undefined}
           className="bg-muted mt-1.5 h-1 overflow-hidden rounded-full"
         >
-          <div
-            className={cn("h-full rounded-full transition-[width]", failed ? "bg-destructive" : "bg-primary")}
-            style={{ width: `${percent}%` }}
-          />
+          {!calculating && (
+            <div
+              className={cn(
+                "h-full rounded-full transition-[width]",
+                failed ? "bg-destructive" : stalled ? "bg-warning" : "bg-primary",
+              )}
+              style={{ width: `${percent}%` }}
+            />
+          )}
         </div>
       )}
-      <p className={cn("mt-1 truncate text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground")}>
+      <p
+        className={cn(
+          "mt-1 truncate text-xs tabular-nums",
+          failed ? "text-destructive" : stalled ? "text-warning" : "text-muted-foreground",
+        )}
+      >
         {detail}
       </p>
       {transfer.unprotected && (

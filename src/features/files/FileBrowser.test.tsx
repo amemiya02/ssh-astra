@@ -354,7 +354,7 @@ describe("FileBrowser", () => {
       .find((item) => item.textContent === "Calculate folder size")!;
     await act(async () => calculate.click());
     expect(api.folderSize).toHaveBeenCalledExactlyOnceWith(1, "/move/sub", expect.any(AbortSignal));
-    expect(sizeCell().textContent).toBe("3 KB");
+    expect(sizeCell().textContent).toBe("3 KiB");
 
     await act(async () => store.getState().navigate("/move/sub"));
     await act(async () => store.getState().goBack());
@@ -389,7 +389,7 @@ describe("FileBrowser", () => {
     expect(rows().length).toBeLessThan(50);
     expect(rows()[0]!.textContent).toContain("sub");
     expect(rows()[1]!.textContent).toContain("f00000");
-    expect(rows()[1]!.textContent).toContain("2 KB");
+    expect(rows()[1]!.textContent).toContain("2 KiB");
     expect(container.querySelector('[role="status"]')!.textContent).toContain("10,001 items");
   });
 

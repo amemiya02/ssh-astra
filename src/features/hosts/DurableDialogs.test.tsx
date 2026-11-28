@@ -119,7 +119,7 @@ it("shows what SSH Astra keeps on a Host and clears it", async () => {
   expect(dialog().querySelector("h2")?.textContent).toBe("App files on Production");
   expect(dialog().textContent).toContain("/home/deploy/.sshastra");
   expect(rows()).toEqual([expect.stringContaining("bin/sshastra-terminal-0b8e9d4f89dee25e")]);
-  expect(rows()[0]).toContain("398.9 KB");
+  expect(rows()[0]).toContain("398.9 KiB");
   expect(dialog().textContent).toContain("2 Durable Terminals are running there and will end.");
 
   await click("Clear");

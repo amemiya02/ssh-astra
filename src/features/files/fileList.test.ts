@@ -7,6 +7,7 @@ import {
   matchingEntries,
   formatPermissions,
   formatSize,
+  formatSpeed,
   isDirLike,
   nameProblem,
   octalMode,
@@ -164,12 +165,34 @@ describe("formatting", () => {
     expect(formatPermissions(file("u", { permissions: null }))).toBe("");
   });
 
-  it("shows sizes in binary units", () => {
-    expect(formatSize(0)).toBe("0 B");
-    expect(formatSize(1023)).toBe("1023 B");
-    expect(formatSize(1536)).toBe("1.5 KB");
-    expect(formatSize(10 * 1024 * 1024)).toBe("10 MB");
-    expect(formatSize(5 * 1024 ** 4)).toBe("5 TB");
+  it("names sizes in the binary units they are counted in", () => {
+    expect(formatSize(0, "en")).toBe("0 B");
+    expect(formatSize(1023, "en")).toBe("1,023 B");
+    expect(formatSize(1024, "en")).toBe("1 KiB");
+    expect(formatSize(1536, "en")).toBe("1.5 KiB");
+    expect(formatSize(10 * 1024 * 1024, "en")).toBe("10 MiB");
+    expect(formatSize(1.25 * 1024 ** 3, "en")).toBe("1.3 GiB");
+    expect(formatSize(5 * 1024 ** 4, "en")).toBe("5 TiB");
+    expect(formatSize(2048 * 1024 ** 5, "en")).toBe("2,048 PiB");
+  });
+
+  it("moves to the next unit when rounding reaches it", () => {
+    expect(formatSize(1024 * 1024 - 1, "en")).toBe("1 MiB");
+    expect(formatSize(1023.9 * 1024, "en")).toBe("1,023.9 KiB");
+  });
+
+  it("writes the number as the locale does", () => {
+    for (const locale of ["zh", "zh-Hant"]) {
+      expect(formatSize(1536, locale)).toBe("1.5 KiB");
+      expect(formatSize(1023, locale)).toBe("1,023 B");
+    }
+    expect(formatSize(1536, "de")).toBe("1,5 KiB");
+  });
+
+  it("gives speeds in the same units per second", () => {
+    expect(formatSpeed(1536, "en")).toBe("1.5 KiB/s");
+    expect(formatSpeed(10.4 * 1024 * 1024, "zh")).toBe("10.4 MiB/s");
+    expect(formatSpeed(0.4, "en")).toBe("0 B/s");
   });
 });
 
