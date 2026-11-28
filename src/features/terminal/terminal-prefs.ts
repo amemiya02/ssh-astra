@@ -39,8 +39,16 @@ export interface TerminalPrefs {
   copyOnSelect: boolean;
   /** macOS: Option types Meta (Esc + the key, `terminal-key-rules.ts`) instead of its own characters. */
   optionAsMeta: boolean;
-  /** Right-click pastes instead of opening the Terminal menu. */
-  rightClickPaste: boolean;
+  /**
+   * Windows and Linux: Ctrl+C copies the selection when there is one (`terminal-key-rules.ts`);
+   * with nothing selected it still interrupts.
+   */
+  ctrlCCopies: boolean;
+  /**
+   * What a right-click in a Terminal does (`XtermView`). A program that reports the mouse gets the
+   * click instead, unless Shift is held (`xterm-mouse.ts`). Replaced the old `rightClickPaste` switch.
+   */
+  rightClick: TerminalRightClick;
   /** When programs may write the local clipboard with OSC 52 (`xterm-clipboard.ts`); they can never read it. */
   clipboardWrites: TerminalClipboardWrites;
   /** Whether a plain click opens a link, or only a click with Cmd (macOS) / Ctrl held (`linkClick`). */
@@ -103,6 +111,9 @@ export const terminalExitBehaviors: readonly TerminalExitBehavior[] = ["keep", "
 /** How a click opens a link in a Terminal: any click, or only one with Cmd (macOS) / Ctrl held. */
 export type TerminalLinkOpen = "click" | "modifierClick";
 export const terminalLinkOpenModes: readonly TerminalLinkOpen[] = ["click", "modifierClick"];
+/** Open the Terminal menu, paste, copy the selection (paste when there is none), or do nothing. */
+export type TerminalRightClick = "menu" | "paste" | "copyOrPaste" | "none";
+export const terminalRightClickModes: readonly TerminalRightClick[] = ["menu", "paste", "copyOrPaste", "none"];
 /** Never, only while the Terminal has the focus, or always. */
 export type TerminalClipboardWrites = "off" | "focused" | "always";
 export const terminalClipboardWriteModes: readonly TerminalClipboardWrites[] = ["off", "focused", "always"];
@@ -159,7 +170,8 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   inlineImages: true,
   copyOnSelect: true,
   optionAsMeta: false,
-  rightClickPaste: false,
+  ctrlCCopies: false,
+  rightClick: "menu",
   clipboardWrites: "focused",
   linkOpen: "click",
   pasteImages: false,
@@ -200,7 +212,7 @@ export function parseLocalShellId(value: unknown): string | undefined {
 }
 
 /** Coerces untrusted input (a saved value, a settings field) into valid preferences. */
-export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, unknown>>): TerminalPrefs {
+export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs | "rightClickPaste", unknown>>): TerminalPrefs {
   const d = defaultTerminalPrefs;
   const importedSchemes = normalizeImportedTerminalSchemes(raw.importedSchemes);
   const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
@@ -231,7 +243,10 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     inlineImages: bool(raw.inlineImages, d.inlineImages),
     copyOnSelect: bool(raw.copyOnSelect, d.copyOnSelect),
     optionAsMeta: bool(raw.optionAsMeta, d.optionAsMeta),
-    rightClickPaste: bool(raw.rightClickPaste, d.rightClickPaste),
+    ctrlCCopies: bool(raw.ctrlCCopies, d.ctrlCCopies),
+    // Before the four actions, a switch: on pasted, off opened the menu.
+    rightClick: terminalRightClickModes.find((mode) => mode === raw.rightClick) ??
+      (raw.rightClickPaste === true ? "paste" : d.rightClick),
     clipboardWrites: terminalClipboardWriteModes.find((mode) => mode === raw.clipboardWrites) ?? d.clipboardWrites,
     linkOpen: terminalLinkOpenModes.find((mode) => mode === raw.linkOpen) ?? d.linkOpen,
     pasteImages: bool(raw.pasteImages, d.pasteImages),

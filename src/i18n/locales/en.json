@@ -1146,7 +1146,8 @@
     },
     "menu": {
       "label": "Terminal menu",
-      "clear": "Clear screen"
+      "clear": "Clear screen",
+      "pasteSelection": "Paste selection"
     },
     "search": {
       "label": "Find in Terminal",
@@ -1438,6 +1439,7 @@
         "find": "Find in Terminal",
         "commandHistory": "Command history",
         "completionList": "Completion list",
+        "pasteSelection": "Paste selection",
         "previousCommand": "Go to previous command",
         "nextCommand": "Go to next command",
         "selectToPreviousCommand": "Select to previous command",
@@ -1674,6 +1676,10 @@
         "label": "Option as Meta key",
         "description": "Option with a key sends Esc and the key, for shell and Emacs shortcuts such as Option+B. Option then no longer types characters such as ∫ or é in a Terminal."
       },
+      "ctrlCCopies": {
+        "label": "Ctrl+C copies a selection",
+        "description": "With text selected, Ctrl+C copies it and clears the selection. With nothing selected, Ctrl+C still interrupts the running program."
+      },
       "copyOnSelect": {
         "label": "Copy on select",
         "description": "Selecting text in a Terminal copies it to the clipboard."
@@ -1707,12 +1713,14 @@
           "modifierClick": "{{modifier}}-click"
         }
       },
-      "rightClickPaste": {
+      "rightClick": {
         "label": "Right-click action",
-        "description": "Choose what right-clicking in a Terminal does.",
+        "description": "Choose what right-clicking in a Terminal does. A program that uses the mouse gets right-clicks, clicks and the wheel; hold Shift to keep them in the app. Shift+F10 or the menu key always opens the Terminal menu.",
         "options": {
           "menu": "Open menu",
-          "paste": "Paste directly"
+          "paste": "Paste",
+          "copyOrPaste": "Copy or paste",
+          "none": "Nothing"
         }
       },
       "commandDecorations": {

@@ -56,6 +56,7 @@ import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
 import { mergeOutput } from "./output-merge";
+import { RECONNECT_RESET } from "./reconnect-reset";
 import { coalesceResizes } from "./terminal-resize";
 import { notifyCommandFinished, notifyNewOutput, notifyTrigger, watchTerminalBell, watchTerminalNotifications } from "./terminal-notifications";
 import { watchTerminalProgress } from "./terminal-progress";
@@ -416,6 +417,7 @@ export function TerminalSurface({
         unregisterWriter = broadcast.register(
           tabId, paneId, (data) => sendInput(opened, data),
           () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
+          () => xterm.buffer.active.type === "alternate",
         );
       }
     };
@@ -511,7 +513,10 @@ export function TerminalSurface({
         return;
       }
       if (event.type === "connection") {
+        const recovered = !connected && event.state.state === "connected";
         connected = event.state.state === "connected";
+        // Not counted as output: the offset stays the core's byte count.
+        if (recovered) xterm.write(RECONNECT_RESET);
         cwd = undefined;
         reportedCwd = undefined;
         latestCwd = undefined;

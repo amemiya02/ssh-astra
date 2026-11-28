@@ -1,4 +1,4 @@
-import { Activity, ArrowDown, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed } from "lucide-react";
+import { Activity, ArrowDown, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed, TextCursorInput } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -7,7 +7,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal as XTerm } from "@xterm/xterm";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 import { exposeTerminal } from "@/lib/e2e";
 import { quickConnectLabel } from "@/features/connect/quick-connect";
 import { SnippetMenu } from "@/features/snippets/SnippetMenu";
@@ -44,6 +44,7 @@ import { attachClipboardWrites } from "./xterm-clipboard";
 import { attachTerminalHighlighting } from "./xterm-highlighting";
 import { attachTerminalImages } from "./xterm-images";
 import { attachManualHighlights, highlightableSelection } from "./xterm-manual-highlights";
+import { attachMouseReporting, type MouseReporting } from "./xterm-mouse";
 import { attachScrollPin, type ScrollPin, type ScrollPinView } from "./scroll-pin";
 import { attachKeyRules } from "./xterm-key-rules";
 import { attachWordHighlights } from "./xterm-word-highlights";
@@ -90,8 +91,10 @@ function appearanceOptions(
  * xterm.js with everything a Terminal tab shares, whatever it is attached to:
  * the user's font, size, ligatures and colour scheme (live), find in scrollback,
  * clickable links (opened by a click or Cmd/Ctrl-click, `linkOpen`; the menu opens
- * or copies the one under the pointer), copy on select, right-click paste, paste confirmation and
- * programs' clipboard writes (OSC 52, `clipboardWrites`).
+ * or copies the one under the pointer), copy on select, the right-click action (`rightClick`; a program
+ * reporting the mouse gets the click unless Shift is held, `xterm-mouse.ts`), paste confirmation and
+ * programs' clipboard writes (OSC 52, `clipboardWrites`). The menu key and Shift+F10 always open the
+ * whole Terminal menu, so its actions stay reachable whatever right-click does.
  */
 export function XtermView({
   label, active, visible = active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
@@ -116,6 +119,7 @@ export function XtermView({
   const imagesRef = useRef<ReturnType<typeof attachTerminalImages> | null>(null);
   const manualHighlightsRef = useRef<ReturnType<typeof attachManualHighlights> | null>(null);
   const scrollPinRef = useRef<ScrollPin | null>(null);
+  const mouseRef = useRef<MouseReporting | null>(null);
   /** Whether the view is off the bottom (so the Back to bottom button shows), and output arrived meanwhile. */
   const [scrollView, setScrollView] = useState<ScrollPinView>({ away: false, newOutput: false });
   const prefsRef = useRef(prefs);
@@ -139,8 +143,9 @@ export function XtermView({
   const [linkDestination, setLinkDestination] = useState<string | null>(null);
   /** The link under the pointer, and the one the open menu acts on. */
   const hoveredLinkRef = useRef<HoveredLink | undefined>(undefined);
-  const [linkHovered, setLinkHovered] = useState(false);
   const [menuLink, setMenuLink] = useState<HoveredLink>();
+  /** The open menu has every Terminal action, not only those for the link under the pointer. */
+  const [fullMenu, setFullMenu] = useState(true);
   /** The selection, when it is exactly one Unix timestamp. */
   const [selectedTime, setSelectedTime] = useState<UnixTimestamp>();
   const keyboardMenu = useRef(false);
@@ -184,7 +189,8 @@ export function XtermView({
 
   const requestPaste = useCallback((text: string, recipients: BroadcastRecipients) => {
     if (recipients && !recipients.canPaste()) return;
-    const plan = planPaste(text, prefsRef.current.confirmMultilinePaste);
+    const alternateScreen = xtermRef.current?.buffer.active.type === "alternate" && (!recipients || recipients.alternateScreen());
+    const plan = planPaste(text, { confirm: prefsRef.current.confirmMultilinePaste, alternateScreen });
     if (!plan) return;
     if ("ask" in plan) setPendingPaste({ preview: plan.ask, recipients });
     else applyPaste(plan.paste, recipients);
@@ -210,6 +216,15 @@ export function XtermView({
     });
   }, [captureRecipients, imagePasteRef, pasteImage, requestPaste]);
 
+  /** Types the selection as a paste (through `planPaste`), never touching the clipboard. */
+  const pasteSelection = useCallback(() => {
+    const text = xtermRef.current?.getSelection();
+    if (text) requestPaste(text, captureRecipients());
+  }, [captureRecipients, requestPaste]);
+  /** For the shortcut, which xterm's key handler sees before React renders. */
+  const pasteSelectionRef = useRef(pasteSelection);
+  useEffect(() => { pasteSelectionRef.current = pasteSelection; });
+
   const fitIfVisible = useCallback(() => resizerRef.current?.fit(), []);
 
   useEffect(() => {
@@ -218,10 +233,7 @@ export function XtermView({
     const initial = prefsRef.current;
     const mac = currentPlatform() === "mac";
     const links: TerminalLinks = {
-      hover: (link) => {
-        hoveredLinkRef.current = link;
-        setLinkHovered(link !== undefined);
-      },
+      hover: (link) => { hoveredLinkRef.current = link; },
     };
     const openDestination = (destination: string) => void openExternalUrl(destination).catch(() => undefined);
     const activateLink = (event: MouseEvent, uri: string) => {
@@ -275,18 +287,30 @@ export function XtermView({
     // Before anything else scrolls it, so those scrolls never count as the user's.
     const scrollPin = attachScrollPin(xterm);
     scrollPinRef.current = scrollPin;
+    const mouse = attachMouseReporting(xterm, container);
+    mouseRef.current = mouse;
     const onScrollView = scrollPin.onChange(() => setScrollView(scrollPin.view()));
 
     fitIfVisible();
 
     const platform = currentPlatform();
-    const keyRules = attachKeyRules(xterm, operatingSystem(), { optionAsMeta: () => prefsRef.current.optionAsMeta });
+    const keyRules = attachKeyRules(xterm, operatingSystem(), {
+      optionAsMeta: () => prefsRef.current.optionAsMeta,
+      ctrlCCopies: () => prefsRef.current.ctrlCCopies,
+    });
     xterm.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown") return true;
       // Input method keys belong to xterm's composition handling, never to a shortcut or feature.
       const rule = keyRules.keydown(event);
       if (rule === "inputMethod") return true;
       if (rule === "inputMethodText") return false;
+      if (rule === "copySelection") {
+        // Cleared, so the next Ctrl+C interrupts again.
+        event.preventDefault();
+        void copyTextWithToast(xterm.getSelection()).catch(() => undefined);
+        xterm.clearSelection();
+        return false;
+      }
       const shortcut = matchTerminalShortcut(event, getResolvedShortcuts(platform));
       if (onTerminalKeyRef.current?.(event, shortcut)) {
         event.preventDefault();
@@ -296,6 +320,11 @@ export function XtermView({
         event.preventDefault();
         openSearchRef.current();
         searchInputRef.current?.focus();
+        return false;
+      }
+      if (shortcut === "pasteSelection") {
+        event.preventDefault();
+        pasteSelectionRef.current();
         return false;
       }
       if (shortcut === "commandHistory" && historyHostRef.current !== undefined) {
@@ -310,7 +339,7 @@ export function XtermView({
       }
       const menuKey = !event.altKey && !event.ctrlKey && !event.metaKey &&
         (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey));
-      if (!menuKey || prefsRef.current.rightClickPaste) return true;
+      if (!menuKey) return true;
       event.preventDefault();
       keyboardMenu.current = true;
       const { left, top } = container.getBoundingClientRect();
@@ -365,12 +394,6 @@ export function XtermView({
         pasteImage(imagePasteRef?.current);
       }
     };
-    const onContextMenu = (event: MouseEvent) => {
-      // Right-clicking a link opens its menu even when right-click pastes.
-      if (!prefsRef.current.rightClickPaste || hoveredLinkRef.current) return;
-      event.preventDefault();
-      pasteFromClipboard();
-    };
     const onZoomWheel = (event: WheelEvent) => {
       if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey || event.deltaY === 0) return;
       event.preventDefault();
@@ -383,7 +406,6 @@ export function XtermView({
       container.addEventListener(selectAllEvent, onSelectAll);
     }
     container.addEventListener("paste", onPaste, true);
-    container.addEventListener("contextmenu", onContextMenu);
     container.addEventListener("wheel", onZoomWheel, { capture: true, passive: false });
 
     const detach = attachRef.current(xterm, links);
@@ -406,11 +428,12 @@ export function XtermView({
       container.removeEventListener("beforecopy", onBeforeCopy);
       container.removeEventListener(selectAllEvent, onSelectAll);
       container.removeEventListener("paste", onPaste, true);
-      container.removeEventListener("contextmenu", onContextMenu);
       container.removeEventListener("wheel", onZoomWheel, true);
       onResults.dispose();
       onScrollView.dispose();
       scrollPin.dispose();
+      mouse.dispose();
+      mouseRef.current = null;
       keyRules.dispose();
       scrollPinRef.current = null;
       setScrollView({ away: false, newOutput: false });
@@ -525,11 +548,33 @@ export function XtermView({
     xtermRef.current?.focus();
   }, []);
 
+  /** A right-click opens the menu (`fullMenu` or a link's) unless this prevents it. */
+  const onTerminalContextMenu = (event: ReactMouseEvent) => {
+    if (keyboardMenu.current) return;
+    // The program reporting the mouse had the right-click already.
+    if (mouseRef.current?.reportsTo(event.nativeEvent)) {
+      event.preventDefault();
+      return;
+    }
+    // Right-clicking a link opens its menu whatever right-click does elsewhere.
+    const action = prefsRef.current.rightClick;
+    if (action === "menu" || hoveredLinkRef.current) return;
+    event.preventDefault();
+    const xterm = xtermRef.current;
+    if (action === "copyOrPaste" && xterm?.hasSelection()) {
+      void copyTextWithToast(xterm.getSelection()).catch(() => undefined);
+      xterm.clearSelection();
+    } else if (action !== "none") {
+      pasteFromClipboard();
+    }
+  };
+
   return (
     <div className="relative h-full w-full">
       <ContextMenu onOpenChange={(open) => {
         if (open) {
           menuFocus.current = "terminal";
+          setFullMenu(keyboardMenu.current || prefsRef.current.rightClick === "menu");
           setMenuLink(keyboardMenu.current ? undefined : hoveredLinkRef.current);
           keyboardMenu.current = false;
           const xterm = xtermRef.current;
@@ -539,14 +584,14 @@ export function XtermView({
           xtermRef.current?.focus();
         }
       }}>
-        <ContextMenuTrigger asChild disabled={prefs.rightClickPaste && !linkHovered}>
+        <ContextMenuTrigger asChild onContextMenu={onTerminalContextMenu}>
           <div
             ref={containerRef}
             className={cn("h-full w-full py-2 pr-1 pl-3", !prefs.inlineImages && "[&_.xterm-image-layer]:hidden")}
             aria-label={label}
           />
         </ContextMenuTrigger>
-        {(!prefs.rightClickPaste || menuLink) && (
+        {(fullMenu || menuLink) && (
           <ContextMenuContent aria-label={t("terminal.menu.label")} onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (!active || pendingPaste) return;
@@ -584,8 +629,8 @@ export function XtermView({
                 </ContextMenuItem>
               </>
             )}
-            {menuLink && !prefs.rightClickPaste && <ContextMenuSeparator />}
-            {!prefs.rightClickPaste && (
+            {menuLink && fullMenu && <ContextMenuSeparator />}
+            {fullMenu && (
               <>
                 <ContextMenuItem disabled={!canCopy} onSelect={() => {
                   const text = xtermRef.current?.getSelection();
@@ -595,6 +640,9 @@ export function XtermView({
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={pasteFromClipboard}>
                   <ClipboardPaste />{t("macosMenu.paste")}
+                </ContextMenuItem>
+                <ContextMenuItem disabled={!canCopy} onSelect={pasteSelection}>
+                  <TextCursorInput />{t("terminal.menu.pasteSelection")}
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => xtermRef.current?.selectAll()}>
                   <SquareDashed />{t("macosMenu.selectAll")}

@@ -8,6 +8,7 @@ import {
   terminalBellModes,
   terminalExitBehaviors,
   terminalClipboardWriteModes,
+  terminalRightClickModes,
   terminalLinkOpenModes,
   terminalNumberFields,
   terminalTitleSources,
@@ -28,7 +29,7 @@ import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
 import { TerminalSchemeSettings } from "./terminal-scheme-settings";
 import { TitleTemplateSetting } from "./title-template-setting";
 
-type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "optionAsMeta" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex";
+type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "optionAsMeta" | "ctrlCCopies" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex";
 
 export function TerminalSection() {
   const { t } = useTranslation();
@@ -173,7 +174,7 @@ export function TerminalSection() {
           onChange={(exitBehavior) => updatePrefs({ exitBehavior })}
         />
       </SettingRow>
-      {currentPlatform() === "mac" && toggle("optionAsMeta")}
+      {currentPlatform() === "mac" ? toggle("optionAsMeta") : toggle("ctrlCCopies")}
       {toggle("copyOnSelect")}
       <SettingRow setting={settingRows.clipboardWrites}>
         <SegmentedControl
@@ -183,15 +184,12 @@ export function TerminalSection() {
           onChange={(clipboardWrites) => updatePrefs({ clipboardWrites })}
         />
       </SettingRow>
-      <SettingRow setting={settingRows.rightClickPaste}>
+      <SettingRow setting={settingRows.rightClick}>
         <SegmentedControl
-          label={t(settingRows.rightClickPaste.title)}
-          value={prefs.rightClickPaste ? "paste" : "menu"}
-          options={[
-            { value: "menu", label: t("settings.terminal.rightClickPaste.options.menu") },
-            { value: "paste", label: t("settings.terminal.rightClickPaste.options.paste") },
-          ]}
-          onChange={(mode) => updatePrefs({ rightClickPaste: mode === "paste" })}
+          label={t(settingRows.rightClick.title)}
+          value={prefs.rightClick}
+          options={terminalRightClickModes.map((value) => ({ value, label: t(`settings.terminal.rightClick.options.${value}`) }))}
+          onChange={(rightClick) => updatePrefs({ rightClick })}
         />
       </SettingRow>
       <SettingRow setting={settingRows.linkOpen} descriptionValues={{ modifier: linkModifier(currentPlatform() === "mac") }}>

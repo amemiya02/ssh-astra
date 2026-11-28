@@ -30,6 +30,17 @@ describe("settings search", () => {
     expect(filterSettingsRows(rows, "系統提醒 程式")).toEqual([settingRows.terminalNotifications]);
   });
 
+  it.each(["right-click copy paste", "mouse reporting Shift", "右键 复制 粘贴", "鼠标上报", "右鍵 複製 貼上", "滑鼠回報"])(
+    "finds the right-click action, with its four choices and the mouse reporting rule, in any language (%s)",
+    (query) => {
+      expect(filterSettingsRows(rows, query)).toEqual([settingRows.rightClick]);
+    },
+  );
+
+  it.each(["Ctrl+C copy interrupt", "复制 中断", "複製 中斷"])("finds Ctrl+C copying a selection in any language (%s)", (query) => {
+    expect(filterSettingsRows(rows, query)).toEqual([settingRows.ctrlCCopies]);
+  });
+
   it("finds the interface language setting with a Traditional Chinese keyword", () => {
     expect(filterSettingsRows(rows, "繁體")).toEqual([settingRows.language]);
   });
