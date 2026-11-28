@@ -96,6 +96,13 @@ describe("terminal preferences", () => {
     expect([damaged.sizeOverlay, damaged.hidePointerWhileTyping]).toEqual([true, true]);
   });
 
+  it("keeps Local echo off until it is set to Auto or On, and repairs a damaged value", async () => {
+    expect((await openSettings(memoryBackend())).get(terminalSetting).localEcho).toBe("off");
+    expect((await openSettings(memoryBackend({ terminal: { localEcho: "auto" } }))).get(terminalSetting).localEcho).toBe("auto");
+    expect((await openSettings(memoryBackend({ terminal: { localEcho: "on" } }))).get(terminalSetting).localEcho).toBe("on");
+    expect((await openSettings(memoryBackend({ terminal: { localEcho: true } }))).get(terminalSetting).localEcho).toBe("off");
+  });
+
   it("looks for URLs, paths, IP addresses, hashes and UUIDs on the screen until told otherwise", async () => {
     const fresh = (await openSettings(memoryBackend())).get(terminalSetting);
     expect(fresh.screenSelectKinds).toEqual(["url", "path", "ip", "hash", "uuid"]);
@@ -166,6 +173,7 @@ describe("terminal preferences", () => {
       screenSelectPattern: "JIRA-\\d+",
       sizeOverlay: false,
       hidePointerWhileTyping: false,
+      localEcho: "auto" as const,
     };
     (await openSettings(backend)).set(terminalSetting, changed);
     expect(backend.file.terminal).toEqual(changed);

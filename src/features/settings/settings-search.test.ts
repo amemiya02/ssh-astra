@@ -60,6 +60,10 @@ describe("settings search", () => {
     expect(filterSettingsRows(rows, query)).toEqual([settingRows.hidePointerWhileTyping]);
   });
 
+  it.each(["local echo latency predict", "本地回显 延迟", "本地回顯 延遲"])("finds Local echo in any language (%s)", (query) => {
+    expect(filterSettingsRows(rows, query)).toEqual([settingRows.localEcho]);
+  });
+
   it.each(["pinch trackpad", "捏合 触控板", "捏合 觸控板"])("finds the font size by its pinch zoom in any language (%s)", (query) => {
     expect(filterSettingsRows(rows, query)).toEqual([settingRows.fontSize]);
   });

@@ -10,6 +10,17 @@ export interface ShellPromptInput {
   marker: IMarker;
 }
 
+/** The input as the screen shows it up to the cursor, for Local echo. */
+export interface RenderedPromptInput {
+  /** The input from the prompt's end up to the cursor. */
+  text: string;
+  cursorLine: number;
+  cursorColumn: number;
+  /** The first column of the cursor's row that belongs to the input. */
+  rowStart: number;
+  marker: IMarker;
+}
+
 const maxInputColumns = 1_024;
 type PendingEcho = { before: ShellPromptInput; expected?: string };
 
@@ -90,6 +101,30 @@ export function trackShellPromptInput(xterm: Terminal) {
     }
   }
 
+  // Whatever echo is pending; text after the cursor (an autosuggestion) is left out.
+  function renderedToCursor(): RenderedPromptInput | undefined {
+    if (!boundary || boundary.marker.isDisposed) return;
+    const buffer = xterm.buffer.active;
+    const { marker, column, prompt } = boundary;
+    const cursorLine = buffer.baseY + buffer.cursorY;
+    const cursorColumn = buffer.cursorX;
+    if (buffer.type !== "normal" || buffer.viewportY !== buffer.baseY || cursorLine < marker.line || cursorColumn >= xterm.cols) return;
+    const first = buffer.getLine(marker.line);
+    if (!first || first.translateToString(false, 0, column) !== prompt) return;
+    let text = "";
+    for (let row = marker.line; row <= cursorLine; row++) {
+      const line = row === marker.line ? first : buffer.getLine(row);
+      // Only renderer-confirmed soft wraps belong to the same input line.
+      if (!line || (row < cursorLine && !buffer.getLine(row + 1)?.isWrapped)) return;
+      const start = row === marker.line ? column : 0;
+      const end = row === cursorLine ? cursorColumn : xterm.cols;
+      if (end < start) return;
+      text += line.translateToString(false, start, end);
+      if (text.length > maxInputColumns) return;
+    }
+    return { text, cursorLine, cursorColumn, rowStart: cursorLine === marker.line ? column : 0, marker };
+  }
+
   const reset = () => {
     clearBoundary();
     previousConnectionWrites = pendingWrites;
@@ -107,6 +142,9 @@ export function trackShellPromptInput(xterm: Terminal) {
 
   return {
     read,
+    rendered: renderedToCursor,
+    /** Output is on its way into xterm, so the screen may be behind. */
+    writing: () => pendingWrites > 0,
     observeInput(data: string): IMarker | undefined {
       const before = pending?.before ?? renderedInput();
       const text = data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~") ? data.slice(6, -6) : data;
