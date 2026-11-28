@@ -9,6 +9,7 @@ import { filesSetting } from "@/features/files/file-prefs";
 import { fileBrowsers } from "@/features/files/fileBrowsers";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { BroadcastPaneContext, createBroadcast } from "@/features/workspace/broadcast";
+import { paneSignals } from "@/features/workspace/pane-signals";
 import { startI18n } from "@/i18n";
 import type { ConnectProgress } from "@/lib/ipc/connect";
 import type { Host } from "@/lib/ipc/hosts";
@@ -508,4 +509,28 @@ it("reports a long-running shell command only after that shell reports its exit 
       root.unmount();
     });
   }
+});
+
+it("tells its tab while a sign-in question waits for an answer", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const terminal = new Terminal({ allowProposedApi: true });
+  let detach: (() => void) | undefined;
+  act(() => root.render(<RemoteTerminalView paneId="asking" host={host} active={false} onEditHost={() => {}} onClose={() => {}} />));
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal); });
+    const [, args] = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")!;
+    const { onPrompt } = args as { onPrompt: { onmessage: (message: unknown) => void } };
+    expect(paneSignals.get("asking")?.needsInput).toBeFalsy();
+
+    await act(async () => onPrompt.onmessage({ type: "password", id: 4, host: "example.com", user: "deploy", retry: false, canSave: false }));
+    expect(paneSignals.get("asking")?.needsInput).toBe(true);
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+  }
+  expect(paneSignals.get("asking")?.needsInput).toBeFalsy();
 });

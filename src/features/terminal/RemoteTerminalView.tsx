@@ -11,6 +11,7 @@ import { terminalCwds } from "@/features/files/terminalCwds";
 import { showToast } from "@/features/toasts/toastStore";
 import { transfersStore } from "@/features/transfers/transfersStore";
 import { useOsFileDrop } from "@/features/transfers/use-os-file-drop";
+import { paneSignals } from "@/features/workspace/pane-signals";
 import { privacyModeSetting, workspaceHostName } from "@/features/workspace/privacy-mode";
 import {
   connectPromptChannel,
@@ -147,6 +148,13 @@ export function RemoteTerminalView({
     onCwdRef.current = onCwd;
     onTerminalRef.current = onTerminal;
   });
+
+  // A sign-in question waiting in a background tab shows on the tab.
+  const waiting = pending !== null;
+  useEffect(() => {
+    paneSignals.needsInput(paneId, waiting);
+    return () => paneSignals.needsInput(paneId, false);
+  }, [paneId, waiting]);
 
   const open = useCallback<OpenTerminal>(
     async (size, onEvent, signal) => {

@@ -3,16 +3,64 @@ import { createStore } from "zustand/vanilla";
 import { createBellSound } from "@/features/terminal/bell-sound";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import { getSetting, watchSetting } from "@/lib/storage";
+import type { TabSeen } from "./tab-status";
 
 const flashDuration = 600;
 
+/** How long a focused tab keeps showing its status before it counts as seen. */
+export const statusClearDelay = 2000;
+
+interface TabActivityState {
+  unread: ReadonlySet<string>;
+  flashing: ReadonlySet<string>;
+  /** By tab: commands that ended up to this time (epoch ms) were seen. */
+  acknowledged: ReadonlyMap<string, number>;
+  /** The focused tab once its status has been shown for `statusClearDelay`. */
+  watched: string | null;
+}
+
+export function tabSeen(state: TabActivityState, tabId: string): TabSeen {
+  return {
+    unread: state.unread.has(tabId),
+    acknowledgedAt: state.acknowledged.get(tabId) ?? 0,
+    watched: state.watched === tabId,
+  };
+}
+
 /** A window's transient Terminal indicators, keyed by tab so all its splits share them. */
 export function createTabActivity() {
-  const store = createStore(() => ({ unread: new Set<string>(), flashing: new Set<string>() }));
+  const store = createStore<TabActivityState>(() => ({
+    unread: new Set(),
+    flashing: new Set(),
+    acknowledged: new Map(),
+    watched: null,
+  }));
   const flashTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  let watchTimer: ReturnType<typeof setTimeout> | undefined;
   const sound = createBellSound();
   let activeId: string | null = null;
   let openTabs = new Set<string>();
+
+  /** Marks everything in the tab up to now as seen. */
+  function acknowledge(tabId: string, state: Partial<TabActivityState> = {}) {
+    const { unread, acknowledged } = store.getState();
+    const remaining = new Set(unread);
+    remaining.delete(tabId);
+    store.setState({ ...state, unread: remaining, acknowledged: new Map(acknowledged).set(tabId, Date.now()) });
+  }
+
+  function focus(tabId: string | null) {
+    clearTimeout(watchTimer);
+    watchTimer = undefined;
+    const { watched } = store.getState();
+    if (watched !== null && openTabs.has(watched)) acknowledge(watched, { watched: null });
+    else if (watched !== null) store.setState({ watched: null });
+    if (tabId === null) return;
+    watchTimer = setTimeout(() => {
+      watchTimer = undefined;
+      acknowledge(tabId, { watched: tabId });
+    }, statusClearDelay);
+  }
 
   function endFlash(tabId: string) {
     clearTimeout(flashTimers.get(tabId));
@@ -51,15 +99,22 @@ export function createTabActivity() {
         unwatch();
         window.removeEventListener("click", prepareSound, true);
         clearFlashes();
+        clearTimeout(watchTimer);
+        watchTimer = undefined;
         sound.close();
       };
     },
     updateWorkspace(nextActiveId: string | null, tabIds: string[]) {
+      const focused = nextActiveId !== activeId;
       activeId = nextActiveId;
       openTabs = new Set(tabIds);
-      const { unread } = store.getState();
-      const remaining = new Set([...unread].filter((id) => id !== activeId && openTabs.has(id)));
+      if (focused) focus(activeId);
+      const { unread, acknowledged } = store.getState();
+      const remaining = new Set([...unread].filter((id) => openTabs.has(id)));
       if (remaining.size !== unread.size) store.setState({ unread: remaining });
+      if ([...acknowledged.keys()].some((id) => !openTabs.has(id))) {
+        store.setState({ acknowledged: new Map([...acknowledged].filter(([id]) => openTabs.has(id))) });
+      }
       for (const id of flashTimers.keys()) {
         if (!openTabs.has(id)) endFlash(id);
       }
