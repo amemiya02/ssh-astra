@@ -744,3 +744,65 @@ describe("resizing", () => {
     } finally { close(); }
   });
 });
+
+describe("after a reconnect", () => {
+  const reconnect = (emit: (event: TerminalEvent) => void) => act(async () => {
+    emit({ type: "connection", state: { state: "disconnected", reason: "test disconnect", reportReconnectFailure: false } });
+    emit({ type: "connection", state: { state: "connected" } });
+  });
+  /** Asks the screen itself whether a DEC private mode is set (DECRQM). */
+  const modeSet = (terminal: Terminal, mode: number) => act(async () => new Promise<boolean>((resolve) => {
+    const reply = terminal.onData((data) => {
+      reply.dispose();
+      resolve(data === `\x1b[?${mode};1$y`);
+    });
+    terminal.write(`\x1b[?${mode}$p`);
+  }));
+
+  it("turns off the modes the lost shell left on before the new shell's output", async () => {
+    const { bytes, container, emit, key, paste, receive, terminal, close } = await mount();
+    const surface = container.querySelector<HTMLElement>(".xterm-screen")!;
+    surface.style.padding = "0px";
+    const click = () => act(() => {
+      for (const type of ["mousedown", "mouseup"]) {
+        surface.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 4, clientY: 2 }));
+      }
+    });
+    const sent = () => bytes().map((args) => (args as { data: string }).data);
+    try {
+      await receive("$ vim notes\r\n");
+      await receive("\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?1h\x1b[?25l\x1b[5;1Hediting");
+      click();
+      expect(sent().some((data) => data.startsWith("\x1b[<0;"))).toBe(true);
+      const before = sent().length;
+
+      await reconnect(emit);
+      await receive("$ ");
+
+      expect(terminal.buffer.active.type).toBe("normal");
+      expect(terminal.modes.mouseTrackingMode).toBe("none");
+      expect(terminal.modes.bracketedPasteMode).toBe(false);
+      expect(terminal.modes.applicationCursorKeysMode).toBe(false);
+      expect(await modeSet(terminal, 25)).toBe(true);
+      const line = (row: number) => terminal.buffer.active.getLine(row)?.translateToString(true);
+      expect([line(0), line(1)]).toEqual(["$ vim notes", "$ "]);
+
+      click();
+      paste("echo pasted");
+      key("ArrowUp", 38);
+      // The only other input is the screen's answer to the cursor query.
+      expect(sent().slice(before)).toEqual(["\x1b[?25;1$y", "echo pasted", "\x1b[A"]);
+    } finally { close(); }
+  });
+
+  it("leaves a screen that never left the normal buffer where it was", async () => {
+    const { emit, receive, terminal, close } = await mount();
+    try {
+      await receive("first\r\nsecond\r\n$ ");
+      await reconnect(emit);
+      await receive("again$ ");
+      const line = (row: number) => terminal.buffer.active.getLine(row)?.translateToString(true);
+      expect([line(0), line(1), line(2)]).toEqual(["first", "second", "$ again$ "]);
+    } finally { close(); }
+  });
+});
