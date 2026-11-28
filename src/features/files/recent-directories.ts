@@ -118,5 +118,31 @@ export function createDirectoryVisits(record: (hostId: HostId, path: string) => 
   };
 }
 
+export type DirectoryVisits = ReturnType<typeof createDirectoryVisits>;
+
+/**
+ * Reports the directory a File panel shows to `visits` under `key` while its session is open, so
+ * staying there for `recentDirectoryDwell` counts as a visit. Returns the stop call.
+ */
+export function followDirectoryVisits(
+  store: Pick<StoreApi<{ phase: string; path: string | null }>, "getState" | "subscribe">,
+  hostId: HostId,
+  key: string,
+  visits: DirectoryVisits,
+): () => void {
+  const check = ({ phase, path }: { phase: string; path: string | null }) => {
+    if (phase === "open" && path !== null) visits.report(key, { id: hostId }, path);
+    else visits.leave(key);
+  };
+  check(store.getState());
+  const stop = store.subscribe((state, previous) => {
+    if (state.phase !== previous.phase || state.path !== previous.path) check(state);
+  });
+  return () => {
+    stop();
+    visits.leave(key);
+  };
+}
+
 /** The app's directory visits, recorded in `recentDirectoriesSetting`. */
 export const directoryVisits = createDirectoryVisits();

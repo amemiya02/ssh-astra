@@ -66,6 +66,25 @@ export function shownEntries(
     .sort((a, b) => Number(isDirLike(b)) - Number(isDirLike(a)) || compare(a, b));
 }
 
+/** The entries whose names contain `filter`, ignoring case (all of them for an empty filter). */
+export function matchingEntries<T extends Pick<FileEntry, "name">>(entries: readonly T[], filter: string): readonly T[] {
+  const query = filter.toLocaleLowerCase();
+  return query === "" ? entries : entries.filter(({ name }) => name.toLocaleLowerCase().includes(query));
+}
+
+/** `$NAME` or `${NAME}`: a letter or `_`, then letters, digits or `_`. Anything else stays as typed. */
+const pathVariable = /\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})/g;
+
+/** The environment variables a typed path names, in order, each once. */
+export function pathVariables(text: string): string[] {
+  return [...new Set([...text.matchAll(pathVariable)].map((match) => match[1] ?? match[2]!))];
+}
+
+/** `text` with every variable replaced by its value, used as plain text (never expanded again). */
+export function expandPathVariables(text: string, values: ReadonlyMap<string, string>): string {
+  return text.replace(pathVariable, (whole, bare?: string, braced?: string) => values.get(bare ?? braced!) ?? whole);
+}
+
 /** The directory above `path`; the root is its own parent. */
 export function parentPath(path: string): string {
   const trimmed = path.replace(/\/+$/, "");

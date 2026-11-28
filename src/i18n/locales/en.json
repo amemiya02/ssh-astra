@@ -753,6 +753,10 @@
       "save": "Save",
       "saveFailed": "Could not save the Bookmark change."
     },
+    "recentDirectories": {
+      "menu": "Recent directories",
+      "empty": "No recent directories for this Host"
+    },
     "showHidden": "Show hidden files",
     "open": "Open",
     "listLabel": "Files in {{path}}",
@@ -792,6 +796,8 @@
     "selectedCount": "{{count, number}} selected",
     "hiddenSelectedCount_one": "{{count, number}} hidden selection",
     "hiddenSelectedCount_other": "{{count, number}} hidden selections",
+    "filteredSelectedCount_one": "{{count, number}} selected outside the filter",
+    "filteredSelectedCount_other": "{{count, number}} selected outside the filter",
     "connecting": "Connecting…",
     "disconnected": "The Connection to {{host}} was lost.",
     "retry": "Try again",
@@ -841,7 +847,9 @@
       "permissionDenied": "Permission denied: {{path}}",
       "notADirectory": "Not a folder: {{path}}",
       "timedOut": "The server did not answer in time.",
-      "other": "Could not list the folder: {{message}}"
+      "other": "Could not list the folder: {{message}}",
+      "undefinedVariable": "{{name}} is not set on {{host}}.",
+      "environmentUnavailable": "Environment variables could not be read on {{host}}: {{message}}"
     },
     "newFile": "New file",
     "newFolder": "New folder",
@@ -936,8 +944,10 @@
       "permissions": "Permissions",
       "search": "Find by name",
       "archive": "Compress and extract",
-      "packed": "Packed folder transfers"
-    }
+      "packed": "Packed folder transfers",
+      "environment": "Environment variables in the path"
+    },
+    "filterHint": "Type to filter, Esc to clear"
   },
   "transfers": {
     "title": "Transfers",
