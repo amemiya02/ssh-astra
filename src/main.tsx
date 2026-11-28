@@ -6,7 +6,7 @@ import "./index.css";
 import { App } from "./App";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { hostsStore } from "./features/hosts/hostsStore";
-import { restoreWorkspaceLayout, workspaceLayoutSetting } from "./features/workspace/workspace-layout";
+import { restoreBroadcastGroups, restoreWorkspaceLayout, workspaceLayoutSetting } from "./features/workspace/workspace-layout";
 import { incomingTabMove } from "./features/workspace/tab-window-move";
 import { workspaceSetting } from "./features/workspace/workspace-prefs";
 import { startI18n } from "./i18n";
@@ -30,9 +30,12 @@ async function start() {
   const { tree } = hostsStore.getState();
   const mode = getSetting(workspaceSetting).restoreTabs;
   const incoming = isTauri() ? await incomingTabMove() : null;
+  const savedLayout = getSetting(workspaceLayoutSetting);
   const initialTabs = incoming
     ? { tabs: [incoming.tab], activeId: incoming.tab.id }
-    : restoreWorkspaceLayout(getSetting(workspaceLayoutSetting), tree.hosts, mode);
+    : restoreWorkspaceLayout(savedLayout, tree.hosts, mode);
+  // Broadcast groups belong to their Window: a tab moved to a new Window arrives in none.
+  const initialBroadcastGroups = incoming ? [] : restoreBroadcastGroups(savedLayout, initialTabs);
   const rawWorkspaces = isTauri() ? await startupWorkspaces() : [];
   const startupTabsAcrossWindows = rawWorkspaces?.map((layout) =>
     restoreWorkspaceLayout(workspaceLayoutSetting.parse(layout), tree.hosts, mode)) ?? null;
@@ -45,7 +48,7 @@ async function start() {
     <StrictMode>
       <ThemeProvider>
         <TooltipProvider delayDuration={500}>
-          <App initialTabs={initialTabs} startupTabsAcrossWindows={startupTabsAcrossWindows} incomingMove={incoming?.ready} />
+          <App initialTabs={initialTabs} initialBroadcastGroups={initialBroadcastGroups} startupTabsAcrossWindows={startupTabsAcrossWindows} incomingMove={incoming?.ready} />
         </TooltipProvider>
       </ThemeProvider>
     </StrictMode>,

@@ -32,6 +32,7 @@ import { TimedSendMenuItem, TimedSendProgress } from "./TimedSendControls";
 import { startTimedSendRun, timedSendSetting } from "./timed-send-runs";
 import { TerminalSearchBar, type SearchDirection, type SearchResults } from "./TerminalSearchBar";
 import { BroadcastPaneContext, type Broadcast } from "@/features/workspace/broadcast";
+import { BroadcastMenu } from "@/features/workspace/BroadcastGroups";
 import { movingSourcePane } from "@/features/workspace/tab-window-move";
 import { getResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { currentPlatform, matchTerminalShortcut, operatingSystem, type TerminalCommand } from "@/features/workspace/shortcuts";
@@ -121,7 +122,7 @@ export function XtermView({
 }: XtermViewProps) {
   const { t, i18n } = useTranslation();
   const { theme } = useTheme();
-  const { broadcast, paneId } = useContext(BroadcastPaneContext) ?? {};
+  const { broadcast, paneId, tabId } = useContext(BroadcastPaneContext) ?? {};
   const paneMenu = useContext(TerminalPaneMenuContext);
   const { prefs, updatePrefs } = useTerminalPrefs();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -868,6 +869,7 @@ export function XtermView({
                       {broadcast && <TimedSendMenuItem broadcast={broadcast} paneId={paneId} browsing={browsing}
                         selection={() => xtermRef.current?.getSelection() ?? ""}
                         onOpen={() => { menuFocus.current = "managed"; }} />}
+                      {broadcast && tabId !== undefined && <BroadcastMenu broadcast={broadcast} paneId={paneId} tabId={tabId} />}
                       <TerminalOutputMenuItems paneId={paneId} />
                     </>
                   )}
