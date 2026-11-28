@@ -5,7 +5,7 @@ import type { DurableTerminalRef } from "@/lib/ipc/terminal";
 import { ansiHues } from "@/theme/monogram-ink";
 import { parseLocalShellId } from "@/features/terminal/terminal-prefs";
 import type { BroadcastGroup } from "./broadcast";
-import { layoutPanes, maxPanesPerTab, startupTabs, tabPanes, type Pane, type PaneLayout, type Tab, type TabsState } from "./tabs";
+import { layoutPanes, maxPanesPerTab, queueShownTab, startupTabs, tabPanes, type Pane, type PaneLayout, type Tab, type TabsState } from "./tabs";
 import type { RestoreTabs } from "./workspace-prefs";
 
 type HostedPaneKind = Extract<Pane, { host: unknown }>["kind"];
@@ -254,13 +254,14 @@ export function restoreWorkspaceLayout(saved: WorkspaceLayout, hosts: readonly H
   const first = tabs[0];
   if (!first) return startupTabs();
   const activeId = tabs.some((tab) => tab.id === saved.activeId) ? saved.activeId : first.id;
-  return { tabs, activeId };
+  return queueShownTab({ tabs, activeId });
 }
 
 /**
  * One saved tab with its Hosts resolved, its remote panes disconnected and waiting to connect by
- * `mode` (in the startup queue at `nextOrder()` for `connect`, else for a click). Panes whose Host
- * is gone, or that `skip` refuses, are left out; `undefined` when none is left.
+ * `mode`: in the startup queue at `nextOrder()` for `connect`, once their tab is shown for
+ * `connectOnSwitch` (see `queueShownTab`), else for a click. Panes whose Host is gone, or that
+ * `skip` refuses, are left out; `undefined` when none is left.
  */
 export function restoreTab(
   tab: SavedTab,
@@ -275,7 +276,8 @@ export function restoreTab(
     if (!host) return undefined;
     const { id, kind } = pane;
     if (kind === "port-forwards") return { id, kind, host };
-    const restoreConnection = mode === "connect" ? { order: nextOrder() } : "manual";
+    const restoreConnection = mode === "connect" ? { order: nextOrder() }
+      : mode === "connectOnSwitch" ? "whenShown" : "manual";
     const durable = pane.kind === "remote-terminal" ? pane.durable : undefined;
     return { id, kind, host, status: "disconnected", restoreConnection, ...(durable ? { durable } : {}) };
   }

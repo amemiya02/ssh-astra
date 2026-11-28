@@ -1819,10 +1819,11 @@
     },
     "restoreTabs": {
       "label": "還原分頁",
-      "description": "選擇下次啟動 SSH Astra 時如何還原分頁和分割。",
+      "description": "選擇下次啟動 SSH Astra 時如何還原分頁和分割。「還原版面配置」等你按下「連線」；「切到分頁時連線」在你第一次切到某個分頁時連線；「還原並連線」在啟動時連線所有分頁。",
       "options": {
         "none": "從首頁開始",
         "layout": "還原版面配置",
+        "connectOnSwitch": "切到分頁時連線",
         "connect": "還原並連線"
       }
     },

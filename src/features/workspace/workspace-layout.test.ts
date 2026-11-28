@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { openSettings } from "@/lib/storage";
 import type { Host } from "@/lib/ipc/hosts";
-import { emptyTabs, newPane, nextRestoreConnection, tabPanes, tabsReducer } from "./tabs";
+import { connectedHosts, emptyTabs, newPane, nextRestoreConnection, tabPanes, tabsReducer } from "./tabs";
 import { restoreBroadcastGroups, restoreWorkspaceLayout, serializeWorkspaceLayout, workspaceLayoutSetting } from "./workspace-layout";
 import { workspaceSetting } from "./workspace-prefs";
 
@@ -246,6 +246,50 @@ describe("workspace startup", () => {
     expect(state.activeId).toBe("home");
   });
 
+  it("connects a restored tab only once it is switched to, all of its split panes together", () => {
+    const durable = { id: "0123456789abcdef", from: 4096 };
+    const split = (left: unknown, right: unknown) => ({
+      type: "split", orientation: "horizontal", children: [{ ratio: 0.5, layout: left }, { ratio: 0.5, layout: right }],
+    });
+    const saved = workspaceLayoutSetting.parse({
+      activeId: "shown",
+      tabs: [
+        { id: "away", layout: split(remote("away-a", "kept"), remote("away-b", "kept")) },
+        { id: "shown", layout: split(remote("shown-a", "kept"), remote("shown-b", "kept")) },
+        { id: "durable", layout: { type: "pane", pane: { id: "kept-running", kind: "remote-terminal", hostId: "kept", durable } } },
+      ],
+    });
+    let state = restoreWorkspaceLayout(saved, [host], "connectOnSwitch");
+
+    // The tab shown at startup joins the startup queue; the others wait to be switched to.
+    expect(nextRestoreConnection(state.tabs)).toBe("shown-a");
+    const waiting = (id: string) => state.tabs.flatMap(tabPanes).find((pane) => pane.id === id)?.restoreConnection;
+    expect(waiting("away-a")).toBe("whenShown");
+    expect(waiting("away-b")).toBe("whenShown");
+    expect(waiting("kept-running")).toBe("whenShown");
+    expect(connectedHosts(state)).toEqual([]);
+
+    state = tabsReducer(state, { type: "status", paneId: "shown-a", status: "connected" });
+    expect(nextRestoreConnection(state.tabs)).toBe("shown-b");
+    state = tabsReducer(state, { type: "status", paneId: "shown-b", status: "connected" });
+    expect(nextRestoreConnection(state.tabs)).toBeUndefined();
+    expect(waiting("away-a")).toBe("whenShown");
+
+    // Never visited, its Durable Terminal (still running on the Host) is saved as it was.
+    expect(serializeWorkspaceLayout(state).tabs[2]?.layout).toEqual(
+      { type: "pane", pane: { id: "kept-running", kind: "remote-terminal", hostId: "kept", durable } });
+
+    state = tabsReducer(state, { type: "activate", id: "away" });
+    expect(nextRestoreConnection(state.tabs)).toBe("away-a");
+    state = tabsReducer(state, { type: "status", paneId: "away-a", status: "disconnected" });
+    expect(nextRestoreConnection(state.tabs)).toBe("away-b");
+    expect(waiting("kept-running")).toBe("whenShown");
+
+    state = tabsReducer(state, { type: "activate", id: "durable" });
+    expect(waiting("away-b")).toEqual({ order: expect.any(Number) });
+    expect(tabPanes(state.tabs[2]!)[0]).toMatchObject({ durable, restoreConnection: { order: expect.any(Number) } });
+  });
+
   it("starts on Home with restoration disabled and when no saved pane survives", () => {
     const saved = workspaceLayoutSetting.parse({
       activeId: "work",
@@ -264,6 +308,7 @@ describe("workspace startup", () => {
       restoreTabs: "layout", confirmClose: true,
     });
     expect(workspaceSetting.parse({ restoreTabs: "connect" })).toMatchObject({ restoreTabs: "connect", confirmClose: true });
+    expect(workspaceSetting.parse({ restoreTabs: "connectOnSwitch" })).toMatchObject({ restoreTabs: "connectOnSwitch" });
     expect(workspaceSetting.parse({ restoreTabs: "none", confirmClose: false })).toMatchObject({
       restoreTabs: "none", confirmClose: false,
     });

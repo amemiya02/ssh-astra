@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Host } from "@/lib/ipc/hosts";
 import { closedTabPaneIds, maxClosedTabs, workspaceReducer, type WorkspaceAction, type WorkspaceState } from "./closed-tabs";
-import { activeTab, newPane, tabPanes, type Pane, type PaneKind } from "./tabs";
+import { activeTab, newPane, nextRestoreConnection, tabPanes, type Pane, type PaneKind } from "./tabs";
+import type { RestoreTabs } from "./workspace-prefs";
 
 const host = (id: string): Host => ({
   id,
@@ -23,7 +24,7 @@ function run(state: WorkspaceState, ...actions: WorkspaceAction[]): WorkspaceSta
 
 const open = (tabId: string, kind: PaneKind, paneId = `${tabId}.1`): WorkspaceAction =>
   ({ type: "open", tabId, pane: newPane(kind, paneId) });
-const reopen = (mode: "none" | "layout" | "connect" = "layout", hosts: Host[] = [web]): WorkspaceAction =>
+const reopen = (mode: RestoreTabs = "layout", hosts: Host[] = [web]): WorkspaceAction =>
   ({ type: "reopenClosedTab", hosts, mode });
 const empty: WorkspaceState = { tabs: [], activeId: null };
 const local: PaneKind = { kind: "local-terminal", cwd: "/srv/app" };
@@ -128,6 +129,19 @@ describe("reopening closed tabs", () => {
     state = run(state, { type: "open", tabId: "queued", pane: waiting });
     const queued = run(state, reopen("connect"));
     expect(tabPanes(queued.tabs.find((tab) => tab.id === "r")!)[0]).toMatchObject({ restoreConnection: { order: 4 } });
+  });
+
+  it("connects a reopened tab's panes as it is shown when restored tabs connect on switch", () => {
+    let state = run(empty,
+      open("r", { kind: "remote-terminal", host: web }),
+      { type: "split", orientation: "horizontal", pane: newPane({ kind: "remote-terminal", host: web }, "r.2"), paneId: "r.1" },
+      open("other", local),
+      { type: "close", id: "r" },
+    );
+    state = run(state, reopen("connectOnSwitch"));
+    expect(activeTab(state)?.id).toBe("r");
+    expect(tabPanes(activeTab(state)!).map((pane) => pane.restoreConnection)).toEqual([{ order: 0 }, { order: 1 }]);
+    expect(nextRestoreConnection(state.tabs)).toBe("r.1");
   });
 
   it("drops a pane whose Host was deleted, and the whole tab when nothing is left", () => {

@@ -1819,10 +1819,11 @@
     },
     "restoreTabs": {
       "label": "Restore tabs",
-      "description": "Choose what happens to your tabs and panes the next time SSH Astra starts.",
+      "description": "Choose what happens to your tabs and panes the next time SSH Astra starts. Restore layout waits for you to click Connect, Connect on switch connects a tab the first time you switch to it, and Restore and connect connects every tab at startup.",
       "options": {
         "none": "Start on Home",
         "layout": "Restore layout",
+        "connectOnSwitch": "Connect on switch",
         "connect": "Restore and connect"
       }
     },
