@@ -74,7 +74,8 @@ function escapePattern(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function highlightExpression(kind: HighlightRule["kind"], pattern: string): RegExp {
+/** Rules are case-insensitive; a text rule matches its text literally. */
+export function highlightExpression(kind: HighlightRule["kind"], pattern: string): RegExp {
   return new RegExp(kind === "text" ? escapePattern(pattern) : pattern, "giu");
 }
 
@@ -125,14 +126,49 @@ export function isHighlightableLine(text: string): boolean {
 
 /** Compiles rules once per configuration. Later rules take priority when matches overlap. */
 export function compileHighlightRules(rules: readonly HighlightRule[]) {
-  return rules.slice(0, maxHighlightRules).flatMap(({ pattern, hue, kind, enabled }, index) => {
+  return compilePatterns(rules).map((matcher) => ({ ...matcher, color: ansiHues.indexOf(rules[matcher.index]!.hue) + 1 }));
+}
+
+/** A pattern without a colour, as Triggers use them. */
+export type PatternRule = Pick<HighlightRule, "pattern" | "kind" | "enabled">;
+
+/** Compiles the enabled, valid patterns, each with its index in `rules`. */
+export function compilePatterns(rules: readonly PatternRule[]) {
+  return rules.slice(0, maxHighlightRules).flatMap(({ pattern, kind, enabled }, index) => {
     if (!enabled || !pattern) return [];
     try {
-      return [{ index, expression: highlightExpression(kind, pattern), color: ansiHues.indexOf(hue) + 1 }];
+      return [{ index, expression: highlightExpression(kind, pattern) }];
     } catch {
       return [];
     }
   });
+}
+
+type PatternMatcher = ReturnType<typeof compilePatterns>[number];
+
+/** Which rule matched a line, and where (UTF-16 offsets, end exclusive). */
+export interface PatternHit {
+  rule: number;
+  ranges: [start: number, end: number][];
+}
+
+const maxRangesPerHit = 50;
+
+/** For each line, every rule that matches it with a non-empty match, in rule order. */
+export function matchPatternLines(texts: readonly string[], matchers: Iterable<PatternMatcher>): PatternHit[][] {
+  const hits = texts.map((): PatternHit[] => []);
+  for (const { index: rule, expression } of matchers) {
+    for (const [index, text] of texts.entries()) {
+      const ranges: PatternHit["ranges"] = [];
+      for (const match of text.matchAll(expression)) {
+        if (!match[0]) continue;
+        ranges.push([match.index, match.index + match[0].length]);
+        if (ranges.length >= maxRangesPerHit) break;
+      }
+      if (ranges.length) hits[index]!.push({ rule, ranges });
+    }
+  }
+  return hits;
 }
 
 type HighlightMatcher = ReturnType<typeof compileHighlightRules>[number];
