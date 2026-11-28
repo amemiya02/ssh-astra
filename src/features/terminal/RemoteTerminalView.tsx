@@ -218,7 +218,7 @@ export function RemoteTerminalView({
   }, [paneId, waiting]);
 
   const open = useCallback<OpenTerminal>(
-    async (size, onEvent, signal) => {
+    async (size, onEvent, signal, resume) => {
       // Strict Mode detaches the first development mount before it can open a shell.
       await Promise.resolve();
       signal.throwIfAborted();
@@ -298,7 +298,7 @@ export function RemoteTerminalView({
         return moved.id;
       }
       const registered = await openRemoteTerminal(
-        host.id, size, handleEvent, ask, updates, initialCwd, expectedTarget, durableRef.current,
+        host.id, size, handleEvent, ask, updates, initialCwd, expectedTarget, resume ?? durableRef.current,
       ).finally(() => {
         opening = false;
       });
@@ -364,6 +364,8 @@ export function RemoteTerminalView({
             colorScheme={host.terminalScheme}
             historyHostId={temporary ? undefined : host.id}
             typeRef={typeRef}
+            durable={durable}
+            savesScreen={!temporary}
             onTitleChange={(title) => {
               const updated = shellTitle.current !== title;
               shellTitle.current = title;

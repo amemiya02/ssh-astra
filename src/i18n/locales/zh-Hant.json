@@ -1271,6 +1271,7 @@
     "exited": "程序已結束，結束代碼 {{code}}",
     "exitedUnknown": "程序已結束",
     "outputMissing": "此處缺少部分輸出：SSH Astra 未接入期間，主機只保留了最近的輸出",
+    "restoredScreen": "以上內容還原自上次執行",
     "failedToStart": "shell 無法啟動。",
     "failureDetail": "詳情：{{message}}",
     "log": {
@@ -1687,6 +1688,10 @@
       "description": "將同一個 Host 的分頁放在可收合的群組內。"
     },
     "groupTabsRequiresVertical": "將分頁改為垂直排列即可使用此設定。",
+    "restoreScreens": {
+      "label": "還原螢幕歷史",
+      "description": "重新開啟的 Terminal 顯示上次執行時的螢幕和回捲內容。螢幕只儲存在這台電腦上，只有你能讀取，隱私模式開啟時不儲存。關閉此項會刪除已儲存的螢幕。"
+    },
     "restoreTabs": {
       "label": "還原分頁",
       "description": "選擇下次啟動 SSH Astra 時如何還原分頁和分割。",

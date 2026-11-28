@@ -3,6 +3,7 @@ import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { restoreTabsOptions, tabOrientations, workspaceSetting } from "@/features/workspace/workspace-prefs";
+import { clearScreenSnapshots } from "@/lib/ipc/screens";
 import { useSetting } from "@/lib/storage";
 import { LoginLaunchSetting } from "./login-launch-setting";
 import { SettingRow } from "./SettingRow";
@@ -53,6 +54,23 @@ export function WorkspaceSection() {
           onChange={(restoreTabs) => setPrefs({ ...prefs, restoreTabs })}
         />
       </SettingRow>
+      {isTauri() && prefs.restoreTabs !== "none" && (
+        <SettingRow setting={settingRows.restoreScreens}>
+          <SegmentedControl
+            label={t(settingRows.restoreScreens.title)}
+            value={prefs.restoreScreens ? "on" : "off"}
+            options={[
+              { value: "on", label: t("settings.on") },
+              { value: "off", label: t("settings.off") },
+            ]}
+            onChange={(value) => {
+              setPrefs({ ...prefs, restoreScreens: value === "on" });
+              // Off: nothing of the screens stays on disk.
+              if (value === "off") void clearScreenSnapshots().catch(() => undefined);
+            }}
+          />
+        </SettingRow>
+      )}
       <SettingRow setting={settingRows.confirmClose}>
         <SegmentedControl
           label={confirmCloseLabel}

@@ -75,7 +75,7 @@ export function movingSourcePane(paneId: string): boolean {
 }
 
 /** Serialization can only reproduce complete UTF-8 characters and control sequences. */
-function atParserBoundary(xterm: XTerm): boolean {
+export function atParserBoundary(xterm: XTerm): boolean {
   // xterm 6's public parser API has no state accessor. Check before moving so a
   // partially parsed sequence can finish in the original renderer on rollback.
   const { _core } = xterm as unknown as {

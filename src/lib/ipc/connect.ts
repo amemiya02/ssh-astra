@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { SshLinkTarget } from "./ssh-links";
 import type { HostId } from "./hosts";
-import { decodeTerminalMessage, type ConnectionState, type DurableTerminalRef, type TerminalEvent, type TerminalMessage, type TerminalId, type TerminalSize } from "./terminal";
+import { decodeTerminalMessage, type ConnectionState, type DurableTerminalAttach, type TerminalEvent, type TerminalMessage, type TerminalId, type TerminalSize } from "./terminal";
 
 /** A question the backend asks while connecting (`src-tauri/src/prompts.rs`). */
 export type ConnectPrompt =
@@ -131,7 +131,7 @@ export async function openRemoteTerminal(
   updates: ConnectUpdates,
   cwd?: string,
   expectedTarget?: SshLinkTarget,
-  durable?: DurableTerminalRef,
+  durable?: DurableTerminalAttach,
 ): Promise<{ id: TerminalId; savedHost: boolean }> {
   const onPrompt = connectPromptChannel(ask, updates);
   const events = new Channel<TerminalMessage>((message) =>

@@ -54,6 +54,7 @@ import { transferSummary, transfersStore, useTransfers } from "@/features/transf
 import { CloseDurableDialog } from "@/features/workspace/CloseDurableDialog";
 import { CloseTerminalsDialog } from "@/features/workspace/CloseTerminalsDialog";
 import { durableClose } from "@/features/terminal/durable-close";
+import { savedScreens } from "@/features/terminal/screen-history";
 import { TabStrip } from "@/features/workspace/TabStrip";
 import { createTabActivity } from "@/features/workspace/tab-activity";
 import { moveTabToNewWindow, movingSourcePane } from "@/features/workspace/tab-window-move";
@@ -98,6 +99,12 @@ const localTerminal: PaneKind = { kind: "local-terminal" };
 /** Updates come from the installed app's updater: not in a plain browser, nor in the E2E build. */
 const updatable = isTauri() && import.meta.env.VITE_E2E !== "1";
 
+function terminalPaneIds(tabs: readonly Tab[]): ReadonlySet<string> {
+  return new Set(tabs.flatMap(tabPanes)
+    .filter((pane) => pane.kind === "local-terminal" || pane.kind === "remote-terminal")
+    .map((pane) => pane.id));
+}
+
 function nextQueuedOrder(tabs: readonly Tab[]): number {
   let order = 0;
   for (const { restoreConnection } of tabs.flatMap(tabPanes)) {
@@ -123,6 +130,15 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
   const { tabs, activeId } = state;
   const [resourceHistories] = useState<ResourceHistories>(() => new Map());
   const [moving, setMoving] = useState(incomingMove !== undefined);
+  // A Terminal pane that closes takes its saved screen with it.
+  const movedAway = useRef(new Set<string>());
+  const shownTerminals = useRef<ReadonlySet<string>>(terminalPaneIds(initialTabs.tabs));
+  useEffect(() => {
+    const shown = terminalPaneIds(tabs);
+    const closed = [...shownTerminals.current].filter((id) => !shown.has(id) && !movedAway.current.delete(id));
+    shownTerminals.current = shown;
+    if (closed.length > 0) void savedScreens.forget(closed).catch(() => undefined);
+  }, [tabs]);
   const moveInProgress = useRef(incomingMove !== undefined);
   useEffect(() => {
     void incomingMove?.then(() => {
@@ -137,6 +153,8 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
     flushSync(() => setMoving(true));
     try {
       await moveTabToNewWindow(tab);
+      // Its panes go on in the other Window, with their saved screens.
+      for (const pane of tabPanes(tab)) movedAway.current.add(pane.id);
       dispatch({ type: "removeMovedTab", id: tab.id });
     } catch {
       showToast((t) => t("tabs.moveToNewWindowFailed"), "error");

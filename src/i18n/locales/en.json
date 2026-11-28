@@ -1271,6 +1271,7 @@
     "exited": "Process exited with code {{code}}",
     "exitedUnknown": "Process exited",
     "outputMissing": "Some output is missing here: the Host kept only its most recent output while SSH Astra was not attached",
+    "restoredScreen": "Restored from the previous session",
     "failedToStart": "The shell could not start.",
     "failureDetail": "Details: {{message}}",
     "log": {
@@ -1687,6 +1688,10 @@
       "description": "Show multiple tabs for the same Host in a collapsible group."
     },
     "groupTabsRequiresVertical": "Choose Vertical under Tab orientation to use this setting.",
+    "restoreScreens": {
+      "label": "Restore screen history",
+      "description": "Show each restored Terminal's screen and scrollback from the last time SSH Astra ran. Screens are saved on this computer only, readable only by you, and never while privacy mode is on. Turning this off deletes the saved screens."
+    },
     "restoreTabs": {
       "label": "Restore tabs",
       "description": "Choose what happens to your tabs and panes the next time SSH Astra starts.",
