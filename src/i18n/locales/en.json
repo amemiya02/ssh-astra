@@ -1039,6 +1039,11 @@
       "label": "Unix time",
       "value": "{{local}} ({{utc}} UTC)"
     },
+    "scrollToBottom": {
+      "label": "Back to bottom",
+      "newOutput": "New output",
+      "newOutputLabel": "New output, back to bottom"
+    },
     "commandFix": {
       "label": "Suggested fix",
       "use": "Use",
