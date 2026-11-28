@@ -1,0 +1,25 @@
+[package]
+name = "sshastra-terminal-helper"
+description = "The program SSH Astra runs on a Host to keep a Durable Terminal's shell alive while the app is away."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "sshastra_terminal_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sshastra-terminal"
+path = "src/main.rs"
+
+# Only `std` and `libc`, so the static musl build stays small. Build the
+# shipped binaries with `pnpm helper:build` (profile `helper`, see the
+# workspace Cargo.toml).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
