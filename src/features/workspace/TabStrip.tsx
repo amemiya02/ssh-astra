@@ -102,6 +102,7 @@ const kindIcons = {
   settings: Settings,
   transfers: ArrowDownUp,
   "port-forwards": Waypoints,
+  "tmux-pane": SquareTerminal,
 } satisfies Record<PaneKind["kind"], unknown>;
 
 /**

@@ -104,8 +104,38 @@ export type TmuxLeft =
   /** The Connection dropped, taking the tmux client with it (the tmux session goes on on the Host). */
   | { reason: "connectionLost" };
 
-/** A remote Terminal entering or leaving tmux view (`tmux -CC`). */
-export type TmuxViewChange = { type: "entered" } | ({ type: "left" } & TmuxLeft);
+/**
+ * What tmux notifies in control mode (`terminal::tmux::Notification` in core). Windows are
+ * `@<n>`, panes `%<n>` and sessions `$<n>` in tmux, plain numbers here.
+ */
+export type TmuxNotification =
+  | { type: "windowAdd" | "windowClose" | "unlinkedWindowAdd" | "unlinkedWindowClose"; window: number }
+  | { type: "windowRenamed" | "unlinkedWindowRenamed"; window: number; name: string }
+  /** `layout` is tmux's layout description (`parseTmuxLayout`); `flags` has `*` for the current window, `Z` when zoomed. */
+  | { type: "layoutChange"; window: number; layout: string; visibleLayout: string | null; flags: string }
+  | { type: "windowPaneChanged"; window: number; pane: number }
+  | { type: "sessionChanged"; session: number; name: string }
+  | { type: "sessionRenamed"; session: number | null; name: string }
+  | { type: "sessionWindowChanged"; session: number; window: number }
+  | { type: "sessionsChanged" }
+  | { type: "clientSessionChanged"; client: string; session: number; name: string }
+  | { type: "clientDetached"; client: string }
+  | { type: "paneModeChanged" | "pause" | "continue"; pane: number }
+  | { type: "pasteBufferChanged" | "pasteBufferDeleted"; name: string }
+  | { type: "message" | "configError"; text: string }
+  | { type: "unknown"; line: string };
+
+/** A remote Terminal entering or leaving tmux view (`tmux -CC`), or tmux notifying something in it. */
+export type TmuxViewChange =
+  | { type: "entered" }
+  | { type: "notification"; notification: TmuxNotification }
+  | ({ type: "left" } & TmuxLeft);
+
+/** tmux's answer to one command (`tmuxCommand`): `ok` is false for an error, `lines` what it printed. */
+export interface TmuxReply {
+  ok: boolean;
+  lines: string[];
+}
 
 export type TerminalEvent =
   | { type: "output"; data: Uint8Array }
@@ -122,6 +152,8 @@ export type TerminalEvent =
   | { type: "shellIntegration"; event: ShellIntegrationEvent }
   /** Remote Terminals only: tmux control mode started or ended; the screen gets no output meanwhile. */
   | { type: "tmux"; change: TmuxViewChange }
+  /** In tmux view: what a tmux pane printed. Acknowledged like screen output once written. */
+  | { type: "tmuxOutput"; pane: number; data: Uint8Array }
   | { type: "terminalLog" | "recording"; status: TerminalOutputStatus }
   | { type: "agentScreen"; request: AgentScreenRequest }
   | { type: "inTerminalTransfer"; question: TransferQuestion }
@@ -146,6 +178,8 @@ export type TerminalMessage =
   | { cwd: string }
   | { shellIntegration: ShellIntegrationEvent }
   | { tmux: TmuxViewChange }
+  /** `data` is base64. */
+  | { tmuxOutput: { pane: number; data: string } }
   | { terminalLog: TerminalOutputStatus }
   | { recording: TerminalOutputStatus }
   | { agentScreen: AgentScreenRequest }
@@ -168,6 +202,9 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if ("cwd" in message) return { type: "cwd", path: message.cwd };
   if ("shellIntegration" in message) return { type: "shellIntegration", event: message.shellIntegration };
   if ("tmux" in message) return { type: "tmux", change: message.tmux };
+  if ("tmuxOutput" in message) {
+    return { type: "tmuxOutput", pane: message.tmuxOutput.pane, data: Uint8Array.from(atob(message.tmuxOutput.data), (c) => c.charCodeAt(0)) };
+  }
   if ("terminalLog" in message) return { type: "terminalLog", status: message.terminalLog };
   if ("recording" in message) return { type: "recording", status: message.recording };
   if ("agentReview" in message) return { type: "agentReview", request: message.agentReview };
@@ -223,8 +260,11 @@ export async function drainTerminalWrites(ids: readonly TerminalId[]): Promise<v
   await Promise.allSettled(ids.flatMap((id) => [...pendingWrites.get(id) ?? []]));
 }
 
-/** Sends one tmux command to a Terminal in tmux view, e.g. `detach-client`. */
-export function tmuxCommand(id: TerminalId, command: string): Promise<void> {
+/**
+ * Sends one tmux command line to a Terminal in tmux view, e.g. `detach-client`, and resolves with
+ * tmux's reply. Rejects when the Terminal is not in tmux view or leaves it before the reply.
+ */
+export function tmuxCommand(id: TerminalId, command: string): Promise<TmuxReply> {
   return invoke("terminal_tmux_command", { id, command });
 }
 

@@ -8,7 +8,8 @@ import type { BroadcastGroup } from "./broadcast";
 import { layoutPanes, maxPanesPerTab, queueShownTab, startupTabs, tabPanes, type Pane, type PaneLayout, type Tab, type TabsState } from "./tabs";
 import type { RestoreTabs } from "./workspace-prefs";
 
-type HostedPaneKind = Extract<Pane, { host: unknown }>["kind"];
+/** tmux panes are live views of a tmux view and are never saved. */
+type HostedPaneKind = Exclude<Extract<Pane, { host: unknown }>["kind"], "tmux-pane">;
 
 export type SavedPane = { id: string } & (
   | { kind: "home" | "settings" | "transfers" }
@@ -42,8 +43,9 @@ export function serializeWorkspaceLayout(state: TabsState, groups: readonly Broa
   return withGroups({ tabs, activeId }, keepPanes(groups, saved));
 }
 
-/** The tab as saved; `undefined` when none of its panes is kept (only Temporary Hosts). */
-export function serializeTab({ id, activePaneId, layout, customTitle, color, locked, notify }: Tab): SavedTab | undefined {
+/** The tab as saved; `undefined` when none of its panes is kept (only Temporary Hosts, or a tmux window). */
+export function serializeTab({ id, activePaneId, layout, customTitle, color, locked, notify, tmux }: Tab): SavedTab | undefined {
+  if (tmux) return undefined;
   const saved = serializeLayout(layout);
   if (!saved) return undefined;
   const panes = layoutPanes(saved);
@@ -97,7 +99,7 @@ function serializeLayout(layout: PaneLayout): PaneLayout<SavedPane> | undefined 
   }
   const { pane } = layout;
   const { id } = pane;
-  if ("host" in pane && isTemporaryHost(pane.host)) return undefined;
+  if (("host" in pane && isTemporaryHost(pane.host)) || pane.kind === "tmux-pane") return undefined;
   if (pane.kind === "local-terminal") {
     const { cwd, shellId } = pane;
     return { type: "pane", pane: {

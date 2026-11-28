@@ -1,0 +1,219 @@
+import { OUTPUT_ACK_BATCH } from "@/features/terminal/output-acks";
+import type { TmuxWindow } from "@/features/workspace/tabs";
+import type { TmuxNotification, TmuxReply } from "@/lib/ipc/terminal";
+import { parseTmuxLayout, tmuxLayoutPanes, type TmuxLayout } from "./tmux-layout";
+
+/** What tmux view asks of the Terminal tmux runs in. */
+export interface TmuxViewApi {
+  /** Sends one tmux command line; resolves with tmux's reply. */
+  command(command: string): Promise<TmuxReply>;
+  /** Acknowledges written pane output (`terminal_output_ack`), as a Terminal's screen does. */
+  acknowledge(bytes: number): void;
+}
+
+/** What tmux view tells the workspace: its windows (`tmuxWindows`), and tmux's current window when it changed. */
+export interface TmuxWindowsChange {
+  windows: TmuxWindow[];
+  current?: number;
+}
+
+/** Where a tmux pane's output is drawn: its xterm. `done` runs once `data` is written. */
+export interface TmuxPaneScreen {
+  write(data: Uint8Array, done: () => void): void;
+}
+
+/** A pane's output kept while no screen shows it yet; older output beyond this is dropped. */
+export const PENDING_PANE_OUTPUT = 256 * 1024;
+/** Bytes typed into a pane per tmux command (each byte is three characters of the command). */
+export const SEND_KEYS_CHUNK = 512;
+
+/** Lists the windows of the attached session, one per line: id, active, active pane, layout, name. */
+export const LIST_WINDOWS = "list-windows -F \"#{window_id} #{window_active} #{pane_id} #{window_layout} #{window_name}\"";
+
+interface WindowState {
+  name: string;
+  layout: TmuxLayout;
+  activePane?: number;
+}
+
+interface PaneOutput {
+  screen?: TmuxPaneScreen;
+  pending: Uint8Array[];
+  pendingBytes: number;
+}
+
+/**
+ * One Terminal's tmux view: keeps tmux's windows as tmux reports them (listed on start and when the
+ * attached session or its windows change, otherwise from notifications) and tells `update` each
+ * change; routes each pane's output to its screen, acknowledging it once written (or at once while
+ * no screen shows the pane, so a pane nobody looks at never holds the Host back); types into panes.
+ */
+export function createTmuxView(api: TmuxViewApi, update: (change: TmuxWindowsChange) => void) {
+  const windows = new Map<number, WindowState>();
+  const panes = new Map<number, PaneOutput>();
+  let closed = false;
+  let unacknowledged = 0;
+
+  const acknowledge = (bytes: number, all = false) => {
+    unacknowledged += bytes;
+    if (unacknowledged === 0 || (!all && unacknowledged < OUTPUT_ACK_BATCH)) return;
+    const sent = unacknowledged;
+    unacknowledged = 0;
+    api.acknowledge(sent);
+  };
+
+  const publish = (current?: number) => {
+    if (closed) return;
+    update({
+      windows: [...windows].map(([id, { name, layout, activePane }]) => ({ id, name, layout, activePane })),
+      ...(current === undefined ? {} : { current }),
+    });
+  };
+
+  /** Lists every window again; `showCurrent`: tmux's current window becomes the one shown. */
+  const refresh = (showCurrent: boolean) => {
+    void api.command(LIST_WINDOWS).then((reply) => {
+      if (closed || !reply.ok) return;
+      let current: number | undefined;
+      const listed = reply.lines.flatMap((line): [number, WindowState][] => {
+        const [id, active, pane, layout, ...name] = line.split(" ");
+        const parsed = layout === undefined ? undefined : parseTmuxLayout(layout);
+        const window = id?.startsWith("@") ? Number(id.slice(1)) : NaN;
+        if (!parsed || !Number.isInteger(window)) return [];
+        if (active === "1") current = window;
+        const activePane = pane?.startsWith("%") ? Number(pane.slice(1)) : undefined;
+        return [[window, { name: name.join(" "), layout: parsed, activePane }]];
+      });
+      windows.clear();
+      for (const [id, window] of listed) windows.set(id, window);
+      forgetPanes();
+      publish(showCurrent ? current : undefined);
+    }, () => undefined);
+  };
+
+  /** Output kept for panes no window has any more. */
+  const forgetPanes = () => {
+    const shown = new Set([...windows.values()].flatMap(({ layout }) => tmuxLayoutPanes(layout).map(({ pane }) => pane)));
+    for (const [pane, output] of panes) if (!output.screen && !shown.has(pane)) panes.delete(pane);
+  };
+
+  const paneOutput = (pane: number) => {
+    let output = panes.get(pane);
+    if (!output) panes.set(pane, output = { pending: [], pendingBytes: 0 });
+    return output;
+  };
+
+  return {
+    /** The Terminal entered tmux view: list tmux's windows and show its current one. */
+    start() {
+      refresh(true);
+    },
+
+    notification(notification: TmuxNotification) {
+      if (closed) return;
+      switch (notification.type) {
+        case "sessionChanged":
+          return refresh(true);
+        case "windowAdd":
+          return refresh(false);
+        case "windowClose":
+          if (windows.delete(notification.window)) {
+            forgetPanes();
+            publish();
+          }
+          return;
+        case "windowRenamed": {
+          const window = windows.get(notification.window);
+          if (window) {
+            window.name = notification.name;
+            publish();
+          }
+          return;
+        }
+        case "layoutChange": {
+          const window = windows.get(notification.window);
+          const layout = parseTmuxLayout(notification.layout);
+          if (!window) return refresh(false);
+          if (!layout) return;
+          window.layout = layout;
+          forgetPanes();
+          return publish();
+        }
+        case "windowPaneChanged": {
+          const window = windows.get(notification.window);
+          if (window) {
+            window.activePane = notification.pane;
+            publish();
+          }
+          return;
+        }
+        case "sessionWindowChanged":
+          if (windows.has(notification.window)) publish(notification.window);
+          return;
+      }
+    },
+
+    /** What a pane printed. */
+    output(pane: number, data: Uint8Array) {
+      if (closed) return;
+      const output = paneOutput(pane);
+      if (output.screen) {
+        output.screen.write(data, () => acknowledge(data.byteLength));
+        return;
+      }
+      output.pending.push(data);
+      output.pendingBytes += data.byteLength;
+      while (output.pendingBytes > PENDING_PANE_OUTPUT && output.pending.length > 1) {
+        output.pendingBytes -= output.pending.shift()!.byteLength;
+      }
+      acknowledge(data.byteLength);
+    },
+
+    /** Shows a pane's output on `screen` from now on, after what it printed before. Returns the detach. */
+    attach(pane: number, screen: TmuxPaneScreen): () => void {
+      const output = paneOutput(pane);
+      output.screen = screen;
+      for (const data of output.pending) screen.write(data, () => undefined);
+      output.pending = [];
+      output.pendingBytes = 0;
+      return () => {
+        if (panes.get(pane)?.screen === screen) panes.delete(pane);
+      };
+    },
+
+    /** Types `data` into a pane, byte for byte (`send-keys -H`). */
+    type(pane: number, data: string) {
+      if (closed) return;
+      const bytes = new TextEncoder().encode(data);
+      for (let at = 0; at < bytes.length; at += SEND_KEYS_CHUNK) {
+        const hex = [...bytes.subarray(at, at + SEND_KEYS_CHUNK)].map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
+        void api.command(`send-keys -t %${pane} -H ${hex}`).catch(() => undefined);
+      }
+    },
+
+    /** tmux view ended: nothing more is shown, listed or typed, and what was written is acknowledged. */
+    close() {
+      closed = true;
+      windows.clear();
+      panes.clear();
+      acknowledge(0, true);
+    },
+  };
+}
+
+export type TmuxView = ReturnType<typeof createTmuxView>;
+
+const views = new Map<string, TmuxView>();
+
+/** The tmux view of each remote Terminal pane in tmux view, by that pane's id. */
+export const tmuxViews = {
+  open(paneId: string, view: TmuxView) {
+    views.get(paneId)?.close();
+    views.set(paneId, view);
+  },
+  get: (paneId: string) => views.get(paneId),
+  close(paneId: string) {
+    views.get(paneId)?.close();
+    views.delete(paneId);
+  },
+};
