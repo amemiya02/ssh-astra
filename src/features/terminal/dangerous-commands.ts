@@ -1,8 +1,8 @@
 /**
  * The fixed table of commands that delete, format or power off, checked before the app types a
- * text the user did not type key by key (a timed send, a Snippet). It looks for a command where a
- * shell would run it, so the same words as an argument (`echo rm -rf`, `man reboot`, `docker rm -f`)
- * do not count.
+ * text the user did not type key by key (a timed send, a Snippet; see `dangersToConfirm`). It looks
+ * for a command where a shell would run it, so the same words as an argument (`echo rm -rf`,
+ * `man reboot`, `docker rm -f`) do not count.
  */
 
 export interface DangerousCommand {
@@ -27,15 +27,20 @@ const rules: readonly RegExp[] = [
   new RegExp(String.raw`(?<hit>:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:)`, "dg"),
   new RegExp(String.raw`${start}(?<hit>(?:chmod|chown|chgrp)\s+(?:-\S+\s+)*-[a-zA-Z]*R\S*\s+(?:\S+\s+)?\/)(?=\s|$)`, "dg"),
   new RegExp(String.raw`\b(?<hit>drop\s+(?:database|schema|table)|truncate\s+table)\b`, "dgi"),
+  new RegExp(String.raw`${start}(?<hit>shred|crontab\s+-r|(?:zpool|zfs)\s+destroy|(?:lv|vg|pv)remove)${end}`, "dg"),
+  new RegExp(String.raw`${start}(?<hit>git\s+clean\s+(?:-\S+\s+)*-[a-zA-Z]*f[a-zA-Z]*)${end}`, "dg"),
   // Formatting and overwriting disks
   new RegExp(String.raw`${start}(?<hit>mkfs(?:\.\w+)?|wipefs|blkdiscard)${end}`, "dg"),
   new RegExp(String.raw`${start}dd\b[^;&|\n]*?\s(?<hit>of=\/dev\/(?!null\b|zero\b|stdout\b|stderr\b)\S+)`, "dg"),
   new RegExp(String.raw`(?<hit>>\s*\/dev\/(?:sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|disk\d)\w*)${end}`, "dg"),
   new RegExp(String.raw`${start}(?<hit>format\s+[a-z]:)`, "dgi"),
+  new RegExp(String.raw`${start}(?<hit>diskutil\s+(?:erase\w*|zeroDisk|randomDisk|secureErase|partitionDisk))${end}`, "dg"),
+  new RegExp(String.raw`${start}(?<hit>Format-Volume|Clear-Disk)${end}`, "dgi"),
   // Powering off
   new RegExp(String.raw`${start}(?<hit>shutdown|reboot|poweroff|halt)${end}`, "dg"),
   new RegExp(String.raw`${start}(?<hit>systemctl\s+(?:poweroff|reboot|halt|kexec))${end}`, "dg"),
   new RegExp(String.raw`${start}(?<hit>init\s+[06])${end}`, "dg"),
+  new RegExp(String.raw`${start}(?<hit>Stop-Computer|Restart-Computer)${end}`, "dgi"),
 ];
 
 /** Every dangerous command in `text`, in reading order. */
@@ -59,4 +64,14 @@ export function findDangerousCommands(text: string): DangerousCommand[] {
     }
   });
   return found;
+}
+
+/**
+ * The matches a send must confirm before it types `text`. `confirm` is the user's
+ * `confirmDangerousCommands` setting; it cannot skip the question for a text going to more than one
+ * Terminal (a Broadcast, a timed send to several, a run on several Hosts).
+ */
+export function dangersToConfirm(text: string, { recipients, confirm }: { recipients: number; confirm: boolean }): DangerousCommand[] {
+  if (!confirm && recipients <= 1) return [];
+  return findDangerousCommands(text);
 }
