@@ -86,8 +86,8 @@ interface Props {
   onOpenError?: (error: unknown) => void;
   /** The backend Terminal is running. */
   onOpened?(id: TerminalId): void;
-  /** The backend Terminal ended (its shell exited or its Connection dropped). */
-  onExit?(): void;
+  /** The backend Terminal ended; `code` is the shell's exit code, `null` when it was not available. */
+  onExit?(code: number | null): void;
   label: string;
   /** Whether its tab is shown; becoming active refits and focuses the Terminal. */
   active?: boolean;
@@ -500,6 +500,7 @@ export function TerminalSurface({
       output.close();
       paneSignals.progress(paneId, null);
       paneSignals.cwd(paneId, undefined);
+      paneSignals.alternateScreen(paneId, false);
       unregisterMove?.();
       if (id !== undefined) void closeTerminal(id).catch(() => undefined);
       id = undefined;
@@ -512,7 +513,7 @@ export function TerminalSurface({
       xterm.write(`\r\n\x1b[2m${message}\x1b[0m\r\n`);
       xterm.options.cursorBlink = false;
       onTitleChangeRef.current?.("");
-      onExitRef.current?.();
+      onExitRef.current?.(event.code);
     }).then(
       (opened) => {
         if (lifetime.signal.aborted || exited) {
@@ -566,6 +567,7 @@ export function TerminalSurface({
     });
     const onBufferChange = xterm.buffer.onBufferChange((buffer) => {
       if (buffer.type === "alternate") shellIntegration.invalidatePrompt(paneId);
+      paneSignals.alternateScreen(paneId, buffer.type === "alternate");
     });
     const onResize = xterm.onResize((next) => {
       if (id !== undefined && canResize) void resizeTerminal(id, next);
@@ -607,6 +609,7 @@ export function TerminalSurface({
       stopProgress();
       paneSignals.progress(paneId, null);
       paneSignals.cwd(paneId, undefined);
+      paneSignals.alternateScreen(paneId, false);
       removeWriter();
       unregisterMove?.();
       onData.dispose();

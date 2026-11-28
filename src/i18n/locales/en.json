@@ -424,9 +424,9 @@
     "newLocalTerminal": "New Local terminal",
     "close": "Close {{title}}",
     "confirmClose": {
-      "title_one": "Close {{count}} connected Terminal?",
-      "title_other": "Close {{count}} connected Terminals?",
-      "description": "Programs running in the remote Terminals may stop.",
+      "title_one": "Close {{count}} busy Terminal?",
+      "title_other": "Close {{count}} busy Terminals?",
+      "description": "A command or full-screen program may still be running in them and will stop.",
       "skip": "Don't ask again",
       "confirm": "Close"
     },
@@ -1399,7 +1399,7 @@
     },
     "confirmClose": {
       "label": "Confirm Terminal close",
-      "description": "Ask before closing a connected remote Terminal."
+      "description": "Ask before closing a Terminal that is running a command or a full-screen program. A connected remote Terminal without Shell integration always asks."
     },
     "launchAtLogin": {
       "label": "Launch at login",
@@ -1564,6 +1564,15 @@
           "none": "None",
           "flash": "Flash tab",
           "sound": "Sound"
+        }
+      },
+      "exitBehavior": {
+        "label": "When a Terminal ends",
+        "description": "Keep a Terminal after its shell exits, always close it (also when its Connection is lost), or close it only when you exit its shell yourself, so a lost Connection stays open to reconnect. Locked tabs never close by themselves.",
+        "options": {
+          "keep": "Keep",
+          "always": "Always close",
+          "userExit": "Close on exit"
         }
       },
       "inlineImages": {

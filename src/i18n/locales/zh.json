@@ -424,9 +424,9 @@
     "newLocalTerminal": "新建本地终端",
     "close": "关闭 {{title}}",
     "confirmClose": {
-      "title_one": "关闭 {{count}} 个已连接的终端？",
-      "title_other": "关闭 {{count}} 个已连接的终端？",
-      "description": "这些远程终端中运行的程序可能会停止。",
+      "title_one": "关闭 {{count}} 个仍在运行的终端？",
+      "title_other": "关闭 {{count}} 个仍在运行的终端？",
+      "description": "其中可能还有命令或全屏程序在运行，关闭后会停止。",
       "skip": "不再询问",
       "confirm": "关闭"
     },
@@ -1399,7 +1399,7 @@
     },
     "confirmClose": {
       "label": "关闭终端前确认",
-      "description": "关闭已连接的远程终端前询问。"
+      "description": "关闭正在运行命令或全屏程序的终端前询问。没有 Shell 集成的已连接远程终端总会询问。"
     },
     "launchAtLogin": {
       "label": "开机启动",
@@ -1564,6 +1564,15 @@
           "none": "无",
           "flash": "标签闪烁",
           "sound": "声音"
+        }
+      },
+      "exitBehavior": {
+        "label": "终端结束时",
+        "description": "Shell 退出后保留终端、总是关闭（连接断开时也关闭），或仅在你自己退出 Shell 时关闭，这样断开连接的终端会留着以便重连。锁定的标签不会自动关闭。",
+        "options": {
+          "keep": "保留",
+          "always": "总是关闭",
+          "userExit": "退出时关闭"
         }
       },
       "inlineImages": {

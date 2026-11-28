@@ -424,9 +424,9 @@
     "newLocalTerminal": "新增本機終端機",
     "close": "關閉 {{title}}",
     "confirmClose": {
-      "title_one": "關閉 {{count}} 個已連線的終端機？",
-      "title_other": "關閉 {{count}} 個已連線的終端機？",
-      "description": "這些遠端終端機中執行的程式可能會停止。",
+      "title_one": "關閉 {{count}} 個仍在執行的終端機？",
+      "title_other": "關閉 {{count}} 個仍在執行的終端機？",
+      "description": "其中可能還有命令或全螢幕程式在執行，關閉後會停止。",
       "skip": "不再詢問",
       "confirm": "關閉"
     },
@@ -1399,7 +1399,7 @@
     },
     "confirmClose": {
       "label": "關閉終端機前確認",
-      "description": "關閉已連線的遠端終端機前詢問。"
+      "description": "關閉正在執行命令或全螢幕程式的終端機前詢問。沒有 Shell 整合的已連線遠端終端機一律會詢問。"
     },
     "launchAtLogin": {
       "label": "開機啟動",
@@ -1564,6 +1564,15 @@
           "none": "無",
           "flash": "分頁閃爍",
           "sound": "聲音"
+        }
+      },
+      "exitBehavior": {
+        "label": "終端機結束時",
+        "description": "Shell 結束後保留終端機、一律關閉（連線中斷時也關閉），或僅在你自己結束 Shell 時關閉，讓中斷連線的終端機留著以便重新連線。鎖定的分頁不會自動關閉。",
+        "options": {
+          "keep": "保留",
+          "always": "一律關閉",
+          "userExit": "結束時關閉"
         }
       },
       "inlineImages": {

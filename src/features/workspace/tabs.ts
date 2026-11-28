@@ -1,6 +1,6 @@
 import { hostHue } from "@/features/hosts/hostHue";
 import type { TabNotify } from "@/features/notifications/notification-policy";
-import { defaultTitleTemplate, type TerminalTitleSource } from "@/features/terminal/terminal-prefs";
+import { defaultTitleTemplate, type TerminalExitBehavior, type TerminalTitleSource } from "@/features/terminal/terminal-prefs";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
 import type { TerminalId } from "@/lib/ipc/terminal";
@@ -70,6 +70,9 @@ export type Pane = {
   reconnecting?: ReconnectProgress;
 } & PaneKind;
 
+/** How a Terminal ended: its shell exited (`code` is `null` when unknown), or its Connection was lost for good. */
+export type TerminalEnd = { type: "exit"; code: number | null } | { type: "connectionLost" };
+
 export interface ReconnectProgress {
   attempt: number;
   attempts: number;
@@ -135,7 +138,9 @@ export type TabsAction =
   | { type: "attachRemoteTerminal"; paneId: string; id: TerminalId | null; savedHost: boolean }
   | { type: "showDockView"; paneId: string; view: TerminalDockView }
   | { type: "localCwd"; paneId: string; cwd: string }
-  | { type: "status"; paneId: string; status: ConnectionStatus; reconnecting?: ReconnectProgress };
+  | { type: "status"; paneId: string; status: ConnectionStatus; reconnecting?: ReconnectProgress }
+  /** Closes the pane when `behavior` says so; sent before the pane's status leaves `connected`. */
+  | { type: "terminalEnded"; paneId: string; end: TerminalEnd; behavior: TerminalExitBehavior };
 
 export type CloseAction = Extract<TabsAction, { type: "close" | "closeOthers" | "closeRight" | "closePane" }>;
 
@@ -457,6 +462,22 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
         restoreConnection: action.status === "connecting" ? pane.restoreConnection : undefined,
         reconnecting: action.reconnecting,
       }));
+    case "terminalEnded": {
+      const tab = tabOfPane(state, action.paneId);
+      const pane = tab && tabPanes(tab).find((pane) => pane.id === action.paneId);
+      if (!tab || !pane || tab.locked || !closesWhenEnded(action.behavior, action.end, pane)) return state;
+      return tabsReducer(state, { type: "closePane", paneId: action.paneId });
+    }
+  }
+}
+
+/** A user exit is a shell that ended with an exit code while its Connection, if any, was still up. */
+function closesWhenEnded(behavior: TerminalExitBehavior, end: TerminalEnd, pane: Pane): boolean {
+  switch (behavior) {
+    case "keep": return false;
+    case "always": return true;
+    case "userExit":
+      return end.type === "exit" && end.code !== null && (pane.kind !== "remote-terminal" || pane.status === "connected");
   }
 }
 
@@ -502,14 +523,39 @@ export function hasTerminal(tab: Tab): boolean {
   return tabPanes(tab).some((pane) => pane.kind === "local-terminal" || pane.kind === "remote-terminal");
 }
 
-/** Preview the same close the workspace will apply, including its locked-tab guards. */
-export function countTerminalsClosing(state: TabsState, action: CloseAction): number {
+/** What a Terminal pane is doing right now, as far as its screen and Shell integration tell. */
+export interface TerminalActivity {
+  /** Shell integration is available, so `commandRunning` can be trusted. */
+  shellIntegration: boolean;
+  commandRunning: boolean;
+  /** A full-screen program has the alternate screen. */
+  alternateScreen: boolean;
+}
+
+/**
+ * A Terminal worth asking about before it closes: one running a command or a full-screen
+ * program. A connected remote Terminal without Shell integration counts, since nothing tells
+ * whether it is busy.
+ */
+function busyTerminal(pane: Pane, activity: TerminalActivity | undefined): boolean {
+  if (pane.kind === "remote-terminal") {
+    if (pane.status !== "connected") return false;
+    return !activity?.shellIntegration || activity.commandRunning || activity.alternateScreen;
+  }
+  if (pane.kind !== "local-terminal") return false;
+  return activity !== undefined && (activity.alternateScreen || (activity.shellIntegration && activity.commandRunning));
+}
+
+/** Busy Terminals the close would remove, previewing the same close including its locked-tab guards. */
+export function countTerminalsClosing(
+  state: TabsState,
+  action: CloseAction,
+  activity: (paneId: string) => TerminalActivity | undefined,
+): number {
   const next = tabsReducer(state, action);
   if (next === state) return 0;
   const remaining = new Set(next.tabs.flatMap(tabPanes).map((pane) => pane.id));
-  return state.tabs.flatMap(tabPanes).filter((pane) =>
-    pane.kind === "remote-terminal" && pane.status === "connected" && !remaining.has(pane.id),
-  ).length;
+  return state.tabs.flatMap(tabPanes).filter((pane) => !remaining.has(pane.id) && busyTerminal(pane, activity(pane.id))).length;
 }
 
 function closeTabs(

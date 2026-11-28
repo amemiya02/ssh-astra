@@ -17,7 +17,7 @@ import { BroadcastPaneContext, isBroadcastRecipient, type Broadcast } from "./br
 import { PaneDivider } from "./PaneDivider";
 import { positionPanes, resizePaneLayout, type PaneBounds, type SplitResize } from "./pane-layout";
 import { TabActivityContext, type TabActivity } from "./tab-activity";
-import { canSplit, nextRestoreConnection, tabId, tabPanelId, type ConnectionStatus, type Pane, type ReconnectProgress, type SplitOrientation, type Tab } from "./tabs";
+import { canSplit, nextRestoreConnection, tabId, tabPanelId, type ConnectionStatus, type Pane, type ReconnectProgress, type SplitOrientation, type Tab, type TerminalEnd } from "./tabs";
 
 interface TabPanelsProps {
   activity: TabActivity;
@@ -37,6 +37,8 @@ interface TabPanelsProps {
   onRemoteTerminal?(paneId: string, id: TerminalId | null, savedHost: boolean): void;
   onLocalCwd(paneId: string, cwd: string): void;
   onStatusChange(paneId: string, status: ConnectionStatus, reconnecting?: ReconnectProgress): void;
+  /** A Terminal's shell exited or its Connection was lost for good; the pane may close (`terminalEnded`). */
+  onTerminalEnded?(paneId: string, end: TerminalEnd): void;
   onResizeSplit(tabId: string, resize: SplitResize): void;
 }
 
@@ -164,6 +166,7 @@ function PaneContent({
   onTitleChange,
   onLocalCwd,
   onStatusChange,
+  onTerminalEnded,
   onRemoteTerminal,
   onClosePane,
   onEditHost,
@@ -188,6 +191,7 @@ function PaneContent({
           shellId={pane.shellId}
           onTitleChange={(title) => onTitleChange(pane.id, title)}
           onCwd={(cwd) => onLocalCwd(pane.id, cwd)}
+          onExit={(code) => onTerminalEnded?.(pane.id, { type: "exit", code })}
         />
       );
     case "remote-terminal":
@@ -205,6 +209,7 @@ function PaneContent({
           showPrompts={active || autoConnect}
           onTitleChange={(title) => onTitleChange(pane.id, title)}
           onStatusChange={(status, reconnecting) => onStatusChange(pane.id, status, reconnecting)}
+          onEnded={(end) => onTerminalEnded?.(pane.id, end)}
           onCwd={(path) => terminalCwds.report(pane.id, path)}
           onTerminal={(id, savedHost) => {
             terminalCwds.attach(pane.id, id);

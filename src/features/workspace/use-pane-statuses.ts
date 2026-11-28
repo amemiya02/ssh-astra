@@ -1,7 +1,9 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { commandOutlines } from "@/features/terminal/command-outline";
+import { shellIntegration } from "@/features/terminal/shellIntegration";
 import { paneSignals } from "./pane-signals";
 import type { PaneStatus } from "./tab-status";
+import type { TerminalActivity } from "./tabs";
 
 /** A pane's status right now, outside React. */
 export function paneStatus(paneId: string): PaneStatus {
@@ -12,6 +14,16 @@ export function paneStatus(paneId: string): PaneStatus {
     progress: signal?.progress,
     command: newest && { endedAt: newest.endedAt, exitCode: newest.exitCode, commandLine: newest.commandLine ?? undefined },
     cwd: signal?.cwd,
+  };
+}
+
+/** What a Terminal pane is doing right now, for the close confirmation (`countTerminalsClosing`). */
+export function terminalActivity(paneId: string): TerminalActivity {
+  const { command } = paneStatus(paneId);
+  return {
+    shellIntegration: shellIntegration.get(paneId).status === "available",
+    commandRunning: command !== undefined && command.endedAt === undefined,
+    alternateScreen: paneSignals.get(paneId)?.alternateScreen === true,
   };
 }
 
