@@ -168,6 +168,7 @@ Portability is declared in one table, `src-tauri/crates/sshastra-core/src/settin
 | `updates` | local | | Per installation |
 | `privacyMode` | local | | Situational, per screen |
 | `sync` | local | | This computer's target |
+| `triggerApprovals` | local | | Answers to "let this Trigger type into this Host?" belong to this computer |
 
 A ticket that adds a section adds its row in the same PR.
 

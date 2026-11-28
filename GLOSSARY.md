@@ -78,7 +78,7 @@ A file path in Terminal output (a compiler error's `path:line:column`, a traceba
 _Avoid_: File link, which could be a URL
 
 **Trigger**:
-A user's rule that runs an action when a line of Terminal output matches a text or regular-expression pattern: highlight the match, send a notification or show a hint at the end of the line. It can apply to every Terminal, to the Hosts with one of chosen Tags, or to chosen Hosts, and after firing waits its cooldown before firing again in the same Terminal. Output written back while a moved tab's screen is restored never fires one.
+A user's rule that runs an action when a line of Terminal output matches a text or regular-expression pattern: highlight the match, send a notification, show a hint at the end of the line or type text into the Terminal. A Trigger that types asks once per Host before its first send. It can apply to every Terminal, to the Hosts with one of chosen Tags, or to chosen Hosts, and after firing waits its cooldown before firing again in the same Terminal. Output written back while a moved tab's screen is restored never fires one.
 _Avoid_: Automation, watcher, alert rule
 
 **Command outline**:
