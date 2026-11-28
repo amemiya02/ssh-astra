@@ -8,7 +8,15 @@ describe("transfers settings section", () => {
       panelCollapsed: false,
       preventSleep: true,
       packFolders: true,
+      keepMetadata: true,
+      skipIdentical: true,
     });
+  });
+
+  it("keeps times and skips the same files with older settings, and keeps an explicit opt-out", () => {
+    expect(transferSetting.parse({ concurrency: 5 })).toMatchObject({ keepMetadata: true, skipIdentical: true });
+    expect(transferSetting.parse({ keepMetadata: false }).keepMetadata).toBe(false);
+    expect(transferSetting.parse({ skipIdentical: false }).skipIdentical).toBe(false);
   });
 
   it("packs folders with older settings and keeps an explicit opt-out", () => {

@@ -1875,6 +1875,14 @@
       "packFolders": {
         "label": "Pack folders with many files",
         "description": "A folder of many files moves as one archive stream when the server has GNU tar and allows commands. Much faster over slow links; nothing changes in what arrives."
+      },
+      "keepMetadata": {
+        "label": "Keep times and permissions",
+        "description": "Copied files get the modification time and permissions of their source. Folders are created with the defaults."
+      },
+      "skipIdentical": {
+        "label": "Skip unchanged files",
+        "description": "A file already at the destination with the same size and modification time is skipped without asking. Works best with times kept."
       }
     },
     "notifications": {

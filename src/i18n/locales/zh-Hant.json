@@ -1875,6 +1875,14 @@
       "packFolders": {
         "label": "打包傳輸多檔案的資料夾",
         "description": "伺服器有 GNU tar 且允許執行命令時，含大量檔案的資料夾作為一條封存串流傳輸。在慢速連線上快得多，傳到的內容不變。"
+      },
+      "keepMetadata": {
+        "label": "保留時間與權限",
+        "description": "傳完的檔案使用來源的修改時間和權限。資料夾按預設設定建立。"
+      },
+      "skipIdentical": {
+        "label": "略過未變更的檔案",
+        "description": "目標已有大小和修改時間都相同的檔案時，直接略過，不再詢問。保留時間時效果最好。"
       }
     },
     "notifications": {

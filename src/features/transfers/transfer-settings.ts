@@ -2,8 +2,8 @@ import { defineSection } from "@/lib/storage";
 
 /**
  * The `transfers` section of the settings file. The backend applies `concurrency`,
- * `preventSleep` and `packFolders` as soon as they are saved. `panelCollapsed` is the transfer
- * panel's UI state.
+ * `preventSleep`, `packFolders`, `keepMetadata` and `skipIdentical` as soon as they are saved.
+ * `panelCollapsed` is the transfer panel's UI state.
  */
 export interface TransferSettings {
   /** How many transfers run at once; the rest wait in order. */
@@ -11,6 +11,10 @@ export interface TransferSettings {
   preventSleep: boolean;
   /** A folder with many files moves as one archive stream where the server allows it. */
   packFolders: boolean;
+  /** Copied files get their source's modification time and permissions. */
+  keepMetadata: boolean;
+  /** A destination file with the source's size and modification time is skipped without asking. */
+  skipIdentical: boolean;
   panelCollapsed: boolean;
 }
 
@@ -20,6 +24,8 @@ export const defaultTransferSettings: TransferSettings = {
   concurrency: 3,
   preventSleep: true,
   packFolders: true,
+  keepMetadata: true,
+  skipIdentical: true,
   panelCollapsed: false,
 };
 
@@ -36,6 +42,8 @@ export const transferSetting = defineSection<TransferSettings>("transfers", defa
     concurrency,
     preventSleep: value.preventSleep !== false,
     packFolders: value.packFolders !== false,
+    keepMetadata: value.keepMetadata !== false,
+    skipIdentical: value.skipIdentical !== false,
     panelCollapsed: value.panelCollapsed === true,
   };
 });

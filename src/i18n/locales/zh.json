@@ -1875,6 +1875,14 @@
       "packFolders": {
         "label": "打包传输多文件的文件夹",
         "description": "服务器有 GNU tar 且允许执行命令时，含大量文件的文件夹作为一条归档流传输。在慢速链路上快得多，传到的内容不变。"
+      },
+      "keepMetadata": {
+        "label": "保留时间与权限",
+        "description": "传完的文件使用来源的修改时间和权限。文件夹按默认设置创建。"
+      },
+      "skipIdentical": {
+        "label": "跳过未改动的文件",
+        "description": "目标已有大小和修改时间都相同的文件时，直接跳过，不再询问。保留时间时效果最好。"
       }
     },
     "notifications": {
