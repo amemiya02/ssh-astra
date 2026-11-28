@@ -1013,6 +1013,21 @@
     "stickyCommand": {
       "goTo": "回到這條命令"
     },
+    "commandFix": {
+      "label": "修正建議",
+      "use": "採用",
+      "useTitle": "填入命令列，不執行",
+      "open": "開啟連結",
+      "dismiss": "忽略",
+      "rules": {
+        "gitSetUpstream": "推送並設定上游分支",
+        "openMergeRequest": "新建合併請求",
+        "similarCommand": "你是不是要",
+        "twoDashes": "你是不是要",
+        "unknownCommand": "你是不是要",
+        "freePort": "結束佔用連接埠的程序"
+      }
+    },
     "commandOutline": {
       "title": "命令大綱",
       "tab": "命令",
@@ -1603,6 +1618,10 @@
       "commandRange": {
         "label": "命令範圍",
         "description": "滑鼠停在某條命令的輸出上時，左側顯示一條豎線，從它的提示字元一直到輸出的最後一行。輸出過長時不顯示。需要 Shell 整合。"
+      },
+      "commandFixes": {
+        "label": "修正建議",
+        "description": "命令因常見原因失敗（連接埠被佔用、推送缺少上游分支、命令拼錯）或推送給出新建合併請求的連結時，提供一鍵採用的建議。建議只填入命令列，不會執行。需要 Shell 整合。"
       },
       "stickyCommand": {
         "label": "捲動時固定命令",

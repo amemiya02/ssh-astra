@@ -1013,6 +1013,21 @@
     "stickyCommand": {
       "goTo": "Go to command"
     },
+    "commandFix": {
+      "label": "Suggested fix",
+      "use": "Use",
+      "useTitle": "Put it in the command line without running it",
+      "open": "Open link",
+      "dismiss": "Dismiss",
+      "rules": {
+        "gitSetUpstream": "Push and set the upstream branch",
+        "openMergeRequest": "Create the merge request",
+        "similarCommand": "Did you mean",
+        "twoDashes": "Did you mean",
+        "unknownCommand": "Did you mean",
+        "freePort": "Stop what holds the port"
+      }
+    },
     "commandOutline": {
       "title": "Command outline",
       "tab": "Commands",
@@ -1603,6 +1618,10 @@
       "commandRange": {
         "label": "Command range",
         "description": "Point at a command's output to see a line at the left edge from its prompt to its last line. Not drawn for very long outputs. Requires Shell integration."
+      },
+      "commandFixes": {
+        "label": "Fix suggestions",
+        "description": "After a command fails in a common way (a taken port, a push with no upstream branch, a misspelled command) or a push prints a merge request link, offer a fix you can take with one click. A fix is only put in the command line, never run. Requires Shell integration."
       },
       "stickyCommand": {
         "label": "Pin command while scrolling",

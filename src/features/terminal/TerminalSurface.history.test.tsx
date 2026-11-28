@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
 import { listCommandHistory, watchCommandHistory } from "@/lib/ipc/command-history";
-import { writeClipboardText } from "@/lib/ipc/system";
+import { openExternalUrl, writeClipboardText } from "@/lib/ipc/system";
 import type { TerminalEvent } from "@/lib/ipc/terminal";
 import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeContext } from "@/theme/theme-context";
@@ -588,6 +588,85 @@ describe("the Command outline", () => {
       items = await openActions(0);
       await act(async () => items[4]!.click());
       expect(writes()).toEqual([{ id: 42, data: "\x1b[200~ls -a\x1b[201~\r", generation: 0 }]);
+    } finally { mounted.close(); }
+  });
+});
+
+describe("fix suggestions", () => {
+  type Mounted = Awaited<ReturnType<typeof mount>>;
+  const run = async ({ emit, prompt, receive }: Mounted, line: string, output: string, code: number) => {
+    await prompt();
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07${output}\r\n\x1b]6973;end;${code}\x07`) });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+      emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: code } });
+    });
+    await prompt();
+    await receive("");
+  };
+  const noUpstream = "fatal: The current branch main has no upstream branch.\r\n\r\n    git push --set-upstream origin main\r\n";
+  const entry = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Suggested fix"]');
+  const button = (label: string) => [...entry()!.querySelectorAll<HTMLButtonElement>("button")]
+    .find((candidate) => candidate.textContent === label || candidate.getAttribute("aria-label") === label)!;
+  const writes = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write").map(([, args]) => args);
+
+  it("offers a fix once a matching command fails and puts it in the command line without running it", async () => {
+    const mounted = await mount();
+    const { receive, shellText, close } = mounted;
+    try {
+      await run(mounted, "git status", "nothing to commit", 0);
+      expect(entry()).toBeNull();
+      await run(mounted, "git push", noUpstream, 128);
+      await vi.waitFor(() => expect(entry()?.textContent).toContain("git push --set-upstream origin main"));
+      expect(entry()?.textContent).toContain("Push and set the upstream branch");
+
+      await act(async () => button("Use").click());
+      expect(writes()).toEqual([{ id: 42, data: "\x1b[200~git push --set-upstream origin main\x1b[201~", generation: 0 }]);
+      expect(entry()).toBeNull();
+      await receive("git push --set-upstream origin main");
+      expect(shellText()).toBe("$ git push --set-upstream origin main");
+    } finally { close(); }
+  });
+
+  it("hides the fix while the prompt has input, once dismissed, and when turned off in Settings", async () => {
+    const mounted = await mount();
+    const { key, receive, close } = mounted;
+    try {
+      await run(mounted, "git push", noUpstream, 128);
+      await vi.waitFor(() => expect(entry()).not.toBeNull());
+      key("x", 88);
+      await receive("x");
+      await vi.waitFor(() => expect(entry()).toBeNull());
+      await run(mounted, "git push", noUpstream, 128);
+      await vi.waitFor(() => expect(entry()).not.toBeNull());
+      await act(async () => button("Dismiss").click());
+      expect(entry()).toBeNull();
+      await run(mounted, "git status", "nothing to commit", 0);
+      expect(entry()).toBeNull();
+
+      await run(mounted, "gti log", "bash: gti: command not found", 127);
+      await vi.waitFor(() => expect(entry()?.textContent).toContain("git log"));
+      act(() => setSetting(terminalSetting, { ...getSetting(terminalSetting), commandFixes: false }));
+      expect(entry()).toBeNull();
+      await run(mounted, "gti log", "bash: gti: command not found", 127);
+      expect(entry()).toBeNull();
+      act(() => setSetting(terminalSetting, { ...getSetting(terminalSetting), commandFixes: true }));
+      await vi.waitFor(() => expect(entry()?.textContent).toContain("git log"));
+      expect(writes()).toEqual([{ id: 42, data: "x" }]);
+    } finally { close(); }
+  });
+
+  it("opens a merge request link a push printed", async () => {
+    const mounted = await mount();
+    vi.mocked(openExternalUrl).mockResolvedValue(undefined);
+    try {
+      await run(mounted, "git push -u origin login",
+        "remote: Create a pull request for 'login' on GitHub by visiting:\r\nremote:      https://github.com/acme/app/pull/new/login\r\n", 0);
+      await vi.waitFor(() => expect(entry()?.textContent).toContain("https://github.com/acme/app/pull/new/login"));
+      await act(async () => button("Open link").click());
+      expect(openExternalUrl).toHaveBeenCalledWith("https://github.com/acme/app/pull/new/login");
+      expect(entry()).toBeNull();
+      expect(writes()).toEqual([]);
     } finally { mounted.close(); }
   });
 });

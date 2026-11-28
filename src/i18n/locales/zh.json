@@ -1013,6 +1013,21 @@
     "stickyCommand": {
       "goTo": "回到这条命令"
     },
+    "commandFix": {
+      "label": "修正建议",
+      "use": "采用",
+      "useTitle": "填入命令行，不执行",
+      "open": "打开链接",
+      "dismiss": "忽略",
+      "rules": {
+        "gitSetUpstream": "推送并设置上游分支",
+        "openMergeRequest": "新建合并请求",
+        "similarCommand": "你是不是要",
+        "twoDashes": "你是不是要",
+        "unknownCommand": "你是不是要",
+        "freePort": "结束占用端口的进程"
+      }
+    },
     "commandOutline": {
       "title": "命令大纲",
       "tab": "命令",
@@ -1603,6 +1618,10 @@
       "commandRange": {
         "label": "命令范围",
         "description": "鼠标停在某条命令的输出上时，左侧显示一条竖线，从它的提示符一直到输出的最后一行。输出过长时不显示。需要 Shell 集成。"
+      },
+      "commandFixes": {
+        "label": "修正建议",
+        "description": "命令以常见原因失败（端口被占用、推送缺少上游分支、命令拼错）或推送给出新建合并请求的链接时，提供一键采用的建议。建议只填入命令行，不会执行。需要 Shell 集成。"
       },
       "stickyCommand": {
         "label": "滚动时固定命令",

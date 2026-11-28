@@ -67,6 +67,8 @@ export interface TerminalPrefs {
   stickyCommandExclude: readonly string[];
   /** Mark the rows of the command under the pointer with a line at the left edge (`command-range.ts`). */
   commandRange: boolean;
+  /** Offer a fix after a command fails in a common way (`command-fixes.ts`); it is only filled in. */
+  commandFixes: boolean;
 }
 
 export const minFontSize = 8;
@@ -131,6 +133,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   stickyCommand: true,
   stickyCommandExclude: defaultStickyCommandExclude,
   commandRange: true,
+  commandFixes: true,
 };
 
 /** The `terminal` section of the settings file. */
@@ -194,5 +197,6 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     stickyCommand: bool(raw.stickyCommand, d.stickyCommand),
     stickyCommandExclude: normalizeCommandNames(raw.stickyCommandExclude),
     commandRange: bool(raw.commandRange, d.commandRange),
+    commandFixes: bool(raw.commandFixes, d.commandFixes),
   };
 }
