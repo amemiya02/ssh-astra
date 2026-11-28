@@ -80,7 +80,24 @@
     "hostScopeHelp": "选中主机可限制此命令片段的显示范围。留空时在所有视图中显示。",
     "removedHost": "已移除的主机",
     "sendEnter": "发送后回车",
-    "variableSyntax": "使用 {{variable}} 表示变量、{{fallback}} 设置默认值、{{escape}} 保留占位符原文。",
+    "variables": {
+      "title": "变量",
+      "text": "运行时询问一个值，可以带默认值。",
+      "choice": "运行时从这些选项中选一个，默认选中第一个。",
+      "secret": "运行时询问一个密文，输入时不回显。应用内任何地方都不显示它，命令以空格开头，因此不会进入命令历史。",
+      "context": "这些值从 Terminal 自动填入。可以像 {{fallback}} 这样写默认值，供没有值时使用；两者都没有时会询问。",
+      "escaping": "每个值都按 Terminal 的 shell 规则加引号，原样到达。{{escape}} 保留原文。"
+    },
+    "context": {
+      "address": "Host 地址",
+      "user": "用户名",
+      "cwd": "当前目录",
+      "selection": "选中的文字",
+      "clipboard": "剪贴板文字",
+      "date": "今天的日期（YYYY-MM-DD）",
+      "time": "当前时间（HH:MM:SS）"
+    },
+    "unsafeValue": "{{name}}含有控制字符，无法输入到命令中。",
     "run": "运行",
     "runNamed": "运行 {{name}}",
     "promptDescription": "填写随命令发送的变量值。",
@@ -111,6 +128,65 @@
       "exported": "已导出命令片段库。",
       "importFailed": "无法导入命令片段（{{message}}）",
       "exportFailed": "无法导出命令片段（{{message}}）"
+    },
+    "steps": {
+      "title": "步骤",
+      "add": "添加步骤",
+      "oneTerminal": "多步 Snippet 只在启动它的 Terminal 里运行：Broadcast 不会转发它，也不能发给多个 Host。",
+      "timeout": "超时（秒）",
+      "waitTextPlaceholder": "要等待的文字，如 password:",
+      "waitCommandHelp": "等到上一步输入的命令结束。命令失败时 Snippet 停止。需要 Shell 集成。",
+      "questionPlaceholder": "要问的问题",
+      "types": {
+        "text": "发送文字",
+        "key": "按键",
+        "waitOutput": "等待输出",
+        "waitCommand": "等待命令结束",
+        "ask": "问我"
+      },
+      "keys": {
+        "enter": "Enter",
+        "tab": "Tab",
+        "escape": "Esc",
+        "backspace": "Backspace",
+        "space": "空格",
+        "up": "上箭头",
+        "down": "下箭头",
+        "left": "左箭头",
+        "right": "右箭头",
+        "ctrlC": "Ctrl+C（中断）",
+        "ctrlD": "Ctrl+D（输入结束）",
+        "ctrlZ": "Ctrl+Z（挂起）",
+        "ctrlL": "Ctrl+L（清屏）"
+      },
+      "answers": {
+        "none": "继续或停止",
+        "text": "输入回答，再按 Enter",
+        "secret": "不回显地输入密文回答，再按 Enter"
+      },
+      "fields": {
+        "type": "第 {{step}} 步的类型",
+        "moveUp": "上移第 {{step}} 步",
+        "moveDown": "下移第 {{step}} 步",
+        "remove": "删除第 {{step}} 步",
+        "text": "第 {{step}} 步的文字",
+        "key": "第 {{step}} 步的按键",
+        "waitText": "第 {{step}} 步要等待的文字",
+        "timeout": "第 {{step}} 步的超时秒数",
+        "question": "第 {{step}} 步的问题",
+        "answer": "第 {{step}} 步的回答方式"
+      },
+      "progress": "{{name}}：第 {{step}} 步，共 {{total}} 步",
+      "waitingOutput": "正在等待“{{text}}”",
+      "waitingCommand": "正在等待命令结束",
+      "continue": "继续",
+      "stopped": {
+        "closed": "{{name}} 在第 {{step}} 步停止：Terminal 已关闭、断开了 Connection 或不再接受输入。",
+        "failed": "{{name}} 在第 {{step}} 步停止：命令失败，退出码 {{code}}。",
+        "timedOut": "{{name}} 在第 {{step}} 步停止：{{seconds}} 秒内没有等到结果。",
+        "noCommands": "{{name}} 在第 {{step}} 步停止：这个 Terminal 不报告命令何时结束（Shell 集成已关闭或不可用）。",
+        "noOutput": "{{name}} 在第 {{step}} 步停止：这个 Terminal 不报告它的输出。"
+      }
     }
   },
   "hosts": {

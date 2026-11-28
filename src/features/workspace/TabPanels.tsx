@@ -117,6 +117,7 @@ function SplitPanes({ broadcast, tab, active, nextConnection, onResizeSplit, ...
             <BroadcastPaneContext.Provider value={broadcast && { broadcast, tabId: tab.id, paneId: pane.id }}>
               <TerminalPaneMenuContext.Provider value={{
                 hostId: pane.kind === "remote-terminal" ? pane.host.id : undefined,
+                host: pane.kind === "remote-terminal" ? pane.host : undefined,
                 split: canSplit(tab, pane.id) ? (orientation) => callbacks.onSplitPane(pane.id, orientation) : undefined,
                 quickConnect: callbacks.onQuickConnect,
               }}>

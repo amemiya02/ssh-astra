@@ -147,6 +147,9 @@ impl From<SnippetStoreError> for CommandError {
             Corrupt(_) => Self::new("snippetStoreCorrupt", &err),
             UnsupportedVersion(_) => Self::new("snippetStoreUnsupportedVersion", &err),
             Invalid(field) => Self::new("invalid", &err).with_details(json!({ "field": field })),
+            InvalidStep(step) => {
+                Self::new("invalid", &err).with_details(json!({ "field": "steps", "step": step }))
+            }
             NotFound(_) => Self::new("notFound", &err),
         }
     }

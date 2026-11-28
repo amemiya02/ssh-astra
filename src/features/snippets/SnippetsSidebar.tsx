@@ -25,10 +25,12 @@ function reportRunError(message: string | null) {
   if (message) showToast(() => message, "error");
 }
 
-export function SnippetsSidebar({ broadcast, paneId, hostId, hosts }: {
+export function SnippetsSidebar({ broadcast, paneId, hostId, host, hosts }: {
   broadcast: Broadcast;
   paneId?: string;
   hostId?: HostId;
+  /** The focused remote Terminal's Host. */
+  host?: Pick<Host, "address" | "user">;
   hosts: readonly Host[];
 }) {
   const { t } = useTranslation();
@@ -39,7 +41,7 @@ export function SnippetsSidebar({ broadcast, paneId, hostId, hosts }: {
   const operationPending = useRef(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
 
-  const { run, dialog: runDialog } = useSnippetRunner({ broadcast, hostId, paneId, reportError: reportRunError });
+  const { run, dialog: runDialog } = useSnippetRunner({ broadcast, hostId, host, paneId, reportError: reportRunError });
   const visibleSnippets = useMemo(() => library.status === "ready"
     ? library.snippets.filter((snippet) => visibleOnHost(snippet, hostId))
     : [], [hostId, library]);

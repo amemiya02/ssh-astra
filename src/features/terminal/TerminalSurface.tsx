@@ -52,6 +52,7 @@ import { CommandMarkMenu, type CommandFolds } from "./CommandMarkMenu";
 import { commandOutlines } from "./command-outline";
 import { CommandMarkTooltip } from "./CommandMarkTooltip";
 import { quoteDroppedPaths } from "./dropped-paths";
+import { createOutputWatch } from "./step-run";
 import { terminalPasteInput } from "./terminal-input";
 import { XtermView, type TerminalBrowse } from "./XtermView";
 import { refuseBrowseInput } from "./browse-mode";
@@ -494,6 +495,7 @@ export function TerminalSurface({
           tabId, paneId, (data) => sendInput(opened, data, shell),
           () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
           () => xterm.buffer.active.type === "alternate",
+          { cwd: () => paneSignals.get(paneId)?.cwd, selection: () => xterm.getSelection(), watchOutput: outputWatch.watch },
         );
       }
     };
@@ -505,7 +507,9 @@ export function TerminalSurface({
     const stopReview = shellIntegration.store.subscribe(() => invalidateAgentReview(paneId));
     const output = terminalOutputs.track(paneId);
     const acks = trackOutputAcks(moved?.offset);
+    const outputWatch = createOutputWatch();
     const screenOutput = mergeOutput((data, messages) => {
+      outputWatch.feed(data);
       promptInput.beforeWrite();
       suggestions.hide();
       const bytes = data.byteLength;

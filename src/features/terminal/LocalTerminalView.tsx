@@ -28,6 +28,7 @@ import { PathLinkTooltip } from "./PathLinkTooltip";
 import { createPathProbe } from "./path-probe";
 import type { TerminalLinks } from "./link-click";
 import { attachPathLinks, type PathLinkTarget } from "./xterm-path-links";
+import { createOutputWatch } from "./step-run";
 import { terminalPasteInput } from "./terminal-input";
 import { watchTerminalProgress } from "./terminal-progress";
 import { terminalOutputs } from "./terminal-outputs";
@@ -167,7 +168,9 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       // The exit message can arrive before the open call resolves; this shell must not be adopted then.
       let exited = false;
       const acks = trackOutputAcks(moved?.offset);
+      const outputWatch = createOutputWatch();
       const merged = mergeOutput((data) => {
+        outputWatch.feed(data);
         const bytes = data.byteLength;
         xterm.write(data, () => acks.written(bytes));
       });
@@ -277,7 +280,12 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
             unregisterWriter = broadcast.register(
               tabId, paneId, (data) => browse.active ? undefined : writeTerminal(opened, data),
               () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
-          () => xterm.buffer.active.type === "alternate",
+              () => xterm.buffer.active.type === "alternate",
+              // Inside WSL the shell is not the program the app started, so it has no known rules.
+              {
+                shell: wslDistribution ? undefined : shellProgram, cwd: () => lastCwd, selection: () => xterm.getSelection(),
+                watchOutput: outputWatch.watch,
+              },
             );
           }
           if (paneId !== undefined) {
