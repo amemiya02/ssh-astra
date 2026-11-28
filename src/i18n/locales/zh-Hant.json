@@ -961,6 +961,10 @@
     },
     "terminal": {
       "title": "終端機通知"
+    },
+    "trigger": {
+      "title": "{{host}} 上的 {{name}}",
+      "untitled": "{{host}} 上的觸發器已觸發"
     }
   },
   "status": {
@@ -1353,6 +1357,7 @@
     "sections": {
       "appearance": "外觀",
       "terminal": "終端機",
+      "triggers": "觸發器",
       "files": "檔案",
       "connection": "連線",
       "transfers": "傳輸",
@@ -1903,6 +1908,54 @@
         "label": "啟動時檢查更新",
         "description": "有新版本時，狀態列會提示安裝。選擇更新後才會開始下載。"
       }
+    },
+    "triggers": {
+      "label": "觸發器",
+      "description": "終端機輸出的某一行符合模式時，醒目提示相符內容、傳送通知，或在該行旁邊顯示提示。模式不區分大小寫。最多 {{max}} 個觸發器。",
+      "add": "新增觸發器",
+      "new": "新增觸發器",
+      "edit": "編輯觸發器",
+      "editNamed": "編輯 {{name}}",
+      "remove": "移除 {{name}}",
+      "enabled": "啟用 {{name}}",
+      "name": "名稱",
+      "pattern": "模式",
+      "kind": "模式類型",
+      "problems": {
+        "invalid": "請輸入有效的規則運算式。",
+        "matchesEmpty": "此模式可以符合空行，請讓它符合一些文字。",
+        "tooLong": "最多 {{max}} 個字元。"
+      },
+      "action": "動作",
+      "actions": {
+        "highlight": "醒目提示相符內容",
+        "notify": "傳送通知",
+        "hint": "顯示提示"
+      },
+      "hint": "提示文字",
+      "hintPlaceholder": "觸發器的名稱",
+      "scope": "作用範圍",
+      "scopes": {
+        "all": "所有終端機",
+        "tags": "帶有標籤的 Host",
+        "hosts": "選定的 Host"
+      },
+      "tags": "標籤",
+      "hosts": "Host",
+      "noTags": "還沒有 Host 設定標籤。",
+      "noHosts": "還沒有儲存的 Host。",
+      "removedHost": "已移除的 Host",
+      "cooldown": "冷卻時間（秒）",
+      "cooldownHelp": "觸發後，在同一個終端機裡要等這麼久才會再次觸發。",
+      "summary": {
+        "tags": "標籤：{{tags}}",
+        "hosts_one": "{{count}} 個 Host",
+        "hosts_other": "{{count}} 個 Host",
+        "cooldown_one": "冷卻 {{count}} 秒",
+        "cooldown_other": "冷卻 {{count}} 秒"
+      },
+      "save": "儲存",
+      "cancel": "取消"
     }
   },
   "updates": {
