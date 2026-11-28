@@ -1,4 +1,4 @@
-import { ArrowDownUp, BookmarkPlus, Cable, Eye, EyeOff, Radio, Settings, Waypoints } from "lucide-react";
+import { ArrowDownUp, BookmarkPlus, Cable, Eye, EyeOff, Radio, ScrollText, Settings, Waypoints } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
@@ -33,6 +33,8 @@ export interface StatusInfo {
   activeTerminal?: { id: TerminalId; generation: number };
   saveTemporaryHost?(): void;
   broadcast?: { scope: BroadcastScope; tabTitle?: string; stop(): void } | null;
+  /** The focused Terminal is in browse mode. */
+  browse?: { stop(): void } | null;
 }
 
 const emptyStatus: StatusInfo = {
@@ -61,7 +63,7 @@ export function StatusBar({
   const [{ enabled: agentEnabled }] = useSetting(agentAccessSetting);
   const [privacyMode] = useSetting(privacyModeSetting);
   const [{ showLatency }] = useSetting(terminalSetting);
-  const { connected, reconnecting, forwards, transfers, activeRemote, activeTerminal, saveTemporaryHost, broadcast, updateNotice } = info;
+  const { connected, reconnecting, forwards, transfers, activeRemote, activeTerminal, saveTemporaryHost, broadcast, browse, updateNotice } = info;
   const transferStatus = transfers.bytesPerSecond > 0
     ? t("status.transfersSpeed", { count: transfers.count, speed: formatSize(Math.round(transfers.bytesPerSecond)) })
     : transfers.count > 0 ? t("status.transfers", { count: transfers.count }) : undefined;
@@ -81,6 +83,12 @@ export function StatusBar({
         >
           <Radio className="text-warning size-3 shrink-0" aria-hidden />
           <span className="max-w-40 truncate">{broadcastStatus}</span>
+        </Segment>
+      )}
+      {browse && (
+        <Segment as="button" label={t("status.browseStop")} title={t("status.browseStop")} onClick={browse.stop}>
+          <ScrollText className="text-primary size-3 shrink-0" aria-hidden />
+          <span className="truncate">{t("status.browse")}</span>
         </Segment>
       )}
       {agentEnabled && (

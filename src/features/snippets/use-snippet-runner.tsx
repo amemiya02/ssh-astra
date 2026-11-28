@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
+import { browseModes } from "@/features/terminal/browse-mode";
 import type { Broadcast } from "@/features/workspace/broadcast";
 import { readCommandError } from "@/lib/ipc/connect";
 import type { HostId } from "@/lib/ipc/hosts";
@@ -23,6 +24,11 @@ export function useSnippetRunner({ broadcast, paneId, hostId, reportError, onClo
   const [prompt, setPrompt] = useState<Prompt | null>(null);
 
   const send = useCallback(async (snippet: Snippet, target: InputTarget, text: string) => {
+    // A Terminal in browse mode takes no input, and its Broadcast peers get none from it either.
+    if (paneId !== undefined && browseModes.isOn(paneId)) {
+      reportError(t("terminal.browse.inputBlocked"));
+      return;
+    }
     try {
       if (!visibleOnHost(snippet, hostId) || !(await target.send(text, snippet.sendEnter))) {
         reportError(t("snippets.terminalUnavailable"));
@@ -30,11 +36,15 @@ export function useSnippetRunner({ broadcast, paneId, hostId, reportError, onClo
     } catch (error) {
       reportError(t("snippets.sendFailed", { message: readCommandError(error).message }));
     }
-  }, [hostId, reportError, t]);
+  }, [hostId, paneId, reportError, t]);
 
   /** Returns whether a variable dialog will take focus. */
   const run = useCallback((snippet: Snippet): boolean => {
     reportError(null);
+    if (paneId !== undefined && browseModes.isOn(paneId)) {
+      reportError(t("terminal.browse.inputBlocked"));
+      return false;
+    }
     const target = paneId ? broadcast?.captureInput(paneId) : undefined;
     if (!target || !visibleOnHost(snippet, hostId)) {
       reportError(t("snippets.terminalUnavailable"));

@@ -199,11 +199,11 @@ const testTerminals = new Set<Terminal>();
 let renderTerminalMenu = false;
 vi.mock("@/features/terminal/XtermView", async (importOriginal) => {
   const { XtermView } = await importOriginal<typeof import("@/features/terminal/XtermView")>();
-  function TestTerminal({ attach }: { attach(terminal: Terminal, links: { hover(): void }): () => void }) {
+  function TestTerminal({ attach }: Pick<React.ComponentProps<typeof XtermView>, "attach">) {
     useEffect(() => {
       const terminal = new Terminal();
       testTerminals.add(terminal);
-      const detach = attach(terminal, { hover() {} });
+      const detach = attach(terminal, { hover() {} }, { active: false, onChange: () => ({ dispose() {} }) });
       return () => {
         testTerminals.delete(terminal);
         detach();

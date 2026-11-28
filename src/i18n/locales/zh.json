@@ -993,7 +993,9 @@
     "forwardsDynamic": "SOCKS {{from}}",
     "forwardsHttp": "HTTP CONNECT {{from}}",
     "transfers": "传输：{{count}}",
-    "transfersSpeed": "传输：{{count}} · {{speed}}/s"
+    "transfersSpeed": "传输：{{count}} · {{speed}}/s",
+    "browse": "只读浏览",
+    "browseStop": "退出只读浏览模式"
   },
   "theme": {
     "menuLabel": "外观：{{current}}",
@@ -1167,6 +1169,11 @@
     "screenSelect": {
       "hint": "输入标签即复制，按住 Shift 输入还会粘贴。Esc 取消。",
       "nothing": "屏幕上没有可选取的内容。"
+    },
+    "browse": {
+      "hint": "只读浏览：方向键或 H J K L 移动，V 选择，Y 复制，/ 查找，Esc 退出。",
+      "inputBlocked": "正处于只读浏览模式，不会向此 Terminal 输入任何内容。按 Esc 退出。",
+      "unavailable": "只读浏览模式只能在普通屏幕使用，全屏程序中不可用。"
     },
     "search": {
       "label": "在终端中查找",
@@ -1460,6 +1467,7 @@
         "completionList": "补全列表",
         "pasteSelection": "粘贴选区",
         "screenSelect": "屏幕选取",
+        "browseMode": "只读浏览模式",
         "previousCommand": "跳到上一条命令",
         "nextCommand": "跳到下一条命令",
         "selectToPreviousCommand": "选中到上一条命令",
@@ -1720,6 +1728,10 @@
         "label": "屏幕选取模式",
         "description": "用正则表达式标出其他文字，例如工单编号。留空则不使用。",
         "invalid": "未保存：该模式不是有效的正则表达式，或会匹配空文字。"
+      },
+      "browseMode": {
+        "label": "只读浏览模式",
+        "description": "输出继续接收，但 Terminal 的视图保持不动，用键盘阅读、选择和复制；输入的任何内容都不会发往 shell。macOS 上按 ⇧⌘M 进入，其他系统按 Ctrl+Shift+M。键位：方向键或 H J K L 移动，Page Up 和 Page Down 翻页，Home 和 End 到行首或行尾，G 和 Shift+G 到顶部或底部，V 开始或放弃选择，Y 或 Enter 复制选区（无选区时复制当前行），/ 打开查找，N 和 Shift+N 到下一个或上一个匹配，Esc 或 Q 退出并回到最新输出。"
       },
       "clipboardWrites": {
         "label": "程序写入剪贴板",

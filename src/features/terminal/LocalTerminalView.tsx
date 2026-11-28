@@ -22,7 +22,8 @@ import {
 } from "@/lib/ipc/terminal";
 import { getSetting } from "@/lib/storage";
 import { quoteDroppedPaths } from "./dropped-paths";
-import { XtermView } from "./XtermView";
+import { XtermView, type TerminalBrowse } from "./XtermView";
+import { refuseBrowseInput } from "./browse-mode";
 import { PathLinkTooltip } from "./PathLinkTooltip";
 import { createPathProbe } from "./path-probe";
 import type { TerminalLinks } from "./link-click";
@@ -85,7 +86,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     onExitRef.current = onExit;
   });
 
-  const attach = useCallback((xterm: XTerm, links: TerminalLinks) => {
+  const attach = useCallback((xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse) => {
     let id: TerminalId | undefined;
     let disposed = false;
     const lifetime = new AbortController();
@@ -127,7 +128,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       },
     });
     // Only this Terminal's own running shell on the normal screen, never a Broadcast or a password prompt.
-    const canTriggerSend = () => id !== undefined && !disposed && xterm.buffer.active.type === "normal" &&
+    const canTriggerSend = () => id !== undefined && !disposed && !browse.active && xterm.buffer.active.type === "normal" &&
       (paneId === undefined || (!movingSourcePane(paneId) && !(broadcast && isBroadcastRecipient(broadcast.store.getState(), paneId))));
     const sendFromTrigger = async (trigger: Trigger, action: Extract<TriggerAction, { type: "send" }>, line: string) => {
       if (looksLikeSecretPrompt(line) || !canTriggerSend()) return;
@@ -244,6 +245,10 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
           const isCurrent = () => !disposed && !exited && id === opened;
           const pastePaths = async (paths: string[]) => {
             if (!isCurrent()) return;
+            if (browse.active) {
+              refuseBrowseInput();
+              return;
+            }
             const input = wslDistribution ? await resolveWslPaths(wslDistribution, paths) : { shellProgram, paths };
             if (!isCurrent() || (paneId !== undefined && movingSourcePane(paneId))) return;
             const text = input && quoteDroppedPaths(input.shellProgram, input.paths);
@@ -270,7 +275,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
           }
           if (broadcast && tabId !== undefined && paneId !== undefined) {
             unregisterWriter = broadcast.register(
-              tabId, paneId, (data) => writeTerminal(opened, data),
+              tabId, paneId, (data) => browse.active ? undefined : writeTerminal(opened, data),
               () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
           () => xterm.buffer.active.type === "alternate",
             );

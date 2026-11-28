@@ -993,7 +993,9 @@
     "forwardsDynamic": "SOCKS {{from}}",
     "forwardsHttp": "HTTP CONNECT {{from}}",
     "transfers": "傳輸：{{count}}",
-    "transfersSpeed": "傳輸：{{count}} · {{speed}}/s"
+    "transfersSpeed": "傳輸：{{count}} · {{speed}}/s",
+    "browse": "唯讀瀏覽",
+    "browseStop": "離開唯讀瀏覽模式"
   },
   "theme": {
     "menuLabel": "外觀：{{current}}",
@@ -1167,6 +1169,11 @@
     "screenSelect": {
       "hint": "輸入標籤即複製，按住 Shift 輸入還會貼上。Esc 取消。",
       "nothing": "螢幕上沒有可選取的內容。"
+    },
+    "browse": {
+      "hint": "唯讀瀏覽：方向鍵或 H J K L 移動，V 選取，Y 複製，/ 尋找，Esc 離開。",
+      "inputBlocked": "正處於唯讀瀏覽模式，不會向此 Terminal 輸入任何內容。按 Esc 離開。",
+      "unavailable": "唯讀瀏覽模式只能在一般畫面使用，全螢幕程式中無法使用。"
     },
     "search": {
       "label": "在終端機中尋找",
@@ -1460,6 +1467,7 @@
         "completionList": "補全清單",
         "pasteSelection": "貼上選取內容",
         "screenSelect": "螢幕選取",
+        "browseMode": "唯讀瀏覽模式",
         "previousCommand": "跳到上一個命令",
         "nextCommand": "跳到下一個命令",
         "selectToPreviousCommand": "選取到上一個命令",
@@ -1720,6 +1728,10 @@
         "label": "螢幕選取模式",
         "description": "用規則運算式標出其他文字，例如工單編號。留空則不使用。",
         "invalid": "未儲存：此模式不是有效的規則運算式，或會符合空白文字。"
+      },
+      "browseMode": {
+        "label": "唯讀瀏覽模式",
+        "description": "輸出持續接收，但 Terminal 的檢視保持不動，用鍵盤閱讀、選取和複製；輸入的任何內容都不會傳到 shell。macOS 上按 ⇧⌘M 進入，其他系統按 Ctrl+Shift+M。按鍵：方向鍵或 H J K L 移動，Page Up 和 Page Down 翻頁，Home 和 End 到列首或列尾，G 和 Shift+G 到頂端或底部，V 開始或放棄選取，Y 或 Enter 複製選取範圍（沒有選取時複製目前這列），/ 開啟尋找，N 和 Shift+N 到下一個或上一個相符項目，Esc 或 Q 離開並回到最新輸出。"
       },
       "clipboardWrites": {
         "label": "程式寫入剪貼簿",

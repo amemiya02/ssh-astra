@@ -806,3 +806,67 @@ describe("after a reconnect", () => {
     } finally { close(); }
   });
 });
+
+describe("browse mode", () => {
+  type Mounted = Awaited<ReturnType<typeof mount>>;
+  const run = async ({ emit, prompt, receive }: Mounted, line: string, output: string, code: number) => {
+    await prompt();
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07${output}\r\n\x1b]6973;end;${code}\x07`) });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+      emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: code } });
+    });
+    await prompt();
+    await receive("");
+  };
+  const browse = ({ key }: Mounted) => key("M", 77, { code: "KeyM", ctrlKey: true, shiftKey: true });
+  const writes = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write").map(([, args]) => args);
+  const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent === label)!;
+  const fix = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Suggested fix"]');
+
+  it("types nothing from Run again, a fix's Use or Ping, until it ends", async () => {
+    const mounted = await mount();
+    const { container, key, receive, close } = mounted;
+    try {
+      await receive("192.0.2.10 is up\r\n");
+      await run(mounted, "git push", "fatal: The current branch main has no upstream branch.\r\n\r\n    git push --set-upstream origin main\r\n", 128);
+      await vi.waitFor(() => expect(fix()).not.toBeNull());
+      browse(mounted);
+      key("j", 74, { code: "KeyJ" });
+
+      await act(async () => [...fix()!.querySelectorAll("button")].find((button) => button.textContent === "Use")!.click());
+      expect(fix()).not.toBeNull();
+
+      const mark = await vi.waitFor(() => {
+        const element = container.querySelector<HTMLElement>(".terminal-command-mark");
+        expect(element).not.toBeNull();
+        return element!;
+      });
+      await act(async () => { mark.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await act(async () => {
+        menuItem("Run again").click();
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+
+      const surface = container.querySelector<HTMLElement>(".xterm-screen")!;
+      surface.style.padding = "0px";
+      const mouse = (type: string, init: MouseEventInit = {}) =>
+        surface.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 4, clientY: 2, ...init }));
+      act(() => { mouse("mousemove"); });
+      await act(async () => {
+        mouse("mousedown", { button: 2 });
+        mouse("mouseup", { button: 2 });
+        mouse("contextmenu", { button: 2 });
+      });
+      expect(menuItem("Ping 192.0.2.10").getAttribute("aria-disabled")).toBe("true");
+      expect(menuItem("Paste").getAttribute("aria-disabled")).toBe("true");
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      expect(writes()).toEqual([]);
+
+      key("Escape", 27, { code: "Escape" });
+      await act(async () => [...fix()!.querySelectorAll("button")].find((button) => button.textContent === "Use")!.click());
+      expect(writes()).toEqual([{ id: 42, data: "\x1b[200~git push --set-upstream origin main\x1b[201~", generation: 0 }]);
+    } finally { close(); }
+  });
+});

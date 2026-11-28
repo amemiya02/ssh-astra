@@ -85,6 +85,10 @@ _Avoid_: Automation, watcher, alert rule
 A keyboard way to copy from a Terminal: a shortcut labels the URLs, paths, addresses, hashes and other text worth copying on the screen with one or two letters; typing a label copies that text, and typing it with Shift pastes it too.
 _Avoid_: Hint mode, quick select
 
+**Browse mode**:
+A read-only state of one Terminal: its output keeps arriving but the view holds still, a keyboard cursor moves, selects and copies, and nothing typed or sent by the app reaches the shell until the user leaves it, which shows the newest output.
+_Avoid_: Copy mode, scroll lock, read-only mode
+
 **Command outline**:
 The Commands tab beside a remote Terminal: a list of that Terminal's Command marks, newest first, to filter by command line, jump to, copy from or run again.
 _Avoid_: Command history, which is saved per Host; command list, blocks panel
