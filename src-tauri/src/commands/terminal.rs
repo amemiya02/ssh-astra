@@ -3,7 +3,13 @@
 //! - output chunks are sent as raw bytes (an `ArrayBuffer` in JS, no JSON),
 //! - a remote Terminal's Connection changes are JSON
 //!   `{ "connection": { "state": "reconnecting", "attempt": 1, "attempts": 3 } }`
-//!   (also `"connected"`, `"disconnected"` with a `reason`),
+//!   (also `"connected"`, `"resumed"` for the same Durable Terminal,
+//!   `"disconnected"` with a `reason`),
+//! - a Durable Terminal's output the Host dropped before the app received it
+//!   is JSON `{ "outputGap": bytes }`, its identity
+//!   `{ "durable": { "id": "<16 hex>", "from": rawOffset } }` (the pane saves
+//!   it to attach again after a restart), and output replayed after a
+//!   restart sits between `{ "replaying": true }` and `{ "replaying": false }`,
 //! - the shell's directory is JSON `{ "cwd": "/abs/path" }`, read from the
 //!   local process on macOS/Linux or reported by the remote shell,
 //! - a missing Local terminal shell is JSON `{ "localShellFallback": true }`,
@@ -120,6 +126,23 @@ struct ConnectionMessage {
     connection: ConnectionState,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum DurableMessage {
+    OutputGap(u64),
+    Durable(DurableAttach),
+    Replaying(bool),
+}
+
+/// A Durable Terminal to attach to again: its id and the helper's raw
+/// offset to replay from (`TerminalEvent::Durable`).
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DurableAttach {
+    id: DurableId,
+    from: u64,
+}
+
 fn send_json(channel: &Channel<InvokeResponseBody>, message: &impl Serialize) {
     if let Ok(json) = serde_json::to_string(message) {
         let _ = channel.send(InvokeResponseBody::Json(json));
@@ -149,6 +172,15 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
             TerminalEvent::Cwd(cwd) => send_routed_json(&route, &CwdMessage { cwd }),
             TerminalEvent::ShellIntegration(shell_integration) => {
                 send_routed_json(&route, &ShellIntegrationMessage { shell_integration });
+            }
+            TerminalEvent::OutputGap { missing } => {
+                send_routed_json(&route, &DurableMessage::OutputGap(missing));
+            }
+            TerminalEvent::Durable { id, from } => {
+                send_routed_json(&route, &DurableMessage::Durable(DurableAttach { id, from }));
+            }
+            TerminalEvent::Replaying(replaying) => {
+                send_routed_json(&route, &DurableMessage::Replaying(replaying));
             }
             TerminalEvent::Exit { code } => {
                 send_routed_json(&route, &ExitMessage { exit_code: code });
@@ -266,7 +298,9 @@ pub struct OpenedRemoteTerminal {
 /// hosts, if any) if needed. Progress and questions for the user arrive on
 /// `on_prompt`. Answer questions with `prompt_answer`. If the Connection drops later, the Terminal
 /// reconnects on its own, sending attempt states alongside progress and questions on `on_prompt`.
-/// A split can supply the working directory for its initial shell.
+/// A split can supply the working directory for its initial shell. A pane
+/// restored after a restart passes the Durable Terminal it showed (`durable`)
+/// to attach to it again instead of starting a shell.
 /// See `terminal_reconnect`.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // Tauri injects each managed state as an argument.
@@ -284,6 +318,7 @@ pub async fn remote_terminal_open(
     on_prompt: Channel<PromptRequest>,
     cwd: Option<String>,
     expected_target: Option<QuickConnectTarget>,
+    durable: Option<DurableAttach>,
 ) -> CommandResult<OpenedRemoteTerminal> {
     let app = window.app_handle().clone();
     let route = Arc::new(HostRoute::lookup(&app, &host_id).await?);
@@ -341,7 +376,15 @@ pub async fn remote_terminal_open(
     options.initial_cwd = cwd;
     options.flow = output.flow();
     // Temporary Hosts never place files on the server.
-    options.durable = (saved_host && host.durable_terminal).then(DurableId::random);
+    if saved_host && host.durable_terminal {
+        match durable {
+            Some(DurableAttach { id, from }) => {
+                options.durable = Some(id);
+                options.resume_from = Some(from);
+            }
+            None => options.durable = Some(DurableId::random()),
+        }
+    }
     let (reconnect_app, reconnect_host_id) = (app.clone(), host_id.clone());
     let mut sink = channel_sink(channel_route.clone());
     let terminal = RemoteTerminal::open_with_progress(
@@ -358,8 +401,10 @@ pub async fn remote_terminal_open(
             {
                 command_history::record(&reconnect_app, &reconnect_host_id, command);
             }
-            let reconnected =
-                matches!(event, TerminalEvent::Connection(ConnectionState::Connected));
+            let reconnected = matches!(
+                event,
+                TerminalEvent::Connection(ConnectionState::Connected | ConnectionState::Resumed)
+            );
             sink(event);
             if reconnected {
                 detect_os_on_current_connection(reconnect_app.clone(), reconnect_host_id.clone());

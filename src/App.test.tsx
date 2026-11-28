@@ -2321,3 +2321,10 @@ it("marks only a shared saved Host's Terminal and disables Agent access from the
   expect(document.querySelector("[data-agent-access]")).toBeNull();
   expect(document.querySelector('[aria-label="Turn off Agent access"]')).toBeNull();
 });
+
+it("saves a remote pane's Durable Terminal with the workspace and attaches to it again after a restart", async () => {
+  const durable = { id: "0123456789abcdef", from: 42 };
+  await render(workspace({ type: "open", tabId: "durable-tab", pane: remote("durable-pane") }));
+  await sendTerminalMessage({ durable });
+  expect(JSON.stringify(getSetting(workspaceLayoutSetting))).toContain(JSON.stringify({ id: "durable-pane", kind: "remote-terminal", hostId: host.id, durable }));
+});

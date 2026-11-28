@@ -8,7 +8,7 @@ import { ConnectionSteps, type ObservedProgress } from "./ConnectionView";
 interface Props {
   host: Pick<Host, "id" | "name">;
   /** A dropped Connection: being retried, or given up on. */
-  state: Exclude<ConnectionState, { state: "connected" }>;
+  state: Exclude<ConnectionState, { state: "connected" | "resumed" }>;
   steps: ObservedProgress[];
   onReconnect(): void;
 }

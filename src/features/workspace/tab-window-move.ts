@@ -190,6 +190,15 @@ export function restoringScreen(xterm: XTerm): boolean {
   return restoring.has(xterm);
 }
 
+/**
+ * Treats what `xterm` parses as a restored screen (`restoringScreen`) until the returned function
+ * runs: output a restarted app replays from a Durable Terminal.
+ */
+export function quietScreen(xterm: XTerm): () => void {
+  restoring.add(xterm);
+  return () => restoring.delete(xterm);
+}
+
 /** `onScreen` runs once the screen is written at its original size, before it reflows to this Window's. */
 export async function restoreTerminalScreen(
   xterm: XTerm, moved: MovedScreen, signal: AbortSignal, onScreen?: () => void,

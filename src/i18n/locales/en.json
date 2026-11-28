@@ -1154,6 +1154,7 @@
     "starting": "Starting shell…",
     "exited": "Process exited with code {{code}}",
     "exitedUnknown": "Process exited",
+    "outputMissing": "Some output is missing here: the Host kept only its most recent output while SSH Astra was not attached",
     "failedToStart": "The shell could not start.",
     "failureDetail": "Details: {{message}}",
     "log": {

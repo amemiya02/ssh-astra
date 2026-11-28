@@ -76,8 +76,25 @@ pub enum TerminalEvent {
     /// split UTF-8 sequences and escape codes.
     Output(Vec<u8>),
     /// A remote Terminal's Connection dropped, is being reopened, or is back
-    /// (with a new shell). Local terminals never send it.
+    /// (with a new shell, or attached to the same Durable Terminal). Local
+    /// terminals never send it.
     Connection(ConnectionState),
+    /// `missing` bytes of a Durable Terminal's output were overwritten on the
+    /// Host before the app received them (ADR 0004). The screen marks the
+    /// place; the output before and after it is complete.
+    OutputGap { missing: u64 },
+    /// This Terminal's shell is the Durable Terminal `id`. A restarted app
+    /// attaches to it again from the helper's raw offset `from`, where the
+    /// output worth showing on a new screen starts (after the hidden
+    /// Shell integration startup).
+    Durable {
+        id: crate::ssh::durable::DurableId,
+        from: u64,
+    },
+    /// `true` before output a restarted app replays from a Durable Terminal,
+    /// `false` once it is all sent: the screen shows it without side effects
+    /// (notifications, Triggers), as a restored screen.
+    Replaying(bool),
     /// The shell's current directory, read from the local process on macOS/Linux
     /// or reported by the remote shell (Shell integration or OSC 7).
     Cwd(String),
@@ -131,6 +148,9 @@ pub enum ShellIntegrationEvent {
 pub enum ConnectionState {
     /// Back, running a new shell (the old one's processes are gone).
     Connected,
+    /// Back, attached to the same Durable Terminal: the shell and its
+    /// programs kept running, and the output in between follows.
+    Resumed,
     /// Disconnected; try `attempt` of `attempts` is waiting or under way.
     Reconnecting { attempt: u32, attempts: u32 },
     /// Disconnected, with the automatic attempts exhausted or stopped.

@@ -1,8 +1,10 @@
 //! Durable Terminals against Docker OpenSSH (ADR 0004): the helper is
 //! uploaded and checked, the shell runs under it with Shell integration,
 //! logs and directory reports as in any Terminal, servers that refuse
-//! `direct-streamlocal` are reached through the exec fallback, and a slow
-//! screen holds the program back through the helper's flow control.
+//! `direct-streamlocal` are reached through the exec fallback, a slow screen
+//! holds the program back through the helper's flow control, and a dropped
+//! Connection or a restarted app attaches to the same shell again with the
+//! output it missed (or learns how the shell ended).
 //!
 //! Needs the helpers built first (`pnpm helper:build`); without them these
 //! tests skip, unless `SSHASTRA_DOCKER_TESTS=require`.
@@ -20,14 +22,16 @@ use sshastra_core::ssh::{
     Prompter, RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{
-    OutputFlow, ShellIntegrationEvent, ShellIntegrationStatus, Terminal, TerminalEvent,
-    TerminalOutput, TerminalSize,
+    ConnectionState, OutputFlow, ShellIntegrationEvent, ShellIntegrationStatus, Terminal,
+    TerminalEvent, TerminalOutput, TerminalSize,
 };
 use support::{Service, Sshd};
 use tokio::sync::{mpsc, Mutex};
 
 /// The tests share `~/.sshastra` in each container, and some change it.
 static HOME: Mutex<()> = Mutex::const_new(());
+/// Tests on the `flaky` server drop every Connection to it.
+static FLAKY: Mutex<()> = Mutex::const_new(());
 
 const SIZE: TerminalSize = TerminalSize {
     cols: 100,
@@ -102,20 +106,37 @@ struct Durable {
     output: Vec<u8>,
     cwds: Vec<String>,
     integration: Vec<ShellIntegrationEvent>,
+    connections: Vec<ConnectionState>,
+    gaps: Vec<u64>,
+    /// The latest `TerminalEvent::Durable`'s offset.
+    from: Option<u64>,
+    replaying: Vec<bool>,
     exit: Option<Option<u32>>,
     _known_hosts: tempfile::TempDir,
 }
 
 impl Durable {
     async fn open(sshd: &Sshd, output: Option<Arc<TerminalOutput>>, flow: OutputFlow) -> Self {
+        Self::open_with(sshd, output, flow, DurableId::random(), None).await
+    }
+
+    /// Opens Durable Terminal `id`, attaching to it from `resume_from` if
+    /// given (as a restarted app does).
+    async fn open_with(
+        sshd: &Sshd,
+        output: Option<Arc<TerminalOutput>>,
+        flow: OutputFlow,
+        id: DurableId,
+        resume_from: Option<u64>,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let manager = Arc::new(ConnectionManager::new(KnownHosts::new(
             dir.path().join("known_hosts"),
         )));
         let host = host(sshd);
-        let id = DurableId::random();
         let mut options = RemoteTerminalOptions::for_host(&host, true);
         options.durable = Some(id.clone());
+        options.resume_from = resume_from;
         options.flow = flow;
         let connect = move || {
             let (manager, host) = (manager.clone(), host.clone());
@@ -140,6 +161,10 @@ impl Durable {
             output: Vec::new(),
             cwds: Vec::new(),
             integration: Vec::new(),
+            connections: Vec::new(),
+            gaps: Vec::new(),
+            from: None,
+            replaying: Vec::new(),
             exit: None,
             _known_hosts: dir,
         }
@@ -158,7 +183,13 @@ impl Durable {
                 Ok(Some(TerminalEvent::Cwd(path))) => self.cwds.push(path),
                 Ok(Some(TerminalEvent::ShellIntegration(event))) => self.integration.push(event),
                 Ok(Some(TerminalEvent::Exit { code })) => self.exit = Some(code),
-                Ok(Some(TerminalEvent::Connection(state))) => panic!("unexpected {state:?}"),
+                Ok(Some(TerminalEvent::Connection(state))) => self.connections.push(state),
+                Ok(Some(TerminalEvent::OutputGap { missing })) => self.gaps.push(missing),
+                Ok(Some(TerminalEvent::Durable { id, from })) => {
+                    assert_eq!(id, self.id);
+                    self.from = Some(from);
+                }
+                Ok(Some(TerminalEvent::Replaying(replaying))) => self.replaying.push(replaying),
                 Ok(None) | Err(_) => panic!("no {what}; output so far: {}", self.text()),
             }
         }
@@ -354,6 +385,17 @@ async fn without_streamlocal_forwarding_a_durable_terminal_attaches_through_exec
     let relays = processes(&sshd, &format!("attach {}", shell.id));
     assert!(!relays.is_empty(), "no exec relay for {}", shell.id);
 
+    // Attaching again after a restart takes the same way.
+    shell
+        .until("the Durable Terminal", |shell| shell.from.is_some())
+        .await;
+    let (id, from) = (shell.id.clone(), shell.from.unwrap());
+    drop(shell);
+    let mut shell = Durable::open_with(&sshd, None, OutputFlow::unlimited(), id, Some(from)).await;
+    shell
+        .until("the replay", |shell| shell.replaying == [true, false])
+        .await;
+    assert!(shell.text().contains("relayed-parent-sshastra-termin"));
     shell.type_line("exit 7");
     shell.until("exit", |shell| shell.exit.is_some()).await;
     assert_eq!(shell.exit, Some(Some(7)));
@@ -447,4 +489,234 @@ async fn a_slow_screen_holds_the_program_back_through_the_helpers_flow_control()
     let expected: Vec<String> = (1..=lines).map(|n| n.to_string()).collect();
     assert!(numbers == expected, "output was lost or reordered");
     terminal.close().unwrap();
+}
+
+fn available(shell: &Durable) -> bool {
+    shell
+        .integration
+        .contains(&ShellIntegrationEvent::Availability {
+            status: ShellIntegrationStatus::Available,
+        })
+}
+
+/// A Durable Terminal with Shell integration, ready and announced.
+async fn ready(sshd: &Sshd) -> Durable {
+    let mut shell = Durable::open(sshd, None, OutputFlow::unlimited()).await;
+    shell.assert_durable();
+    shell.until("Shell integration", available).await;
+    shell
+        .until("the Durable Terminal", |shell| shell.from.is_some())
+        .await;
+    shell
+}
+
+/// The shell's pid, which it prints as `pid-<n>-end`.
+async fn shell_pid(shell: &mut Durable) -> String {
+    shell.type_line("echo pid-$$-end");
+    shell
+        .until("the shell's pid", |shell| {
+            pids(&shell.text()).next().is_some()
+        })
+        .await;
+    pids(&shell.text()).last().unwrap()
+}
+
+fn pids(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split("pid-").skip(1).filter_map(|rest| {
+        let (digits, _) = rest.split_once("-end")?;
+        (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| digits.to_owned())
+    })
+}
+
+/// Waits until `script` prints `yes` on the server.
+async fn until_on_server(sshd: &Sshd, what: &str, script: &str) {
+    let deadline = Instant::now() + WAIT;
+    while sshd.run_as_tester(script) != "yes\n" {
+        assert!(Instant::now() < deadline, "never {what}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_connection_resumes_the_same_shell_with_the_output_it_missed() {
+    let Some(sshd) = server(Service::Flaky) else {
+        return;
+    };
+    let _flaky = FLAKY.lock().await;
+    let mut shell = ready(&sshd).await;
+    let pid = shell_pid(&mut shell).await;
+
+    // A program that keeps printing while the Connection is gone.
+    shell
+        .type_line("for i in $(seq 1 40); do echo tick-$i; sleep 0.1; done; echo ticks-$((20+20))");
+    shell.until_output("tick-3\r\n").await;
+    sshd.drop_connections();
+    shell.until_output("ticks-40").await;
+    assert!(
+        matches!(shell.connections[..], [.., ConnectionState::Resumed]),
+        "{:?}",
+        shell.connections
+    );
+    assert!(!shell.connections.contains(&ConnectionState::Connected));
+    assert!(shell.gaps.is_empty());
+    // Every line once, in order: nothing lost or replayed twice.
+    let text = shell.text();
+    let ticks: Vec<&str> = text
+        .lines()
+        // Shell integration's command marker may precede the first line.
+        .map(|line| line.trim_end_matches('\r').rsplit('\x07').next().unwrap())
+        .filter(|line| line.starts_with("tick-"))
+        .collect();
+    let expected: Vec<String> = (1..=40).map(|n| format!("tick-{n}")).collect();
+    assert_eq!(ticks, expected);
+    assert!(shell.screen.screen().contents().contains("ticks-40"));
+
+    // The same shell, nothing typed into it again, Shell integration still on.
+    assert_eq!(shell_pid(&mut shell).await, pid);
+    assert!(!shell.screen.screen().contents().contains("__sshastra"));
+    shell.type_line("cd /srv/files/docs");
+    shell
+        .until("directory report", |shell| {
+            shell.cwds.last().map(String::as_str) == Some("/srv/files/docs")
+        })
+        .await;
+
+    // A shell that ends while the Connection is away ends the Terminal with
+    // its code; no new shell takes its place.
+    shell.type_line("sleep 0.5; exit 5");
+    shell.until_output("exit 5").await;
+    sshd.drop_connections();
+    shell.until("exit", |shell| shell.exit.is_some()).await;
+    assert_eq!(shell.exit, Some(Some(5)));
+    assert!(!shell.connections.contains(&ConnectionState::Connected));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_app_attaches_again_and_replays_what_happened_while_it_was_away() {
+    let Some(sshd) = server(Service::Ssh) else {
+        return;
+    };
+    let _home = HOME.lock().await;
+    let mut first = ready(&sshd).await;
+    let pid = shell_pid(&mut first).await;
+    first.type_line("sleep 2; echo while-away-$((6*7))");
+    first.until_output("while-away-$((6*7))").await;
+    let (id, from) = (first.id.clone(), first.from.unwrap());
+    // Replay starts after the hidden Shell integration startup.
+    assert!(from > 0);
+    // The app quits: dropping the Terminal leaves the shell running.
+    drop(first);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let mut second = Durable::open_with(&sshd, None, OutputFlow::unlimited(), id, Some(from)).await;
+    second.assert_durable();
+    second
+        .until("the replay", |shell| shell.replaying == [true, false])
+        .await;
+    let replayed = second.text();
+    assert!(replayed.contains("while-away-42"), "{replayed}");
+    assert!(replayed.contains(&format!("pid-{pid}-end")), "{replayed}");
+    assert_eq!(second.from, Some(from));
+    assert!(
+        available(&second),
+        "Shell integration comes back from the replay"
+    );
+    assert!(!second.screen.screen().contents().contains("__sshastra"));
+    assert!(second.connections.is_empty());
+
+    assert_eq!(shell_pid(&mut second).await, pid);
+    second.terminal.close().unwrap();
+    second.until("exit", |shell| shell.exit.is_some()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_durable_terminal_that_ended_reports_how_instead_of_starting_a_new_shell() {
+    let Some(sshd) = server(Service::Ssh) else {
+        return;
+    };
+    let _home = HOME.lock().await;
+    let run = "/home/tester/.sshastra/run";
+
+    // Its shell exits while the app is away: the restarted app shows the code.
+    let mut first = ready(&sshd).await;
+    first.type_line("sleep 1; exit 7");
+    first.until_output("exit 7").await;
+    let (id, from) = (first.id.clone(), first.from.unwrap());
+    drop(first);
+    until_on_server(
+        &sshd,
+        "recorded the exit",
+        &format!("test -e {run}/{id}.exit && ! test -e {run}/{id}.sock && echo yes; true"),
+    )
+    .await;
+    let mut second =
+        Durable::open_with(&sshd, None, OutputFlow::unlimited(), id.clone(), Some(from)).await;
+    second.until("exit", |shell| shell.exit.is_some()).await;
+    assert_eq!(second.exit, Some(Some(7)));
+    assert!(
+        second.output.is_empty(),
+        "a new shell started: {}",
+        second.text()
+    );
+    assert_eq!(
+        sshd.run_as_tester(&format!(
+            "test -e {run}/{id}.exit && echo left || echo read"
+        )),
+        "read\n"
+    );
+
+    // Its helper is killed (as when the Host restarts): the Terminal ends
+    // with no code once it finds the socket dead, and removes it.
+    let mut third = ready(&sshd).await;
+    let id = third.id.clone();
+    sshd.run_as_tester(&format!(
+        r#"for p in /proc/[0-9]*; do
+            case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in
+                *"s""tart {id}"*) kill -9 "${{p#/proc/}}" ;;
+            esac
+        done; true"#
+    ));
+    third.until("exit", |shell| shell.exit.is_some()).await;
+    assert_eq!(third.exit, Some(None));
+    assert!(!third
+        .connections
+        .iter()
+        .any(|state| matches!(state, ConnectionState::Connected | ConnectionState::Resumed)));
+    assert_eq!(
+        sshd.run_as_tester(&format!(
+            "test -e {run}/{id}.sock && echo left || echo removed"
+        )),
+        "removed\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn output_the_helper_dropped_while_the_app_was_away_is_reported_missing() {
+    let Some(sshd) = server(Service::Ssh) else {
+        return;
+    };
+    let _home = HOME.lock().await;
+    let mut first = ready(&sshd).await;
+    // More than the helper's 4 MiB ring, printed while nobody is attached.
+    first.type_line("head -c 6000000 /dev/zero | tr '\\0' x; echo; echo done-$((1+1))");
+    first.until_output("xxxxxxxx").await;
+    let (id, from) = (first.id.clone(), first.from.unwrap());
+    drop(first);
+    let deadline = Instant::now() + WAIT;
+    while !processes(&sshd, "head -c 6000000").is_empty() {
+        assert!(Instant::now() < deadline, "the output never ended");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let mut second = Durable::open_with(&sshd, None, OutputFlow::unlimited(), id, Some(from)).await;
+    second.until_output("done-2").await;
+    assert_eq!(second.gaps.len(), 1, "{:?}", second.gaps);
+    // The ring held 4 MiB; at least the rest of the 6 MB was missing.
+    assert!(
+        second.gaps[0] >= 6_000_000 - 4 * 1024 * 1024,
+        "{:?}",
+        second.gaps
+    );
+    second.terminal.close().unwrap();
+    second.until("exit", |shell| shell.exit.is_some()).await;
 }

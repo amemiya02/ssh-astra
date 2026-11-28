@@ -191,6 +191,7 @@ impl Events {
                 | TerminalEvent::ShellIntegration(_) => {}
                 TerminalEvent::Connection(state) => return state,
                 exit @ TerminalEvent::Exit { .. } => panic!("the Terminal ended: {exit:?}"),
+                other => panic!("an ordinary Terminal sent {other:?}"),
             }
         }
     }

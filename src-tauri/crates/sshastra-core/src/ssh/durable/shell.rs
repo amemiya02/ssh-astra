@@ -1,8 +1,10 @@
 //! One Durable Terminal's shell, as the Terminal sees it: `start` on the
 //! Host, then the helper's frames over a `direct-streamlocal` channel or the
-//! `attach` exec fallback.
+//! `attach` exec fallback. An attach that fails asks the helper's `status`
+//! whether the Durable Terminal still runs, so an ended one is reported as
+//! ended (with its exit code) rather than as a failure to retry.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,13 +41,31 @@ enum Command {
 }
 
 /// A shell held by the helper on the Host. Reports [`ShellEvent`]s like a
-/// `RemoteShell`: `Exit` when the shell ended, `Lost` when the channel to
-/// the helper closed without one (the Connection dropped), after which the
-/// shell is still running and can be attached again.
+/// `RemoteShell`: `Output` carries raw bytes, numbered on from the offset
+/// it attached at, `Missing` the bytes the helper had already dropped, `Exit`
+/// when the shell ended, `Lost` when the channel to the helper closed without
+/// one (the Connection dropped), after which the shell is still running and
+/// can be attached again.
 pub(crate) struct DurableShell {
     commands: mpsc::UnboundedSender<Command>,
     pub(crate) reconnect_failure_reported: Arc<AtomicBool>,
-    received: Arc<AtomicU64>,
+}
+
+/// Why attaching to a Durable Terminal gave no shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AttachError {
+    /// It is not running any more: its shell's exit code, if known.
+    Ended(Option<u32>),
+    /// It may still be running; attaching failed for this reason.
+    Failed(DurableUnavailable),
+}
+
+/// What the helper's `status` says about a Durable Terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Status {
+    Running,
+    /// Ended, with its exit code if the helper recorded one.
+    Ended(Option<u32>),
 }
 
 impl DurableShell {
@@ -79,12 +99,18 @@ impl DurableShell {
                 ),
             });
         }
-        let (shell, _) = Self::attach(connection, installed, id, 0, size, events).await?;
-        Ok(shell)
+        match Self::attach(connection, installed, id, 0, size, events).await {
+            Ok((shell, _)) => Ok(shell),
+            Err(AttachError::Failed(reason)) => Err(reason),
+            Err(AttachError::Ended(_)) => Err(DurableUnavailable::Failed {
+                reason: "the helper ended as soon as it started".into(),
+            }),
+        }
     }
 
     /// Attaches to the running Durable Terminal `id`, asking for its output
-    /// from raw offset `from` (see the module docs of `durable`).
+    /// from raw offset `from` (see the module docs of `durable`). Output the
+    /// helper no longer holds from there is reported as `Missing` first.
     pub(crate) async fn attach(
         connection: Arc<Connection>,
         installed: &Installed,
@@ -92,53 +118,32 @@ impl DurableShell {
         from: u64,
         size: TerminalSize,
         events: mpsc::Sender<ShellEvent>,
-    ) -> Result<(Self, Welcome), DurableUnavailable> {
-        let mut channel = open_channel(&connection, installed, id).await?;
-        let mut hello = Vec::new();
-        ClientFrame::Hello(Hello {
-            version: VERSION,
-            mode: Mode::Attach,
-            from,
-            size: Size {
-                cols: size.cols,
-                rows: size.rows,
-            },
-        })
-        .encode(&mut hello);
-        let attach_failed = |reason: String| DurableUnavailable::Failed {
-            reason: format!("attaching to the helper: {reason}"),
+    ) -> Result<(Self, Welcome), AttachError> {
+        let attached = match open_channel(&connection, installed, id).await? {
+            Ok(channel) => hello(channel, from, size).await,
+            Err(reason) => Err(reason),
         };
-        channel
-            .data_bytes(hello)
-            .await
-            .map_err(|e| attach_failed(e.to_string()))?;
-        let mut decoder = Decoder::new();
-        let welcome = tokio::time::timeout(WELCOME_TIMEOUT, welcome(&mut channel, &mut decoder))
-            .await
-            .map_err(|_| attach_failed("the helper did not answer".into()))?
-            .map_err(attach_failed)?;
-        let received = Arc::new(AtomicU64::new(welcome.start));
-        let shell = run(
-            connection,
-            channel,
-            decoder,
-            welcome.start,
-            Arc::clone(&received),
-            events,
-        );
+        let (channel, decoder, welcome) = match attached {
+            Ok(attached) => attached,
+            // Gone, or only not reachable right now?
+            Err(reason) => {
+                return Err(match status(&connection, id).await {
+                    Ok(Status::Ended(code)) => AttachError::Ended(code),
+                    Ok(Status::Running) | Err(_) => AttachError::Failed(reason),
+                })
+            }
+        };
+        if welcome.start > from {
+            let _ = events.send(ShellEvent::Missing(welcome.start - from)).await;
+        }
+        let shell = run(connection, channel, decoder, welcome.start, events);
         Ok((
             Self {
                 commands: shell.0,
                 reconnect_failure_reported: shell.1,
-                received,
             },
             welcome,
         ))
-    }
-
-    /// The raw offset after the last output byte received from the helper.
-    pub(crate) fn received(&self) -> u64 {
-        self.received.load(Ordering::Acquire)
     }
 
     fn send(&self, command: Command) -> Result<()> {
@@ -168,12 +173,15 @@ impl DurableShell {
 }
 
 /// A `direct-streamlocal` channel to the helper's socket, or the `attach`
-/// exec fallback once the server refused one on this Connection.
+/// exec fallback once the server refused one on this Connection. A refusal
+/// can also mean nothing listens on the socket any more: the helper's
+/// `status` tells the two apart. `Err` means the Durable Terminal ended;
+/// `Ok(Err)` that this try failed.
 async fn open_channel(
     connection: &Connection,
     installed: &Installed,
     id: &DurableId,
-) -> Result<Channel<Msg>, DurableUnavailable> {
+) -> std::result::Result<std::result::Result<Channel<Msg>, DurableUnavailable>, AttachError> {
     if !connection.durable.exec_fallback() {
         let opened = tokio::time::timeout(
             COMMAND_TIMEOUT,
@@ -181,28 +189,109 @@ async fn open_channel(
         )
         .await;
         match opened {
-            Ok(Ok(channel)) => return Ok(channel),
-            Ok(Err(russh::Error::ChannelOpenFailure(reason))) => {
-                log::info!("durable terminal streamlocal refused reason={reason:?}; using exec");
-                connection.durable.use_exec_fallback();
-            }
+            Ok(Ok(channel)) => return Ok(Ok(channel)),
+            Ok(Err(russh::Error::ChannelOpenFailure(reason))) => match status(connection, id).await
+            {
+                Ok(Status::Running) => {
+                    log::info!(
+                        "durable terminal streamlocal refused reason={reason:?}; using exec"
+                    );
+                    connection.durable.use_exec_fallback();
+                }
+                Ok(Status::Ended(code)) => return Err(AttachError::Ended(code)),
+                Err(reason) => return Ok(Err(reason)),
+            },
             Ok(Err(error)) => {
-                return Err(DurableUnavailable::Failed {
+                return Ok(Err(DurableUnavailable::Failed {
                     reason: format!("opening the helper's socket: {error}"),
-                })
+                }))
             }
             Err(_) => {
-                return Err(DurableUnavailable::Failed {
+                return Ok(Err(DurableUnavailable::Failed {
                     reason: "opening the helper's socket did not finish in time".into(),
-                })
+                }))
             }
         }
     }
+    // The exec fallback runs the helper, so it must be the checked one.
+    let installed = match super::prepare(connection).await {
+        Ok(installed) => installed,
+        Err(reason) => return Ok(Err(reason)),
+    };
     let command = format!("{} attach {id}", shell_quote(&installed.bin));
-    connection
+    Ok(connection
         .open_exec(&command, COMMAND_TIMEOUT)
         .await
-        .map_err(failed("attaching to the helper"))
+        .map_err(failed("attaching to the helper")))
+}
+
+/// Sends `HELLO` and waits for the helper's `WELCOME`.
+async fn hello(
+    mut channel: Channel<Msg>,
+    from: u64,
+    size: TerminalSize,
+) -> std::result::Result<(Channel<Msg>, Decoder, Welcome), DurableUnavailable> {
+    let mut hello = Vec::new();
+    ClientFrame::Hello(Hello {
+        version: VERSION,
+        mode: Mode::Attach,
+        from,
+        size: Size {
+            cols: size.cols,
+            rows: size.rows,
+        },
+    })
+    .encode(&mut hello);
+    let attach_failed = |reason: String| DurableUnavailable::Failed {
+        reason: format!("attaching to the helper: {reason}"),
+    };
+    channel
+        .data_bytes(hello)
+        .await
+        .map_err(|e| attach_failed(e.to_string()))?;
+    let mut decoder = Decoder::new();
+    let welcome = tokio::time::timeout(WELCOME_TIMEOUT, welcome(&mut channel, &mut decoder))
+        .await
+        .map_err(|_| attach_failed("the helper did not answer".into()))?
+        .map_err(attach_failed)?;
+    Ok((channel, decoder, welcome))
+}
+
+/// Asks the (checked) helper on `connection`'s Host whether the Durable
+/// Terminal `id` still runs. Reading an ended one's exit code removes it.
+pub(crate) async fn status(
+    connection: &Connection,
+    id: &DurableId,
+) -> std::result::Result<Status, DurableUnavailable> {
+    let installed = super::prepare(connection).await?;
+    let output = connection
+        .exec(
+            &format!("{} status {id}", shell_quote(&installed.bin)),
+            ExecLimits::within(COMMAND_TIMEOUT).with_output_limit(256),
+        )
+        .await
+        .map_err(failed("checking the Durable Terminal"))?;
+    parse_status(&output.stdout, output.status).ok_or_else(|| DurableUnavailable::Failed {
+        reason: format!(
+            "checking the Durable Terminal: {}",
+            first_line(&output.stderr, "the helper gave no answer")
+        ),
+    })
+}
+
+/// The helper's `status` answer: `running`, `exit <code>` or `ended`.
+pub(crate) fn parse_status(stdout: &[u8], exit_status: u32) -> Option<Status> {
+    if exit_status != 0 {
+        return None;
+    }
+    match std::str::from_utf8(stdout).ok()?.trim() {
+        "running" => Some(Status::Running),
+        "ended" => Some(Status::Ended(None)),
+        line => {
+            let code: i32 = line.strip_prefix("exit ")?.parse().ok()?;
+            Some(Status::Ended(Some(code as u32)))
+        }
+    }
 }
 
 /// Reads until the helper's `WELCOME`. An exec fallback that fails reports
@@ -238,7 +327,6 @@ fn run(
     channel: Channel<Msg>,
     mut decoder: Decoder,
     start: u64,
-    received: Arc<AtomicU64>,
     events: mpsc::Sender<ShellEvent>,
 ) -> Handles {
     let (mut reader, writer) = channel.split();
@@ -249,6 +337,8 @@ fn run(
 
     tokio::spawn(async move {
         let mut acked = start;
+        // The offset after the last byte passed on.
+        let mut expected = start;
         let mut code = None;
         let mut taken_over = false;
         let mut take = |frame: HelperFrame| match frame {
@@ -277,11 +367,25 @@ fn run(
                         break 'read;
                     }
                 };
-                let Some((offset, bytes)) = take(frame) else {
+                let Some((offset, mut bytes)) = take(frame) else {
                     continue;
                 };
                 let end = offset + bytes.len() as u64;
-                received.store(end, Ordering::Release);
+                if end <= expected {
+                    continue;
+                }
+                if offset > expected {
+                    if events
+                        .send(ShellEvent::Missing(offset - expected))
+                        .await
+                        .is_err()
+                    {
+                        break 'read;
+                    }
+                } else {
+                    bytes.drain(..(expected - offset) as usize);
+                }
+                expected = end;
                 // Waits while the Terminal holds back: no ACK, so the helper
                 // stops sending and then stops reading the PTY.
                 if events.send(ShellEvent::Output(bytes)).await.is_err() {
@@ -301,7 +405,8 @@ fn run(
                 Some(ChannelMsg::ExtendedData { data, .. }) => {
                     log::warn!("durable terminal attach: {}", first_line(&data, ""));
                 }
-                Some(ChannelMsg::Close) | None => break,
+                // The helper closed its socket (sshd half-closes the channel).
+                Some(ChannelMsg::Eof | ChannelMsg::Close) | None => break,
                 Some(_) => {}
             }
         }
@@ -360,4 +465,29 @@ fn run(
         }
     });
     (commands, reconnect_failure_reported)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_status, Status};
+
+    #[test]
+    fn the_helpers_status_answer_is_read_strictly() {
+        assert_eq!(parse_status(b"running\n", 0), Some(Status::Running));
+        assert_eq!(parse_status(b"exit 7\n", 0), Some(Status::Ended(Some(7))));
+        assert_eq!(
+            parse_status(b"exit 137\n", 0),
+            Some(Status::Ended(Some(137)))
+        );
+        assert_eq!(parse_status(b"ended\n", 0), Some(Status::Ended(None)));
+        for (stdout, status) in [
+            (&b"running\n"[..], 1),
+            (b"", 0),
+            (b"exit\n", 0),
+            (b"exit seven\n", 0),
+            (b"stopped\n", 0),
+        ] {
+            assert_eq!(parse_status(stdout, status), None, "{stdout:?}");
+        }
+    }
 }

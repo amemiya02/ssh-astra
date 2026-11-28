@@ -1228,6 +1228,7 @@ impl Connection {
             while let Some(event) = received.recv().await {
                 sink(match event {
                     ShellEvent::Output(bytes) => TerminalEvent::Output(bytes),
+                    ShellEvent::Missing(missing) => TerminalEvent::OutputGap { missing },
                     ShellEvent::Exit { code } => TerminalEvent::Exit { code },
                     ShellEvent::Lost => TerminalEvent::Exit { code: None },
                 });

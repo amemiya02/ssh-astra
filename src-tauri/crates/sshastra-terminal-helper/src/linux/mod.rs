@@ -3,12 +3,15 @@
 //! ```text
 //! sshastra-terminal start <id> <cols> <rows>
 //! sshastra-terminal attach <id>
+//! sshastra-terminal status <id>
 //! ```
 //!
 //! `start` prints `ready <socket path> <shell pid>` once the socket listens,
 //! or exits non-zero with the reason on stderr. `attach` relays its stdin and
 //! stdout to that socket until either side closes (the exec fallback for
-//! Hosts that refuse `direct-streamlocal`). Hidden options for tests only:
+//! Hosts that refuse `direct-streamlocal`). `status` prints `running`,
+//! `exit <code>` or `ended` for an app that could not attach. Hidden options
+//! for tests only:
 //! `--dir <path>` instead of `~/.sshastra`, `--ring <bytes>` instead of
 //! [`RING_BYTES`], `--watch-ms <ms>` instead of a minute between socket
 //! checks.
@@ -17,6 +20,7 @@ mod attach;
 mod daemon;
 mod dirs;
 mod start;
+mod status;
 mod sys;
 
 use std::path::PathBuf;
@@ -45,7 +49,8 @@ pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("start") => parse_start(&args[1..]).and_then(start::run),
-        Some("attach") => parse_attach(&args[1..]).and_then(|(id, dir)| attach::run(&id, dir)),
+        Some("attach") => parse_id(&args[1..]).and_then(|(id, dir)| attach::run(&id, dir)),
+        Some("status") => parse_id(&args[1..]).and_then(|(id, dir)| status::run(&id, dir)),
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -57,7 +62,7 @@ pub fn main() -> i32 {
     }
 }
 
-const USAGE: &str = "usage: sshastra-terminal start <id> <cols> <rows> | attach <id>";
+const USAGE: &str = "usage: sshastra-terminal start <id> <cols> <rows> | attach <id> | status <id>";
 
 fn check_id(id: &str) -> Result<(), String> {
     if id.len() != 16 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
@@ -68,7 +73,7 @@ fn check_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_attach(args: &[String]) -> Result<(String, Option<PathBuf>), String> {
+fn parse_id(args: &[String]) -> Result<(String, Option<PathBuf>), String> {
     match args {
         [id] => check_id(id).map(|()| (id.clone(), None)),
         [id, flag, dir] if flag == "--dir" => {
