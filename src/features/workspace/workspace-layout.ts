@@ -4,7 +4,8 @@ import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { DurableTerminalRef } from "@/lib/ipc/terminal";
 import { ansiHues } from "@/theme/monogram-ink";
 import { parseLocalShellId } from "@/features/terminal/terminal-prefs";
-import { layoutPanes, maxPanesPerTab, startupTabs, type Pane, type PaneLayout, type Tab, type TabsState } from "./tabs";
+import type { BroadcastGroup } from "./broadcast";
+import { layoutPanes, maxPanesPerTab, startupTabs, tabPanes, type Pane, type PaneLayout, type Tab, type TabsState } from "./tabs";
 import type { RestoreTabs } from "./workspace-prefs";
 
 type HostedPaneKind = Extract<Pane, { host: unknown }>["kind"];
@@ -20,10 +21,18 @@ export type SavedPane = { id: string } & (
 export interface WorkspaceLayout {
   tabs: (Omit<Tab, "layout" | "paneMaximized"> & { layout: PaneLayout<SavedPane> })[];
   activeId: string | null;
+  /** The Window's named Broadcast groups, each with at least one saved pane; absent when there are none. */
+  broadcastGroups?: BroadcastGroup[];
 }
 
-/** Persists layout, pane identities, Local terminal directories and remote panes' Durable Terminals. */
-export function serializeWorkspaceLayout(state: TabsState): WorkspaceLayout {
+/** The longest Broadcast group name kept. */
+export const maxBroadcastGroupName = 60;
+
+/**
+ * Persists layout, pane identities, Local terminal directories, remote panes' Durable Terminals
+ * and the Window's Broadcast groups (only their saved panes).
+ */
+export function serializeWorkspaceLayout(state: TabsState, groups: readonly BroadcastGroup[] = []): WorkspaceLayout {
   const tabs = state.tabs.flatMap(({ id, activePaneId, layout, customTitle, color, locked, notify }) => {
     const saved = serializeLayout(layout);
     if (!saved) return [];
@@ -32,7 +41,44 @@ export function serializeWorkspaceLayout(state: TabsState): WorkspaceLayout {
     return [{ id, activePaneId: active.id, layout: saved, customTitle, color, locked, notify }];
   });
   const activeId = tabs.some((tab) => tab.id === state.activeId) ? state.activeId : tabs[0]?.id ?? null;
-  return { tabs, activeId };
+  const saved = new Set(tabs.flatMap((tab) => layoutPanes(tab.layout).map((pane) => pane.id)));
+  return withGroups({ tabs, activeId }, keepPanes(groups, saved));
+}
+
+function keepPanes(groups: readonly BroadcastGroup[], paneIds: ReadonlySet<string>): BroadcastGroup[] {
+  return groups.flatMap((group) => {
+    const kept = group.paneIds.filter((id) => paneIds.has(id));
+    return kept.length === 0 ? [] : [{ ...group, paneIds: kept }];
+  });
+}
+
+function withGroups(layout: WorkspaceLayout, groups: BroadcastGroup[]): WorkspaceLayout {
+  return groups.length > 0 ? { ...layout, broadcastGroups: groups } : layout;
+}
+
+/** The saved Broadcast groups, keeping only the panes `restored` brought back. */
+export function restoreBroadcastGroups(saved: WorkspaceLayout, restored: TabsState): BroadcastGroup[] {
+  return keepPanes(saved.broadcastGroups ?? [], new Set(restored.tabs.flatMap(tabPanes).map((pane) => pane.id)));
+}
+
+/** Drops malformed groups, repeated ids, unknown panes and a pane's later memberships, and empty groups. */
+function parseBroadcastGroups(raw: unknown, paneIds: ReadonlySet<string>): BroadcastGroup[] {
+  if (!Array.isArray(raw)) return [];
+  const ids = new Set<string>();
+  const members = new Set<string>();
+  return raw.flatMap((group): BroadcastGroup[] => {
+    if (!isRecord(group) || !isId(group.id) || ids.has(group.id) || typeof group.name !== "string") return [];
+    const name = group.name.trim().slice(0, maxBroadcastGroupName);
+    if (!name || !Array.isArray(group.paneIds)) return [];
+    const kept = group.paneIds.filter((id): id is string => {
+      if (typeof id !== "string" || !paneIds.has(id) || members.has(id)) return false;
+      members.add(id);
+      return true;
+    });
+    if (kept.length === 0) return [];
+    ids.add(group.id);
+    return [{ id: group.id, name, paneIds: kept }];
+  });
 }
 
 function serializeLayout(layout: PaneLayout): PaneLayout<SavedPane> | undefined {
@@ -96,7 +142,7 @@ export const workspaceLayoutSetting = defineSection<WorkspaceLayout>("workspace"
     tabIds.add(tab.id);
   }
   const activeId = isId(raw.activeId) && tabIds.has(raw.activeId) ? raw.activeId : tabs[0]?.id ?? null;
-  return { tabs, activeId };
+  return withGroups({ tabs, activeId }, parseBroadcastGroups(raw.broadcastGroups, paneIds));
 });
 
 function parseNotify(raw: unknown): TabNotify | undefined {

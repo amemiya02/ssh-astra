@@ -32,6 +32,7 @@ import { TimedSendMenuItem, TimedSendProgress } from "./TimedSendControls";
 import { startTimedSendRun, timedSendSetting } from "./timed-send-runs";
 import { TerminalSearchBar, type SearchDirection, type SearchResults } from "./TerminalSearchBar";
 import { BroadcastPaneContext, type Broadcast } from "@/features/workspace/broadcast";
+import { BroadcastMenu } from "@/features/workspace/BroadcastGroups";
 import { movingSourcePane } from "@/features/workspace/tab-window-move";
 import { getResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { currentPlatform, matchTerminalShortcut, operatingSystem, type TerminalCommand } from "@/features/workspace/shortcuts";
@@ -121,7 +122,7 @@ export function XtermView({
 }: XtermViewProps) {
   const { t, i18n } = useTranslation();
   const { theme } = useTheme();
-  const { broadcast, paneId } = useContext(BroadcastPaneContext) ?? {};
+  const { broadcast, paneId, tabId } = useContext(BroadcastPaneContext) ?? {};
   const paneMenu = useContext(TerminalPaneMenuContext);
   const { prefs, updatePrefs } = useTerminalPrefs();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -204,7 +205,7 @@ export function XtermView({
     onTerminalKeyRef.current = onTerminalKey;
   });
 
-  /** Use the source xterm's line endings and bracketed-paste mode for every recipient. */
+  /** Pastes into this xterm in its own bracketed-paste mode, and into each Broadcast peer in that peer's. */
   const applyPaste = useCallback((text: string, recipients: BroadcastRecipients) => {
     const xterm = xtermRef.current;
     if (browseRef.current?.active) {
@@ -212,14 +213,13 @@ export function XtermView({
       return;
     }
     if (!xterm || (paneId !== undefined && movingSourcePane(paneId)) || (recipients && !recipients.canPaste())) return;
-    const relay = recipients && xterm.onData(recipients.send);
     applyingPaste.current = true;
     try {
       xterm.paste(text);
     } finally {
       applyingPaste.current = false;
-      relay?.dispose();
     }
+    recipients?.paste(text);
   }, [paneId]);
 
   const requestPaste = useCallback((text: string, recipients: BroadcastRecipients) => {
@@ -229,7 +229,9 @@ export function XtermView({
     }
     if (recipients && !recipients.canPaste()) return;
     const alternateScreen = xtermRef.current?.buffer.active.type === "alternate" && (!recipients || recipients.alternateScreen());
-    const plan = planPaste(text, { confirm: prefsRef.current.confirmMultilinePaste, alternateScreen });
+    const plan = planPaste(text, {
+      confirm: prefsRef.current.confirmMultilinePaste, alternateScreen, recipients: 1 + (recipients?.peerIds().length ?? 0),
+    });
     if (!plan) return;
     if ("ask" in plan) setPendingPaste({ preview: plan.ask, recipients });
     else applyPaste(plan.paste, recipients);
@@ -867,6 +869,7 @@ export function XtermView({
                       {broadcast && <TimedSendMenuItem broadcast={broadcast} paneId={paneId} browsing={browsing}
                         selection={() => xtermRef.current?.getSelection() ?? ""}
                         onOpen={() => { menuFocus.current = "managed"; }} />}
+                      {broadcast && tabId !== undefined && <BroadcastMenu broadcast={broadcast} paneId={paneId} tabId={tabId} />}
                       <TerminalOutputMenuItems paneId={paneId} />
                     </>
                   )}

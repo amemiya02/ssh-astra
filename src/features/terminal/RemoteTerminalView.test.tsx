@@ -8,7 +8,7 @@ import { agentAccessSetting } from "@/features/agent/agent-access";
 import { filesSetting } from "@/features/files/file-prefs";
 import { fileBrowsers } from "@/features/files/fileBrowsers";
 import { terminalCwds } from "@/features/files/terminalCwds";
-import { BroadcastPaneContext, createBroadcast } from "@/features/workspace/broadcast";
+import { BroadcastPaneContext, createBroadcast, isBroadcastRecipient, leftBroadcast } from "@/features/workspace/broadcast";
 import { paneSignals } from "@/features/workspace/pane-signals";
 import { createTabActivity, TabActivityContext } from "@/features/workspace/tab-activity";
 import { startI18n } from "@/i18n";
@@ -286,6 +286,51 @@ it("pastes an uploaded image only into the initiating Host and exact shell", asy
       root.unmount();
     });
     ipc.mockImplementation(async (command) => command === "remote_terminal_open" ? { id: 7, savedHost: true } : undefined);
+  }
+});
+
+it("leaves a running Broadcast when its Connection comes back, until the user rejoins it", async () => {
+  const paneId = "rejoin-pane";
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  const broadcast = createBroadcast();
+  const source = vi.fn();
+  broadcast.register("tab", "source-pane", source);
+  broadcast.updateWorkspace("source-pane", ["tab"], ["source-pane", paneId]);
+  broadcast.toggle("tab", "tab");
+  const ipc = vi.mocked(invoke);
+
+  act(() => root.render(
+    <BroadcastPaneContext.Provider value={{ broadcast, tabId: "tab", paneId }}>
+      <RemoteTerminalView paneId={paneId} host={host} onEditHost={() => {}} onClose={() => {}} />
+    </BroadcastPaneContext.Provider>,
+  ));
+  const view = vi.mocked(XtermView).mock.lastCall![0];
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = view.attach(terminal, { hover() {} }, notBrowsing); });
+    expect(isBroadcastRecipient(broadcast.store.getState(), paneId)).toBe(true);
+    const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+      onEvent: { onmessage: (message: TerminalMessage) => void };
+    };
+    act(() => onEvent.onmessage({ connection: { state: "reconnecting", attempt: 1, attempts: 3 } }));
+    act(() => onEvent.onmessage({ connection: { state: "connected" } }));
+    expect(isBroadcastRecipient(broadcast.store.getState(), paneId)).toBe(false);
+    expect(leftBroadcast(broadcast.store.getState(), paneId)).toBe(true);
+    broadcast.capture("source-pane")!.send("ls");
+    expect(ipc.mock.calls.filter(([command]) => command === "terminal_write")).toEqual([]);
+
+    act(() => broadcast.rejoin(paneId));
+    broadcast.capture("source-pane")!.send("ls");
+    expect(ipc.mock.calls.filter(([command]) => command === "terminal_write")).toEqual([
+      ["terminal_write", { id: 7, data: "ls", generation: 1 }],
+    ]);
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
   }
 });
 

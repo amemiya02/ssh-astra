@@ -1,5 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Radio } from "lucide-react";
 import { useStore } from "zustand";
 import { Button } from "@/components/ui/button";
 import { PortForwardsPanel } from "@/features/forwards/PortForwardsPanel";
@@ -13,7 +14,7 @@ import { RemoteTerminalView } from "@/features/terminal/RemoteTerminalView";
 import type { Host, QuickConnectTarget } from "@/lib/ipc/hosts";
 import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
 import { cn } from "@/lib/utils";
-import { BroadcastPaneContext, isBroadcastRecipient, type Broadcast } from "./broadcast";
+import { BroadcastPaneContext, broadcastGroupOf, isBroadcastRecipient, leftBroadcast, type Broadcast } from "./broadcast";
 import { PaneDivider } from "./PaneDivider";
 import { positionPanes, resizePaneLayout, type PaneBounds, type SplitResize } from "./pane-layout";
 import { TabActivityContext, type TabActivity } from "./tab-activity";
@@ -147,15 +148,43 @@ function SplitPanes({ broadcast, tab, active, nextConnection, onResizeSplit, ...
 
 function BroadcastMarker({ broadcast, paneId }: { broadcast: Broadcast; paneId: string }) {
   const receives = useStore(broadcast.store, (snapshot) => isBroadcastRecipient(snapshot, paneId));
+  const left = useStore(broadcast.store, (snapshot) => leftBroadcast(snapshot, paneId));
+  const group = useStore(broadcast.store, (snapshot) => broadcastGroupOf(snapshot, paneId)?.name);
   const { t } = useTranslation();
-  if (!receives) return null;
-  return (
+  const tag = group !== undefined && (
     <span
-      data-broadcast-recipient
-      className="border-warning pointer-events-none absolute inset-0.5 z-10 border border-dashed"
-    >
-      <span className="sr-only">{t("broadcast.recipient")}</span>
-    </span>
+      data-broadcast-group
+      title={t("broadcast.groups.member", { name: group })}
+      className={cn(
+        "bg-background/85 pointer-events-none absolute right-2 bottom-1 z-10 max-w-[calc(100%-1rem)] truncate rounded-sm border px-1.5 text-xs",
+        receives ? "border-warning text-warning" : "text-muted-foreground",
+      )}
+    >{group}</span>
+  );
+  if (left) {
+    return (
+      <>
+        <div role="status" className="bg-popover text-popover-foreground shadow-overlay absolute top-2 right-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-lg border py-1 pr-1 pl-2.5 text-xs">
+          <Radio aria-hidden className="text-warning size-3.5 shrink-0" />
+          <span className="truncate">{t("broadcast.left")}</span>
+          <Button type="button" size="xs" variant="outline" onClick={() => broadcast.rejoin(paneId)}>{t("broadcast.rejoin")}</Button>
+        </div>
+        {tag}
+      </>
+    );
+  }
+  return (
+    <>
+      {receives && (
+        <span
+          data-broadcast-recipient
+          className="border-warning pointer-events-none absolute inset-0.5 z-10 border border-dashed"
+        >
+          <span className="sr-only">{t("broadcast.recipient")}</span>
+        </span>
+      )}
+      {tag}
+    </>
   );
 }
 

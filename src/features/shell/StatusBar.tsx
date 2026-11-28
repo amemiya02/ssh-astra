@@ -1,4 +1,4 @@
-import { ArrowDownUp, BookmarkPlus, Cable, Eye, EyeOff, Radio, ScrollText, Settings, Waypoints } from "lucide-react";
+import { ArrowDownUp, BookmarkPlus, Cable, Eye, EyeOff, Pause, Radio, ScrollText, Settings, Waypoints } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
@@ -32,7 +32,20 @@ export interface StatusInfo {
   /** The focused remote Terminal and its current Connection, when connected. */
   activeTerminal?: { id: TerminalId; generation: number };
   saveTemporaryHost?(): void;
-  broadcast?: { scope: BroadcastScope; tabTitle?: string; stop(): void } | null;
+  /**
+   * The running Broadcast and its group: a preset (`tab`, `window`) or a named one (`groupName`).
+   * `paused`: a recipient asks for a password (`prompt`) or the user paused it (`user`), and the
+   * segment resumes Broadcast instead of turning it off.
+   */
+  broadcast?: {
+    scope: BroadcastScope | "group";
+    tabTitle?: string;
+    groupName?: string;
+    stop(): void;
+    paused?: "prompt" | "user";
+    pause?(): void;
+    resume?(): void;
+  } | null;
   /** The focused Terminal is in browse mode. */
   browse?: { stop(): void } | null;
 }
@@ -68,12 +81,30 @@ export function StatusBar({
     ? t("status.transfersSpeed", { count: transfers.count, speed: formatSize(Math.round(transfers.bytesPerSecond)) })
     : transfers.count > 0 ? t("status.transfers", { count: transfers.count }) : undefined;
   const activeRemoteLabel = activeRemote && (privacyMode ? workspaceHostName(activeRemote, t, true) : quickConnectLabel(activeRemote));
-  const broadcastStatus = broadcast?.tabTitle
-    ? t("broadcast.namedTabStatus", { title: broadcast.tabTitle })
-    : t(broadcast?.scope === "tab" ? "broadcast.tabStatus" : "broadcast.windowStatus");
+  const broadcastStatus = broadcast?.scope === "group"
+    ? t("broadcast.groupStatus", { name: broadcast.groupName })
+    : broadcast?.tabTitle
+      ? t("broadcast.namedTabStatus", { title: broadcast.tabTitle })
+      : t(broadcast?.scope === "tab" ? "broadcast.tabStatus" : "broadcast.windowStatus");
+  const broadcastGroup = broadcast?.scope === "group" ? broadcast.groupName
+    : broadcast?.tabTitle ?? t(broadcast?.scope === "tab" ? "broadcast.thisTab" : "broadcast.thisWindow");
   return (
     <footer className="text-muted-foreground bg-background flex h-6 shrink-0 items-stretch border-t text-xs">
-      {broadcast && (
+      {broadcast?.paused && (
+        <Segment
+          as="button"
+          label={t("broadcast.resume")}
+          description={broadcast.paused === "prompt" ? t("broadcast.pausedToast") : undefined}
+          title={t("broadcast.resume")}
+          onClick={broadcast.resume}
+        >
+          <Pause className="text-warning size-3 shrink-0" aria-hidden />
+          <span className="max-w-48 truncate">
+            {broadcast.paused === "prompt" ? t("broadcast.paused") : t("broadcast.pausedStatus", { name: broadcastGroup })}
+          </span>
+        </Segment>
+      )}
+      {broadcast && !broadcast.paused && (
         <Segment
           as="button"
           label={t("broadcast.turnOff")}
@@ -83,6 +114,11 @@ export function StatusBar({
         >
           <Radio className="text-warning size-3 shrink-0" aria-hidden />
           <span className="max-w-40 truncate">{broadcastStatus}</span>
+        </Segment>
+      )}
+      {broadcast && !broadcast.paused && broadcast.pause && (
+        <Segment as="button" label={t("broadcast.pause")} title={t("broadcast.pause")} onClick={broadcast.pause}>
+          <Pause className="size-3 shrink-0" aria-hidden />
         </Segment>
       )}
       {browse && (

@@ -194,6 +194,17 @@ vi.mock("@tauri-apps/api/webview", () => ({
   }),
 }));
 
+/** While set, moving a tab to a new Window waits for this instead of the native handoff. */
+let fakeTabMove: Promise<void> | undefined;
+vi.mock("@/features/workspace/tab-window-move", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/workspace/tab-window-move")>();
+  return {
+    ...actual,
+    canMoveToWindow: (...args: Parameters<typeof actual.canMoveToWindow>) => fakeTabMove !== undefined || actual.canMoveToWindow(...args),
+    moveTabToNewWindow: (tab: Parameters<typeof actual.moveTabToNewWindow>[0]) => fakeTabMove ?? actual.moveTabToNewWindow(tab),
+  };
+});
+
 // Exercise the real app and Terminal lifecycle without a renderer or native backend.
 const testTerminals = new Set<Terminal>();
 let renderTerminalMenu = false;
@@ -284,6 +295,7 @@ async function unmount() {
 afterEach(async () => {
   await unmount();
   renderTerminalMenu = false;
+  fakeTabMove = undefined;
   snippetLibrary = [];
   if (savedHosts.length > 0) {
     savedHosts = [];
@@ -1509,8 +1521,12 @@ it("marks connected Terminals in the chosen Broadcast scope and lets the status 
 
   await sendTerminalMessage({ connection: { state: "reconnecting", attempt: 1, attempts: 3 } });
   expect(broadcastMarks()).toEqual(["pane-remote", "pane-local"]);
+  // A reconnected Terminal stays out until the user brings it back.
   await sendTerminalMessage({ connection: { state: "connected" } });
+  expect(broadcastMarks()).toEqual(["pane-remote", "pane-local"]);
+  await clickButton("Rejoin Broadcast");
   expect(broadcastMarks()).toEqual(["pane-other", "pane-remote", "pane-local"]);
+  expect(document.querySelector('[aria-label="Rejoin Broadcast"]')).toBeNull();
 
   await clickButton("Turn off Broadcast");
   expect(broadcastMarks()).toEqual([]);
@@ -1520,6 +1536,145 @@ it("marks connected Terminals in the chosen Broadcast scope and lets the status 
   expect(broadcastMarks()).toEqual(["pane-remote", "pane-local"]);
   await broadcastShortcut();
   expect(broadcastMarks()).toEqual([]);
+});
+
+it("pauses Broadcast when a recipient asks for a password and resumes it from the status bar", async () => {
+  await render(workspace(
+    { type: "open", tabId: "work", pane: remote("remote") },
+    { type: "split", pane: local("local"), orientation: "horizontal" },
+  ));
+  await broadcastShortcut();
+  expect(document.querySelector('[aria-label="Turn off Broadcast"]')?.textContent).toBe("Broadcast · This tab");
+
+  await sendTerminalMessage([...new TextEncoder().encode("[sudo] password for tester: ")]);
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="Resume Broadcast"]')?.textContent)
+    .toBe("Broadcast paused · Password prompt"));
+  const toast = "Broadcast paused: a Terminal is asking for a password. Answer it in each Terminal, then resume Broadcast.";
+  expect(document.body.textContent).toContain(toast);
+  await clickButton(`Dismiss notification: ${toast}`);
+  expect(broadcastMarks()).toEqual(["pane-remote", "pane-local"]);
+
+  await clickButton("Resume Broadcast");
+  expect(document.querySelector('[aria-label="Resume Broadcast"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Turn off Broadcast"]')?.textContent).toBe("Broadcast · This tab");
+});
+
+const groupTags = () => [...document.querySelectorAll("[data-broadcast-group]")].map((tag) => [tag.parentElement?.id, tag.textContent]);
+const focusPane = (id: string) => act(async () => document.querySelector(`#pane-${id} > div`)!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
+
+it("broadcasts to a named group across tabs, pauses it, and saves it with the layout until its Terminals close", async () => {
+  await render(workspace(
+    { type: "open", tabId: "other", pane: local("other") },
+    { type: "open", tabId: "work", pane: local("a") },
+    { type: "split", pane: local("b"), orientation: "horizontal" },
+  ));
+  await paletteAction("New Broadcast group…");
+  const name = dialog()!.querySelector<HTMLInputElement>("input")!;
+  expect(name.value).toBe("Group 1");
+  await search(name, "  Web ");
+  await clickButton("Create group");
+  expect(dialog()).toBeNull();
+  expect(groupTags()).toEqual([["pane-b", "Web"]]);
+
+  await act(async () => document.getElementById("tab-other")!.click());
+  await paletteAction("Add to Broadcast group: Web");
+  expect(groupTags()).toEqual([["pane-other", "Web"], ["pane-b", "Web"]]);
+  await paletteAction("Broadcast to group: Web");
+  expect(broadcastMarks()).toEqual(["pane-other", "pane-b"]);
+  expect(document.querySelector('[aria-label="Turn off Broadcast"]')?.textContent).toBe("Broadcast · Web");
+
+  await clickButton("Pause Broadcast");
+  expect(document.querySelector('[aria-label="Resume Broadcast"]')?.textContent).toBe("Broadcast paused · Web");
+  expect(document.body.textContent).not.toContain("asking for a password");
+  await clickButton("Resume Broadcast");
+  expect(document.querySelector('[aria-label="Turn off Broadcast"]')?.textContent).toBe("Broadcast · Web");
+
+  // The preset groups keep their shortcuts.
+  await broadcastShortcut();
+  expect(broadcastMarks()).toEqual(["pane-other"]);
+  expect(document.querySelector('[aria-label="Turn off Broadcast"]')?.textContent).toBe("Broadcast · This tab");
+
+  const saved = () => getSetting(workspaceLayoutSetting).broadcastGroups;
+  expect(saved()).toEqual([{ id: expect.any(String), name: "Web", paneIds: ["b", "other"] }]);
+  await act(async () => document.getElementById("tab-work")!.click());
+  await focusPane("a");
+  await paletteAction("Add to Broadcast group: Web");
+  await paletteAction("Leave Broadcast group: Web");
+  expect(groupTags()).toEqual([["pane-other", "Web"], ["pane-b", "Web"]]);
+  await paletteAction("New Broadcast group…");
+  expect(dialog()!.querySelector("input")!.value).toBe("Group 2");
+  await clickButton("Create group");
+  expect(groupTags()).toEqual([["pane-other", "Web"], ["pane-a", "Group 2"], ["pane-b", "Web"]]);
+  // A group whose last Terminal closes is gone.
+  await closePaneShortcut();
+  await focusPane("b");
+  await openPalette();
+  await search(paletteSearch(), "Broadcast group");
+  expect(paletteOptions().map((option) => option.textContent)).toEqual(["New Broadcast group…", "Leave Broadcast group: Web", "Broadcast to group: Web"]);
+  await act(async () => paletteSearch().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await closePaneShortcut();
+  expect(groupTags()).toEqual([["pane-other", "Web"]]);
+  expect(saved()).toEqual([{ id: expect.any(String), name: "Web", paneIds: ["other"] }]);
+});
+
+it("takes the Terminals of a tab moved to another Window out of its groups, keeping them if the move fails", async () => {
+  enableDesktopWindow();
+  await render(workspace(
+    { type: "open", tabId: "other", pane: local("other") },
+    { type: "open", tabId: "work", pane: local("a") },
+  ));
+  await paletteAction("New Broadcast group…");
+  await clickButton("Create group");
+  await act(async () => document.getElementById("tab-other")!.click());
+  await paletteAction("Add to Broadcast group: Group 1");
+  await paletteAction("Broadcast to group: Group 1");
+  expect(broadcastMarks()).toEqual(["pane-other", "pane-a"]);
+
+  let fail!: (error: Error) => void;
+  fakeTabMove = new Promise((_, reject) => { fail = reject; });
+  await selectTabMenu("other", "Move to New Window");
+  // The handoff keeps every membership until it completes.
+  expect(groupTags()).toEqual([["pane-other", "Group 1"], ["pane-a", "Group 1"]]);
+  await act(async () => fail(new Error("no Window")));
+  await clickButton("Dismiss notification: Could not move the tab to a new Window.");
+  expect(groupTags()).toEqual([["pane-other", "Group 1"], ["pane-a", "Group 1"]]);
+  expect(broadcastMarks()).toEqual(["pane-other", "pane-a"]);
+
+  fakeTabMove = Promise.resolve();
+  await selectTabMenu("other", "Move to New Window");
+  expect(tabIds()).toEqual(["tab-work"]);
+  expect(groupTags()).toEqual([["pane-a", "Group 1"]]);
+  expect(getSetting(workspaceLayoutSetting).broadcastGroups).toEqual([{ id: expect.any(String), name: "Group 1", paneIds: ["a"] }]);
+  expect(document.querySelector('[aria-label="Turn off Broadcast"]')?.textContent).toBe("Broadcast · Group 1");
+});
+
+it("joins and starts a Broadcast group from the Terminal menu", async () => {
+  renderTerminalMenu = true;
+  await render(workspace(
+    { type: "open", tabId: "work", pane: local("a") },
+    { type: "split", pane: local("b"), orientation: "horizontal" },
+  ));
+  const openSubmenu = async (paneId: string) => {
+    await openTerminalMenu(paneId);
+    const item = contextMenuItem("Broadcast");
+    await act(async () => {
+      item.focus();
+      item.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+  };
+  await openSubmenu("b");
+  await act(async () => contextMenuItem("New group…").click());
+  await clickButton("Create group");
+  expect(groupTags()).toEqual([["pane-b", "Group 1"]]);
+
+  await openSubmenu("a");
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    .find((item) => item.textContent === "Group 1")!.click());
+  expect(groupTags()).toEqual([["pane-a", "Group 1"], ["pane-b", "Group 1"]]);
+  await openSubmenu("a");
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
+    .find((item) => item.textContent === "Broadcast to Group 1")!.click());
+  expect(broadcastMarks()).toEqual(["pane-a", "pane-b"]);
 });
 
 async function openPalette() {

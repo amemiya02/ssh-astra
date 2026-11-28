@@ -1,15 +1,14 @@
 import { createStore } from "zustand/vanilla";
 import { defineSection, getSetting, setSetting } from "@/lib/storage";
+import { mentionsSecret } from "./secret-prompts";
 import { terminalPasteInput } from "./terminal-input";
 import { triggerSetting, type Trigger, type TriggerAction } from "./triggers";
 
 type SendAction = Extract<TriggerAction, { type: "send" }>;
 
-/** Words of a line that asks for a password, passphrase or one-time code: a send Trigger never answers one. */
-const secretPrompt = /\b(?:pass(?:word|phrase|code)|pin|otp|one[- ]time|verification code|2fa|mfa)\b|密码|密碼|口令|验证码|驗證碼|パスワード|暗証/iu;
-
+/** A line that mentions a password, passphrase or one-time code (`secretPromptWords`): a send Trigger never answers one. */
 export function looksLikeSecretPrompt(line: string): boolean {
-  return secretPrompt.test(line);
+  return mentionsSecret(line);
 }
 
 /**

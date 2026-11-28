@@ -38,6 +38,7 @@ import { coalesceResizes } from "./terminal-resize";
 import { terminalSetting } from "./terminal-prefs";
 import { notifyTrigger, watchTerminalBell } from "./terminal-notifications";
 import { looksLikeSecretPrompt, triggerSendApprovals, triggerSendInput } from "./trigger-send";
+import { registerBroadcastWriter } from "./xterm-broadcast";
 import { triggerSetting, type Trigger, type TriggerAction } from "./triggers";
 import { attachTriggers } from "./xterm-triggers";
 import { restoreSavedScreen, saveScreenWhenIdle, savedScreens } from "./screen-history";
@@ -166,6 +167,8 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     };
 
     const start = (cwd?: string, moved?: ReturnType<typeof incomingPane>) => {
+      // A restarted shell replaces the one that ended: a running Broadcast keeps it out until it rejoins.
+      const newShell = waitingForRestart;
       waitingForRestart = false;
       xterm.options.cursorBlink = true;
       // The exit message can arrive before the open call resolves; this shell must not be adopted then.
@@ -294,16 +297,15 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
             pendingInput = "";
           }
           if (broadcast && tabId !== undefined && paneId !== undefined) {
-            unregisterWriter = broadcast.register(
-              tabId, paneId, (data) => browse.active ? undefined : writeTerminal(opened, data),
-              () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
-              () => xterm.buffer.active.type === "alternate",
+            unregisterWriter = registerBroadcastWriter(broadcast, xterm, {
+              tabId, paneId, newShell,
+              write: (data) => browse.active ? undefined : writeTerminal(opened, data),
               // Inside WSL the shell is not the program the app started, so it has no known rules.
-              {
+              details: {
                 shell: wslDistribution ? undefined : shellProgram, cwd: () => lastCwd, selection: () => xterm.getSelection(),
                 watchOutput: outputWatch.watch,
               },
-            );
+            });
           }
           if (paneId !== undefined) {
             unregisterMove = registerMovableTerminal(paneId, opened, xterm, () => ({
