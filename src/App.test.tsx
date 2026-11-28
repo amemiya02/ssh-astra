@@ -2377,7 +2377,7 @@ it("masks Host details and tab titles while raw address searches still find the 
   await search(paletteSearch(), host.address);
   const results = paletteOptions();
   expect(results).toHaveLength(2);
-  expect(results[0]?.textContent).toBe("Quick connect");
+  expect(results[0]?.textContent).toMatch(/^Connect to host-[0-9a-f]{6}\.example\.com$/);
   expect(results[1]?.textContent).toContain(host.name);
   for (const result of results) {
     expect(result.outerHTML).not.toContain(host.address);

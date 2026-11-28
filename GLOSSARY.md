@@ -33,7 +33,7 @@ One live, authenticated SSH transport to a Host; it carries every Terminal and F
 _Avoid_: Session, link
 
 **Connection details**:
-The timed record of a remote Terminal's current Connection: each step of each hop with its result, the questions asked and how they were answered (never what was typed), state changes and the final error. Kept in memory only and started over when the Connection drops; addresses are hidden in privacy mode.
+The timed record of a remote Terminal's current Connection: each step of each hop with its result, the questions asked and how they were answered (never what was typed), state changes and the final error. Kept in memory only and started over when the Connection drops; addresses show their stand-ins in privacy mode.
 _Avoid_: Connection log, debug log
 
 **Known host**:
@@ -128,6 +128,10 @@ _Avoid_: Sequence number, cursor
 **Saved screen**:
 A Terminal pane's screen and scrollback, kept on this computer while its output pauses and shown again when the app restarts (screen history restore), before the pane's new shell or its Durable Terminal's output from where the screen ends. Never kept in privacy mode, deleted with its pane (once a closed tab can no longer be reopened), never part of a Backup.
 _Avoid_: Session restore, snapshot (in UI copy)
+
+**Stand-in address**:
+What privacy mode shows in place of an address: one of the same family from the ranges reserved for documentation (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32, names under example.com), the same for the same address everywhere for the whole run, never saved. Terminal screens are not rewritten.
+_Avoid_: Fake address (in UI copy), masked address
 
 **Recording**:
 A timed record of a Terminal's output and size changes that can be replayed with an asciicast player.
