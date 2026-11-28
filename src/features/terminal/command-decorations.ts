@@ -25,6 +25,9 @@ interface Options {
   enabled: boolean;
 }
 
+/** How long a command revealed from the Command outline stays highlighted. */
+const defaultHighlightMs = 1200;
+
 /** xterm's default scrollbar width, so turning the ruler on leaves the columns as they were. */
 const rulerWidth = 14;
 
@@ -40,11 +43,20 @@ export function attachCommandDecorations(
   options: Options & {
     onHover?(mark: CommandMark | undefined, element?: HTMLElement): void;
     onClick?(mark: CommandMark, element: HTMLElement): void;
+    highlightMs?: number;
   },
 ) {
   let { colors, enabled } = options;
   const shown = new Map<CommandMark, { decoration: IDecoration; state: CommandMarkState }>();
   let hovered: CommandMark | undefined;
+  let highlight: { decoration: IDecoration; timer: ReturnType<typeof setTimeout> } | undefined;
+
+  const clearHighlight = () => {
+    if (!highlight) return;
+    clearTimeout(highlight.timer);
+    highlight.decoration.dispose();
+    highlight = undefined;
+  };
 
   const leave = (view: CommandMark) => {
     if (hovered !== view) return;
@@ -115,12 +127,30 @@ export function attachCommandDecorations(
   sync();
 
   return {
+    /** Scrolls to a command and highlights its prompt and command line for a moment; false if it cannot be shown. */
+    reveal(view: CommandMark): boolean {
+      const shownAt = marks.reveal(view);
+      if (!shownAt) return false;
+      clearHighlight();
+      const decoration = xterm.registerDecoration({ marker: shownAt.marker, width: xterm.cols, height: shownAt.rows });
+      if (!decoration) return true;
+      decoration.onRender((element) => {
+        element.classList.add("terminal-command-highlight");
+        element.setAttribute("aria-hidden", "true");
+      });
+      const timer = setTimeout(() => {
+        if (highlight?.decoration === decoration) clearHighlight();
+      }, options.highlightMs ?? defaultHighlightMs);
+      highlight = { decoration, timer };
+      return true;
+    },
     update(next: Options) {
       if (next.colors !== colors) [...shown.keys()].forEach(remove);
       ({ colors, enabled } = next);
       sync();
     },
     dispose() {
+      clearHighlight();
       unsubscribe();
       onScroll.dispose();
       [...shown.keys()].forEach(remove);

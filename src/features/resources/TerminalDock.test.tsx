@@ -8,7 +8,9 @@ import { watchResources, type ResourceEvent, type ResourceSnapshot } from "@/lib
 import { setSetting } from "@/lib/storage";
 import type { ResourceHistories } from "./resource-history";
 import { resourceSetting, type ResourceInterval } from "./resource-settings";
-import { TerminalDock } from "./TerminalDock";
+import { TerminalDock, type TerminalDockView } from "./TerminalDock";
+import { paletteActions } from "@/features/palette/palette-actions";
+import { commandOutlines } from "@/features/terminal/command-outline";
 
 vi.mock("@/lib/ipc/resources", () => ({ watchResources: vi.fn() }));
 
@@ -36,8 +38,9 @@ it("watches only the visible Resource panel for the active Terminal and discards
   const render = (terminalId: number | null, resources: boolean, collapsed = false, moving = false, generation = 0) =>
     act(() => root.render(
       <TooltipProvider>
-        <FilePanelDockContext value={{ dock: "right", collapsed, collapse() {} }}>
-          <TerminalDock terminalId={terminalId} generation={generation} resources={resources} paused={moving} onSelect={select}
+        <FilePanelDockContext value={{ dock: "right", collapsed, collapse() {}, expand() {} }}>
+          <TerminalDock paneId="pane" terminalId={terminalId} generation={generation} view={resources ? "resources" : "files"}
+            paused={moving} onSelect={select}
             histories={histories}>
             <div>File listing</div>
           </TerminalDock>
@@ -53,7 +56,7 @@ it("watches only the visible Resource panel for the active Terminal and discards
     act(() => resourcesTab.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
     expect(select).not.toHaveBeenCalled();
     act(() => resourcesTab.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(select).toHaveBeenCalledWith(true);
+    expect(select).toHaveBeenCalledWith("resources");
     render(1, true);
     expect(subscriptions.map(({ id }) => id)).toEqual([1]);
     expect(subscriptions[0]?.interval).toBe(2);
@@ -116,4 +119,53 @@ it("watches only the visible Resource panel for the active Terminal and discards
     act(() => root.unmount());
     visibility.mockRestore();
   }
+});
+
+it("keeps the Command outline unmounted until it is the shown tab, and opens it from the palette", () => {
+  const subscribe = vi.fn(() => () => {});
+  const unregister = commandOutlines.register("pane", {
+    marks: { commands: () => [], subscribe, outputText: () => undefined },
+    reveal: () => false,
+    rerun: () => false,
+  });
+  const select = vi.fn();
+  const expand = vi.fn();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (view: TerminalDockView, collapsed = false) => act(() => root.render(
+    <TooltipProvider>
+      <FilePanelDockContext value={{ dock: "right", collapsed, collapse() {}, expand }}>
+        <TerminalDock paneId="pane" terminalId={1} view={view} paused={false} onSelect={select} histories={new Map()}>
+          <div>File listing</div>
+        </TerminalDock>
+      </FilePanelDockContext>
+    </TooltipProvider>,
+  ));
+  const outline = () => container.querySelector('[aria-label="Command outline"]');
+
+  try {
+    render("files");
+    expect(outline()).toBeNull();
+    expect(subscribe).not.toHaveBeenCalled();
+    const tab = Array.from(container.querySelectorAll('[role="tab"]')).find((node) => node.textContent === "Commands")!;
+    act(() => tab.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(select).toHaveBeenLastCalledWith("outline");
+
+    render("outline");
+    expect(outline()).not.toBeNull();
+    expect(subscribe).toHaveBeenCalledOnce();
+    expect(container.querySelector('button[aria-label="Hide Command outline"]')).not.toBeNull();
+    render("outline", true);
+    expect(outline()).toBeNull();
+
+    const show = paletteActions.list().find((action) => action.id === "terminal.commandOutline")!;
+    expect(show.title).toBe("Show Command outline");
+    act(() => show.run());
+    expect(select).toHaveBeenLastCalledWith("outline");
+    expect(expand).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    unregister();
+  }
+  expect(paletteActions.list().find((action) => action.id === "terminal.commandOutline")).toBeUndefined();
 });

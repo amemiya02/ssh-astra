@@ -985,6 +985,19 @@
       "copyCommandAndOutput": "复制命令和输出",
       "rerun": "重新执行"
     },
+    "commandOutline": {
+      "title": "命令大纲",
+      "tab": "命令",
+      "show": "显示命令大纲",
+      "hide": "隐藏命令大纲",
+      "filter": "过滤命令",
+      "empty": "还没有执行过命令。",
+      "noMatches": "没有匹配的命令。",
+      "needsShellIntegration": "此终端的 Shell 集成可用后，执行过的命令会列在这里。",
+      "unknownCommand": "未知命令",
+      "noOutput": "没有输出",
+      "actions": "命令操作"
+    },
     "imagePaste": {
       "failed": "无法保存或粘贴剪贴板图片。"
     },

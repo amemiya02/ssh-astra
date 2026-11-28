@@ -985,6 +985,19 @@
       "copyCommandAndOutput": "複製命令和輸出",
       "rerun": "重新執行"
     },
+    "commandOutline": {
+      "title": "命令大綱",
+      "tab": "命令",
+      "show": "顯示命令大綱",
+      "hide": "隱藏命令大綱",
+      "filter": "篩選命令",
+      "empty": "尚未執行任何命令。",
+      "noMatches": "沒有符合的命令。",
+      "needsShellIntegration": "此終端機的 Shell 整合可用後，執行過的命令會列在這裡。",
+      "unknownCommand": "未知的命令",
+      "noOutput": "沒有輸出",
+      "actions": "命令操作"
+    },
     "imagePaste": {
       "failed": "無法儲存或貼上剪貼簿圖片。"
     },

@@ -985,6 +985,19 @@
       "copyCommandAndOutput": "Copy command and output",
       "rerun": "Run again"
     },
+    "commandOutline": {
+      "title": "Command outline",
+      "tab": "Commands",
+      "show": "Show Command outline",
+      "hide": "Hide Command outline",
+      "filter": "Filter commands",
+      "empty": "No commands yet.",
+      "noMatches": "No matching commands.",
+      "needsShellIntegration": "Commands appear here once Shell integration is available in this Terminal.",
+      "unknownCommand": "Unknown command",
+      "noOutput": "No output",
+      "actions": "Command actions"
+    },
     "imagePaste": {
       "failed": "Could not save or paste the clipboard image."
     },

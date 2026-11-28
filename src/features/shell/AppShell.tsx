@@ -108,8 +108,10 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dock]);
 
+  // The dock runs the latest expand without changing identity on every render.
+  const expandFilesRef = useRef(() => {});
   const filePanelDock = useMemo(
-    () => ({ dock, collapsed: filesCollapsed, collapse: () => filesRef.current?.collapse() }),
+    () => ({ dock, collapsed: filesCollapsed, collapse: () => filesRef.current?.collapse(), expand: () => expandFilesRef.current() }),
     [dock, filesCollapsed, filesRef],
   );
 
@@ -132,6 +134,7 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
   const toggleFilesRef = useRef(() => {});
   useEffect(() => {
     toggleFilesRef.current = () => toggle(filesRef, filesCollapsed, defaultFilesSize[dock]);
+    expandFilesRef.current = () => { if (filesCollapsed) toggle(filesRef, true, defaultFilesSize[dock]); };
   });
   usePaletteActions(
     useMemo(

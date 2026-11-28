@@ -198,6 +198,24 @@
   background: var(--command-mark-color);
 }
 
+/* A command revealed from the Command outline: its prompt and command line, for a moment. */
+.xterm .terminal-command-highlight {
+  pointer-events: none;
+  background: color-mix(in oklch, var(--primary) 22%, transparent);
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .xterm .terminal-command-highlight {
+    animation: terminal-command-highlight 1200ms ease-out both;
+  }
+}
+
+@keyframes terminal-command-highlight {
+  0%, 60% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
 .xterm .terminal-history-suggestion {
   direction: ltr;
   unicode-bidi: isolate-override;

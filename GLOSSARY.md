@@ -65,6 +65,10 @@ _Avoid_: Shell history, which belongs to the shell
 The place of one executed command in a Terminal's screen history: its prompt, command line, directory, where its output starts and ends, its start and end times and its exit code. It exists only while Shell integration is available, and goes away when its lines are trimmed from the screen history.
 _Avoid_: Block, cell
 
+**Command outline**:
+The Commands tab beside a remote Terminal: a list of that Terminal's Command marks, newest first, to filter by command line, jump to, copy from or run again.
+_Avoid_: Command history, which is saved per Host; command list, blocks panel
+
 **Local terminal**:
 A Terminal running a shell on the user's own machine, with no Connection.
 _Avoid_: Local session

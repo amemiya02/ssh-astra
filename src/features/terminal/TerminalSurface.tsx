@@ -29,6 +29,7 @@ import { readAgentScreen } from "./agent-screen";
 import { attachCommandDecorations, type CommandDecorations } from "./command-decorations";
 import { attachCommandMarks, type CommandMark, type CommandMarks } from "./command-marks";
 import { CommandMarkMenu } from "./CommandMarkMenu";
+import { commandOutlines } from "./command-outline";
 import { CommandMarkTooltip } from "./CommandMarkTooltip";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { terminalPasteInput } from "./terminal-input";
@@ -232,13 +233,23 @@ export function TerminalSurface({
     });
     suggestionsRef.current = suggestions;
     // Runs a command line again, only at an empty prompt of this Terminal (never through Broadcast).
-    rerunRef.current = (commandLine) => {
+    const rerun = (commandLine: string) => {
       if (id === undefined || !connected || exited || lifetime.signal.aborted || movingSourcePane(paneId) ||
         xterm.buffer.active.type !== "normal" || !shellIntegration.get(paneId).atEmptyPrompt) return false;
       const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
       void sendInput(id, terminalPasteInput(commandLine, bracketed, true), generation).catch(() => undefined);
       return true;
     };
+    rerunRef.current = rerun;
+    const unregisterOutline = commandOutlines.register(paneId, {
+      marks,
+      reveal: (mark) => decorations.reveal(mark),
+      rerun: (commandLine) => {
+        if (!rerun(commandLine)) return false;
+        xterm.focus();
+        return true;
+      },
+    });
     const completion = trackTerminalCompletion(xterm, {
       enabled: () => getSetting(terminalSetting).completionList && activeRef.current && !lifetime.signal.aborted,
       source: () => {
@@ -489,6 +500,7 @@ export function TerminalSurface({
       xtermRef.current = null;
       rerunRef.current = null;
       decorationsRef.current = null;
+      unregisterOutline();
       setMarkMenu(undefined);
       decorations.dispose();
       marks.dispose();

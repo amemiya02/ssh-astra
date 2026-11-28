@@ -44,6 +44,9 @@ function singletonKey(pane: PaneKind): string | undefined {
   }
 }
 
+/** Which tab a remote Terminal's dock shows: File panel, Resource panel or Command outline. */
+export type TerminalDockView = "files" | "resources" | "outline";
+
 /** One Terminal in a tab. A tab has one pane, or several side by side when split. */
 export type Pane = {
   id: string;
@@ -55,8 +58,8 @@ export type Pane = {
   terminalId?: TerminalId;
   /** Changes when a remote pane leaves a connected shell. */
   connectionGeneration?: number;
-  /** The user selected the Resource panel in this Window. */
-  showResources?: boolean;
+  /** The dock tab the user selected for this pane in this Window; Files when unset. */
+  dockView?: TerminalDockView;
   /** A registered Terminal that opened on a saved Host. */
   savedHostTerminal?: boolean;
   /** A remote pane waiting for a manual click after restore or for its turn in the startup queue. */
@@ -125,7 +128,7 @@ export type TabsAction =
   | { type: "connectRestoredPane"; paneId: string }
   | { type: "retitle"; paneId: string; title: string }
   | { type: "attachRemoteTerminal"; paneId: string; id: TerminalId | null; savedHost: boolean }
-  | { type: "showResources"; paneId: string; show: boolean }
+  | { type: "showDockView"; paneId: string; view: TerminalDockView }
   | { type: "localCwd"; paneId: string; cwd: string }
   | { type: "status"; paneId: string; status: ConnectionStatus; reconnecting?: ReconnectProgress };
 
@@ -399,9 +402,9 @@ export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
       return updatePane(state, action.paneId, (pane) => pane.kind === "remote-terminal"
         ? { ...pane, terminalId: action.id ?? undefined, savedHostTerminal: action.savedHost }
         : pane);
-    case "showResources":
+    case "showDockView":
       return updatePane(state, action.paneId, (pane) => pane.kind === "remote-terminal"
-        ? { ...pane, showResources: action.show }
+        ? { ...pane, dockView: action.view }
         : pane);
     case "localCwd":
       return updatePane(state, action.paneId, (pane) => pane.kind === "local-terminal" ? { ...pane, cwd: action.cwd } : pane);
@@ -513,7 +516,7 @@ function replaceLeaf(layout: PaneLayout, paneId: string, replace: (pane: Pane) =
 /** A moved tab receives fresh renderer attachments and dock choices in its destination Window. */
 export function movedTabLayout(layout: PaneLayout): PaneLayout {
   return mapLeaves(layout, (leaf) => leaf.pane.kind === "remote-terminal"
-    ? { ...leaf, pane: { ...leaf.pane, terminalId: undefined, connectionGeneration: undefined, showResources: undefined } }
+    ? { ...leaf, pane: { ...leaf.pane, terminalId: undefined, connectionGeneration: undefined, dockView: undefined } }
     : leaf)!;
 }
 
