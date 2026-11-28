@@ -3,8 +3,15 @@ import { createStore } from "zustand/vanilla";
 import { looksLikePasswordPrompt } from "@/features/terminal/secret-prompts";
 import { terminalPasteInput } from "@/features/terminal/terminal-input";
 
+/** The two preset groups: the focused Terminal's tab, and the whole Window. */
 export type BroadcastScope = "tab" | "window";
-type Mode = { scope: BroadcastScope; tabId: string };
+/** A named set of a Window's Terminals that Broadcast can be limited to. A Terminal is in at most one. */
+export interface BroadcastGroup {
+  id: string;
+  name: string;
+  paneIds: readonly string[];
+}
+type Mode = { scope: BroadcastScope; tabId: string } | { scope: "group"; groupId: string };
 /** What a Snippet reads from the Terminal it types into. */
 export interface WriterDetails {
   /** The shell program (a name or path), when the app knows it: a Local terminal's. */
@@ -43,32 +50,55 @@ type Writer = {
 interface State {
   mode: Mode | null;
   writers: ReadonlyMap<string, Writer>;
-  /** A recipient's screen asks for a password: input reaches the focused Terminal only until `resume()`. */
-  paused: { paneId: string } | null;
+  /**
+   * Input reaches the focused Terminal only until `resume()`: a recipient's screen asks for a
+   * password (`paneId`), or the user paused Broadcast (`byUser`).
+   */
+  paused: { paneId: string } | { byUser: true } | null;
   /** Panes whose shell was replaced while Broadcast was on: out of it until `rejoin(paneId)` or a new Broadcast. */
   left: ReadonlySet<string>;
+  /** This Window's named groups, saved with its layout. */
+  groups: readonly BroadcastGroup[];
 }
 
-export function isBroadcastRecipient({ mode, writers, left }: State, paneId: string): boolean {
+/** The named group the pane belongs to. */
+export function broadcastGroupOf({ groups }: Pick<State, "groups">, paneId: string): BroadcastGroup | undefined {
+  return groups.find((group) => group.paneIds.includes(paneId));
+}
+
+/** The pane's shell is in the running Broadcast's group (whether or not it left it). */
+function inBroadcastGroup(state: State, paneId: string): boolean {
+  const { mode, writers } = state;
   const writer = writers.get(paneId);
-  return !!writer && !!mode && !left.has(paneId) && (mode.scope === "window" || mode.tabId === writer.tabId);
+  if (!writer || !mode) return false;
+  if (mode.scope === "group") return broadcastGroupOf(state, paneId)?.id === mode.groupId;
+  return mode.scope === "window" || mode.tabId === writer.tabId;
+}
+
+export function isBroadcastRecipient(state: State, paneId: string): boolean {
+  return !state.left.has(paneId) && inBroadcastGroup(state, paneId);
 }
 
 /** The pane is out of the running Broadcast because its shell was replaced (`rejoin` brings it back). */
-export function leftBroadcast({ mode, writers, left }: State, paneId: string): boolean {
-  const writer = writers.get(paneId);
-  return !!writer && !!mode && left.has(paneId) && (mode.scope === "window" || mode.tabId === writer.tabId);
+export function leftBroadcast(state: State, paneId: string): boolean {
+  return state.left.has(paneId) && inBroadcastGroup(state, paneId);
 }
 
-/** One in-memory Broadcast per window. A registration belongs to one live shell. */
-export function createBroadcast() {
-  const store = createStore<State>(() => ({ mode: null, writers: new Map(), paused: null, left: new Set() }));
+/** One in-memory Broadcast per window, starting with the window's saved `groups`. A registration belongs to one live shell. */
+export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
+  const store = createStore<State>(() => ({ mode: null, writers: new Map(), paused: null, left: new Set(), groups }));
   let activePaneId: string | undefined;
   let openPanes: ReadonlySet<string> = new Set();
   /** The prompt each pane showed when the user resumed: it does not pause Broadcast again. */
   const resumedOver = new Map<string, string>();
 
   const stop = () => store.setState({ mode: null, paused: null, left: new Set() });
+  /** A new Broadcast: every Terminal joins, and any one already asking for a password pauses it. */
+  function start(mode: Mode) {
+    resumedOver.clear();
+    store.setState({ mode, paused: null, left: new Set() });
+    checkPrompts(recipients().map(([id]) => id));
+  }
   const promptOn = (writer: Writer): string | undefined => {
     const line = writer.cursorLine?.();
     return line && looksLikePasswordPrompt(line.text) ? `${line.row}\n${line.text}` : undefined;
@@ -110,7 +140,8 @@ export function createBroadcast() {
       livePeerEntries() {
         const current = store.getState();
         if (current.mode !== mode || current.paused) return [];
-        return peers.filter(([id, writer]) => openPanes.has(id) && current.writers.get(id) === writer);
+        return peers.filter(([id, writer]) =>
+          openPanes.has(id) && current.writers.get(id) === writer && isBroadcastRecipient(current, id));
       },
       livePeers() {
         return this.livePeerEntries().map(([, writer]) => writer);
@@ -118,14 +149,61 @@ export function createBroadcast() {
     };
   }
 
+  /** Saves `groups` without empty ones; a Broadcast to a group that is gone stops. */
+  function setGroups(next: readonly BroadcastGroup[]) {
+    const groups = next.filter((group) => group.paneIds.length > 0);
+    const { mode } = store.getState();
+    store.setState({ groups });
+    if (mode?.scope === "group" && !groups.some((group) => group.id === mode.groupId)) stop();
+  }
+  /** `paneId` leaves its named group, then joins `groupId`'s (none for `null`). */
+  function moveToGroup(paneId: string, groupId: string | null, created?: BroadcastGroup) {
+    const groups = [...store.getState().groups, ...(created ? [created] : [])].map((group) => {
+      const others = group.paneIds.filter((id) => id !== paneId);
+      if (group.id === groupId) return { ...group, paneIds: [...others, paneId] };
+      return others.length === group.paneIds.length ? group : { ...group, paneIds: others };
+    });
+    setGroups(groups);
+    checkPrompts([paneId]);
+  }
+
   return {
     store,
     stop,
+    /** Makes a named group holding `paneId` (taken out of its previous group), and returns its id. */
+    createGroup(name: string, paneId: string): string {
+      const id = crypto.randomUUID();
+      moveToGroup(paneId, id, { id, name, paneIds: [] });
+      return id;
+    },
+    /** Moves `paneId` into an existing group, or out of every group with `null`. */
+    joinGroup(paneId: string, groupId: string | null) {
+      if (groupId !== null && !store.getState().groups.some((group) => group.id === groupId)) return;
+      moveToGroup(paneId, groupId);
+    },
+    /** Keeps only the Terminals still in this Window's tabs (closed ones and ones moved away leave). */
+    keepGroupMembers(paneIds: readonly string[]) {
+      const open = new Set(paneIds);
+      const { groups } = store.getState();
+      if (groups.every((group) => group.paneIds.every((id) => open.has(id)))) return;
+      setGroups(groups.map((group) => ({ ...group, paneIds: group.paneIds.filter((id) => open.has(id)) })));
+    },
+    /** Starts Broadcast to a named group, or stops it when it is the one running. */
+    toggleGroup(groupId: string) {
+      const { mode, groups } = store.getState();
+      if (mode?.scope === "group" && mode.groupId === groupId) stop();
+      else if (groups.some((group) => group.id === groupId)) start({ scope: "group", groupId });
+    },
+    /** Holds every Broadcast relay until `resume()`. */
+    pause() {
+      const { mode, paused } = store.getState();
+      if (mode && !paused) store.setState({ paused: { byUser: true } });
+    },
     updateWorkspace(paneId: string | undefined, tabIds: readonly string[], paneIds: readonly string[]) {
       activePaneId = paneId;
       openPanes = new Set(paneIds);
       const { mode, left } = store.getState();
-      if (mode && !tabIds.includes(mode.tabId)) stop();
+      if (mode && mode.scope !== "group" && !tabIds.includes(mode.tabId)) stop();
       else if ([...left].some((id) => !openPanes.has(id))) {
         store.setState({ left: new Set([...left].filter((id) => openPanes.has(id))) });
       }
@@ -133,12 +211,7 @@ export function createBroadcast() {
     toggle(scope: BroadcastScope, tabId: string) {
       const { mode } = store.getState();
       if (mode?.scope === scope && (scope === "window" || mode.tabId === tabId)) stop();
-      else {
-        // A new Broadcast: every Terminal joins, and any one already asking for a password pauses it.
-        resumedOver.clear();
-        store.setState({ mode: { scope, tabId }, paused: null, left: new Set() });
-        checkPrompts(recipients().map(([id]) => id));
-      }
+      else start({ scope, tabId });
     },
     /** Goes on after a pause; the prompts showing now no longer pause it, a later one does. */
     resume() {

@@ -36,7 +36,9 @@ import { browseModes, useBrowseMode } from "@/features/terminal/browse-mode";
 import { terminalSetting, zoomTerminalFont } from "@/features/terminal/terminal-prefs";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
 import { terminalOutputKinds, terminalOutputs } from "@/features/terminal/terminal-outputs";
-import { createBroadcast, leftBroadcast, type BroadcastScope } from "@/features/workspace/broadcast";
+import { broadcastGroupOf, createBroadcast, leftBroadcast, type BroadcastGroup, type BroadcastScope } from "@/features/workspace/broadcast";
+import { NewBroadcastGroupDialog } from "@/features/workspace/BroadcastGroups";
+import { requestNewBroadcastGroup } from "@/features/workspace/broadcast-group-requests";
 import { interruptionCounts } from "@/features/workspace/interruption-counts";
 import { MacosMenu } from "@/features/workspace/MacosMenu";
 import { paneNeighbors } from "@/features/workspace/pane-layout";
@@ -110,8 +112,10 @@ function nextQueuedOrder(tabs: readonly Tab[]): number {
  * Composes one Window. Each slot of `AppShell` is owned by a feature:
  * Host list (features/hosts), tabs and splits (features/workspace), File panel (features/files).
  */
-export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
+export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWindows, incomingMove }: {
   initialTabs: TabsState;
+  /** The Window's saved Broadcast groups, holding only panes of `initialTabs`. */
+  initialBroadcastGroups?: readonly BroadcastGroup[];
   startupTabsAcrossWindows?: readonly TabsState[] | null;
   incomingMove?: Promise<void>;
 }) {
@@ -192,15 +196,21 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
   const focusedBrowsing = useBrowseMode(focusedPane?.id);
   const focusedOutput = useStore(terminalOutputs.store, (snapshot) => focusedPaneId ? snapshot.get(focusedPaneId) : undefined);
   const hasFocusedTerminal = focusedPane?.kind === "local-terminal" || focusedPane?.kind === "remote-terminal";
-  const [broadcast] = useState(createBroadcast);
+  const [broadcast] = useState(() => createBroadcast(initialBroadcastGroups));
   const [tabActivity] = useState(createTabActivity);
   useEffect(() => tabActivity.listen(), [tabActivity]);
   const broadcastMode = useStore(broadcast.store, (snapshot) => snapshot.mode);
-  const broadcastPaused = useStore(broadcast.store, (snapshot) => snapshot.paused !== null);
+  const broadcastPaused = useStore(broadcast.store, (snapshot) =>
+    snapshot.paused === null ? undefined : "byUser" in snapshot.paused ? "user" as const : "prompt" as const);
+  const broadcastGroups = useStore(broadcast.store, (snapshot) => snapshot.groups);
+  const focusedGroup = focusedPaneId === undefined ? undefined : broadcastGroupOf({ groups: broadcastGroups }, focusedPaneId);
+  const broadcastGroupName = broadcastMode?.scope === "group"
+    ? broadcastGroups.find((group) => group.id === broadcastMode.groupId)?.name
+    : undefined;
   const focusedLeftBroadcast = useStore(broadcast.store, (snapshot) =>
     focusedPaneId !== undefined && leftBroadcast(snapshot, focusedPaneId));
   useEffect(() => {
-    if (broadcastPaused) showToast((t) => t("broadcast.pausedToast"));
+    if (broadcastPaused === "prompt") showToast((t) => t("broadcast.pausedToast"));
   }, [broadcastPaused]);
   useLayoutEffect(() => {
     const tabIds = tabs.map((tab) => tab.id);
@@ -210,6 +220,8 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
       tabIds,
       moving ? [] : tabs.flatMap((tab) => tabPanes(tab).map((pane) => pane.id)),
     );
+    // Closed Terminals, and those of a tab moved to another Window, leave their groups.
+    broadcast.keepGroupMembers(tabs.flatMap((tab) => tabPanes(tab).map((pane) => pane.id)));
   }, [activeId, broadcast, focusedPaneId, moving, tabActivity, tabs]);
 
   const toggleBroadcast = useCallback((scope: BroadcastScope) => {
@@ -235,6 +247,33 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
       title: t("broadcast.turnOff"),
       run: broadcast.stop,
     }] : []),
+    ...(focusedGroup && hasFocusedTerminal && !(broadcastMode?.scope === "group" && broadcastMode.groupId === focusedGroup.id) ? [{
+      id: "broadcast.group",
+      title: t("broadcast.toGroup", { name: focusedGroup.name }),
+      run: () => broadcast.toggleGroup(focusedGroup.id),
+    }] : []),
+    ...(broadcastMode && !broadcastPaused ? [{
+      id: "broadcast.pause",
+      title: t("broadcast.pause"),
+      run: broadcast.pause,
+    }] : []),
+    ...(hasFocusedTerminal && focusedPaneId !== undefined ? [
+      {
+        id: "broadcast.newGroup",
+        title: t("broadcast.groups.newAction"),
+        run: () => requestNewBroadcastGroup(focusedPaneId),
+      },
+      ...broadcastGroups.filter((group) => group !== focusedGroup).map((group) => ({
+        id: `broadcast.join.${group.id}`,
+        title: t("broadcast.groups.join", { name: group.name }),
+        run: () => broadcast.joinGroup(focusedPaneId, group.id),
+      })),
+      ...(focusedGroup ? [{
+        id: "broadcast.leave",
+        title: t("broadcast.groups.leave", { name: focusedGroup.name }),
+        run: () => broadcast.joinGroup(focusedPaneId, null),
+      }] : []),
+    ] : []),
     ...(broadcastPaused ? [{
       id: "broadcast.resume",
       title: t("broadcast.resume"),
@@ -245,17 +284,17 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
       title: t("broadcast.rejoin"),
       run: () => broadcast.rejoin(focusedPaneId),
     }] : []),
-  ], [activeId, broadcast, broadcastMode, broadcastPaused, focusedLeftBroadcast, focusedPaneId, hasFocusedTerminal, shortcuts, t, toggleBroadcast]));
+  ], [activeId, broadcast, broadcastGroups, broadcastMode, broadcastPaused, focusedGroup, focusedLeftBroadcast, focusedPaneId, hasFocusedTerminal, shortcuts, t, toggleBroadcast]));
   const lastLayout = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (moving) return;
-    const layout = serializeWorkspaceLayout(state);
+    const layout = serializeWorkspaceLayout(state, broadcastGroups);
     const snapshot = JSON.stringify(layout);
     if ((incomingMove || lastLayout.current !== undefined) && lastLayout.current !== snapshot) {
       setSetting(workspaceLayoutSetting, layout);
     }
     lastLayout.current = snapshot;
-  }, [incomingMove, moving, state]);
+  }, [broadcastGroups, incomingMove, moving, state]);
 
   const openTab = useCallback(
     (kind: PaneKind, startupOrder?: number) => {
@@ -733,8 +772,10 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
             tabTitle: broadcastMode.scope === "tab" && broadcastMode.tabId !== activeId
               ? paletteTabs.find((tab) => tab.id === broadcastMode.tabId)?.title
               : undefined,
+            groupName: broadcastGroupName,
             stop: broadcast.stop,
             paused: broadcastPaused,
+            pause: broadcast.pause,
             resume: broadcast.resume,
           },
         }}
@@ -748,6 +789,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
       {hostsController.dialogs}
       <ConflictDialog />
       <TriggerSendDialog />
+      <NewBroadcastGroupDialog broadcast={broadcast} />
       <TimedSendDialog broadcast={broadcast} request={timedSendRequest} candidates={timedSendCandidates}
         onClose={() => timedSendRequests.setState({ request: null })} />
       <SshLinkConfirmation onConnect={(target, host) => {

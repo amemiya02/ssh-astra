@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { openSettings } from "@/lib/storage";
 import type { Host } from "@/lib/ipc/hosts";
 import { emptyTabs, newPane, nextRestoreConnection, tabPanes, tabsReducer } from "./tabs";
-import { restoreWorkspaceLayout, serializeWorkspaceLayout, workspaceLayoutSetting } from "./workspace-layout";
+import { restoreBroadcastGroups, restoreWorkspaceLayout, serializeWorkspaceLayout, workspaceLayoutSetting } from "./workspace-layout";
 import { workspaceSetting } from "./workspace-prefs";
 
 const local = (id: string) => newPane({ kind: "local-terminal" }, id);
@@ -325,5 +325,67 @@ describe("a remote pane's Durable Terminal", () => {
     state = tabsReducer(state, { type: "durableTerminal", paneId: "a", durable });
     state = tabsReducer(state, { type: "duplicateTab", id: "work", tabId: "copy", paneIds: ["b"] });
     expect(tabPanes(state.tabs[1]!)[0]).not.toHaveProperty("durable");
+  });
+});
+
+describe("Broadcast groups", () => {
+  const temporary = { ...host, id: "temp", temporary: true } as Host;
+  const twoTabs = () => {
+    let state = tabsReducer(emptyTabs, { type: "open", tabId: "work", pane: local("a") });
+    state = tabsReducer(state, { type: "split", orientation: "horizontal", pane: newPane({ kind: "remote-terminal", host }, "b") });
+    state = tabsReducer(state, { type: "open", tabId: "quick", pane: newPane({ kind: "remote-terminal", host: temporary }, "t") });
+    return tabsReducer(state, { type: "open", tabId: "other", pane: local("c") });
+  };
+
+  it("are saved with the layout, keeping only Terminals that are saved too", () => {
+    const groups = [
+      { id: "web", name: "Web", paneIds: ["a", "t", "c"] },
+      { id: "quick", name: "Quick", paneIds: ["t"] },
+    ];
+    const layout = serializeWorkspaceLayout(twoTabs(), groups);
+    expect(layout.broadcastGroups).toEqual([{ id: "web", name: "Web", paneIds: ["a", "c"] }]);
+    expect(serializeWorkspaceLayout(twoTabs())).not.toHaveProperty("broadcastGroups");
+
+    const saved = workspaceLayoutSetting.parse(JSON.parse(JSON.stringify(layout)));
+    expect(saved.broadcastGroups).toEqual([{ id: "web", name: "Web", paneIds: ["a", "c"] }]);
+  });
+
+  it("are repaired when read: names trimmed, unknown or repeated Terminals dropped, empty groups removed", () => {
+    const raw = {
+      activeId: "work",
+      tabs: [{ id: "work", activePaneId: "a", layout: { type: "split", orientation: "horizontal", children: [
+        { ratio: 0.5, layout: pane("a") }, { ratio: 0.5, layout: pane("b") },
+      ] } }],
+      broadcastGroups: [
+        { id: "web", name: "  Web  ", paneIds: ["a", "a", "gone", 7] },
+        { id: "web", name: "Copy", paneIds: ["b"] },
+        { id: "db", name: "DB", paneIds: ["a", "b"] },
+        { id: "blank", name: "   ", paneIds: ["b"] },
+        { id: "empty", name: "Empty", paneIds: ["gone"] },
+        { id: "long", name: "x".repeat(200), paneIds: [] },
+        null,
+      ],
+    };
+    expect(workspaceLayoutSetting.parse(raw).broadcastGroups).toEqual([
+      { id: "web", name: "Web", paneIds: ["a"] },
+      { id: "db", name: "DB", paneIds: ["b"] },
+    ]);
+    expect(workspaceLayoutSetting.parse({ ...raw, broadcastGroups: "web" })).not.toHaveProperty("broadcastGroups");
+    const long = { ...raw, broadcastGroups: [{ id: "long", name: "x".repeat(200), paneIds: ["a"] }] };
+    expect(workspaceLayoutSetting.parse(long).broadcastGroups?.[0]?.name).toHaveLength(60);
+  });
+
+  it("are restored for the Terminals that come back, and not at all when tabs are not restored", () => {
+    const raw = {
+      activeId: "work",
+      tabs: [{ id: "work", activePaneId: "a", layout: { type: "split", orientation: "horizontal", children: [
+        { ratio: 0.5, layout: pane("a") }, { ratio: 0.5, layout: remote("b", "deleted") },
+      ] } }],
+      broadcastGroups: [{ id: "web", name: "Web", paneIds: ["a", "b"] }, { id: "db", name: "DB", paneIds: ["b"] }],
+    };
+    const saved = workspaceLayoutSetting.parse(raw);
+    expect(restoreBroadcastGroups(saved, restoreWorkspaceLayout(saved, [host], "layout")))
+      .toEqual([{ id: "web", name: "Web", paneIds: ["a"] }]);
+    expect(restoreBroadcastGroups(saved, restoreWorkspaceLayout(saved, [host], "none"))).toEqual([]);
   });
 });

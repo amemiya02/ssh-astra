@@ -114,8 +114,12 @@ A timed record of a Terminal's output and size changes that can be replayed with
 _Avoid_: Session recording, capture
 
 **Broadcast**:
-Sending the focused Terminal's keyboard input or paste to every running Terminal in the selected tab or window. It pauses while a recipient asks for a password, until the user resumes it; a Terminal that reconnects stays out of it until the user rejoins it.
+Sending the focused Terminal's keyboard input or paste to every running Terminal of one Broadcast group: the focused Terminal's tab, its Window, or a named group it belongs to. It pauses while a recipient asks for a password or when the user pauses it, until the user resumes it; a Terminal that reconnects stays out of it until the user rejoins it.
 _Avoid_: Sync input, multi-exec
+
+**Broadcast group**:
+The Terminals a Broadcast reaches. "This tab" and "This window" are the two preset groups; the user can also put Terminals into named groups, which belong to their Window and are saved with its layout. A Terminal is in at most one named group and leaves it when it closes or its tab moves to another Window; a group with no Terminals is gone.
+_Avoid_: Broadcast scope, sync group
 
 **Timed send**:
 Typing a text into chosen Terminals one line at a time, each followed by Enter, with a set interval between lines; it can be stopped, and a Terminal whose Connection drops never gets the rest.

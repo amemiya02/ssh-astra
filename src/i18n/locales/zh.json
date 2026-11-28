@@ -1073,7 +1073,30 @@
     "pausedToast": "广播已暂停：有终端在要求输入密码。请在各个终端中分别输入，然后恢复广播。",
     "resume": "恢复广播",
     "left": "重新连接或重启后已退出广播",
-    "rejoin": "重新加入广播"
+    "rejoin": "重新加入广播",
+    "pause": "暂停广播",
+    "pausedStatus": "广播已暂停 · {{name}}",
+    "groupStatus": "广播 · {{name}}",
+    "thisTab": "本标签页",
+    "thisWindow": "本窗口",
+    "toGroup": "广播到广播组：{{name}}",
+    "menu": "广播",
+    "menuToGroup": "广播到 {{name}}",
+    "groups": {
+      "label": "广播组",
+      "none": "不加入广播组",
+      "new": "新建广播组…",
+      "newAction": "新建广播组…",
+      "join": "加入广播组：{{name}}",
+      "leave": "退出广播组：{{name}}",
+      "member": "广播组：{{name}}",
+      "defaultName": "广播组 {{n}}",
+      "dialogTitle": "新建广播组",
+      "dialogDescription": "此终端会加入该广播组。其他终端可从各自的菜单加入；广播到该组时，获得焦点的成员的输入会发送给每个成员。",
+      "name": "名称",
+      "create": "创建广播组",
+      "cancel": "取消"
+    }
   },
   "privacyMode": {
     "label": "隐私模式",
