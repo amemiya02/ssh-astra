@@ -14,7 +14,7 @@ import { settingRows } from "./setting-rows";
 import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
 import { TerminalSchemeSettings } from "./terminal-scheme-settings";
 
-type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency";
+type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency";
 
 export function TerminalSection() {
   const { t } = useTranslation();
@@ -171,6 +171,7 @@ export function TerminalSection() {
       {toggle("completionList")}
       {toggle("commandDecorations")}
       {toggle("commandRange")}
+      {toggle("commandFixes")}
       {toggle("stickyCommand")}
       <SettingRow setting={settingRows.stickyCommandExclude}>
         <CommitField

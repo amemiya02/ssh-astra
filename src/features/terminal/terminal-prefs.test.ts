@@ -41,6 +41,7 @@ describe("terminal preferences", () => {
     expect(prefs.commandDecorations).toBe(true);
     expect(prefs.stickyCommand).toBe(true);
     expect(prefs.commandRange).toBe(true);
+    expect(prefs.commandFixes).toBe(true);
     expect(prefs.stickyCommandExclude).toEqual(expect.arrayContaining(["clear", "less", "man", "vim"]));
   });
 
@@ -86,6 +87,7 @@ describe("terminal preferences", () => {
       commandDecorations: false,
       stickyCommand: false,
       commandRange: false,
+      commandFixes: false,
       stickyCommandExclude: ["tail", "journalctl"],
     };
     (await openSettings(backend)).set(terminalSetting, changed);
