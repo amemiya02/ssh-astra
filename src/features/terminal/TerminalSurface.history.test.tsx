@@ -6,6 +6,7 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
 import { listCommandHistory, watchCommandHistory } from "@/lib/ipc/command-history";
+import { writeClipboardText } from "@/lib/ipc/system";
 import type { TerminalEvent } from "@/lib/ipc/terminal";
 import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeContext } from "@/theme/theme-context";
@@ -19,6 +20,7 @@ vi.hoisted(() => {
 });
 vi.mock("@tauri-apps/api/core", { spy: true });
 vi.mock("@/lib/ipc/command-history", { spy: true });
+vi.mock("@/lib/ipc/system", { spy: true });
 vi.mock("@xterm/addon-webgl", () => ({
   WebglAddon: class {
     onContextLoss() {}
@@ -313,5 +315,28 @@ it("lists paths on the current Connection and discards a completion from a previ
     expect(candidate?.textContent).toBe("report $HOME");
     act(() => candidate?.click());
     expect(bytes()).toEqual([{ id: 42, generation: 1, data: "\x1b[200~'port $HOME' \x1b[201~" }]);
+  } finally { close(); }
+});
+
+it("copies the last command's output and jumps to its prompt from the keyboard", async () => {
+  const { container, emit, key, prompt, receive, close } = await mount();
+  vi.mocked(writeClipboardText).mockResolvedValue(undefined);
+  try {
+    await prompt(true, "/srv");
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode("make\r\n\x1b]6973;start;1;make\x07built\r\n\x1b]6973;end;0\x07") });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "make" } });
+      emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: 0 } });
+    });
+    await prompt();
+    await receive("");
+
+    key("C", 67, { code: "KeyC", ctrlKey: true, altKey: true, shiftKey: true });
+    expect(writeClipboardText).toHaveBeenCalledWith("built");
+
+    key("ArrowUp", 38, { code: "ArrowUp", ctrlKey: true });
+    key("ArrowUp", 38, { code: "ArrowUp", ctrlKey: true, shiftKey: true });
+    expect(container.querySelector(".xterm")).not.toBeNull();
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write")).toEqual([]);
   } finally { close(); }
 });

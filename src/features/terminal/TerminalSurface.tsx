@@ -3,7 +3,9 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { dismissAgentReview, invalidateAgentReview, openAgentReview } from "@/features/agent/agent-review";
 import { notifySystem } from "@/features/notifications/system-notifications";
+import { copyTextWithToast } from "@/features/toasts/copyFeedback";
 import { BroadcastPaneContext } from "@/features/workspace/broadcast";
+import type { TerminalCommand } from "@/features/workspace/shortcuts";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import { incomingPane, movedTerminalReady, movingSourcePane, receiveMoveFence, registerMovableTerminal, restoreTerminalScreen } from "@/features/workspace/tab-window-move";
 import { terminalCwds } from "@/features/files/terminalCwds";
@@ -22,6 +24,7 @@ import {
 import type { TransferHost } from "@/lib/ipc/transfers";
 import { getSetting, watchSetting } from "@/lib/storage";
 import { readAgentScreen } from "./agent-screen";
+import { attachCommandMarks, type CommandMarks } from "./command-marks";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { terminalPasteInput } from "./terminal-input";
 import { XtermView } from "./XtermView";
@@ -33,6 +36,24 @@ import { TerminalCompletionList } from "./TerminalCompletionList";
 import { trackTerminalCompletion, type CompletionView } from "./terminal-completion";
 import { terminalSetting } from "./terminal-prefs";
 import { attachHistorySuggestions } from "./xterm-history-suggestions";
+
+/** Runs a Command mark shortcut; false leaves the key to the program. */
+function runCommandMarkShortcut(marks: CommandMarks, shortcut: TerminalCommand): boolean {
+  switch (shortcut) {
+    case "previousCommand": return marks.jump("previous");
+    case "nextCommand": return marks.jump("next");
+    case "selectToPreviousCommand": return marks.jump("previous", true);
+    case "selectToNextCommand": return marks.jump("next", true);
+    case "selectCommandOutput": return marks.selectOutput();
+    case "copyCommandOutput": {
+      const output = marks.lastOutput();
+      if (output === undefined) return false;
+      void copyTextWithToast(output).catch(() => undefined);
+      return true;
+    }
+    default: return false;
+  }
+}
 
 export type OpenTerminal = (
   size: TerminalSize,
@@ -96,6 +117,7 @@ export function TerminalSurface({
   const historyHostRef = useRef(historyHostId);
   const suggestionsRef = useRef<ReturnType<typeof attachHistorySuggestions> | null>(null);
   const completionRef = useRef<ReturnType<typeof trackTerminalCompletion> | null>(null);
+  const marksRef = useRef<CommandMarks | null>(null);
   const [completionView, setCompletionView] = useState<{ view: CompletionView; textarea: HTMLTextAreaElement | undefined }>();
   const tRef = useRef(t);
 
@@ -140,6 +162,8 @@ export function TerminalSurface({
       return e2eHooks ? write.then(() => e2eHooks?.trackInput(xterm, data.length)) : write;
     };
     const promptInput = trackShellPromptInput(xterm);
+    const marks = attachCommandMarks(xterm);
+    marksRef.current = marks;
     const historyHost = () => {
       const prefs = getSetting(terminalSetting);
       if (id !== undefined && connected && !exited && !lifetime.signal.aborted && activeRef.current &&
@@ -225,7 +249,7 @@ export function TerminalSurface({
       if (moved) {
         await Promise.resolve();
         lifetime.signal.throwIfAborted();
-        await restoreTerminalScreen(xterm, moved, lifetime.signal);
+        await restoreTerminalScreen(xterm, moved, lifetime.signal, () => marks.restore(moved.marks));
         if (moved.shell) {
           const { command } = moved.shell;
           shellIntegration.restore(paneId, {
@@ -268,6 +292,8 @@ export function TerminalSurface({
           reportedCwd = undefined;
         }
         const finished = shellIntegration.event(paneId, event.event, xterm.buffer.active.type === "normal");
+        if (event.event.type === "availability") marks.interrupt();
+        else if (shellIntegration.get(paneId).status === "available") marks.event(event.event, cwd);
         if (finished) notifyCommandFinished(labelRef.current, finished);
         suggestions.refresh();
         completion.refresh();
@@ -278,6 +304,7 @@ export function TerminalSurface({
         cwd = undefined;
         reportedCwd = undefined;
         resetSuggestions();
+        marks.interrupt();
         invalidateAgentReview(paneId, true);
         if (connected) {
           generation++;
@@ -322,6 +349,7 @@ export function TerminalSurface({
       if (event.type !== "exit") return;
       exited = true;
       resetSuggestions();
+      marks.interrupt();
       invalidateAgentReview(paneId, true);
       imagePasteRef.current = null;
       removeWriter();
@@ -357,6 +385,7 @@ export function TerminalSurface({
           return {
             cwd: terminalCwds.lastReported(paneId),
             generation,
+            marks: marks.snapshot(),
             shell: shell && {
               ...shell,
               command: shell.command && { ...shell.command, startedAt: performance.timeOrigin + shell.command.startedAt },
@@ -398,6 +427,8 @@ export function TerminalSurface({
       lifetime.abort();
       suggestionsRef.current = null;
       completionRef.current = null;
+      marksRef.current = null;
+      marks.dispose();
       completion.dispose();
       stopSuggestionSettings();
       suggestions.dispose();
@@ -426,6 +457,7 @@ export function TerminalSurface({
           onTerminalKey={(event, shortcut) => {
             if (shortcut === "completionList" && completionRef.current?.open(event.repeat)) return true;
             if (completionRef.current?.key(event)) return true;
+            if (shortcut && marksRef.current && runCommandMarkShortcut(marksRef.current, shortcut)) return true;
             return suggestionsRef.current?.accept(event) ?? false;
           }} />
         {completionView && active && <TerminalCompletionList {...completionView}
