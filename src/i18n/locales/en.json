@@ -1013,6 +1013,13 @@
     "stickyCommand": {
       "goTo": "Go to command"
     },
+    "pathLink": {
+      "show": "Click to show in the File panel",
+      "edit": "{{modifier}}-click to edit",
+      "reveal": "Click to show in the file manager",
+      "open": "{{modifier}}-click to open",
+      "failed": "Could not open this path."
+    },
     "commandFix": {
       "label": "Suggested fix",
       "use": "Use",

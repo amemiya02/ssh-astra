@@ -9,8 +9,13 @@ import type { TerminalCommand } from "@/features/workspace/shortcuts";
 import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import { incomingPane, movedTerminalReady, movingSourcePane, receiveMoveFence, registerMovableTerminal, restoreTerminalScreen } from "@/features/workspace/tab-window-move";
+import { fileBrowsers } from "@/features/files/fileBrowsers";
+import { openPathInFilePanel } from "@/features/files/terminalPathLinks";
 import { terminalCwds } from "@/features/files/terminalCwds";
+import { showFilePanel } from "@/features/shell/file-panel-dock";
+import { currentPlatform } from "@/features/workspace/shortcuts";
 import { e2eHooks } from "@/lib/e2e";
+import { probeRemotePaths } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import {
   answerAgentScreen,
@@ -39,6 +44,9 @@ import { CommandMarkTooltip } from "./CommandMarkTooltip";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { terminalPasteInput } from "./terminal-input";
 import { XtermView } from "./XtermView";
+import { PathLinkTooltip } from "./PathLinkTooltip";
+import { createPathProbe } from "./path-probe";
+import { attachPathLinks, type PathLinkTarget } from "./xterm-path-links";
 import { shellIntegration, useShellIntegration } from "./shellIntegration";
 import { attachStickyCommand } from "./sticky-command";
 import { attachCommandRange, type CommandRange } from "./command-range";
@@ -152,6 +160,7 @@ export function TerminalSurface({
     if (!active) setMarkMenu(undefined);
   }
   const [fix, setFix] = useState<CommandFix>();
+  const [pathLink, setPathLink] = useState<PathLinkTarget>();
   const [completionView, setCompletionView] = useState<{ view: CompletionView; textarea: HTMLTextAreaElement | undefined }>();
   const tRef = useRef(t);
 
@@ -194,6 +203,8 @@ export function TerminalSurface({
     let generation = moved?.generation ?? 0;
     let cwd = moved?.cwd;
     let reportedCwd: string | undefined;
+    /** The directory the shell reported last, whatever prompt it belongs to. */
+    let latestCwd = moved?.cwd;
     let unregisterMove: (() => void) | undefined;
     let unregisterWriter: (() => void) | undefined;
     const sendInput = (id: TerminalId, data: string, generation?: number) => {
@@ -237,6 +248,17 @@ export function TerminalSurface({
       enabled: getSetting(terminalSetting).commandRange,
     });
     rangeRef.current = range;
+    const pathLinks = attachPathLinks(xterm, {
+      marks,
+      reportedDirectory: () => latestCwd,
+      probe: createPathProbe((paths) => probeRemotePaths(hostRef.current.id, paths)),
+      activate: (target, modified) => {
+        setPathLink(undefined);
+        void openPathInFilePanel(fileBrowsers, { paneId, hostId: hostRef.current.id }, target, modified, showFilePanel);
+      },
+      hover: setPathLink,
+      mac: currentPlatform() === "mac",
+    });
     const folds = attachCommandFolds(xterm, marks, {
       label: (rows) => tRef.current("terminal.commandFold.rows", { count: rows }),
       title: tRef.current("terminal.commandFold.unfold"),
@@ -422,6 +444,7 @@ export function TerminalSurface({
         // The integration reports PWD before each prompt. Keep it paired with
         // that prompt instead of accepting a later standalone OSC 7 report.
         reportedCwd = event.path;
+        latestCwd = event.path;
         paneSignals.cwd(paneId, event.path);
         return;
       }
@@ -449,6 +472,7 @@ export function TerminalSurface({
         connected = event.state.state === "connected";
         cwd = undefined;
         reportedCwd = undefined;
+        latestCwd = undefined;
         resetSuggestions();
         marks.interrupt();
         invalidateAgentReview(paneId, true);
@@ -598,6 +622,8 @@ export function TerminalSurface({
       unregisterOutline();
       setMarkMenu(undefined);
       sticky.dispose();
+      pathLinks.dispose();
+      setPathLink(undefined);
       folds.dispose();
       range.dispose();
       decorations.dispose();
@@ -640,6 +666,7 @@ export function TerminalSurface({
         {completionView && active && <TerminalCompletionList {...completionView}
           accept={(candidate) => { completionRef.current?.accept(candidate); }} />}
         {hoveredMark && active && !markMenu && <CommandMarkTooltip {...hoveredMark} />}
+        {pathLink && active && <PathLinkTooltip target={pathLink} remote mac={currentPlatform() === "mac"} />}
         {fix && active && atEmptyPrompt && !markMenu && <CommandFixPrompt fix={fix}
           onUse={() => {
             if (fix.kind === "link") void openExternalUrl(fix.text).catch(() => undefined);

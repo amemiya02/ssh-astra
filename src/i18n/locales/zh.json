@@ -1013,6 +1013,13 @@
     "stickyCommand": {
       "goTo": "回到这条命令"
     },
+    "pathLink": {
+      "show": "点击在 File panel 中显示",
+      "edit": "{{modifier}}+点击以编辑",
+      "reveal": "点击在文件管理器中显示",
+      "open": "{{modifier}}+点击以打开",
+      "failed": "无法打开这个路径。"
+    },
     "commandFix": {
       "label": "修正建议",
       "use": "采用",

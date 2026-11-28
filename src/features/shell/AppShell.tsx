@@ -11,7 +11,7 @@ import { compactTabStripWidth, workspaceSetting } from "@/features/workspace/wor
 import { getSetting, setSetting, useSetting } from "@/lib/storage";
 import { ToastRegion } from "@/features/toasts/ToastRegion";
 import { cn } from "@/lib/utils";
-import { FilePanelDockContext } from "./file-panel-dock";
+import { FilePanelDockContext, provideFilePanel } from "./file-panel-dock";
 import { NavRail, type NavRailProps } from "./NavRail";
 import { isPanelCollapsed, type FilePanelDock, type SidebarView } from "./shell-layout";
 import { StatusBar, type StatusInfo } from "./StatusBar";
@@ -136,6 +136,7 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
     toggleFilesRef.current = () => toggle(filesRef, filesCollapsed, defaultFilesSize[dock]);
     expandFilesRef.current = () => { if (filesCollapsed) toggle(filesRef, true, defaultFilesSize[dock]); };
   });
+  useEffect(() => provideFilePanel(() => expandFilesRef.current()), []);
   usePaletteActions(
     useMemo(
       (): PaletteAction[] => fullWorkspace ? [] : [
