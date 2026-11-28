@@ -1170,6 +1170,10 @@
       "hint": "Type a label to copy it, with Shift to paste it too. Esc cancels.",
       "nothing": "Nothing on the screen to select."
     },
+    "size": {
+      "overlay": "{{cols}} × {{rows}}",
+      "label": "{{cols}} columns, {{rows}} rows"
+    },
     "browse": {
       "hint": "Browse mode: arrows or H J K L move, V selects, Y copies, / finds. Esc leaves.",
       "inputBlocked": "Browse mode is on, so nothing is typed into this Terminal. Press Esc to leave it.",
@@ -1570,7 +1574,7 @@
       },
       "fontSize": {
         "label": "Font size",
-        "description": "In pixels, from {{min}} to {{max}}."
+        "description": "In pixels, from {{min}} to {{max}}. Ctrl or Cmd with the wheel, or a trackpad pinch, changes it too."
       },
       "fontWeight": {
         "label": "Font weight",
@@ -1707,6 +1711,14 @@
       "ctrlCCopies": {
         "label": "Ctrl+C copies a selection",
         "description": "With text selected, Ctrl+C copies it and clears the selection. With nothing selected, Ctrl+C still interrupts the running program."
+      },
+      "sizeOverlay": {
+        "label": "Show size while resizing",
+        "description": "Briefly show a Terminal’s columns and rows when its size changes."
+      },
+      "hidePointerWhileTyping": {
+        "label": "Hide pointer while typing",
+        "description": "Hide the mouse pointer over a Terminal once you type, until the mouse moves."
       },
       "copyOnSelect": {
         "label": "Copy on select",

@@ -31,7 +31,7 @@ import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
 import { TerminalSchemeSettings } from "./terminal-scheme-settings";
 import { TitleTemplateSetting } from "./title-template-setting";
 
-type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "optionAsMeta" | "ctrlCCopies" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex";
+type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "optionAsMeta" | "ctrlCCopies" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex" | "sizeOverlay" | "hidePointerWhileTyping";
 
 export function TerminalSection() {
   const { t } = useTranslation();
@@ -160,6 +160,7 @@ export function TerminalSection() {
         </SettingRow>
       )}
       {toggle("showLatency")}
+      {toggle("sizeOverlay")}
       <SettingRow setting={settingRows.bell}>
         <SegmentedControl
           label={bellLabel}
@@ -178,6 +179,7 @@ export function TerminalSection() {
       </SettingRow>
       {currentPlatform() === "mac" ? toggle("optionAsMeta") : toggle("ctrlCCopies")}
       {toggle("copyOnSelect")}
+      {toggle("hidePointerWhileTyping")}
       <ScreenSelectSettings prefs={prefs} updatePrefs={updatePrefs} />
       {/* Its keys are fixed, so the row only explains them. */}
       <SettingRow setting={settingRows.browseMode} />
