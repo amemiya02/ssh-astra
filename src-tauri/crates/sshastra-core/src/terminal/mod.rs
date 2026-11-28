@@ -24,7 +24,8 @@ pub use encoding::{TerminalBackspace, TerminalCharset};
 pub use flow::OutputFlow;
 pub(crate) use in_terminal_transfer::{Action as TransferAction, TransferFilter};
 pub use in_terminal_transfer::{
-    InTerminalTransfer, InTerminalTransferSettings, LocalEnd, TransferFailure, TransferText,
+    DownloadAnswer, InTerminalTransfer, InTerminalTransferSettings, LocalEnd, TransferFailure,
+    TransferText,
 };
 pub use local_pty::{LocalPty, ShellCommand};
 pub use local_shells::{local_shell_command, local_shells, local_wsl_paths, LocalShell};

@@ -1,10 +1,12 @@
 //! In-terminal transfer against Docker OpenSSH with the `trz` / `tsz`
 //! server programs: `tsz` in a remote Terminal downloads files into the
-//! folder the local end names, and `trz` / `trz -d` upload the files and
+//! folder the local end names once it accepts them (nothing is written
+//! otherwise), and `trz` / `trz -d` upload the files and
 //! folders it picks (or that were dropped), byte for byte; the screen, the
 //! Terminal log and the Recording show progress text, never the protocol;
 //! Ctrl-C stops a transfer and the Terminal goes on working; no transfer
-//! starts while Broadcast types into the Terminal.
+//! starts while Broadcast types into the Terminal. Transfers also work inside
+//! tmux and through `ssh` typed on a Jump host.
 
 mod support;
 
@@ -21,8 +23,8 @@ use sshastra_core::ssh::{
     RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{
-    InTerminalTransfer, LocalEnd, ShellIntegrationEvent, ShellIntegrationStatus, TerminalEvent,
-    TerminalId, TerminalOutput, TerminalRegistry, TerminalSize,
+    DownloadAnswer, InTerminalTransfer, LocalEnd, ShellIntegrationEvent, ShellIntegrationStatus,
+    TerminalEvent, TerminalId, TerminalOutput, TerminalRegistry, TerminalSize,
 };
 use support::{Service, Sshd};
 use tokio::sync::mpsc;
@@ -45,10 +47,15 @@ impl Prompter for TrustingPrompter {
     }
 }
 
-/// The local end of the tests: downloads go to one folder, or are
-/// declined; uploads send the paths given, or are declined.
+/// The local end of the tests: downloads are accepted or declined and go
+/// to one folder, or are declined there; uploads send the paths given, or
+/// are declined.
 #[derive(Default)]
 struct Downloads {
+    /// The answer to whether to take a download; `None` declines.
+    answer: Option<DownloadAnswer>,
+    /// How often a download was offered.
+    offered: AtomicUsize,
     folder: Option<PathBuf>,
     asked: AtomicUsize,
     uploads: Option<Vec<PathBuf>>,
@@ -59,11 +66,16 @@ struct Downloads {
 }
 
 impl Downloads {
-    fn saving_to(folder: &Path) -> Arc<Self> {
-        Arc::new(Self {
+    fn accepting(folder: &Path) -> Self {
+        Self {
+            answer: Some(DownloadAnswer::Accept),
             folder: Some(folder.to_owned()),
             ..Self::default()
-        })
+        }
+    }
+
+    fn saving_to(folder: &Path) -> Arc<Self> {
+        Arc::new(Self::accepting(folder))
     }
 
     fn uploading(paths: Vec<PathBuf>) -> Arc<Self> {
@@ -77,6 +89,12 @@ impl Downloads {
 impl LocalEnd for Downloads {
     fn fs(&self) -> Arc<dyn LocalFs> {
         Arc::new(DiskFs)
+    }
+
+    fn accept_download(&self) -> BoxFuture<'static, DownloadAnswer> {
+        self.offered.fetch_add(1, Ordering::SeqCst);
+        let answer = self.answer.unwrap_or(DownloadAnswer::Decline);
+        Box::pin(async move { answer })
     }
 
     fn download_directory(&self) -> BoxFuture<'static, Option<PathBuf>> {
@@ -126,6 +144,7 @@ fn host(sshd: &Sshd) -> Host {
         bookmarks: Vec::new(),
         open_ssh_source: None,
         durable_terminal: false,
+        in_terminal_downloads: Default::default(),
     }
 }
 
@@ -398,7 +417,10 @@ async fn declining_the_folder_cancels_without_writing() {
         return;
     };
     let dir = remote_files(&sshd);
-    let end = Arc::new(Downloads::default());
+    let end = Arc::new(Downloads {
+        answer: Some(DownloadAnswer::Accept),
+        ..Downloads::default()
+    });
     let mut shell = Shell::open(&sshd, end.clone()).await;
 
     shell.type_line(&format!("tsz {dir}/numbers.txt"));
@@ -407,6 +429,70 @@ async fn declining_the_folder_cancels_without_writing() {
     shell.wait_for(|text| text.contains("after-42")).await;
 
     assert_eq!(end.asked.load(Ordering::SeqCst), 1);
+    assert_no_protocol("the screen", &shell.text());
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_not_accepted_writes_nothing_and_asks_for_no_folder() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let dir = remote_files(&sshd);
+    let folder = tempfile::tempdir().unwrap();
+    let end = Arc::new(Downloads {
+        answer: Some(DownloadAnswer::Decline),
+        ..Downloads::accepting(folder.path())
+    });
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+    // A trigger line in a file shown with `cat` is no different to the
+    // Terminal from one the program prints.
+    sshd.run_as_tester(&format!(
+        "printf '\\033[s::TRZSZ:TRANSFER:S:1.2.0:1764380000000:0\\r\\n' > {dir}/trigger.txt"
+    ));
+
+    shell.type_line(&format!("tsz {dir}/numbers.txt"));
+    shell.wait_for(|text| text.contains("Cancelled")).await;
+    assert_no_protocol("the screen", &shell.text());
+    // Nothing reads the answer to a shown file's trigger: the shell takes
+    // it as a comment line.
+    shell.type_line(&format!("cat {dir}/trigger.txt; echo shown-$((40+2))"));
+    shell.wait_for(|text| text.contains("shown-42")).await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+
+    assert_eq!(end.offered.load(Ordering::SeqCst), 2);
+    assert_eq!(end.asked.load(Ordering::SeqCst), 0);
+    assert!(
+        names(folder.path()).is_empty(),
+        "{:?}",
+        names(folder.path())
+    );
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_whose_downloads_are_declined_says_so() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let dir = remote_files(&sshd);
+    let folder = tempfile::tempdir().unwrap();
+    let end = Arc::new(Downloads {
+        answer: Some(DownloadAnswer::Refuse),
+        ..Downloads::accepting(folder.path())
+    });
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+
+    shell.type_line(&format!("tsz {dir}/numbers.txt"));
+    shell
+        .wait_for(|text| text.contains("Not saved: downloads from this Host are declined"))
+        .await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+
+    assert_eq!(end.asked.load(Ordering::SeqCst), 0);
+    assert!(names(folder.path()).is_empty());
     assert_no_protocol("the screen", &shell.text());
     sshd.run_as_tester(&format!("rm -rf {dir}"));
 }
@@ -655,4 +741,105 @@ async fn ctrl_c_stops_an_upload_and_the_terminal_goes_on() {
     shell.wait_for(|text| text.contains("after-42")).await;
     assert_no_protocol("the screen", &shell.text());
     sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+/// Whether the screen shows a shell prompt after the line holding `marker`
+/// (keys typed before it may be discarded by the program ending).
+fn prompt_after(text: &str, marker: &str) -> bool {
+    text.split_once(marker).is_some_and(|(_, rest)| {
+        rest.lines()
+            .skip(1)
+            .any(|line| line.trim_end().ends_with('$'))
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transfers_work_inside_tmux() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let dir = remote_files(&sshd);
+    let folder = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    std::fs::write(local.path().join("up.bin"), bytes()).unwrap();
+    let end = Arc::new(Downloads {
+        uploads: Some(vec![local.path().join("up.bin")]),
+        ..Downloads::accepting(folder.path())
+    });
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+    // tmux shows at most ten characters of a session name.
+    let session = format!("itt{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
+
+    shell.type_line(&format!("tmux -f /dev/null new-session -s {session}"));
+    shell
+        .wait_for(|text| text.contains(&format!("[{session}")) && text.starts_with("tester@ssh:~$"))
+        .await;
+    // The pane's shell takes keys once tmux is done asking the terminal.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    shell.type_line(&format!("cd {dir} && tsz numbers.txt"));
+    shell
+        .wait_for(|text| prompt_after(text, "Saved 1 file"))
+        .await;
+    shell.type_line("clear; trz");
+    shell.wait_for(|text| prompt_after(text, "- up.bin")).await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+
+    assert_eq!(names(folder.path()), ["numbers.txt"]);
+    assert_eq!(
+        std::fs::read(folder.path().join("numbers.txt")).unwrap(),
+        numbers()
+    );
+    let sum = sshd.run_as_tester(&format!("md5sum < {dir}/up.bin"));
+    assert_eq!(
+        sum.split_whitespace().next(),
+        Some(md5_hex(&bytes()).as_str())
+    );
+    assert_no_protocol("the screen", &shell.text());
+    assert_no_protocol("the output", &String::from_utf8_lossy(&shell.output));
+    sshd.run_as_tester(&format!("tmux kill-session -t {session}; rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transfers_work_through_ssh_typed_on_a_jump_host() {
+    let Some(sshd) = support::sshd(Service::Jump) else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    std::fs::write(local.path().join("up.bin"), bytes()).unwrap();
+    let end = Arc::new(Downloads {
+        uploads: Some(vec![local.path().join("up.bin")]),
+        ..Downloads::accepting(folder.path())
+    });
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+
+    shell.type_line(
+        "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null tester@internal",
+    );
+    shell.wait_for(|text| text.contains("password:")).await;
+    shell.type_line(support::PASSWORD);
+    shell
+        .wait_for(|text| text.contains("tester@internal:~$"))
+        .await;
+    shell
+        .type_line("cd \"$(mktemp -d)\" && seq 1 300000 > numbers.txt && clear && tsz numbers.txt");
+    shell
+        .wait_for(|text| prompt_after(text, "Saved 1 file"))
+        .await;
+    shell.type_line("clear; trz && md5sum < up.bin && hostname");
+    shell
+        .wait_for(|text| text.contains(&md5_hex(&bytes())))
+        .await;
+    shell.wait_for(|text| text.contains("\ninternal")).await;
+
+    assert_eq!(names(folder.path()), ["numbers.txt"]);
+    assert_eq!(
+        std::fs::read(folder.path().join("numbers.txt")).unwrap(),
+        numbers()
+    );
+    assert_no_protocol("the screen", &shell.text());
+    assert_no_protocol("the output", &String::from_utf8_lossy(&shell.output));
+    shell.type_line("rm -rf \"$PWD\"; exit");
+    shell.wait_for(|text| text.contains("tester@jump:~$")).await;
 }

@@ -105,6 +105,7 @@ impl Fixture {
             bookmarks: Vec::new(),
             open_ssh_source: None,
             durable_terminal: false,
+            in_terminal_downloads: Default::default(),
         };
         Self {
             manager: ConnectionManager::new(KnownHosts::new(dir.path().join("known_hosts"))),
@@ -169,6 +170,7 @@ fn draft(host: &Host) -> HostDraft {
         terminal_backspace: None,
         default_directory: None,
         durable_terminal: false,
+        in_terminal_downloads: Default::default(),
     }
 }
 
@@ -429,6 +431,7 @@ fn behind(name: &str, jump: &Host) -> Host {
         bookmarks: Vec::new(),
         open_ssh_source: None,
         durable_terminal: false,
+        in_terminal_downloads: Default::default(),
     }
 }
 

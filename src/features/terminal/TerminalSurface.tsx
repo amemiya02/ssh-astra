@@ -28,6 +28,7 @@ import { probeRemotePaths } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import {
   answerAgentScreen,
+  answerDownloadQuestion,
   answerTransferQuestion,
   closeTerminal,
   isUp,
@@ -54,6 +55,7 @@ import { attachCommandDecorations, type CommandDecorations } from "./command-dec
 import { attachCommandFolds } from "./command-folds";
 import { commandFix, type CommandFix } from "./command-fixes";
 import { CommandFixPrompt } from "./CommandFixPrompt";
+import { DownloadAcceptDialog } from "./DownloadAcceptDialog";
 import { attachCommandMarks, type CommandMark, type CommandMarks } from "./command-marks";
 import { CommandMarkMenu, type CommandFolds } from "./CommandMarkMenu";
 import { commandOutlines } from "./command-outline";
@@ -225,6 +227,8 @@ export function TerminalSurface({
   }
   const [fix, setFix] = useState<CommandFix>();
   const [pathLink, setPathLink] = useState<PathLinkTarget>();
+  /** An In-terminal download waiting to be accepted, by request id. */
+  const [downloadQuestion, setDownloadQuestion] = useState<number | null>(null);
   const [completionView, setCompletionView] = useState<{
     view: CompletionView; textarea: HTMLTextAreaElement | undefined; cursor: CellRect | undefined;
   }>();
@@ -776,6 +780,10 @@ export function TerminalSurface({
       }
       if (event.type === "inTerminalTransfer") {
         const { requestId, question } = event.question;
+        if (question === "acceptDownload") {
+          setDownloadQuestion(requestId);
+          return;
+        }
         const t = tRef.current;
         const picked = question === "downloadDirectory"
           ? pickTerminalOutputDirectory(t("terminal.inTerminalTransfer.downloadTitle")).then((path) => path === null ? null : [path])
@@ -786,6 +794,10 @@ export function TerminalSurface({
           .catch(() => null)
           .then((paths) => answerTransferQuestion(requestId, paths))
           .catch(() => undefined);
+        return;
+      }
+      if (event.type === "inTerminalTransferWithdrawn") {
+        setDownloadQuestion((asked) => asked === event.requestId ? null : asked);
         return;
       }
       if (event.type === "inTerminalTransferRunning") {
@@ -800,6 +812,7 @@ export function TerminalSurface({
       }
       if (event.type !== "exit") return;
       exited = true;
+      setDownloadQuestion(null);
       resetSuggestions();
       marks.interrupt();
       invalidateAgentReview(paneId, true);
@@ -1003,6 +1016,19 @@ export function TerminalSurface({
               xtermRef.current?.focus();
             }} />}
         </XtermView>
+        <DownloadAcceptDialog
+          requestId={downloadQuestion}
+          hostName={host.name}
+          canRemember={!host.temporary}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            xtermRef.current?.focus();
+          }}
+          onAnswer={(accept, remember) => {
+            if (downloadQuestion === null) return;
+            setDownloadQuestion(null);
+            void answerDownloadQuestion(downloadQuestion, accept, remember).catch(() => undefined);
+          }} />
       </div>
       {unavailable && (
         <p className="border-border text-muted-foreground shrink-0 border-t px-3 py-1 text-xs" role="status">

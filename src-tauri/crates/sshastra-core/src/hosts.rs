@@ -29,7 +29,7 @@ pub use transfer::{ImportSummary, EXPORT_FORMAT};
 /// The file format version this build writes, to the store and to export
 /// files. Bump it together with a migration step in [`migrate`], which reads
 /// both.
-const CURRENT_VERSION: u32 = 24;
+const CURRENT_VERSION: u32 = 25;
 
 const MAX_HOST_TAGS: usize = 10;
 const MAX_TAG_LENGTH: usize = 32;
@@ -243,6 +243,50 @@ pub struct Host {
     /// `~/.sshastra` on the Host (ADR 0004). Added in version 24.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub durable_terminal: bool,
+    /// The answer kept for files a program on the Host offers to send
+    /// through the Terminal (In-terminal transfer). Added in version 25.
+    #[serde(
+        default,
+        skip_serializing_if = "InTerminalDownloads::is_ask",
+        deserialize_with = "InTerminalDownloads::deserialize_saved"
+    )]
+    pub in_terminal_downloads: InTerminalDownloads,
+}
+
+/// What happens when a program on a Host offers files to download through
+/// the Terminal (`tsz`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InTerminalDownloads {
+    /// Ask each time.
+    #[default]
+    Ask,
+    Accept,
+    Decline,
+}
+
+impl InTerminalDownloads {
+    pub fn is_ask(&self) -> bool {
+        *self == Self::Ask
+    }
+
+    /// The answer a Host keeps when it is copied, imported or exported:
+    /// accepting is the user's own choice for that one Host.
+    pub(crate) fn without_consent(self) -> Self {
+        match self {
+            Self::Accept => Self::Ask,
+            other => other,
+        }
+    }
+
+    // Only a recognized answer is kept; anything else asks.
+    fn deserialize_saved<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        Ok(match serde_json::Value::deserialize(input)?.as_str() {
+            Some("accept") => Self::Accept,
+            Some("decline") => Self::Decline,
+            _ => Self::Ask,
+        })
+    }
 }
 
 /// A Host's editable fields, as entered in the Host form.
@@ -300,6 +344,12 @@ pub struct HostDraft {
     /// New Terminals run as Durable Terminals.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub durable_terminal: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "InTerminalDownloads::is_ask",
+        deserialize_with = "InTerminalDownloads::deserialize_saved"
+    )]
+    pub in_terminal_downloads: InTerminalDownloads,
 }
 
 impl HostDraft {
@@ -362,6 +412,7 @@ impl HostDraft {
             bookmarks: Vec::new(),
             open_ssh_source: None,
             durable_terminal: self.durable_terminal,
+            in_terminal_downloads: self.in_terminal_downloads,
         })
     }
 }
@@ -671,6 +722,18 @@ impl HostStore {
         Ok(true)
     }
 
+    /// Keeps `answer` for In-terminal downloads from Host `id`, as the user
+    /// chose when asked (the Host form changes it back).
+    pub fn remember_in_terminal_downloads(
+        &mut self,
+        id: &HostId,
+        answer: InTerminalDownloads,
+    ) -> Result<(), HostStoreError> {
+        let mut library = self.library.clone();
+        library.host_mut(id)?.in_terminal_downloads = answer;
+        self.save(library)
+    }
+
     /// The hops to reach Host `id`: its outermost Jump host first, the Host
     /// itself last (just `[host]` without a Jump host).
     pub fn jump_chain(&self, id: &HostId) -> Result<Vec<Host>, HostStoreError> {
@@ -846,6 +909,7 @@ impl HostStore {
                 terminal_scheme: None,
                 default_directory: None,
                 durable_terminal: false,
+                in_terminal_downloads: Default::default(),
             }
             .into_host(id)?;
             host.group_id = library.import_group_path(&entry.group_path)?;
@@ -906,6 +970,7 @@ impl HostStore {
             detected_os: None,
             agent_access: AgentPermission::Off,
             open_ssh_source: None,
+            in_terminal_downloads: library.hosts[at].in_terminal_downloads.without_consent(),
             ..library.hosts[at].clone()
         };
         for forward in &mut copy.forwards {
@@ -1096,8 +1161,9 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         // v22 adds local Agent access permissions, off by default.
         // v23 adds the local OpenSSH config source, absent by default.
         // v24 adds Durable Terminals, off by default.
+        // v25 adds the kept answer for In-terminal downloads, ask by default.
         2 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21
-        | 22 | 23 | CURRENT_VERSION => {
+        | 22 | 23 | 24 | CURRENT_VERSION => {
             let FileV2 { groups, hosts } = serde_json::from_str(text).map_err(corrupt)?;
             Ok(Library { groups, hosts })
         }
@@ -1150,6 +1216,10 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         // Placing files on the Host needs the user's own choice.
         if version < 24 {
             host.durable_terminal = false;
+        }
+        // Nor could it record an answer for downloads.
+        if version < 25 {
+            host.in_terminal_downloads = InTerminalDownloads::Ask;
         }
         host.tags = normalize_tags(&host.tags);
         bookmarks::retain_valid(&mut host.bookmarks);

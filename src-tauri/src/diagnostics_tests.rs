@@ -67,6 +67,7 @@ async fn log_files_record_an_ssh_connection_without_password_or_terminal_data() 
         bookmarks: Vec::new(),
         open_ssh_source: None,
         durable_terminal: false,
+        in_terminal_downloads: Default::default(),
     };
     let manager = ConnectionManager::new(KnownHosts::new(sandbox.path().join("known_hosts")));
     let connection = manager

@@ -65,6 +65,7 @@ async fn connect(sshd: &Sshd) -> (Arc<Connection>, tempfile::TempDir) {
         bookmarks: Vec::new(),
         open_ssh_source: None,
         durable_terminal: false,
+        in_terminal_downloads: Default::default(),
     };
     let connection = manager
         .connect(&host, Arc::new(Trusting(sshd.password)))

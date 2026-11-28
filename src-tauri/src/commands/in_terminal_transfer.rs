@@ -7,8 +7,14 @@
 //! question is JSON `{ "inTerminalTransfer": { "requestId": n, "question":
 //! "downloadDirectory" | "uploadFiles" | "uploadFolders" } }` on the
 //! Terminal's channel, answered with `terminal_transfer_answer` (`paths:
-//! null` declines). JSON `{ "inTerminalTransferRunning": bool }` says when
-//! a transfer starts and ends. What the Terminal shows is worded from the
+//! null` declines). Before that, a download is accepted: by the answer the
+//! saved Host keeps (`Host.inTerminalDownloads`), or by the user, asked with
+//! `"question": "acceptDownload"` and answered with
+//! `terminal_transfer_accept` (`remember` keeps the answer on the Host).
+//! A question no longer waited for (the transfer stopped, its Connection
+//! dropped) is withdrawn with `{ "inTerminalTransferWithdrawn": n }`. JSON
+//! `{ "inTerminalTransferRunning": bool }` says when a transfer starts and
+//! ends. What the Terminal shows is worded from the
 //! `terminal.inTerminalTransfer` copy in the Interface language.
 
 use std::collections::HashMap;
@@ -19,15 +25,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use serde::Serialize;
 use serde_json::Value;
 use sshastra_core::files::{DiskFs, LocalFs};
+use sshastra_core::hosts::{HostId, InTerminalDownloads};
 use sshastra_core::ssh::BoxFuture;
 use sshastra_core::terminal::{
-    InTerminalTransferSettings, LocalEnd, TerminalId, TerminalRegistry, TransferFailure,
-    TransferText,
+    DownloadAnswer, InTerminalTransferSettings, LocalEnd, TerminalId, TerminalRegistry,
+    TransferFailure, TransferText,
 };
 use tauri::ipc::InvokeResponseBody;
 use tauri::{AppHandle, Manager, State, Webview, WebviewWindow};
 use tokio::sync::oneshot;
 
+use super::hosts::HostsState;
 use super::notifications::NotificationLocale;
 use super::settings::SettingsState;
 use super::terminal::with_terminal;
@@ -53,9 +61,24 @@ struct RunningMessage {
     in_terminal_transfer_running: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WithdrawnMessage {
+    in_terminal_transfer_withdrawn: u64,
+}
+
+/// A renderer's answer to a question.
+#[derive(Debug, PartialEq, Eq)]
+enum Reply {
+    /// The folder or files chosen; `None` declines.
+    Paths(Option<Vec<PathBuf>>),
+    /// Whether to take a download, and whether to keep that answer for the Host.
+    Download { accept: bool, remember: bool },
+}
+
 struct Pending {
     route: Arc<TerminalRoute>,
-    reply: oneshot::Sender<Option<Vec<PathBuf>>>,
+    reply: oneshot::Sender<Reply>,
 }
 
 /// Questions to renderers waiting for an answer, by request id.
@@ -73,7 +96,15 @@ struct Asked {
 
 impl Drop for Asked {
     fn drop(&mut self) {
-        self.pending.lock().remove(&self.id);
+        let unanswered = self.pending.lock().remove(&self.id);
+        if let Some(pending) = unanswered {
+            let message = WithdrawnMessage {
+                in_terminal_transfer_withdrawn: self.id,
+            };
+            if let Ok(json) = serde_json::to_string(&message) {
+                pending.route.send(InvokeResponseBody::Json(json));
+            }
+        }
     }
 }
 
@@ -82,7 +113,7 @@ impl PendingTransferQuestions {
         self: &Arc<Self>,
         route: &Arc<TerminalRoute>,
         question: &'static str,
-    ) -> BoxFuture<'static, Option<Vec<PathBuf>>> {
+    ) -> BoxFuture<'static, Option<Reply>> {
         let (reply, answer) = oneshot::channel();
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         self.lock().insert(
@@ -107,19 +138,19 @@ impl PendingTransferQuestions {
         }
         Box::pin(async move {
             let _asked = asked;
-            answer.await.ok().flatten()
+            answer.await.ok()
         })
     }
 
     /// Only the Window now showing the Terminal answers.
-    fn answer(&self, webview: &str, id: u64, paths: Option<Vec<PathBuf>>) {
+    fn answer(&self, webview: &str, id: u64, reply: Reply) {
         let mut requests = self.lock();
         let from_terminal = requests
             .get(&id)
             .is_some_and(|pending| pending.route.lock().delivery.webview == webview);
         if from_terminal {
             if let Some(pending) = requests.remove(&id) {
-                let _ = pending.reply.send(paths);
+                let _ = pending.reply.send(reply);
             }
         }
     }
@@ -133,11 +164,56 @@ impl PendingTransferQuestions {
 pub(crate) struct TerminalTransferEnd {
     pub(crate) app: AppHandle,
     pub(crate) route: Arc<TerminalRoute>,
+    /// The saved Host, which keeps an answer for downloads; `None` for a
+    /// temporary Host, which is always asked.
+    pub(crate) host: Option<HostId>,
 }
 
 impl LocalEnd for TerminalTransferEnd {
     fn fs(&self) -> Arc<dyn LocalFs> {
         Arc::new(DiskFs)
+    }
+
+    fn accept_download(&self) -> BoxFuture<'static, DownloadAnswer> {
+        let hosts = self.app.state::<HostsState>();
+        let kept = self.host.as_ref().and_then(|id| {
+            hosts
+                .with(|store| Ok(store.get(id).map(|host| host.in_terminal_downloads)))
+                .ok()
+                .flatten()
+        });
+        match kept {
+            Some(InTerminalDownloads::Accept) => return Box::pin(async { DownloadAnswer::Accept }),
+            Some(InTerminalDownloads::Decline) => {
+                return Box::pin(async { DownloadAnswer::Refuse })
+            }
+            _ => {}
+        }
+        let answer = self.ask("acceptDownload");
+        let (app, host) = (self.app.clone(), self.host.clone());
+        Box::pin(async move {
+            let Some(Reply::Download { accept, remember }) = answer.await else {
+                return DownloadAnswer::Decline;
+            };
+            if let Some(id) = host.filter(|_| remember) {
+                let kept = if accept {
+                    InTerminalDownloads::Accept
+                } else {
+                    InTerminalDownloads::Decline
+                };
+                let saved = app
+                    .state::<HostsState>()
+                    .edit(|store| Ok(store.remember_in_terminal_downloads(&id, kept)?));
+                if let Err(error) = saved {
+                    log::warn!("could not keep the answer for downloads: {error:?}");
+                }
+            }
+            if accept {
+                DownloadAnswer::Accept
+            } else {
+                DownloadAnswer::Decline
+            }
+        })
     }
 
     fn download_directory(&self) -> BoxFuture<'static, Option<PathBuf>> {
@@ -154,18 +230,27 @@ impl LocalEnd for TerminalTransferEnd {
         }
         let answer = self.ask("downloadDirectory");
         Box::pin(async move {
-            match answer.await?.as_slice() {
-                [folder] => Some(folder.clone()),
+            match answer.await {
+                Some(Reply::Paths(Some(paths))) => match paths.as_slice() {
+                    [folder] => Some(folder.clone()),
+                    _ => None,
+                },
                 _ => None,
             }
         })
     }
 
     fn upload_paths(&self, folders: bool) -> BoxFuture<'static, Option<Vec<PathBuf>>> {
-        self.ask(if folders {
+        let answer = self.ask(if folders {
             "uploadFolders"
         } else {
             "uploadFiles"
+        });
+        Box::pin(async move {
+            match answer.await {
+                Some(Reply::Paths(paths)) => paths,
+                _ => None,
+            }
         })
     }
 
@@ -184,7 +269,7 @@ impl LocalEnd for TerminalTransferEnd {
 }
 
 impl TerminalTransferEnd {
-    fn ask(&self, question: &'static str) -> BoxFuture<'static, Option<Vec<PathBuf>>> {
+    fn ask(&self, question: &'static str) -> BoxFuture<'static, Option<Reply>> {
         let pending = self
             .app
             .state::<Arc<PendingTransferQuestions>>()
@@ -222,6 +307,7 @@ fn render(messages: &Value, text: &TransferText) -> String {
         TransferText::Stopped => message(&copy["stopped"]),
         TransferText::Interrupted => message(&copy["interrupted"]),
         TransferText::DuringBroadcast => message(&copy["duringBroadcast"]),
+        TransferText::DownloadsDeclined => message(&copy["downloadsDeclined"]),
         TransferText::Failed(failure) => {
             let failures = &copy["failures"];
             let (kind, placeholder, value): (&str, &str, &str) = match failure {
@@ -273,7 +359,24 @@ pub(crate) fn terminal_transfer_answer(
     paths: Option<Vec<PathBuf>>,
 ) {
     let paths = paths.filter(|paths| paths.iter().all(|path| path.is_absolute()));
-    pending.answer(webview.label(), request_id, paths);
+    pending.answer(webview.label(), request_id, Reply::Paths(paths));
+}
+
+/// Answers whether to take a download (`accept`); `remember` keeps the
+/// answer on the saved Host, where the Host form can change it.
+#[tauri::command]
+pub(crate) fn terminal_transfer_accept(
+    webview: Webview,
+    pending: State<'_, Arc<PendingTransferQuestions>>,
+    request_id: u64,
+    accept: bool,
+    remember: bool,
+) {
+    pending.answer(
+        webview.label(),
+        request_id,
+        Reply::Download { accept, remember },
+    );
 }
 
 /// Broadcast types into this Terminal (`on`) or no longer does: no
@@ -363,12 +466,46 @@ mod tests {
         );
         let id = message["inTerminalTransfer"]["requestId"].as_u64().unwrap();
 
-        pending.answer("other", id, Some(vec![PathBuf::from("/elsewhere")]));
-        pending.answer("main", id, Some(vec![PathBuf::from("/Users/me/Downloads")]));
-        assert_eq!(
-            answer.await.unwrap(),
-            Some(vec![PathBuf::from("/Users/me/Downloads")])
+        let elsewhere = Reply::Paths(Some(vec![PathBuf::from("/elsewhere")]));
+        pending.answer("other", id, elsewhere);
+        let downloads = || Reply::Paths(Some(vec![PathBuf::from("/Users/me/Downloads")]));
+        pending.answer("main", id, downloads());
+        assert_eq!(answer.await.unwrap(), Some(downloads()));
+        assert!(pending.lock().is_empty());
+        // An answered question is not withdrawn.
+        assert!(receive.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_question_no_longer_waited_for_is_withdrawn() {
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        let events = Channel::new(move |body| {
+            send.send(body).unwrap();
+            Ok(())
+        });
+        let route = TerminalRoute::new(
+            TerminalDelivery {
+                webview: "main".into(),
+                events,
+                prompts: None,
+            },
+            OutputBuffer::new(),
         );
+        let pending = Arc::new(PendingTransferQuestions::default());
+        let answer = pending.ask(&route, "acceptDownload");
+        let json = |body| match body {
+            InvokeResponseBody::Json(json) => {
+                serde_json::from_str::<serde_json::Value>(&json).unwrap()
+            }
+            _ => panic!("messages are JSON"),
+        };
+        let question = json(receive.recv().await.unwrap());
+        assert_eq!(question["inTerminalTransfer"]["question"], "acceptDownload");
+        let id = question["inTerminalTransfer"]["requestId"].clone();
+
+        drop(answer);
+        let withdrawn = json(receive.recv().await.unwrap());
+        assert_eq!(withdrawn["inTerminalTransferWithdrawn"], id);
         assert!(pending.lock().is_empty());
     }
 
@@ -395,6 +532,7 @@ mod tests {
             TransferText::Stopped,
             TransferText::Interrupted,
             TransferText::DuringBroadcast,
+            TransferText::DownloadsDeclined,
             TransferText::Failed(TransferFailure::NotFound { path: path.clone() }),
             TransferText::Failed(TransferFailure::PermissionDenied { path: path.clone() }),
             TransferText::Failed(TransferFailure::NotAFolder { path: path.clone() }),
