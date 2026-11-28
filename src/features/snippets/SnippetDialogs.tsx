@@ -7,7 +7,9 @@ import {
 import { Input } from "@/components/ui/input";
 import type { Host, HostId } from "@/lib/ipc/hosts";
 import type { Snippet, SnippetDraft, SnippetImportReport } from "@/lib/ipc/snippets";
-import type { parseSnippet } from "./snippet-template";
+import type { SnippetShell } from "./snippet-escape";
+import { useFieldLabel } from "./snippet-field-label";
+import { contextVariables, type parseSnippet, type SecretRange, type SnippetContext } from "./snippet-template";
 
 const newSnippet: SnippetDraft = { name: "", command: "", group: null, hostIds: [], sendEnter: true };
 const dialogClass = "max-h-[calc(100dvh-2rem)] overflow-y-auto";
@@ -62,9 +64,7 @@ export function SnippetEditor({ snippet, hosts, busy, error, onSave, onCancel }:
             onChange={(event) => setDraft({ ...draft, command: event.target.value })}
           />
         </label>
-        <p id={syntaxId} className="text-muted-foreground -mt-2 text-xs">
-          {t("snippets.variableSyntax", { variable: "${name}", fallback: "${name:default}", escape: "\\${name}" })}
-        </p>
+        <VariableHelp id={syntaxId} />
         <label className="grid gap-1.5 font-medium">
           {t("snippets.group")}
           <Input value={draft.group ?? ""} onChange={(event) => setDraft({ ...draft, group: event.target.value })} />
@@ -94,6 +94,38 @@ export function SnippetEditor({ snippet, hosts, busy, error, onSave, onCancel }:
         </DialogFooter>
       </form>
     </DialogContent>
+  );
+}
+
+const variableKinds = [
+  ["text", "${name}  ${name:default}"],
+  ["choice", "${name|first|second}"],
+  ["secret", "${*name}"],
+] as const;
+
+/** The editor's explanation of the variable syntax. */
+function VariableHelp({ id }: { id: string }) {
+  const { t } = useTranslation();
+  return (
+    <details id={id} className="text-muted-foreground -mt-2 text-xs">
+      <summary className="hover:text-foreground w-fit cursor-pointer select-none">{t("snippets.variables.title")}</summary>
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+        {variableKinds.map(([kind, syntax]) => (
+          <div key={kind} className="contents">
+            <dt><code dir="ltr" className="text-foreground font-mono">{syntax}</code></dt>
+            <dd>{t(`snippets.variables.${kind}`)}</dd>
+          </div>
+        ))}
+        {contextVariables.map((name) => (
+          <div key={name} className="contents">
+            <dt><code dir="ltr" className="text-foreground font-mono">{`\${@${name}}`}</code></dt>
+            <dd>{t(`snippets.context.${name}`)}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2">{t("snippets.variables.context", { fallback: "${@selection:default}" })}</p>
+      <p className="mt-1">{t("snippets.variables.escaping", { escape: "\\${name}" })}</p>
+    </details>
   );
 }
 
@@ -140,16 +172,25 @@ export function SnippetImportDialog({ report, onClose }: { report: SnippetImport
   );
 }
 
-export function SnippetPrompt({ snippet, template, onCloseAutoFocus, onRun, onCancel }: {
+const fieldClass = "border-input bg-surface h-9 min-w-0 rounded-md border px-2 font-mono text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+export function SnippetPrompt({ snippet, template, shell, context, onCloseAutoFocus, onRun, onCancel }: {
   snippet: Snippet;
   template: ReturnType<typeof parseSnippet>;
+  shell: SnippetShell;
+  context: SnippetContext;
   onCloseAutoFocus?(event: Event): void;
-  onRun(text: string): void;
+  onRun(expansion: { text: string; secrets: SecretRange[] }): void;
   onCancel(): void;
 }) {
   const { t } = useTranslation();
-  const [values, setValues] = useState(() => new Map(template.variables.map(({ name, defaultValue }) => [name, defaultValue ?? ""])));
-  const expanded = template.expand(values);
+  const label = useFieldLabel();
+  const fields = template.fields(context);
+  const [values, setValues] = useState(() => new Map(fields.map((field) => [
+    field.name, field.kind === "choice" ? field.options[0]! : "defaultValue" in field ? field.defaultValue ?? "" : "",
+  ])));
+  const expanded = template.expand(values, { shell, context });
+  const set = (name: string, value: string) => setValues(new Map(values).set(name, value));
   return (
     <DialogContent onCloseAutoFocus={onCloseAutoFocus} showCloseButton={false} className={dialogClass}>
       <DialogHeader>
@@ -158,23 +199,34 @@ export function SnippetPrompt({ snippet, template, onCloseAutoFocus, onRun, onCa
       </DialogHeader>
       <form className="grid gap-4" onSubmit={(event) => {
         event.preventDefault();
-        if ("text" in expanded) onRun(expanded.text);
+        if ("text" in expanded) onRun(expanded);
       }}>
-        {template.variables.map(({ name, defaultValue }) => (
-          <label key={name} className="grid gap-1.5 font-medium">
-            {name}
-            <Input
-              required={defaultValue === undefined}
-              spellCheck={false}
-              className="font-mono"
-              value={values.get(name) ?? ""}
-              onChange={(event) => setValues(new Map(values).set(name, event.target.value))}
-            />
+        {fields.map((field) => (
+          <label key={field.name} className="grid gap-1.5 font-medium">
+            {label(field.name)}
+            {field.kind === "choice" ? (
+              <select className={fieldClass} value={values.get(field.name)} onChange={(event) => set(field.name, event.target.value)}>
+                {field.options.map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            ) : (
+              <Input
+                type={field.kind === "secret" ? "password" : "text"}
+                autoComplete="off"
+                required={!("defaultValue" in field) || field.defaultValue === undefined}
+                spellCheck={false}
+                className="font-mono"
+                value={values.get(field.name) ?? ""}
+                onChange={(event) => set(field.name, event.target.value)}
+              />
+            )}
           </label>
         ))}
+        {"unsafe" in expanded && (
+          <p role="alert" className="text-destructive text-sm">{t("snippets.unsafeValue", { name: label(expanded.unsafe[0]!) })}</p>
+        )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onCancel}>{t("snippets.cancel")}</Button>
-          <Button type="submit" disabled={"missing" in expanded}>{t("snippets.run")}</Button>
+          <Button type="submit" disabled={!("text" in expanded)}>{t("snippets.run")}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

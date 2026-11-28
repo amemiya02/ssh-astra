@@ -478,6 +478,7 @@ export function TerminalSurface({
           tabId, paneId, (data) => sendInput(opened, data, shell),
           () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
           () => xterm.buffer.active.type === "alternate",
+          { cwd: () => paneSignals.get(paneId)?.cwd, selection: () => xterm.getSelection() },
         );
       }
     };

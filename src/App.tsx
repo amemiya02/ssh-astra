@@ -566,6 +566,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
             broadcast={broadcast}
             paneId={hasFocusedTerminal ? focusedPaneId : undefined}
             hostId={focusedPane?.kind === "remote-terminal" ? focusedPane.host.id : undefined}
+            host={focusedPane?.kind === "remote-terminal" ? focusedPane.host : undefined}
             hosts={hosts}
           />,
         }}
