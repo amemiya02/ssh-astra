@@ -128,3 +128,24 @@ it("stops relaying keys to a Terminal taken out of the group while a key capture
   expect(writes.b).toHaveBeenCalledExactlyOnceWith("ls");
   expect(writes.c).not.toHaveBeenCalled();
 });
+
+it("follows a Terminal into the tab it was dragged to", () => {
+  const broadcast = createBroadcast();
+  broadcast.updateWorkspace("a", ["tab", "other"], ["a", "b", "c"]);
+  broadcast.register("tab", "a", vi.fn());
+  broadcast.register("tab", "b", vi.fn());
+  const moved = vi.fn();
+  const unregister = broadcast.register("other", "c", moved);
+  broadcast.toggle("tab", "tab");
+  expect(isBroadcastRecipient(broadcast.store.getState(), "c")).toBe(false);
+
+  broadcast.updateWorkspace("a", ["tab"], ["a", "b", "c"]);
+  broadcast.followTabs(new Map([["a", "tab"], ["b", "tab"], ["c", "tab"]]));
+  expect(isBroadcastRecipient(broadcast.store.getState(), "c")).toBe(true);
+  broadcast.capture("a")!.send("ls");
+  expect(moved).toHaveBeenCalledExactlyOnceWith("ls");
+
+  // Unregistering the shell still removes it.
+  unregister();
+  expect(isBroadcastRecipient(broadcast.store.getState(), "c")).toBe(false);
+});
