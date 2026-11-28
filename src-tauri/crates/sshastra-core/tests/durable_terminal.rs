@@ -129,6 +129,21 @@ impl Durable {
         id: DurableId,
         resume_from: Option<u64>,
     ) -> Self {
+        Self::open_configured(sshd, output, flow, id, |options| {
+            options.resume_from = resume_from;
+        })
+        .await
+    }
+
+    /// Like [`Self::open_with`], with the options `configure` sets. With
+    /// `output`, its buffer records the screen (`options.screen`).
+    async fn open_configured(
+        sshd: &Sshd,
+        output: Option<Arc<TerminalOutput>>,
+        flow: OutputFlow,
+        id: DurableId,
+        configure: impl FnOnce(&mut RemoteTerminalOptions),
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let manager = Arc::new(ConnectionManager::new(KnownHosts::new(
             dir.path().join("known_hosts"),
@@ -136,8 +151,9 @@ impl Durable {
         let host = host(sshd);
         let mut options = RemoteTerminalOptions::for_host(&host, true);
         options.durable = Some(id.clone());
-        options.resume_from = resume_from;
         options.flow = flow;
+        options.screen = output.as_ref().map(|output| output.buffer());
+        configure(&mut options);
         let connect = move || {
             let (manager, host) = (manager.clone(), host.clone());
             async move { manager.connect(&host, Arc::new(TrustingPrompter)).await }
@@ -625,6 +641,79 @@ async fn a_restarted_app_attaches_again_and_replays_what_happened_while_it_was_a
     assert!(!second.screen.screen().contents().contains("__sshastra"));
     assert!(second.connections.is_empty());
 
+    assert_eq!(shell_pid(&mut second).await, pid);
+    second.terminal.close().unwrap();
+    second.until("exit", |shell| shell.exit.is_some()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restarted_app_goes_on_right_after_a_saved_screen() {
+    let Some(sshd) = server(Service::Ssh) else {
+        return;
+    };
+    let _home = HOME.lock().await;
+    let output = Arc::new(TerminalOutput::new("durable", SIZE, None, |_, _| {}));
+    let mut first = Durable::open_configured(
+        &sshd,
+        Some(output.clone()),
+        OutputFlow::unlimited(),
+        DurableId::random(),
+        |_| {},
+    )
+    .await;
+    first.until("Shell integration", available).await;
+    let pid = shell_pid(&mut first).await;
+    first
+        .until("the next prompt", |shell| {
+            shell
+                .text()
+                .rsplit("-end")
+                .next()
+                .is_some_and(|rest| rest.contains("$ "))
+        })
+        .await;
+    // The screen is idle and has shown everything: saved here.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let saved_at = output.buffer().end();
+    let resume = first
+        .terminal
+        .resume_at(saved_at)
+        .expect("a point to go on from");
+    assert_eq!(resume.id, first.id);
+    assert!(resume.integrated);
+    first.type_line("sleep 2; echo after-save-$((6*7))");
+    first.until_output("after-save-$((6*7))").await;
+    let id = first.id.clone();
+    drop(first);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    let mut second =
+        Durable::open_configured(&sshd, None, OutputFlow::unlimited(), id, |options| {
+            options.resume_from = Some(resume.from);
+            options.resume_integrated = Some(resume.integrated);
+        })
+        .await;
+    second.assert_durable();
+    second
+        .until("the replay", |shell| shell.replaying == [true, false])
+        .await;
+    let replayed = second.text();
+    // Only what came after the saved screen, starting with the command typed there.
+    assert!(
+        replayed.contains("sleep 2; echo after-save"),
+        "{replayed:?}"
+    );
+    assert!(replayed.contains("after-save-42"), "{replayed}");
+    assert!(!replayed.contains("pid-"), "{replayed}");
+    // Its markers are read at once: the replayed command and prompt are reported.
+    assert!(
+        second.integration.iter().any(|event| matches!(
+            event,
+            ShellIntegrationEvent::CommandStart { command_line: Some(line) } if line.starts_with("sleep 2")
+        )),
+        "{:?}",
+        second.integration
+    );
     assert_eq!(shell_pid(&mut second).await, pid);
     second.terminal.close().unwrap();
     second.until("exit", |shell| shell.exit.is_some()).await;

@@ -222,6 +222,17 @@ impl TerminalRegistry {
         self.output(id)?.buffer().since(from)
     }
 
+    /// Where a restarted app attaches to this Terminal's Durable Terminal
+    /// after showing a screen saved at screen offset `screen`; `None` for
+    /// other Terminals or without an exact point.
+    pub fn durable_resume_at(
+        &self,
+        id: TerminalId,
+        screen: u64,
+    ) -> Result<Option<crate::ssh::durable::DurableResume>> {
+        self.with(id, |terminal| Ok(terminal.durable_resume_at(screen)))
+    }
+
     /// A new screen took over this Terminal with `outstanding` output bytes
     /// still to write (a tab moved to another Window).
     pub fn restart_output_flow(&self, id: TerminalId, outstanding: usize) -> Result<()> {

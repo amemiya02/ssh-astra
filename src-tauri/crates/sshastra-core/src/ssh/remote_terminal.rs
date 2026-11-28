@@ -36,7 +36,9 @@ use tokio::time::Instant;
 
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::durable::{self, AttachError, DurableId, DurableShell, DurableUnavailable};
+use super::durable::{
+    self, AttachError, DurableId, DurableResume, DurableShell, DurableUnavailable, OffsetTable,
+};
 use super::progress::HopProgress;
 use super::shell::ShellEvent;
 use super::{
@@ -44,9 +46,9 @@ use super::{
 };
 use crate::hosts::Host;
 use crate::terminal::{
-    ConnectionState, IdlePrompt, OutputDecoder, OutputFlow, Result, ShellIntegrationEvent,
-    ShellIntegrationStatus, ShellOutput, Terminal, TerminalBackspace, TerminalCharset,
-    TerminalError, TerminalEvent, TerminalSize, INJECTION,
+    ConnectionState, IdlePrompt, OutputBuffer, OutputDecoder, OutputFlow, Result,
+    ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, Terminal, TerminalBackspace,
+    TerminalCharset, TerminalError, TerminalEvent, TerminalSize, INJECTION,
 };
 use sshastra_terminal_helper::protocol::Welcome;
 
@@ -98,6 +100,17 @@ pub struct RemoteTerminalOptions {
     /// Host's list); with Shell integration on, what comes before the hook's
     /// ready marker stays hidden.
     pub resume_from: Option<u64>,
+    /// With `resume_from` taken from a saved screen
+    /// ([`RemoteTerminal::resume_at`]): whether Shell integration was on in
+    /// the shell there. Its markers are then read from the first replayed
+    /// byte instead of waiting for the hook's ready marker. `None` replays
+    /// from the hook's startup as described above.
+    pub resume_integrated: Option<bool>,
+    /// The buffer that records this Terminal's screen output. A Durable
+    /// Terminal then keeps which raw offset each screen offset came from, so
+    /// a saved screen knows where the output goes on
+    /// ([`RemoteTerminal::resume_at`]).
+    pub screen: Option<OutputBuffer>,
 }
 
 impl RemoteTerminalOptions {
@@ -136,6 +149,8 @@ enum Command {
 pub struct RemoteTerminal {
     commands: mpsc::UnboundedSender<Command>,
     durable: Option<DurableStatus>,
+    /// A Durable Terminal's screen offsets to raw offsets.
+    offsets: Option<(DurableId, OffsetTable)>,
     retry_on_focus_or_wake: watch::Sender<bool>,
     connection: watch::Receiver<Option<(u64, Weak<Connection>)>>,
     charset: TerminalCharset,
@@ -266,6 +281,10 @@ impl RemoteTerminal {
             Err(reason) => DurableStatus::Unavailable(reason.clone()),
         });
         let durable = durable.and_then(|(id, installed)| Some((id, installed.ok()?)));
+        let offsets = durable.as_ref().and_then(|(id, _)| {
+            let table = OffsetTable::new(options.screen.clone()?);
+            Some((id.clone(), table))
+        });
         let (commands, command_rx) = mpsc::unbounded_channel();
         let retry_on_focus_or_wake = watch::Sender::new(false);
         let (active_connection, connection) =
@@ -291,6 +310,8 @@ impl RemoteTerminal {
             flow: options.flow,
             durable,
             raw: options.resume_from.unwrap_or(0),
+            resume_integrated: options.resume_integrated,
+            offsets: offsets.as_ref().map(|(_, table)| table.clone()),
             announce: None,
             replay_until: None,
         };
@@ -309,6 +330,7 @@ impl RemoteTerminal {
         Ok(Self {
             commands,
             durable: status,
+            offsets,
             retry_on_focus_or_wake,
             connection,
             charset: options.charset,
@@ -320,6 +342,20 @@ impl RemoteTerminal {
     /// whether it is a Durable Terminal.
     pub fn durable(&self) -> Option<&DurableStatus> {
         self.durable.as_ref()
+    }
+
+    /// For a Durable Terminal opened with [`RemoteTerminalOptions::screen`]:
+    /// where a restarted app attaches to it after showing a screen saved at
+    /// screen offset `screen`. `None` when no exact point is known (the
+    /// screen is mid-startup or older than what the Terminal keeps).
+    pub fn resume_at(&self, screen: u64) -> Option<DurableResume> {
+        let (id, table) = self.offsets.as_ref()?;
+        let (from, integrated) = table.raw_at(screen)?;
+        Some(DurableResume {
+            id: id.clone(),
+            from,
+            integrated,
+        })
     }
 
     fn send(&self, command: Command) -> Result<()> {
@@ -423,6 +459,10 @@ impl Terminal for RemoteTerminal {
             .upgrade()
             .filter(|connection| !connection.is_closed())?;
         Some((*generation, connection))
+    }
+
+    fn durable_resume_at(&self, screen: u64) -> Option<DurableResume> {
+        self.resume_at(screen)
     }
 
     fn observe_idle_prompt(&self) -> BoxFuture<'static, Option<IdlePrompt>> {
@@ -793,6 +833,10 @@ struct Runner {
     /// byte taken (or skipped as missing). A reattach asks for output from
     /// here.
     raw: u64,
+    /// [`RemoteTerminalOptions::resume_integrated`].
+    resume_integrated: Option<bool>,
+    /// Where a saved screen's output goes on: one point per shell event.
+    offsets: Option<OffsetTable>,
     /// A new Durable Terminal still to announce ([`TerminalEvent::Durable`])
     /// once its startup is done.
     announce: Option<DurableId>,
@@ -822,15 +866,18 @@ impl Runner {
                 let mut output = ShellOutput::new(self.charset, self.prompt_id);
                 let mut decoder = OutputDecoder::new(self.charset);
                 if self.integration {
-                    if self.raw == 0 {
+                    match self.resume_integrated {
+                        // Right after a saved screen, with the hook running.
+                        Some(true) => output.assume_integrated(),
+                        Some(false) => {}
                         // From the very start (a Durable Terminal found on
                         // the Host): its hidden startup stays hidden up to
                         // the ready marker, as when it started.
-                        output.hide_until_ready();
-                    } else {
-                        output.expect_ready();
+                        None if self.raw == 0 => output.hide_until_ready(),
+                        None => output.expect_ready(),
                     }
                 }
+                self.record_offset(&output);
                 (self.sink)(TerminalEvent::Replaying(true));
                 self.replay_until = Some(next);
                 self.end_replay_at_offset(&mut output, &mut decoder);
@@ -1021,6 +1068,9 @@ impl Runner {
                             self.announce_durable(replay_from);
                         }
                         self.end_replay_at_offset(output, decoder);
+                        if matches!(startup, Startup::Ready) {
+                            self.record_offset(output);
+                        }
                     }
                     Some(ShellEvent::Missing(missing)) => {
                         // What was cut off mid-character stays cut off.
@@ -1028,6 +1078,9 @@ impl Runner {
                         self.raw += missing;
                         (self.sink)(TerminalEvent::OutputGap { missing });
                         self.end_replay_at_offset(output, decoder);
+                        if matches!(startup, Startup::Ready) {
+                            self.record_offset(output);
+                        }
                     }
                     Some(ShellEvent::Exit { code }) => {
                         self.show(decoder.decode(output.reveal(), true));
@@ -1109,6 +1162,16 @@ impl Runner {
                         return Err(());
                     }
                 },
+            }
+        }
+    }
+
+    /// Notes that the screen so far came from the raw output before
+    /// `self.raw`, unless output is held back for the hook's ready marker.
+    fn record_offset(&self, output: &ShellOutput) {
+        if let Some(table) = &self.offsets {
+            if !output.is_hiding() {
+                table.record(self.raw, output.is_integrated());
             }
         }
     }
