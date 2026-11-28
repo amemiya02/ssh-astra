@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { commandFinishedNotice, shouldNotifyTrigger, type TabAttention, type TabNotify } from "@/features/notifications/notification-policy";
 import { notificationSetting } from "@/features/notifications/notification-settings";
 import { notifySystem, notifyTab } from "@/features/notifications/system-notifications";
+import { restoringScreen } from "@/features/workspace/tab-window-move";
 import { getSetting } from "@/lib/storage";
 import type { FinishedShellCommand } from "./shellIntegration";
 
@@ -63,19 +64,22 @@ export function notifyTrigger(host: string, triggerName: string, line: string, t
   }));
 }
 
-/** Follow iTerm2 OSC 9 and rxvt OSC 777 notification requests in Terminal output. */
+/**
+ * Follow iTerm2 OSC 9 and rxvt OSC 777 notification requests in Terminal output, except in a restored
+ * screen (`restoringScreen`).
+ */
 export function watchTerminalNotifications(terminal: Terminal, onNotification: (body: string) => void): () => void {
   const message = terminal.parser.registerOscHandler(9, (data) => {
     // ConEmu subcommands use a numeric prefix for progress, directory changes and other requests.
     if (/^\d+;/.test(data)) return false;
     const body = plainText(data);
-    if (body) onNotification(body);
+    if (body && !restoringScreen(terminal)) onNotification(body);
     return true;
   });
   const titled = terminal.parser.registerOscHandler(777, (data) => {
     if (!data.startsWith("notify;")) return false;
     const separator = data.indexOf(";", "notify;".length);
-    if (separator < 0) return true;
+    if (separator < 0 || restoringScreen(terminal)) return true;
     const summary = plainText(data.slice("notify;".length, separator));
     const body = plainText(data.slice(separator + 1));
     if (summary || body) onNotification([summary, body].filter(Boolean).join("\n"));
@@ -86,4 +90,12 @@ export function watchTerminalNotifications(terminal: Terminal, onNotification: (
     message.dispose();
     titled.dispose();
   };
+}
+
+/** Calls `onBell` for each bell in the Terminal's output, except in a restored screen (`restoringScreen`). */
+export function watchTerminalBell(terminal: Terminal, onBell: () => void): () => void {
+  const bell = terminal.onBell(() => {
+    if (!restoringScreen(terminal)) onBell();
+  });
+  return () => bell.dispose();
 }

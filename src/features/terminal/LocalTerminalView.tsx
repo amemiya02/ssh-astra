@@ -33,7 +33,7 @@ import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
 import { mergeOutput, type OutputMerger } from "./output-merge";
 import { terminalSetting } from "./terminal-prefs";
-import { notifyTrigger } from "./terminal-notifications";
+import { notifyTrigger, watchTerminalBell } from "./terminal-notifications";
 import { looksLikeSecretPrompt, triggerSendApprovals, triggerSendInput } from "./trigger-send";
 import { triggerSetting, type Trigger, type TriggerAction } from "./triggers";
 import { attachTriggers } from "./xterm-triggers";
@@ -315,7 +315,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     const onResize = xterm.onResize((next) => {
       if (id !== undefined && canResize) void resizeTerminal(id, next);
     });
-    const onBell = xterm.onBell(() => {
+    const stopBell = watchTerminalBell(xterm, () => {
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
     const onBufferChange = xterm.buffer.onBufferChange((buffer) => {
@@ -346,7 +346,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       pendingInput = "";
       onData.dispose();
       onResize.dispose();
-      onBell.dispose();
+      stopBell();
       onBufferChange.dispose();
       if (id !== undefined) void closeTerminal(id);
     };

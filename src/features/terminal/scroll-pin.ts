@@ -12,7 +12,8 @@ import type { IDisposable, Terminal } from "@xterm/xterm";
  * pinned command line, folding, find, restoring a moved tab) leaves the state
  * alone: a move away from the bottom stops the output pulling the view along
  * until the user is back at the bottom, and a move onto the bottom does not pin
- * an unpinned Terminal.
+ * an unpinned Terminal. The end of a synchronized output block (`CSI ? 2026 l`,
+ * a full-screen program's redraw) brings a pinned Terminal back to the bottom.
  *
  * xterm keeps one flag of its own for this and changes it on every scroll, so
  * this file sets that flag after each one. It depends on xterm's internal
@@ -98,10 +99,20 @@ export function attachScrollPin(xterm: Terminal): ScrollPin {
     sync();
   };
 
+  /** A synchronized output block (a full-screen redraw) ended in the write being parsed. */
+  let redrawn = false;
+
   const subscriptions = [
     xterm.onScroll(sync),
     xterm.buffer.onBufferChange(sync),
+    xterm.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) => {
+      if (params.includes(2026) && xterm.modes.synchronizedOutputMode) redrawn = true;
+      return false;
+    }),
     xterm.onWriteParsed(() => {
+      // The view may have moved while the screen was not drawn; a pinned Terminal shows the bottom.
+      if (redrawn && pinned && xterm.buffer.active.type === "normal") xterm.scrollToBottom();
+      redrawn = false;
       if (!atBottom()) newOutput = true;
       sync();
     }),
