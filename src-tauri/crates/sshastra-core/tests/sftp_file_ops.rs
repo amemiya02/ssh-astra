@@ -9,7 +9,8 @@ mod support;
 use std::sync::Arc;
 
 use sshastra_core::files::{
-    self, FileKind, FsError, PermissionChange, PermissionScope, RemoteFs, SftpFs, StagedRemoteWrite,
+    self, FileKind, FsCapabilities, FsError, PermissionChange, PermissionScope, RemoteFs, SftpFs,
+    StagedRemoteWrite,
 };
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
@@ -84,6 +85,25 @@ fn names(entries: &[files::FileEntry]) -> Vec<String> {
     let mut names: Vec<_> = entries.iter().map(|e| e.name.clone()).collect();
     names.sort();
     names
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sftp_declares_every_file_panel_operation() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (connection, _dir) = connect(&sshd).await;
+    let fs = connection.open_sftp().await.unwrap();
+    assert_eq!(
+        fs.capabilities(),
+        FsCapabilities {
+            rename: true,
+            permissions: true,
+            search: true,
+            archive: true,
+            resume: true,
+        }
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

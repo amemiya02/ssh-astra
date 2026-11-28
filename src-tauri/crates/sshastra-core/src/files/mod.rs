@@ -130,6 +130,34 @@ pub struct PermissionChange {
     pub scope: PermissionScope,
 }
 
+/// Which optional operations a [`RemoteFs`] backend supports. The File panel
+/// hides the entries for the rest and says so. Browsing, creating, deleting,
+/// uploading and downloading are not optional.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsCapabilities {
+    /// Renaming, which cut / paste and drag moves also use.
+    pub rename: bool,
+    /// Mode and ownership edits.
+    pub permissions: bool,
+    /// [`RemoteFs::search_names`].
+    pub search: bool,
+    /// [`RemoteFs::compress`] and [`RemoteFs::extract_archive`].
+    pub archive: bool,
+    /// A stopped transfer continues from its staged bytes instead of starting over.
+    pub resume: bool,
+}
+
+impl FsCapabilities {
+    pub const ALL: Self = Self {
+        rename: true,
+        permissions: true,
+        search: true,
+        archive: true,
+        resume: true,
+    };
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FsError {
     /// The Host has no live Connection to browse over.
@@ -219,6 +247,11 @@ pub type FileWriter = Box<dyn AsyncWrite + Send + Unpin>;
 /// A Host's file system as the File panel sees it. Object safe, so callers
 /// hold an `Arc<dyn RemoteFs>` and tests can pass a fake.
 pub trait RemoteFs: Send + Sync {
+    /// The optional operations this backend supports; none unless it says so.
+    fn capabilities(&self) -> FsCapabilities {
+        FsCapabilities::default()
+    }
+
     /// Identifies a remote filesystem across Connections for transfer staging.
     fn transfer_namespace(&self) -> Option<&str> {
         None
