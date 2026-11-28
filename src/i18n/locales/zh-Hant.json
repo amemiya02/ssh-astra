@@ -1538,10 +1538,19 @@
       },
       "titleSource": {
         "label": "分頁標題來源",
-        "description": "使用 Shell 標題或 Host 名稱。選擇 Host 名稱時，本機終端機使用預設名稱。自訂分頁名優先。",
+        "description": "使用 Shell 標題、Host 名稱或範本。選擇 Host 名稱時，本機終端機使用預設名稱。自訂分頁名優先。",
         "options": {
           "shell": "Shell 標題",
-          "host": "Host 名稱"
+          "host": "Host 名稱",
+          "template": "範本"
+        }
+      },
+      "titleTemplate": {
+        "label": "分頁標題範本",
+        "description": "變數：{host} Host 名稱，{cwd} 目錄，{dir} 目錄名稱，{title} 程式設定的標題，{command} 正在執行的命令，{progress} 進度。兩個變數之間的文字只在兩側都有值時顯示。什麼都沒有填上時，分頁顯示 Host 名稱。隱私模式下不顯示程式標題和命令。",
+        "preview": {
+          "running": "執行命令時",
+          "idle": "在提示字元處"
         }
       },
       "showLatency": {

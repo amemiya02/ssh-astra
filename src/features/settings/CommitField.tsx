@@ -10,13 +10,25 @@ export function CommitField({
   label,
   value,
   onCommit,
+  onDraftChange,
   ...props
-}: { id: string; label: string; value: string; onCommit(value: string): void } & Pick<
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onCommit(value: string): void;
+  /** What the field shows while typing, or `null` once it shows the saved value again. */
+  onDraftChange?(draft: string | null): void;
+} & Pick<
   ComponentProps<"input">,
   "type" | "min" | "max" | "step" | "placeholder" | "className" | "inputMode"
 >) {
   // What the user is typing; null shows the saved value (also after a commit, which may repair it).
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraftState] = useState<string | null>(null);
+  const setDraft = (next: string | null) => {
+    setDraftState(next);
+    onDraftChange?.(next);
+  };
 
   const commit = () => {
     if (draft === null) return;
