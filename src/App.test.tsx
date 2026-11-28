@@ -1494,8 +1494,12 @@ it("marks connected Terminals in the chosen Broadcast scope and lets the status 
 
   await sendTerminalMessage({ connection: { state: "reconnecting", attempt: 1, attempts: 3 } });
   expect(broadcastMarks()).toEqual(["pane-remote", "pane-local"]);
+  // A reconnected Terminal stays out until the user brings it back.
   await sendTerminalMessage({ connection: { state: "connected" } });
+  expect(broadcastMarks()).toEqual(["pane-remote", "pane-local"]);
+  await clickButton("Rejoin Broadcast");
   expect(broadcastMarks()).toEqual(["pane-other", "pane-remote", "pane-local"]);
+  expect(document.querySelector('[aria-label="Rejoin Broadcast"]')).toBeNull();
 
   await clickButton("Turn off Broadcast");
   expect(broadcastMarks()).toEqual([]);
@@ -1505,6 +1509,27 @@ it("marks connected Terminals in the chosen Broadcast scope and lets the status 
   expect(broadcastMarks()).toEqual(["pane-remote", "pane-local"]);
   await broadcastShortcut();
   expect(broadcastMarks()).toEqual([]);
+});
+
+it("pauses Broadcast when a recipient asks for a password and resumes it from the status bar", async () => {
+  await render(workspace(
+    { type: "open", tabId: "work", pane: remote("remote") },
+    { type: "split", pane: local("local"), orientation: "horizontal" },
+  ));
+  await broadcastShortcut();
+  expect(document.querySelector('[aria-label="Turn off Broadcast"]')?.textContent).toBe("Broadcast · This tab");
+
+  await sendTerminalMessage([...new TextEncoder().encode("[sudo] password for tester: ")]);
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="Resume Broadcast"]')?.textContent)
+    .toBe("Broadcast paused · Password prompt"));
+  const toast = "Broadcast paused: a Terminal is asking for a password. Answer it in each Terminal, then resume Broadcast.";
+  expect(document.body.textContent).toContain(toast);
+  await clickButton(`Dismiss notification: ${toast}`);
+  expect(broadcastMarks()).toEqual(["pane-remote", "pane-local"]);
+
+  await clickButton("Resume Broadcast");
+  expect(document.querySelector('[aria-label="Resume Broadcast"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Turn off Broadcast"]')?.textContent).toBe("Broadcast · This tab");
 });
 
 async function openPalette() {

@@ -1068,7 +1068,12 @@
     "namedTabStatus": "广播 · {{title}}",
     "windowStatus": "广播 · 本窗口",
     "turnOff": "关闭广播",
-    "recipient": "接收广播输入"
+    "recipient": "接收广播输入",
+    "paused": "广播已暂停 · 密码提示",
+    "pausedToast": "广播已暂停：有终端在要求输入密码。请在各个终端中分别输入，然后恢复广播。",
+    "resume": "恢复广播",
+    "left": "重新连接或重启后已退出广播",
+    "rejoin": "重新加入广播"
   },
   "privacyMode": {
     "label": "隐私模式",

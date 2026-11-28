@@ -1,3 +1,5 @@
+import { dangersToConfirm } from "./dangerous-commands";
+
 /**
  * How many lines pasting `text` would send. A single trailing line break does
  * not count as another line.
@@ -48,23 +50,27 @@ export interface PasteContext {
   confirm: boolean;
   /** Every Terminal receiving the paste shows the alternate screen (a full-screen program). */
   alternateScreen: boolean;
+  /** How many Terminals the paste goes to (the Terminal and its Broadcast peers); 1 when left out. */
+  recipients?: number;
 }
 
 /**
  * The paste rules, in one place:
  * - a single line loses its one trailing line break, so a pasted command waits for Enter;
  * - invisible characters always ask first;
+ * - a dangerous command going to more than one Terminal always asks first (`dangersToConfirm`);
  * - several lines ask first while confirmation is on, except in a full-screen program.
  * The confirmation's answers are `answerPaste`.
  */
 export function planPaste(
   text: string,
-  { confirm, alternateScreen }: PasteContext,
+  { confirm, alternateScreen, recipients = 1 }: PasteContext,
 ): { paste: string } | { ask: PendingPaste } | null {
   text = singleLineWithoutEnter(text);
   if (text === "") return null;
   const review = reviewPaste(text);
   if (review.invisibleCharacters) return { ask: review };
+  if (recipients > 1 && dangersToConfirm(text, { recipients, confirm: false }).length > 0) return { ask: review };
   return confirm && review.lines > 1 && !alternateScreen ? { ask: review } : { paste: text };
 }
 

@@ -114,7 +114,7 @@ A timed record of a Terminal's output and size changes that can be replayed with
 _Avoid_: Session recording, capture
 
 **Broadcast**:
-Sending the focused Terminal's keyboard input or paste to every running Terminal in the selected tab or window.
+Sending the focused Terminal's keyboard input or paste to every running Terminal in the selected tab or window. It pauses while a recipient asks for a password, until the user resumes it; a Terminal that reconnects stays out of it until the user rejoins it.
 _Avoid_: Sync input, multi-exec
 
 **Timed send**:

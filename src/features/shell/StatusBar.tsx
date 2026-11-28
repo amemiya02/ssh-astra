@@ -1,4 +1,4 @@
-import { ArrowDownUp, BookmarkPlus, Cable, Eye, EyeOff, Radio, ScrollText, Settings, Waypoints } from "lucide-react";
+import { ArrowDownUp, BookmarkPlus, Cable, Eye, EyeOff, Pause, Radio, ScrollText, Settings, Waypoints } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
@@ -32,7 +32,8 @@ export interface StatusInfo {
   /** The focused remote Terminal and its current Connection, when connected. */
   activeTerminal?: { id: TerminalId; generation: number };
   saveTemporaryHost?(): void;
-  broadcast?: { scope: BroadcastScope; tabTitle?: string; stop(): void } | null;
+  /** `paused`: a recipient asks for a password, and the segment resumes Broadcast instead of turning it off. */
+  broadcast?: { scope: BroadcastScope; tabTitle?: string; stop(): void; paused?: boolean; resume?(): void } | null;
   /** The focused Terminal is in browse mode. */
   browse?: { stop(): void } | null;
 }
@@ -73,7 +74,19 @@ export function StatusBar({
     : t(broadcast?.scope === "tab" ? "broadcast.tabStatus" : "broadcast.windowStatus");
   return (
     <footer className="text-muted-foreground bg-background flex h-6 shrink-0 items-stretch border-t text-xs">
-      {broadcast && (
+      {broadcast?.paused && (
+        <Segment
+          as="button"
+          label={t("broadcast.resume")}
+          description={t("broadcast.pausedToast")}
+          title={t("broadcast.resume")}
+          onClick={broadcast.resume}
+        >
+          <Pause className="text-warning size-3 shrink-0" aria-hidden />
+          <span className="max-w-48 truncate">{t("broadcast.paused")}</span>
+        </Segment>
+      )}
+      {broadcast && !broadcast.paused && (
         <Segment
           as="button"
           label={t("broadcast.turnOff")}

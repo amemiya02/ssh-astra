@@ -75,6 +75,7 @@ import { TerminalCompletionList } from "./TerminalCompletionList";
 import { trackTerminalCompletion, type CompletionView } from "./terminal-completion";
 import { terminalSetting } from "./terminal-prefs";
 import { looksLikeSecretPrompt, triggerSendApprovals, triggerSendInput } from "./trigger-send";
+import { registerBroadcastWriter } from "./xterm-broadcast";
 import { triggerSetting, type Trigger, type TriggerAction } from "./triggers";
 import { echoLatencies } from "./echo-latency";
 import { attachHistorySuggestions } from "./xterm-history-suggestions";
@@ -487,16 +488,16 @@ export function TerminalSurface({
       imagePasteRef.current = null;
       if (typeRef) typeRef.current = null;
     };
-    const registerWriter = (opened: TerminalId) => {
+    /** `newShell`: the Connection came back, so a running Broadcast keeps this Terminal out until it rejoins. */
+    const registerWriter = (opened: TerminalId, newShell = false) => {
       if (broadcast && tabId !== undefined && !unregisterWriter) {
         // Bound to this shell: a write still on its way when the Connection drops never reaches the next one.
         const shell = generation;
-        unregisterWriter = broadcast.register(
-          tabId, paneId, (data) => sendInput(opened, data, shell),
-          () => xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode,
-          () => xterm.buffer.active.type === "alternate",
-          { cwd: () => paneSignals.get(paneId)?.cwd, selection: () => xterm.getSelection(), watchOutput: outputWatch.watch },
-        );
+        unregisterWriter = registerBroadcastWriter(broadcast, xterm, {
+          tabId, paneId, newShell,
+          write: (data) => sendInput(opened, data, shell),
+          details: { cwd: () => paneSignals.get(paneId)?.cwd, selection: () => xterm.getSelection(), watchOutput: outputWatch.watch },
+        });
       }
     };
     const removeWriter = () => {
@@ -644,7 +645,7 @@ export function TerminalSurface({
           keptShell = undefined;
           if (id !== undefined) {
             enablePaste(id);
-            registerWriter(id);
+            registerWriter(id, true);
           }
         } else {
           disablePaste();
