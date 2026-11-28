@@ -124,7 +124,10 @@ it("watches only the visible Resource panel for the active Terminal and discards
 it("keeps the Command outline unmounted until it is the shown tab, and opens it from the palette", () => {
   const subscribe = vi.fn(() => () => {});
   const unregister = commandOutlines.register("pane", {
-    marks: { commands: () => [], subscribe, outputText: () => undefined },
+    marks: {
+      commands: () => [], subscribe, outputText: () => undefined,
+      canFold: () => false, folded: () => undefined, fold: () => false, unfold: () => false, foldAll: () => false, unfoldAll: () => false,
+    },
     reveal: () => false,
     rerun: () => false,
   });
