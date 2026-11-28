@@ -38,6 +38,8 @@ interface LocalTerminalViewProps {
   initialCwd?: string;
   shellId?: string;
   onCwd?(cwd: string): void;
+  /** The shell ended; `code` is its exit code, `null` when it was not available. */
+  onExit?(code: number | null): void;
   /** The shell set a window title (OSC 0/2); an empty string clears it. */
   onTitleChange?(title: string): void;
 }
@@ -47,7 +49,7 @@ interface LocalTerminalViewProps {
  * Stays mounted while its tab is hidden. When the shell exits or cannot start,
  * Enter starts a new one in the same tab.
  */
-export function LocalTerminalView({ active = true, visible = active, initialCwd, shellId, onCwd, onTitleChange }: LocalTerminalViewProps) {
+export function LocalTerminalView({ active = true, visible = active, initialCwd, shellId, onCwd, onExit, onTitleChange }: LocalTerminalViewProps) {
   const { t } = useTranslation();
   const [shellFallback, setShellFallback] = useState(false);
   const [running, setRunning] = useState(false);
@@ -61,12 +63,14 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
   const tRef = useRef(t);
   const onTitleChangeRef = useRef(onTitleChange);
   const onCwdRef = useRef(onCwd);
+  const onExitRef = useRef(onExit);
   const initialCwdRef = useRef(initialCwd);
 
   useEffect(() => {
     tRef.current = t;
     onTitleChangeRef.current = onTitleChange;
     onCwdRef.current = onCwd;
+    onExitRef.current = onExit;
   });
 
   const attach = useCallback((xterm: XTerm) => {
@@ -160,6 +164,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
             : tRef.current("terminal.exited", { code: event.code });
         xterm.write(`\r\n${dim(message)}\r\n`);
         offerRestart();
+        onExitRef.current?.(event.code);
       };
       const open = async () => {
         if (!moved?.local) return openLocalTerminal(size(), onEvent, cwd, shellId ?? getSetting(terminalSetting).localShell ?? undefined);
@@ -258,6 +263,9 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     const onBell = xterm.onBell(() => {
       if (activityTabId !== undefined) activity?.bell(activityTabId);
     });
+    const onBufferChange = xterm.buffer.onBufferChange((buffer) => {
+      if (paneId !== undefined) paneSignals.alternateScreen(paneId, buffer.type === "alternate");
+    });
     const stopProgress = paneId === undefined
       ? undefined
       : watchTerminalProgress(xterm, (progress) => paneSignals.progress(paneId, progress));
@@ -266,7 +274,10 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     return () => {
       disposed = true;
       stopProgress?.();
-      if (paneId !== undefined) paneSignals.progress(paneId, null);
+      if (paneId !== undefined) {
+        paneSignals.progress(paneId, null);
+        paneSignals.alternateScreen(paneId, false);
+      }
       lifetime.abort();
       unregisterMove?.();
       pasteDroppedPaths.current = null;
@@ -278,6 +289,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       onData.dispose();
       onResize.dispose();
       onBell.dispose();
+      onBufferChange.dispose();
       if (id !== undefined) void closeTerminal(id);
     };
   }, [activity, activityTabId, broadcast, paneId, shellId, tabId]);

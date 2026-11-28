@@ -5,6 +5,7 @@ import {
   activePane,
   connectedHosts,
   canSplit,
+  countTerminalsClosing,
   emptyTabs,
   reconnectingHosts,
   startupTabs,
@@ -14,6 +15,7 @@ import {
   tabsReducer,
   tabStatus,
   tabTitle,
+  type CloseAction,
   type Pane,
   type Tab,
   type TabsState,
@@ -515,6 +517,101 @@ describe("tabsReducer: pane state", () => {
     expect(tabStatus(state.tabs[0]!)).toBe("connected");
     state = tabsReducer(state, { type: "status", paneId: "a.1", status: "disconnected" });
     expect(tabStatus(state.tabs[0]!)).toBe("disconnected");
+  });
+});
+
+describe("tabsReducer: a Terminal that ended", () => {
+  const web = host("web");
+  const workspace = (): TabsState => ({
+    tabs: [tab("a", [remote("a.1", web, "connected"), local("a.2")]), tab("b", [local("b.1")])],
+    activeId: "a",
+  });
+  const exited = (code: number | null) => ({ type: "exit", code }) as const;
+  const lost = { type: "connectionLost" } as const;
+
+  it("keeps every Terminal that ended when the setting is keep", () => {
+    const state = workspace();
+    expect(tabsReducer(state, { type: "terminalEnded", paneId: "a.1", end: exited(0), behavior: "keep" })).toBe(state);
+    expect(tabsReducer(state, { type: "terminalEnded", paneId: "a.1", end: lost, behavior: "keep" })).toBe(state);
+    expect(tabsReducer(state, { type: "terminalEnded", paneId: "b.1", end: exited(0), behavior: "keep" })).toBe(state);
+  });
+
+  it("always closes a Terminal whose shell exited or whose Connection was lost", () => {
+    const state = workspace();
+    expect(paneIds(tabsReducer(state, { type: "terminalEnded", paneId: "a.1", end: exited(1), behavior: "always" }), "a"))
+      .toEqual(["a.2"]);
+    expect(paneIds(tabsReducer(state, { type: "terminalEnded", paneId: "a.1", end: lost, behavior: "always" }), "a"))
+      .toEqual(["a.2"]);
+    expect(paneIds(tabsReducer(state, { type: "terminalEnded", paneId: "a.2", end: exited(null), behavior: "always" }), "a"))
+      .toEqual(["a.1"]);
+    expect(ids(tabsReducer(state, { type: "terminalEnded", paneId: "b.1", end: exited(0), behavior: "always" }))).toEqual(["a"]);
+  });
+
+  it("closes on a user exit only when the shell gave an exit code and its Connection was not lost", () => {
+    const state = workspace();
+    const behavior = "userExit";
+    expect(paneIds(tabsReducer(state, { type: "terminalEnded", paneId: "a.1", end: exited(0), behavior }), "a")).toEqual(["a.2"]);
+    expect(paneIds(tabsReducer(state, { type: "terminalEnded", paneId: "a.1", end: exited(130), behavior }), "a"))
+      .toEqual(["a.2"]);
+    expect(ids(tabsReducer(state, { type: "terminalEnded", paneId: "b.1", end: exited(0), behavior }))).toEqual(["a"]);
+
+    expect(tabsReducer(state, { type: "terminalEnded", paneId: "a.1", end: lost, behavior })).toBe(state);
+    expect(tabsReducer(state, { type: "terminalEnded", paneId: "a.1", end: exited(null), behavior })).toBe(state);
+    expect(tabsReducer(state, { type: "terminalEnded", paneId: "b.1", end: exited(null), behavior })).toBe(state);
+    const dropped = tabsReducer(state, { type: "status", paneId: "a.1", status: "disconnected" });
+    expect(tabsReducer(dropped, { type: "terminalEnded", paneId: "a.1", end: exited(0), behavior })).toBe(dropped);
+  });
+
+  it("never closes a Terminal on its own in a locked tab", () => {
+    const state = tabsReducer(tabsReducer(workspace(), { type: "setTabLocked", id: "a", locked: true }),
+      { type: "setTabLocked", id: "b", locked: true });
+    for (const behavior of ["always", "userExit"] as const) {
+      expect(tabsReducer(state, { type: "terminalEnded", paneId: "a.1", end: exited(0), behavior })).toBe(state);
+      expect(tabsReducer(state, { type: "terminalEnded", paneId: "b.1", end: exited(0), behavior })).toBe(state);
+    }
+    expect(tabsReducer(state, { type: "terminalEnded", paneId: "a.1", end: lost, behavior: "always" })).toBe(state);
+  });
+
+  it("ignores a pane that is no longer open", () => {
+    const state = workspace();
+    expect(tabsReducer(state, { type: "terminalEnded", paneId: "gone", end: exited(0), behavior: "always" })).toBe(state);
+  });
+});
+
+describe("countTerminalsClosing", () => {
+  const web = host("web");
+  const idle = { shellIntegration: true, commandRunning: false, alternateScreen: false };
+  const state = (): TabsState => ({
+    tabs: [
+      tab("a", [remote("a.1", web, "connected"), remote("a.2", web, "connected"), local("a.3")]),
+      tab("b", [remote("b.1", web, "disconnected"), remote("b.2", web, "connecting")]),
+    ],
+    activeId: "a",
+  });
+  const count = (activity: Record<string, Partial<typeof idle> | undefined>, action: CloseAction = { type: "close", id: "a" }) =>
+    countTerminalsClosing(state(), action, (paneId) => activity[paneId] && { ...idle, ...activity[paneId] });
+
+  it("with Shell integration counts only Terminals running a command or a full-screen program", () => {
+    expect(count({ "a.1": {}, "a.2": {} })).toBe(0);
+    expect(count({ "a.1": { commandRunning: true }, "a.2": {} })).toBe(1);
+    expect(count({ "a.1": { commandRunning: true }, "a.2": { alternateScreen: true } })).toBe(2);
+  });
+
+  it("without Shell integration still counts every connected remote Terminal", () => {
+    expect(count({})).toBe(2);
+    expect(count({ "a.1": { shellIntegration: false }, "a.2": {} })).toBe(1);
+  });
+
+  it("counts a Local terminal on the alternate screen, and no remote Terminal without a Connection", () => {
+    expect(count({ "a.1": {}, "a.2": {}, "a.3": { shellIntegration: false, alternateScreen: true } })).toBe(1);
+    expect(count({ "a.1": {}, "a.2": {}, "a.3": { shellIntegration: false } })).toBe(0);
+    expect(count({ "b.1": { commandRunning: true }, "b.2": { alternateScreen: true } }, { type: "close", id: "b" })).toBe(0);
+  });
+
+  it("counts only the panes the close removes", () => {
+    expect(count({}, { type: "closePane", paneId: "a.2" })).toBe(1);
+    const locked = tabsReducer(state(), { type: "setTabLocked", id: "a", locked: true });
+    expect(countTerminalsClosing(locked, { type: "close", id: "a" }, () => undefined)).toBe(0);
   });
 });
 

@@ -71,6 +71,8 @@ export interface TerminalPrefs {
   commandRange: boolean;
   /** Offer a fix after a command fails in a common way (`command-fixes.ts`); it is only filled in. */
   commandFixes: boolean;
+  /** Whether a Terminal's pane closes when it ends (`closesWhenEnded` in `features/workspace/tabs.ts`). */
+  exitBehavior: TerminalExitBehavior;
 }
 
 export const minFontSize = 8;
@@ -80,6 +82,12 @@ export const terminalBellModes = ["none", "flash", "sound"] as const;
 /** Where a Terminal tab's title comes from: the program's title, the Host name, or `titleTemplate`. */
 export type TerminalTitleSource = "shell" | "host" | "template";
 export const terminalTitleSources: readonly TerminalTitleSource[] = ["shell", "host", "template"];
+/**
+ * When a Terminal's pane closes by itself: never, whenever it ends (its shell exited or its
+ * Connection was lost), or only when its shell ended with an exit code on a live Connection.
+ */
+export type TerminalExitBehavior = "keep" | "always" | "userExit";
+export const terminalExitBehaviors: readonly TerminalExitBehavior[] = ["keep", "always", "userExit"];
 export const defaultTitleTemplate = "{dir} — {command}";
 const maxTitleTemplateLength = 200;
 
@@ -148,6 +156,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   stickyCommandExclude: defaultStickyCommandExclude,
   commandRange: true,
   commandFixes: true,
+  exitBehavior: "keep",
 };
 
 /** The `terminal` section of the settings file. */
@@ -213,5 +222,6 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     stickyCommandExclude: normalizeCommandNames(raw.stickyCommandExclude),
     commandRange: bool(raw.commandRange, d.commandRange),
     commandFixes: bool(raw.commandFixes, d.commandFixes),
+    exitBehavior: terminalExitBehaviors.find((behavior) => behavior === raw.exitBehavior) ?? d.exitBehavior,
   };
 }

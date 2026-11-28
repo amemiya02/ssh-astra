@@ -42,6 +42,7 @@ describe("terminal preferences", () => {
     expect(prefs.stickyCommand).toBe(true);
     expect(prefs.commandRange).toBe(true);
     expect(prefs.commandFixes).toBe(true);
+    expect(prefs.exitBehavior).toBe("keep");
     expect(prefs.stickyCommandExclude).toEqual(expect.arrayContaining(["clear", "less", "man", "vim"]));
   });
 
@@ -89,6 +90,7 @@ describe("terminal preferences", () => {
       stickyCommand: false,
       commandRange: false,
       commandFixes: false,
+      exitBehavior: "userExit" as const,
       stickyCommandExclude: ["tail", "journalctl"],
     };
     (await openSettings(backend)).set(terminalSetting, changed);
@@ -107,7 +109,9 @@ describe("terminal preferences", () => {
       titleSource: "directory",
       titleTemplate: "  ",
       bell: "both",
+      exitBehavior: "close",
     })).toMatchObject({
+      exitBehavior: "keep",
       fontWeight: 900,
       lineHeight: 1,
       letterSpacing: 3,

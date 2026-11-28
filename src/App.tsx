@@ -32,7 +32,7 @@ import { AppShell } from "@/features/shell/AppShell";
 import { TerminalDock } from "@/features/resources/TerminalDock";
 import type { ResourceHistories } from "@/features/resources/resource-history";
 import { SnippetsSidebar } from "@/features/snippets/SnippetsSidebar";
-import { zoomTerminalFont } from "@/features/terminal/terminal-prefs";
+import { terminalSetting, zoomTerminalFont } from "@/features/terminal/terminal-prefs";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
 import { terminalOutputKinds, terminalOutputs } from "@/features/terminal/terminal-outputs";
 import { createBroadcast, type BroadcastScope } from "@/features/workspace/broadcast";
@@ -50,7 +50,7 @@ import { transferSummary, transfersStore, useTransfers } from "@/features/transf
 import { CloseTerminalsDialog } from "@/features/workspace/CloseTerminalsDialog";
 import { TabStrip } from "@/features/workspace/TabStrip";
 import { createTabActivity } from "@/features/workspace/tab-activity";
-import { moveTabToNewWindow } from "@/features/workspace/tab-window-move";
+import { moveTabToNewWindow, movingSourcePane } from "@/features/workspace/tab-window-move";
 import {
   activePane,
   activeTab,
@@ -78,7 +78,7 @@ import { ShortcutCaptureContext, useWorkspaceShortcuts } from "@/features/worksp
 import { serializeWorkspaceLayout, workspaceLayoutSetting } from "@/features/workspace/workspace-layout";
 import { workspaceSetting } from "@/features/workspace/workspace-prefs";
 import { paneTitleLive } from "@/features/workspace/title-template";
-import { paneStatus } from "@/features/workspace/use-pane-statuses";
+import { paneStatus, terminalActivity } from "@/features/workspace/use-pane-statuses";
 import { createTemporaryHost, forgetTemporaryHost, isTemporaryHost, type Host, type HostId, type QuickConnectTarget } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
 import { newWindow } from "@/lib/ipc/windows";
@@ -140,7 +140,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
 
   function requestClose(action: CloseAction) {
     if (pendingClose || moveInProgress.current) return;
-    const count = getSetting(workspaceSetting).confirmClose ? countTerminalsClosing(state, action) : 0;
+    const count = getSetting(workspaceSetting).confirmClose ? countTerminalsClosing(state, action, terminalActivity) : 0;
     if (count > 0) setPendingClose({ action, count });
     else dispatch(action);
   }
@@ -606,6 +606,11 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
             onRemoteTerminal={(paneId, id, savedHost) => dispatch({ type: "attachRemoteTerminal", paneId, id, savedHost })}
             onLocalCwd={(paneId, cwd) => dispatch({ type: "localCwd", paneId, cwd })}
             onStatusChange={setStatus}
+            onTerminalEnded={(paneId, end) => {
+              // A Terminal leaving for another Window ends here without its shell ending.
+              if (movingSourcePane(paneId)) return;
+              dispatch({ type: "terminalEnded", paneId, end, behavior: getSetting(terminalSetting).exitBehavior });
+            }}
             onResizeSplit={(tabId, resize) => dispatch({ type: "resizeSplit", tabId, ...resize })}
           />
         }

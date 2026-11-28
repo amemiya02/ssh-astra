@@ -8,6 +8,8 @@ export interface PaneSignal {
   progress?: TerminalProgress;
   /** The directory its remote shell last reported. */
   cwd?: string;
+  /** A full-screen program has the alternate screen. */
+  alternateScreen?: boolean;
 }
 
 /** What a Terminal pane reports to its tab beside its Command marks (status, title), by pane id. */
@@ -18,7 +20,7 @@ export function createPaneSignals() {
   const changed = () => listeners.forEach((listener) => listener());
 
   const set = (paneId: string, next: PaneSignal) => {
-    if (next.needsInput || next.progress || next.cwd) signals.set(paneId, next);
+    if (next.needsInput || next.progress || next.cwd || next.alternateScreen) signals.set(paneId, next);
     else signals.delete(paneId);
     changed();
   };
@@ -55,6 +57,11 @@ export function createPaneSignals() {
       const current = signals.get(paneId);
       if (current?.cwd === path) return;
       set(paneId, { ...current, cwd: path });
+    },
+    alternateScreen(paneId: string, on: boolean) {
+      const current = signals.get(paneId);
+      if (Boolean(current?.alternateScreen) === on) return;
+      set(paneId, { ...current, alternateScreen: on });
     },
     remove(paneId: string) {
       stopTimer(paneId);

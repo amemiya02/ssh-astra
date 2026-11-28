@@ -6,6 +6,7 @@ import {
   cursorStyles,
   normalizeCommandNames,
   terminalBellModes,
+  terminalExitBehaviors,
   terminalNumberFields,
   terminalTitleSources,
   type TerminalPrefs,
@@ -158,6 +159,14 @@ export function TerminalSection() {
           value={prefs.bell}
           options={terminalBellModes.map((value) => ({ value, label: t(`settings.terminal.bell.options.${value}`) }))}
           onChange={(bell) => updatePrefs({ bell })}
+        />
+      </SettingRow>
+      <SettingRow setting={settingRows.exitBehavior}>
+        <SegmentedControl
+          label={t(settingRows.exitBehavior.title)}
+          value={prefs.exitBehavior}
+          options={terminalExitBehaviors.map((value) => ({ value, label: t(`settings.terminal.exitBehavior.options.${value}`) }))}
+          onChange={(exitBehavior) => updatePrefs({ exitBehavior })}
         />
       </SettingRow>
       {toggle("copyOnSelect")}

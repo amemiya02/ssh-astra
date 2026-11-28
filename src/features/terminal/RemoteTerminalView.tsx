@@ -28,7 +28,7 @@ import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
 import { reconnectTerminal, setTerminalTitle, type ConnectionState, type TerminalId } from "@/lib/ipc/terminal";
 import { transferHost } from "@/lib/ipc/transfers";
 import { useSetting } from "@/lib/storage";
-import type { ConnectionStatus, ReconnectProgress } from "@/features/workspace/tabs";
+import type { ConnectionStatus, ReconnectProgress, TerminalEnd } from "@/features/workspace/tabs";
 import { incomingPane } from "@/features/workspace/tab-window-move";
 import { stageMovedTerminal } from "@/lib/ipc/windows";
 import { TerminalSurface, type OpenTerminal } from "./TerminalSurface";
@@ -81,6 +81,8 @@ interface RemoteTerminalViewProps {
   onCwd?(path: string): void;
   /** Its Terminal opened (`null`: it ended). */
   onTerminal?(id: TerminalId | null, savedHost: boolean): void;
+  /** Its shell exited, or its dropped Connection could not be reopened; sent before `onStatusChange`. */
+  onEnded?(end: TerminalEnd): void;
 }
 
 /**
@@ -102,6 +104,7 @@ export function RemoteTerminalView({
   onStatusChange,
   onCwd,
   onTerminal,
+  onEnded,
 }: RemoteTerminalViewProps) {
   const { t } = useTranslation();
   const [privacyMode] = useSetting(privacyModeSetting);
@@ -142,11 +145,13 @@ export function RemoteTerminalView({
   const onStatusChangeRef = useRef(onStatusChange);
   const onCwdRef = useRef(onCwd);
   const onTerminalRef = useRef(onTerminal);
+  const onEndedRef = useRef(onEnded);
   useEffect(() => {
     displayNameRef.current = displayHost.name;
     onStatusChangeRef.current = onStatusChange;
     onCwdRef.current = onCwd;
     onTerminalRef.current = onTerminal;
+    onEndedRef.current = onEnded;
   });
 
   // A sign-in question waiting in a background tab shows on the tab.
@@ -181,6 +186,7 @@ export function RemoteTerminalView({
             body: t("notifications.reconnect.body", { host: displayNameRef.current }),
           }));
         }
+        if (state.state === "disconnected") onEndedRef.current?.({ type: "connectionLost" });
         onStatusChangeRef.current?.(
           statusAfterDrop[state.state],
           state.state === "reconnecting" ? { attempt: state.attempt, attempts: state.attempts } : undefined,
@@ -279,7 +285,8 @@ export function RemoteTerminalView({
               setConnected(true);
               onStatusChange?.("connected");
             }}
-            onExit={() => {
+            onExit={(code) => {
+              onEndedRef.current?.({ type: "exit", code });
               terminalId.current = null;
               setOpened(true);
               setConnected(false);

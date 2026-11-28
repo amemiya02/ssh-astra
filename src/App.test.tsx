@@ -1065,7 +1065,7 @@ it("asks before a tab closes its connected remote Terminal and Cancel keeps it r
   expect(document.querySelector("#tab-work")?.getAttribute("aria-label")).toBe("Test Host (Connected)");
 
   await clickButton("Close Test Host");
-  expect(dialog()?.querySelector("h2")?.textContent).toBe("Close 1 connected Terminal?");
+  expect(dialog()?.querySelector("h2")?.textContent).toBe("Close 1 busy Terminal?");
   expect(terminalCloses()).toHaveLength(0);
 
   await clickButton("Cancel", dialog()!);
@@ -1082,8 +1082,8 @@ it("asks before a tab closes its connected remote Terminal and Cancel keeps it r
 
 
 it.each([
-  ["Close other tabs", "Close 3 connected Terminals?", ["tab-anchor", "tab-locked"], 3],
-  ["Close tabs to the right", "Close 2 connected Terminals?", ["tab-left", "tab-anchor", "tab-locked"], 2],
+  ["Close other tabs", "Close 3 busy Terminals?", ["tab-anchor", "tab-locked"], 3],
+  ["Close tabs to the right", "Close 2 busy Terminals?", ["tab-left", "tab-anchor", "tab-locked"], 2],
 ] as const)("%s asks once and counts each connected remote pane that would close", async (label, title, survivors, count) => {
   await render(workspace(
     { type: "open", tabId: "left", pane: remote("left") },
@@ -1115,7 +1115,7 @@ it("confirms the close-pane shortcut for one connected split and protects the la
     { type: "setTabLocked", id: "work", locked: true },
   ));
   await closePaneShortcut();
-  expect(dialog()?.querySelector("h2")?.textContent).toBe("Close 1 connected Terminal?");
+  expect(dialog()?.querySelector("h2")?.textContent).toBe("Close 1 busy Terminal?");
   expect(document.activeElement?.textContent).toBe("Cancel");
 
   await closePaneShortcut();
@@ -1160,6 +1160,41 @@ it.each([
   expect(tabIds()).toEqual([]);
 });
 
+it("closes a connected remote Terminal idle at a Shell integration prompt without asking", async () => {
+  await render(workspace({ type: "open", tabId: "work", pane: remote("a") }));
+  await sendTerminalMessage({ shellIntegration: { type: "availability", status: "available" } });
+
+  await clickButton("Close Test Host");
+  expect(dialog()).toBeNull();
+  expect(tabIds()).toEqual([]);
+});
+
+it.each([
+  ["keep", { exitCode: 0 }, ["tab-work"]],
+  ["userExit", { exitCode: 0 }, []],
+  ["userExit", { connection: { state: "disconnected", reason: "Connection closed", reportReconnectFailure: false } }, ["tab-work"]],
+  ["always", { connection: { state: "disconnected", reason: "Connection closed", reportReconnectFailure: false } }, []],
+] satisfies [string, TerminalMessage, string[]][])("with the exit behavior %s, a remote Terminal sent %j leaves tabs %j", async (exitBehavior, message, tabs) => {
+  settingsFile.terminal = { exitBehavior };
+  await startSettings(settingsBackend);
+  await render(workspace({ type: "open", tabId: "work", pane: remote("a") }));
+  await sendTerminalMessage(message);
+  expect(tabIds()).toEqual(tabs);
+});
+
+it("closes a Local terminal whose shell exited when set to close on exit, unless its tab is locked", async () => {
+  settingsFile.terminal = { exitBehavior: "userExit" };
+  await startSettings(settingsBackend);
+  await render(workspace(
+    { type: "open", tabId: "first", pane: local("first") },
+    { type: "open", tabId: "locked", pane: local("locked") },
+    { type: "setTabLocked", id: "locked", locked: true },
+  ));
+  await sendTerminalMessage({ exitCode: 0 }, "local_terminal_open", 0);
+  await sendTerminalMessage({ exitCode: 0 }, "local_terminal_open", 1);
+  expect(tabIds()).toEqual(["tab-locked"]);
+});
+
 it("saves the confirmation opt-out and lets Settings turn it back on", async () => {
   const initialTabs = workspace(
     { type: "open", tabId: "first", pane: remote("first") },
@@ -1192,7 +1227,7 @@ it("saves the confirmation opt-out and lets Settings turn it back on", async () 
   expect(setting.querySelector('[aria-checked="true"]')?.textContent).toBe("Off");
   await clickButton("On", setting);
   await clickButton("Close Second");
-  expect(dialog()?.querySelector("h2")?.textContent).toBe("Close 1 connected Terminal?");
+  expect(dialog()?.querySelector("h2")?.textContent).toBe("Close 1 busy Terminal?");
   expect(settingsFile.workspacePreferences).toMatchObject({ restoreTabs: "none", confirmClose: true });
 });
 
@@ -1202,7 +1237,7 @@ it("shows the count and confirmation controls in Chinese", async () => {
   await closePaneShortcut();
 
   const confirmation = dialog()!;
-  expect(confirmation.querySelector("h2")?.textContent).toBe("关闭 1 个已连接的终端？");
+  expect(confirmation.querySelector("h2")?.textContent).toBe("关闭 1 个仍在运行的终端？");
   expect(confirmation.querySelector("label")?.textContent).toBe("不再询问");
   expect(document.activeElement?.textContent).toBe("取消");
   await clickButton("关闭", confirmation);
