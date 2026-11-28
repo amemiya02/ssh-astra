@@ -1,7 +1,8 @@
 import { fuzzyMatch } from "@/features/hosts/hostTree";
 import { explicitTagQuery, hasHostTag } from "@/features/hosts/host-tags";
 
-export type PaletteGroup = "hosts" | "tabs" | "actions";
+/** `commands` are the focused Terminal's Command marks, shown only after the `@` prefix. */
+export type PaletteGroup = "hosts" | "tabs" | "actions" | "commands";
 
 /** One row the command palette can show, whatever it opens or runs. */
 export interface PaletteEntry {
@@ -17,6 +18,8 @@ export interface PaletteEntry {
   tags?: readonly string[];
   /** Hosts only: 0 is the most recently opened. */
   recent?: number;
+  /** Hosts only: a tab of this Window already has a Terminal on it. */
+  open?: true;
 }
 
 export interface RankedEntry<T extends PaletteEntry = PaletteEntry> {
@@ -26,7 +29,21 @@ export interface RankedEntry<T extends PaletteEntry = PaletteEntry> {
   titleMatches: number[];
 }
 
-const groupOrder: Record<PaletteGroup, number> = { hosts: 0, tabs: 1, actions: 2 };
+const groupOrder: Record<PaletteGroup, number> = { hosts: 0, tabs: 1, actions: 2, commands: 3 };
+
+/** What a query searches: everything but commands, only actions (`>`), or only commands (`@`). */
+export type PaletteScope = "all" | "actions" | "commands";
+
+/** The query's scope prefix, if any, and the text after it. */
+export function paletteScope(query: string): { scope: PaletteScope; text: string } {
+  const q = query.trim();
+  if (q.startsWith(">")) return { scope: "actions", text: q.slice(1).trim() };
+  if (q.startsWith("@")) return { scope: "commands", text: q.slice(1).trim() };
+  return { scope: "all", text: q };
+}
+
+const inScope = (scope: PaletteScope, group: PaletteGroup) =>
+  scope === "all" ? group !== "commands" : group === scope;
 
 const isWordChar = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
@@ -50,25 +67,29 @@ function score(text: string, query: string): { score: number; indexes: number[] 
 }
 
 const byRecency = (a: PaletteEntry, b: PaletteEntry) => (a.recent ?? Infinity) - (b.recent ?? Infinity);
+/** For matches equally good: open Hosts first, then the most recent. */
+const byOpenThenRecency = (a: PaletteEntry, b: PaletteEntry) => Number(!a.open) - Number(!b.open) || byRecency(a, b);
 
 /**
  * The palette's rows for `query`, best first. With no query: Hosts (recently opened first), then
  * tabs, then actions. With one: only matches, by how well the title (else detail or keywords)
- * matches; equally good Hosts go most recent first.
+ * matches; of equally good Hosts, open ones go first, then the most recent. A leading `>` keeps only actions and `@` only
+ * commands, each in the order given until text follows the prefix.
  */
-export function rankPalette<T extends PaletteEntry>(entries: T[], query: string): RankedEntry<T>[] {
-  const q = query.trim();
+export function rankPalette<T extends PaletteEntry>(all: T[], query: string): RankedEntry<T>[] {
+  const { scope, text: q } = paletteScope(query);
+  const entries = all.filter((entry) => inScope(scope, entry.group));
   if (!q) {
     return [...entries]
       .sort((a, b) => groupOrder[a.group] - groupOrder[b.group] || byRecency(a, b))
       .map((entry) => ({ entry, id: entry.id, titleMatches: [] }));
   }
 
-  const tag = explicitTagQuery(q);
+  const tag = scope === "all" ? explicitTagQuery(q) : undefined;
   if (tag !== undefined) {
     return entries
       .filter((entry) => entry.group === "hosts" && hasHostTag(entry.tags, tag))
-      .sort(byRecency)
+      .sort(byOpenThenRecency)
       .map((entry) => ({ entry, id: entry.id, titleMatches: [] }));
   }
 
@@ -83,6 +104,6 @@ export function rankPalette<T extends PaletteEntry>(entries: T[], query: string)
     return bestTag === -Infinity ? [] : [{ entry, value: bestTag - 10000, titleMatches: [] }];
   });
   return scored
-    .sort((a, b) => b.value - a.value || byRecency(a.entry, b.entry))
+    .sort((a, b) => b.value - a.value || byOpenThenRecency(a.entry, b.entry))
     .map(({ entry, titleMatches }) => ({ entry, id: entry.id, titleMatches }));
 }
