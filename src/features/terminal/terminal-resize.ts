@@ -8,6 +8,20 @@ export const SHORT_HISTORY_ROWS = 200;
 /** The least time between two sizes sent to the backend; the last one always goes. */
 export const RESIZE_SEND_MS = 50;
 
+/** How long after the Window's chrome changes a new Terminal size is the chrome's, not the user's. */
+export const CHROME_SETTLE_MS = 300;
+
+let chromeChanges = 0;
+
+/**
+ * The app is about to change its chrome around every Terminal at once (Focus mode): sizes
+ * measured in the next `CHROME_SETTLE_MS` show no size overlay, as for a `quiet` fit.
+ */
+export function holdSizeOverlays(): void {
+  chromeChanges++;
+  setTimeout(() => { chromeChanges--; }, CHROME_SETTLE_MS);
+}
+
 const sameSize = (a: TerminalSize, b: TerminalSize) => a.cols === b.cols && a.rows === b.rows;
 
 /**
@@ -17,7 +31,7 @@ const sameSize = (a: TerminalSize, b: TerminalSize) => a.cols === b.cols && a.ro
  * moment, so its wrappers (Command mark folds) run. `onSize` hears each new size it measures,
  * before the columns settle (the status bar's readout). `resized` marks a new size of a screen
  * already shown (the size overlay), but not one from a `quiet` fit: the app's own chrome beside
- * the screen changed (the Snippet bar), not the user.
+ * the screen changed (the Snippet bar), not the user; nor one measured while `holdSizeOverlays` holds.
  */
 export function createScreenResizer(
   xterm: Terminal, measure: () => TerminalSize | undefined, onSize?: (size: TerminalSize, resized: boolean) => void,
@@ -41,7 +55,7 @@ export function createScreenResizer(
       if (!size) return;
       const previous = measured;
       measured = size;
-      if (!previous || !sameSize(previous, size)) onSize?.(size, wasShown && previous !== undefined && !quiet);
+      if (!previous || !sameSize(previous, size)) onSize?.(size, wasShown && previous !== undefined && !quiet && chromeChanges === 0);
       if (!wasShown || size.cols === xterm.cols || xterm.buffer.normal.length < SHORT_HISTORY_ROWS) {
         cancel();
         apply(size);

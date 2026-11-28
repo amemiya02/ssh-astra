@@ -146,6 +146,16 @@ it.each([
   expect(matchShortcut(chord("T", { ctrlKey: true, shiftKey: true }), "other")).toEqual({ type: "newTab" });
 });
 
+it.each([
+  ["mac", { metaKey: true, shiftKey: true }, "⇧⌘F"],
+  ["other", { ctrlKey: true, altKey: true, shiftKey: true }, "Ctrl+Alt+Shift+F"],
+] as const)("toggles Focus mode from a focused Terminal on %s", (platform, mods, label) => {
+  expect(matchShortcut(chord("F", mods), platform, "terminal")).toEqual({ type: "toggleFocusMode" });
+  expect(shortcutLabel("toggleFocusMode", platform)).toBe(label);
+  // Ctrl+Shift+F stays Find in Terminal elsewhere.
+  expect(matchTerminalShortcut(chord("F", { ctrlKey: true, shiftKey: true }), "other")).toBe("find");
+});
+
 describe("pane layout shortcuts", () => {
   it.each([
     ["mac", { metaKey: true }, "⇧⌘Enter", "⌥⌘"],

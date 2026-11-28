@@ -1,7 +1,7 @@
 import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalSize } from "@/lib/ipc/terminal";
-import { COLUMN_SETTLE_MS, coalesceResizes, createScreenResizer, RESIZE_SEND_MS, SHORT_HISTORY_ROWS } from "./terminal-resize";
+import { CHROME_SETTLE_MS, COLUMN_SETTLE_MS, coalesceResizes, createScreenResizer, holdSizeOverlays, RESIZE_SEND_MS, SHORT_HISTORY_ROWS } from "./terminal-resize";
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
@@ -146,6 +146,25 @@ describe("createScreenResizer", () => {
     target = { cols: 80, rows: 20 };
     resizer.fit();
     expect(sizes).toEqual([{ cols: 80, rows: 20 }]);
+    resizer.dispose();
+    xterm.dispose();
+  });
+
+  it("reports no size overlay for the resizes that follow a change of the Window's chrome", async () => {
+    const xterm = await longTerminal();
+    let target: TerminalSize = { cols: 80, rows: 24 };
+    const sizes: [TerminalSize, boolean][] = [];
+    const resizer = createScreenResizer(xterm, () => target, (size, resized) => sizes.push([size, resized]));
+    resizer.fit();
+    // Focus mode hides the rail, the sidebar and the status bar of every Terminal at once.
+    holdSizeOverlays();
+    target = { cols: 120, rows: 30 };
+    resizer.fit();
+    expect(sizes.at(-1)).toEqual([{ cols: 120, rows: 30 }, false]);
+    vi.advanceTimersByTime(CHROME_SETTLE_MS);
+    target = { cols: 110, rows: 30 };
+    resizer.fit();
+    expect(sizes.at(-1)).toEqual([{ cols: 110, rows: 30 }, true]);
     resizer.dispose();
     xterm.dispose();
   });
