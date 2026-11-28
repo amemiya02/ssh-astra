@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { useTheme } from "@/theme/theme-context";
 import { resolveTerminalTheme, terminalSearchDecorations, manualHighlightColors } from "@/theme/terminal-themes";
 import type { HostId } from "@/lib/ipc/hosts";
+import type { TerminalSize } from "@/lib/ipc/terminal";
 import { CommandFoldMenuItems } from "./CommandFoldMenuItems";
 import { CommandHistoryDialog } from "./CommandHistoryDialog";
 import { PasteConfirmDialog } from "./PasteConfirmDialog";
@@ -38,6 +39,7 @@ import { zoomTerminalFont, type TerminalPrefs } from "./terminal-prefs";
 import { useTerminalPrefs } from "./terminal-prefs-context";
 import { invalidSearchQuery, searchQueryFromSelection, type TerminalSearchOption, type TerminalSearchOptions } from "./terminal-search";
 import { createScreenResizer } from "./terminal-resize";
+import { accumulateZoom, idleZoom, type ZoomInput } from "./terminal-zoom";
 import { pingCommand, timestampTexts, unixTimestamp, type UnixTimestamp } from "./terminal-addresses";
 import { attachAddressLinks } from "./xterm-address-links";
 import { attachClipboardWrites } from "./xterm-clipboard";
@@ -45,6 +47,7 @@ import { attachTerminalHighlighting } from "./xterm-highlighting";
 import { attachTerminalImages } from "./xterm-images";
 import { attachManualHighlights, highlightableSelection } from "./xterm-manual-highlights";
 import { attachMouseReporting, type MouseReporting } from "./xterm-mouse";
+import { attachPointerHiding } from "./xterm-pointer";
 import { attachScrollPin, type ScrollPin, type ScrollPinView } from "./scroll-pin";
 import { attachKeyRules } from "./xterm-key-rules";
 import { attachScreenSelect } from "./xterm-screen-select";
@@ -59,6 +62,8 @@ type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
 export type TerminalBrowse = Pick<BrowseMode, "active" | "onChange">;
 
 export const scrollbackLines = 10_000;
+/** How long the size overlay stays after the last size change. */
+export const SIZE_OVERLAY_MS = 1_000;
 
 interface XtermViewProps {
   label?: string;
@@ -136,6 +141,8 @@ export function XtermView({
   const findAgainRef = useRef<(direction: SearchDirection) => void>(() => {});
   /** Whether the view is off the bottom (so the Back to bottom button shows), and output arrived meanwhile. */
   const [scrollView, setScrollView] = useState<ScrollPinView>({ away: false, newOutput: false });
+  /** The size overlay's columns and rows while it shows (`sizeOverlay`). */
+  const [shownSize, setShownSize] = useState<TerminalSize | null>(null);
   const prefsRef = useRef(prefs);
   const visibleRef = useRef(visible);
   const palette = resolveTerminalTheme(prefs.colorScheme, colorScheme, theme, prefs.importedSchemes);
@@ -298,12 +305,19 @@ export function XtermView({
     xterm.loadAddon(new WebLinksAddon(activateLink, { hover: hoverLink, leave: leaveLink }));
     xterm.open(container);
     xtermRef.current = xterm;
+    let sizeTimer: ReturnType<typeof setTimeout> | undefined;
+    const showSize = (size: TerminalSize) => {
+      if (!prefsRef.current.sizeOverlay) return;
+      setShownSize(size);
+      clearTimeout(sizeTimer);
+      sizeTimer = setTimeout(() => setShownSize(null), SIZE_OVERLAY_MS);
+    };
     const resizer = createScreenResizer(xterm, () => {
       // A hidden pane has no size: measure nothing, rather than shrink the shell to a sliver.
       if (container.clientWidth === 0 || container.clientHeight === 0) return;
       const proposed = fit.proposeDimensions();
       return proposed && Number.isFinite(proposed.cols) && Number.isFinite(proposed.rows) ? proposed : undefined;
-    });
+    }, showSize);
     resizerRef.current = resizer;
     searchRef.current = search;
     const renderer = attachTerminalRenderer(xterm, { ligatures: initial.ligatures, visible: visibleRef.current });
@@ -331,6 +345,7 @@ export function XtermView({
         if (paste) requestPaste(text, captureRecipients());
       },
     });
+    const pointer = attachPointerHiding(container, () => prefsRef.current.hidePointerWhileTyping);
     const onScreenSelect = screenSelect.onChange(() => setScreenSelecting(screenSelect.active));
     const browse = attachBrowseMode(xterm, {
       scrollPin,
@@ -349,6 +364,7 @@ export function XtermView({
     xterm.attachCustomKeyEventHandler((event) => {
       // Screen select takes every key while it is on (its read-only textarea keeps input methods out).
       if (event.type !== "keydown") return !screenSelect.active && !browse.active;
+      pointer.keydown(event);
       // Input method keys belong to xterm's composition handling, never to a shortcut or feature.
       const rule = keyRules.keydown(event);
       if (rule === "inputMethod") return true;
@@ -462,12 +478,36 @@ export function XtermView({
         pasteImage(imagePasteRef?.current);
       }
     };
+    // Ctrl/Cmd+wheel and a trackpad pinch: a notch is one step, a pinch's small movements add up (`terminal-zoom.ts`).
+    let zoom = idleZoom;
+    const zoomBy = (input: ZoomInput) => {
+      const result = accumulateZoom(zoom, input, performance.now());
+      zoom = result.state;
+      // Past a limit, nothing is kept to undo before turning back.
+      if (result.steps !== 0 && !zoomTerminalFont(result.steps)) zoom = idleZoom;
+    };
     const onZoomWheel = (event: WheelEvent) => {
       if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey || event.deltaY === 0) return;
       event.preventDefault();
       event.stopPropagation();
-      zoomTerminalFont(event.deltaY < 0 ? 1 : -1);
+      zoomBy({ kind: "wheel", deltaY: event.deltaY, deltaMode: event.deltaMode });
     };
+    // WebKit reports a pinch as gesture events, whose `scale` counts from the gesture's start.
+    let gestureScale = 1;
+    const scaleOf = (event: Event) => (event as Event & { scale?: number }).scale ?? 1;
+    const onGestureStart = (event: Event) => {
+      event.preventDefault();
+      gestureScale = scaleOf(event);
+      zoom = idleZoom;
+    };
+    const onGestureChange = (event: Event) => {
+      event.preventDefault();
+      const scale = scaleOf(event);
+      if (!(scale > 0) || !(gestureScale > 0)) return;
+      zoomBy({ kind: "scale", ratio: scale / gestureScale });
+      gestureScale = scale;
+    };
+    const onGestureEnd = (event: Event) => event.preventDefault();
     container.addEventListener("copy", onCopy);
     if (platform === "mac") {
       container.addEventListener("beforecopy", onBeforeCopy);
@@ -475,6 +515,9 @@ export function XtermView({
     }
     container.addEventListener("paste", onPaste, true);
     container.addEventListener("wheel", onZoomWheel, { capture: true, passive: false });
+    container.addEventListener("gesturestart", onGestureStart);
+    container.addEventListener("gesturechange", onGestureChange);
+    container.addEventListener("gestureend", onGestureEnd);
 
     const detach = attachRef.current(xterm, links, browse);
     // After the backend's providers, so a path containing an address stays a path link.
@@ -490,6 +533,8 @@ export function XtermView({
     return () => {
       observer.disconnect();
       resizer.dispose();
+      clearTimeout(sizeTimer);
+      setShownSize(null);
       clearTimeout(copyTimer);
       stopBroadcastInput?.();
       container.removeEventListener("copy", onCopy);
@@ -497,6 +542,9 @@ export function XtermView({
       container.removeEventListener(selectAllEvent, onSelectAll);
       container.removeEventListener("paste", onPaste, true);
       container.removeEventListener("wheel", onZoomWheel, true);
+      container.removeEventListener("gesturestart", onGestureStart);
+      container.removeEventListener("gesturechange", onGestureChange);
+      container.removeEventListener("gestureend", onGestureEnd);
       onResults.dispose();
       onScreenSelect.dispose();
       screenSelect.dispose();
@@ -511,6 +559,7 @@ export function XtermView({
       mouse.dispose();
       mouseRef.current = null;
       keyRules.dispose();
+      pointer.dispose();
       scrollPinRef.current = null;
       setScrollView({ away: false, newOutput: false });
       onSelection.dispose();
@@ -782,6 +831,16 @@ export function XtermView({
           </ContextMenuContent>
         )}
       </ContextMenu>
+      {shownSize && (
+        <div
+          role="status"
+          data-terminal-size
+          aria-label={t("terminal.size.label", { cols: shownSize.cols, rows: shownSize.rows })}
+          className="pointer-events-none absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-md border border-border bg-popover px-3 py-1.5 text-sm text-popover-foreground tabular-nums shadow-overlay"
+        >
+          {t("terminal.size.overlay", { cols: shownSize.cols, rows: shownSize.rows })}
+        </div>
+      )}
       {linkDestination && (
         <div
           role="tooltip"

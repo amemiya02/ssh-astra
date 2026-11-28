@@ -1160,6 +1160,10 @@
       "hint": "输入标签即复制，按住 Shift 输入还会粘贴。Esc 取消。",
       "nothing": "屏幕上没有可选取的内容。"
     },
+    "size": {
+      "overlay": "{{cols}} × {{rows}}",
+      "label": "{{cols}} 列，{{rows}} 行"
+    },
     "browse": {
       "hint": "只读浏览：方向键或 H J K L 移动，V 选择，Y 复制，/ 查找，Esc 退出。",
       "inputBlocked": "正处于只读浏览模式，不会向此 Terminal 输入任何内容。按 Esc 退出。",
@@ -1560,7 +1564,7 @@
       },
       "fontSize": {
         "label": "字号",
-        "description": "单位为像素，范围 {{min}} 到 {{max}}。"
+        "description": "单位为像素，范围 {{min}} 到 {{max}}。按住 Ctrl 或 Cmd 滚动滚轮、在触控板上捏合也能调整。"
       },
       "fontWeight": {
         "label": "字重",
@@ -1697,6 +1701,14 @@
       "ctrlCCopies": {
         "label": "Ctrl+C 复制选区",
         "description": "有选中的文字时，Ctrl+C 复制它并取消选择；没有选区时，Ctrl+C 仍然中断正在运行的程序。"
+      },
+      "sizeOverlay": {
+        "label": "调整大小时显示尺寸",
+        "description": "终端尺寸变化时短暂显示当前的列数和行数。"
+      },
+      "hidePointerWhileTyping": {
+        "label": "打字时隐藏指针",
+        "description": "在终端中打字后隐藏鼠标指针，移动鼠标后恢复。"
       },
       "copyOnSelect": {
         "label": "选中即复制",

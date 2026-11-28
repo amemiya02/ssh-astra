@@ -23,7 +23,7 @@ import { attachCommandMarks } from "./command-marks";
 import { commandOutlines } from "./command-outline";
 import { TerminalPaneMenuContext } from "./terminal-pane-menu";
 import type { QuickConnectTarget } from "@/lib/ipc/hosts";
-import { XtermView } from "./XtermView";
+import { SIZE_OVERLAY_MS, XtermView } from "./XtermView";
 import { defaultTerminalPrefs, terminalSetting, type TerminalPrefs } from "./terminal-prefs";
 import { maxClipboardWriteBytes } from "./xterm-clipboard";
 
@@ -953,6 +953,46 @@ it("zooms the open Terminal with Ctrl or Cmd and wheel, within the saved font-si
   }
 });
 
+it("zooms by as much as a trackpad pinch moves, not a step per event", () => {
+  const original = getSetting(terminalSetting);
+  setSetting(terminalSetting, { ...original, fontSize: 13 });
+  const { terminal, cleanup } = mountTerminal();
+  const pinchWheel = (deltaY: number) => {
+    const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY, ctrlKey: true });
+    act(() => terminal.element!.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  /** WebKit's gesture events: `scale` since the gesture began. */
+  const gesture = (type: string, scale: number) => {
+    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale });
+    act(() => terminal.element!.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  try {
+    // Chromium: a pinch is Ctrl+wheel in small pixel steps; 10 px make one font-size step.
+    expect(pinchWheel(-4)).toBe(true);
+    expect(pinchWheel(-4)).toBe(true);
+    expect(terminal.options.fontSize).toBe(13);
+    pinchWheel(-4);
+    expect(terminal.options.fontSize).toBe(14);
+    pinchWheel(12);
+    expect(terminal.options.fontSize).toBe(13);
+
+    // WebKit: pinching out to 1.5 times is ln(1.5) / 0.1 = 4 steps, and back in to where it began.
+    expect(gesture("gesturestart", 1)).toBe(true);
+    expect(gesture("gesturechange", 1.25)).toBe(true);
+    gesture("gesturechange", 1.5);
+    expect(terminal.options.fontSize).toBe(17);
+    gesture("gesturechange", 1);
+    gesture("gestureend", 1);
+    expect(terminal.options.fontSize).toBe(13);
+    expect(getSetting(terminalSetting).fontSize).toBe(13);
+  } finally {
+    cleanup();
+    setSetting(terminalSetting, original);
+  }
+});
+
 function broadcastFixture(historyHostId?: string) {
   const broadcast = createBroadcast();
   const inTab = vi.fn();
@@ -1773,6 +1813,98 @@ it("measures a Terminal for its size only while it is shown", () => {
     // A short screen history takes both at once.
     expect([terminal.cols, terminal.rows]).toEqual([100, 40]);
   } finally { cleanup(); }
+});
+
+describe("pointer while typing", () => {
+  const hidden = (container: HTMLElement) => container.querySelector("[data-pointer-hidden]") !== null;
+  const key = (terminal: Terminal, init: KeyboardEventInit) =>
+    act(() => { terminal.textarea!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
+  const move = (terminal: Terminal, screenX: number, screenY: number) =>
+    act(() => { terminal.element!.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, screenX, screenY })); });
+
+  it("hides once a key is typed and comes back when the mouse moves", () => {
+    const { container, terminal, cleanup } = mountTerminal();
+    try {
+      move(terminal, 10, 10);
+      expect(hidden(container)).toBe(false);
+      key(terminal, { key: "a", code: "KeyA" });
+      expect(hidden(container)).toBe(true);
+      // The browser sends a move without moving when the screen scrolls under the pointer.
+      move(terminal, 10, 10);
+      expect(hidden(container)).toBe(true);
+      move(terminal, 11, 10);
+      expect(hidden(container)).toBe(false);
+      key(terminal, { key: "Enter", code: "Enter" });
+      expect(hidden(container)).toBe(true);
+    } finally { cleanup(); }
+  });
+
+  it("stays for a modifier alone or an app shortcut, and when turned off", () => {
+    const original = getSetting(terminalSetting);
+    const { container, terminal, cleanup } = mountTerminal();
+    try {
+      key(terminal, { key: "Shift", code: "ShiftLeft", shiftKey: true });
+      key(terminal, { key: "Meta", code: "MetaLeft", metaKey: true });
+      key(terminal, { key: "c", code: "KeyC", metaKey: true });
+      expect(hidden(container)).toBe(false);
+      act(() => setSetting(terminalSetting, { ...original, hidePointerWhileTyping: false }));
+      key(terminal, { key: "a", code: "KeyA" });
+      expect(hidden(container)).toBe(false);
+    } finally {
+      cleanup();
+      setSetting(terminalSetting, original);
+    }
+  });
+});
+
+describe("size overlay", () => {
+  const overlay = (container: HTMLElement) => container.querySelector("[data-terminal-size]");
+  function resize(size: { cols: number; rows: number }) {
+    vi.mocked(FitAddon.prototype.proposeDimensions).mockReturnValue(size);
+    act(() => resizeObservers.forEach((observed) => observed()));
+  }
+  function mountShown() {
+    vi.spyOn(FitAddon.prototype, "proposeDimensions");
+    const mounted = mountTerminal();
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    resize({ cols: 100, rows: 40 });
+    return mounted;
+  }
+
+  it("shows the columns and rows while the Terminal changes size, then goes away", () => {
+    const { container, cleanup } = mountShown();
+    try {
+      // Measured first (the Terminal was just shown): nothing to point out.
+      expect(overlay(container)).toBeNull();
+      vi.useFakeTimers();
+      resize({ cols: 120, rows: 45 });
+      expect(overlay(container)?.textContent).toBe("120 × 45");
+      act(() => vi.advanceTimersByTime(SIZE_OVERLAY_MS - 100));
+      resize({ cols: 121, rows: 45 });
+      expect(overlay(container)?.textContent).toBe("121 × 45");
+      act(() => vi.advanceTimersByTime(SIZE_OVERLAY_MS - 1));
+      expect(overlay(container)).not.toBeNull();
+      act(() => vi.advanceTimersByTime(1));
+      expect(overlay(container)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      cleanup();
+    }
+  });
+
+  it("stays away when turned off", () => {
+    const original = getSetting(terminalSetting);
+    setSetting(terminalSetting, { ...original, sizeOverlay: false });
+    const { container, cleanup } = mountShown();
+    try {
+      resize({ cols: 120, rows: 45 });
+      expect(overlay(container)).toBeNull();
+    } finally {
+      cleanup();
+      setSetting(terminalSetting, original);
+    }
+  });
 });
 
 describe("Screen select", () => {

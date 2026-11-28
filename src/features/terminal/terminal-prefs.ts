@@ -103,6 +103,10 @@ export interface TerminalPrefs {
   screenSelectKinds: readonly ScreenSelectKind[];
   /** A regular expression Screen select labels too; "" for none. Never one that matches empty text. */
   screenSelectPattern: string;
+  /** Show the columns and rows briefly when a shown Terminal changes size (`XtermView`). */
+  sizeOverlay: boolean;
+  /** Hide the mouse pointer over a Terminal once a key is typed, until the mouse moves (`xterm-pointer.ts`). */
+  hidePointerWhileTyping: boolean;
 }
 
 export const minFontSize = 8;
@@ -209,6 +213,8 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   searchRegex: false,
   screenSelectKinds: defaultScreenSelectKinds,
   screenSelectPattern: "",
+  sizeOverlay: true,
+  hidePointerWhileTyping: true,
 };
 
 /** The `terminal` section of the settings file. */
@@ -216,11 +222,16 @@ export const terminalSetting = defineSection<TerminalPrefs>("terminal", defaultT
   normalizeTerminalPrefs(typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}),
 );
 
-/** Changes the shared font size, including when several zoom events arrive before React renders. */
-export function zoomTerminalFont(step: 1 | -1): void {
+/**
+ * Changes the shared font size by `steps` (pixels), including when several zoom events arrive before
+ * React renders; whether it changed (not at a limit already).
+ */
+export function zoomTerminalFont(steps: number): boolean {
   const prefs = getSetting(terminalSetting);
-  const fontSize = Math.min(maxFontSize, Math.max(minFontSize, prefs.fontSize + step));
-  if (fontSize !== prefs.fontSize) setSetting(terminalSetting, { ...prefs, fontSize });
+  const fontSize = Math.min(maxFontSize, Math.max(minFontSize, prefs.fontSize + Math.trunc(steps)));
+  if (fontSize === prefs.fontSize) return false;
+  setSetting(terminalSetting, { ...prefs, fontSize });
+  return true;
 }
 
 export function parseLocalShellId(value: unknown): string | undefined {
@@ -289,5 +300,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs |
       ? screenSelectKinds.filter((kind) => (raw.screenSelectKinds as unknown[]).includes(kind))
       : d.screenSelectKinds,
     screenSelectPattern: normalizeScreenSelectPattern(raw.screenSelectPattern),
+    sizeOverlay: bool(raw.sizeOverlay, d.sizeOverlay),
+    hidePointerWhileTyping: bool(raw.hidePointerWhileTyping, d.hidePointerWhileTyping),
   };
 }
