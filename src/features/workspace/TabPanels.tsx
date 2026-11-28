@@ -26,6 +26,8 @@ interface TabPanelsProps {
   tabs: Tab[];
   activeId: string | null;
   moving?: boolean;
+  /** Show each pane's number (its place in layout order) over the shown tab's panes: the pane number modifiers are held. */
+  paneNumbers?: boolean;
   /** Home, drawn for the Home tab (or when no tab is open). `active`: it is the pane shown. */
   renderHome(active: boolean): ReactNode;
   onFocusPane(paneId: string): void;
@@ -52,7 +54,7 @@ interface TabPanelsProps {
  * hidden); only the active tab is shown. A tree determines positions, while the pane DOM
  * stays keyed directly under its tab so edits to the tree cannot remount a neighbour.
  */
-export function TabPanels({ tabs, activeId, activity, moving, ...paneProps }: TabPanelsProps) {
+export function TabPanels({ tabs, activeId, activity, moving, paneNumbers, ...paneProps }: TabPanelsProps) {
   // Closing the last tab leaves Home, never an empty stage.
   if (tabs.length === 0) return <div className="absolute inset-0">{paneProps.renderHome(true)}</div>;
 
@@ -69,20 +71,22 @@ export function TabPanels({ tabs, activeId, activity, moving, ...paneProps }: Ta
         className="absolute inset-0"
       >
         <TabActivityContext.Provider value={{ activity, tabId: tab.id }}>
-          <SplitPanes tab={tab} active={active && !moving} nextConnection={nextConnection} {...paneProps} />
+          <SplitPanes tab={tab} active={active && !moving} numbered={active && !moving && paneNumbers === true}
+            nextConnection={nextConnection} {...paneProps} />
         </TabActivityContext.Provider>
       </div>
     );
   });
 }
 
-type PaneCallbacks = Omit<TabPanelsProps, "activity" | "broadcast" | "tabs" | "activeId" | "onResizeSplit">;
+type PaneCallbacks = Omit<TabPanelsProps, "activity" | "broadcast" | "tabs" | "activeId" | "onResizeSplit" | "paneNumbers">;
 
-function SplitPanes({ broadcast, tab, active, nextConnection, onResizeSplit, ...callbacks }: {
+function SplitPanes({ broadcast, tab, active, numbered, nextConnection, onResizeSplit, ...callbacks }: {
   tab: Tab;
   active: boolean;
+  numbered: boolean;
   nextConnection: string | undefined;
-} & Omit<TabPanelsProps, "activity" | "tabs" | "activeId">) {
+} & Omit<TabPanelsProps, "activity" | "tabs" | "activeId" | "paneNumbers">) {
   const { t } = useTranslation();
   const [preview, setPreview] = useState<{ id: string; fraction: number } | null>(null);
   const maximized = tab.paneMaximized;
@@ -130,6 +134,14 @@ function SplitPanes({ broadcast, tab, active, nextConnection, onResizeSplit, ...
             {/* A Terminal canvas can paint over the pane's inset shadow. Draw the focus ring on top. */}
             {split && focused && !maximized && (
               <span aria-hidden data-pane-focus className="ring-primary/50 pointer-events-none absolute inset-0 z-10 ring-1 ring-inset" />
+            )}
+            {/* `positionPanes` lists panes in layout order, the order pane number shortcuts count in. */}
+            {split && numbered && !maximized && (
+              <span
+                aria-hidden
+                data-pane-number
+                className="bg-primary text-primary-foreground shadow-overlay pointer-events-none absolute top-1/2 left-1/2 z-20 grid size-10 -translate-x-1/2 -translate-y-1/2 place-content-center rounded-md text-lg font-semibold tabular-nums"
+              >{index + 1}</span>
             )}
           </div>
         );

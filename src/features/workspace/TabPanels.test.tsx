@@ -78,10 +78,14 @@ function renderWorkspace(initialPane: Pane = local("a"), titleTemplate?: string)
   document.body.append(container);
   root = createRoot(container);
   let state = emptyTabs;
+  let paneNumbers = false;
   const activity = createTabActivity();
   function dispatch(action: TabsAction) {
     state = tabsReducer(state, action);
     activity.updateWorkspace(state.activeId, state.tabs.map((tab) => tab.id), tabNotifySettings(state.tabs));
+    render();
+  }
+  function render() {
     root!.render(
       <TooltipProvider>
         <TabStrip
@@ -103,6 +107,7 @@ function renderWorkspace(initialPane: Pane = local("a"), titleTemplate?: string)
           activity={activity}
           tabs={state.tabs}
           activeId={state.activeId}
+          paneNumbers={paneNumbers}
           renderHome={() => null}
           onFocusPane={(paneId) => dispatch({ type: "focusPane", paneId })}
           onSplitPane={() => {}}
@@ -118,8 +123,12 @@ function renderWorkspace(initialPane: Pane = local("a"), titleTemplate?: string)
     );
   }
   const send = (action: TabsAction) => act(() => dispatch(action));
+  const showPaneNumbers = (shown: boolean) => act(() => {
+    paneNumbers = shown;
+    render();
+  });
   send({ type: "open", tabId: "work", pane: initialPane });
-  return { container, send, activity, state: () => state };
+  return { container, send, showPaneNumbers, activity, state: () => state };
 }
 
 function selectTabMenu(tabId: string, label: string) {
@@ -292,6 +301,35 @@ describe("TabPanels", () => {
     expect(second.style.left).toBe("75%");
     expect(second.style.width).toBe("25%");
     expect(container.querySelector('[role="separator"]')?.getAttribute("aria-valuenow")).toBe("75");
+  });
+
+  it("numbers the shown tab's panes in layout order while asked to", () => {
+    const { container, send, showPaneNumbers } = renderWorkspace();
+    const numbers = () => Object.fromEntries([...container.querySelectorAll<HTMLElement>("[data-pane-number]")]
+      .map((label) => [label.closest("[id^=pane-]")!.id, label.textContent]));
+    showPaneNumbers(true);
+    // One pane: nothing to choose from.
+    expect(numbers()).toEqual({});
+
+    // ┌───┬───┐
+    // │ a │   │  b was split off first, c later off a: layout order reads a, c, b.
+    // ├───┤ b │
+    // │ c │   │
+    // └───┴───┘
+    send({ type: "split", orientation: "horizontal", pane: local("b") });
+    send({ type: "split", paneId: "a", orientation: "vertical", pane: local("c") });
+    expect(numbers()).toEqual({ "pane-a": "1", "pane-c": "2", "pane-b": "3" });
+    send({ type: "focusPaneNumber", index: 2 });
+    expect(container.querySelector("#pane-b [data-pane-focus]")).not.toBeNull();
+
+    send({ type: "toggleMaximizePane" });
+    expect(numbers()).toEqual({});
+    send({ type: "toggleMaximizePane" });
+    send({ type: "open", tabId: "other", pane: local("d") });
+    expect(numbers()).toEqual({});
+    send({ type: "activate", id: "work" });
+    showPaneNumbers(false);
+    expect(numbers()).toEqual({});
   });
 
   it("moves the same Terminal surfaces to each other's positions when swapping panes", () => {

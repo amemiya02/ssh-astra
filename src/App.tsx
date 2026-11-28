@@ -574,6 +574,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
         return dispatch({ type: "cycle", step: command.step });
       case "toggleMaximizePane":
       case "focusPaneInDirection":
+      case "focusPaneNumber":
       case "swapPane":
         return dispatch(command);
       case "cyclePane":
@@ -596,7 +597,14 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       }
     }
   }
-  const shortcutCapture = useWorkspaceShortcuts(platform, runWorkspaceCommand, tabActivity.prepareSound);
+  const [paneNumbersShown, setPaneNumbersShown] = useState(false);
+  const shortcutCapture = useWorkspaceShortcuts(platform, runWorkspaceCommand, tabActivity.prepareSound, {
+    canShow: () => {
+      const tab = activeTab(state);
+      return !pendingClose && !moveInProgress.current && tab?.layout.type === "split" && !tab.paneMaximized;
+    },
+    onChange: setPaneNumbersShown,
+  });
 
   const hosts = useHosts((s) => s.tree.hosts);
   const forwardStates = useForwards((s) => s.states);
@@ -730,6 +738,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
         workspace={
           <TabPanels
             moving={moving}
+            paneNumbers={paneNumbersShown}
             activity={tabActivity}
             broadcast={broadcast}
             tabs={tabs}
