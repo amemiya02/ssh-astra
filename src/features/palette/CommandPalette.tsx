@@ -1,4 +1,4 @@
-import { AppWindow, Server, Zap } from "lucide-react";
+import { AppWindow, Folder, Server, Zap } from "lucide-react";
 import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -13,6 +13,7 @@ import {
 import { ConnectionDot } from "@/features/connect/ConnectionDot";
 import type { HostConnection } from "@/features/connect/hostConnection";
 import { connectionSearch } from "@/features/connect/quick-connect";
+import { recentDirectories, recentDirectoriesSetting } from "@/features/files/recent-directories";
 import { HostMonogram } from "@/features/hosts/HostMonogram";
 import { recentHostIds, recentHostsSetting } from "@/features/hosts/host-history";
 import { useHosts } from "@/features/hosts/hostsStore";
@@ -20,6 +21,9 @@ import { commandMarkDot, commandMarkState } from "@/features/terminal/command-de
 import type { CommandMark } from "@/features/terminal/command-marks";
 import { useCommandOutlineSource, useOutlineCommands } from "@/features/terminal/command-outline";
 import { useShellIntegration } from "@/features/terminal/shellIntegration";
+import { insertValue } from "@/features/snippets/snippet-escape";
+import { tmuxViews } from "@/features/tmux/tmux-view";
+import { paneSignals } from "@/features/workspace/pane-signals";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import type { Host, HostId, QuickConnectTarget } from "@/lib/ipc/hosts";
@@ -44,6 +48,8 @@ export interface CommandPaletteProps {
   connections: ReadonlyMap<HostId, HostConnection>;
   /** The focused Terminal pane, whose Command marks `@` lists. */
   commandsPaneId?: string;
+  /** The Host of the focused remote Terminal, whose recent directories it can `cd` to. */
+  commandsHostId?: HostId;
   onOpenHost(host: Host): void;
   onQuickConnect(target: QuickConnectTarget): void;
   onActivateTab(id: string): void;
@@ -65,7 +71,9 @@ interface Row extends PaletteEntry {
 
 type Section = "recent" | PaletteEntry["group"] | "results";
 
-const icons = { hosts: Server, tabs: AppWindow, actions: Zap, commands: Zap };
+const icons = { hosts: Server, directories: Folder, tabs: AppWindow, actions: Zap, commands: Zap };
+/** Recent directories shown before anything is typed; typing searches them all. */
+const blankDirectories = 5;
 
 const platform = currentPlatform();
 const newTabModifier = (event: { metaKey: boolean; ctrlKey: boolean }) => platform === "mac" ? event.metaKey : event.ctrlKey;
@@ -94,22 +102,32 @@ export function CommandPalette({ open, onOpenChange, ...props }: CommandPaletteP
 }
 
 function PaletteContent({
-  tabs, openHosts, connections, commandsPaneId, onOpenHost, onQuickConnect, onActivateTab, onFocusPane, close,
+  tabs, openHosts, connections, commandsPaneId, commandsHostId, onOpenHost, onQuickConnect, onActivateTab, onFocusPane, close,
 }: Omit<CommandPaletteProps, "open" | "onOpenChange"> & { close(): void }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const hosts = useHosts((s) => s.tree.hosts);
   const privacy = usePrivacy();
   const [recent] = useSetting(recentHostsSetting);
+  const [visited] = useSetting(recentDirectoriesSetting);
   const actions = useRegisteredActions();
   const source = useCommandOutlineSource(commandsPaneId ?? "");
   const commands = useOutlineCommands(source);
-  const { status: shellStatus } = useShellIntegration(commandsPaneId ?? "");
+  const { status: shellStatus, atEmptyPrompt } = useShellIntegration(commandsPaneId ?? "");
   const newTab = useRef(false);
   const { scope, text } = paletteScope(query);
 
   const rows = useMemo((): Row[] => {
     const recency = new Map(recentHostIds(recent).map((id, i) => [id, i]));
+    // `cd` is typed only at an empty prompt (the Run again rule), never into tmux view; privacy mode hides the list.
+    const paneId = commandsPaneId;
+    const canCd = source !== undefined && paneId !== undefined && commandsHostId !== undefined && atEmptyPrompt &&
+      !tmuxViews.get(paneId) && !privacy.privacyMode;
+    const here = paneId === undefined ? undefined : paneSignals.get(paneId)?.cwd;
+    const directories = canCd ? recentDirectories(visited, commandsHostId).flatMap((path) => {
+      const quoted = path === here ? null : insertValue(path, "unknown", "bare");
+      return quoted === null ? [] : [{ path, command: `cd ${quoted}` }];
+    }) : [];
     return [
       ...hosts.map((host): Row => {
         const paneId = openHosts.get(host.id);
@@ -125,6 +143,15 @@ function PaletteContent({
           run: (another) => paneId !== undefined && !another ? onFocusPane(paneId) : onOpenHost(host),
         };
       }),
+      ...directories.map(({ path, command }, index): Row => ({
+        id: `directory:${path}`,
+        group: "directories",
+        title: path,
+        recent: index,
+        run: () => {
+          if (paneId !== undefined && !tmuxViews.get(paneId)) source?.rerun(command);
+        },
+      })),
       ...tabs.map((tab): Row => ({ id: `tab:${tab.id}`, group: "tabs", title: tab.title, run: () => onActivateTab(tab.id) })),
       ...actions.map(
         (action): Row => ({
@@ -146,7 +173,7 @@ function PaletteContent({
         run: () => void source?.reveal(mark),
       })).reverse(),
     ];
-  }, [hosts, recent, tabs, actions, commands, source, openHosts, privacy, t, onOpenHost, onFocusPane, onActivateTab]);
+  }, [hosts, recent, visited, tabs, actions, commands, source, commandsPaneId, commandsHostId, atEmptyPrompt, openHosts, privacy, t, onOpenHost, onFocusPane, onActivateTab]);
 
   const sections = useMemo(() => {
     const ranked = rankPalette(rows, query);
@@ -166,9 +193,10 @@ function PaletteContent({
     }
     const out: { section: Section; items: RankedEntry<Row>[] }[] = [];
     for (const item of ranked) {
+      if (!text && item.entry.group === "directories" && (item.entry.recent ?? 0) >= blankDirectories) continue;
       const section: Section = text
         ? "results"
-        : item.entry.recent !== undefined && scope === "all"
+        : item.entry.group === "hosts" && item.entry.recent !== undefined && scope === "all"
           ? "recent"
           : item.entry.group;
       const last = out.at(-1);
@@ -218,8 +246,9 @@ function PaletteContent({
                           <span className={cn("size-2 rounded-full", commandMarkDot[commandMarkState(entry.mark)])} />
                         </span>
                       : <Icon aria-hidden />}
-                  <span className={cn("min-w-0 flex-1 truncate", entry.mark && "font-mono text-xs", entry.mark?.commandLine === null && "text-muted-foreground italic")}
-                    dir={entry.mark ? "ltr" : undefined}>
+                  <span className={cn("min-w-0 flex-1 truncate", (entry.mark || entry.group === "directories") && "font-mono text-xs",
+                    entry.mark?.commandLine === null && "text-muted-foreground italic")}
+                    dir={entry.mark || entry.group === "directories" ? "ltr" : undefined}>
                     {entry.host && privacy.hostName(entry.host) !== entry.title
                       ? privacy.hostName(entry.host)
                       : <Highlighted text={entry.title} indexes={titleMatches} />}

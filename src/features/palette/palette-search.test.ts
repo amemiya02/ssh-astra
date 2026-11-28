@@ -37,6 +37,12 @@ describe("rankPalette with no query", () => {
       "action:settings",
     ]);
   });
+
+  it("puts the focused Terminal's recent directories, newest first, between recent and other Hosts", () => {
+    const directory = (path: string, recent: number): PaletteEntry => ({ id: `directory:${path}`, group: "directories", title: path, recent });
+    const entries = [host("a", "alpha"), directory("/etc", 1), tab("1", "web"), host("b", "bravo", "", 0), directory("/srv", 0)];
+    expect(ids(rankPalette(entries, ""))).toEqual(["host:b", "directory:/srv", "directory:/etc", "host:a", "tab:1"]);
+  });
 });
 
 describe("rankPalette with a query", () => {

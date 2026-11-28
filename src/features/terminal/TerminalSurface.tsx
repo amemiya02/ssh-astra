@@ -8,6 +8,7 @@ import { copyTextWithToast } from "@/features/toasts/copyFeedback";
 import { BroadcastPaneContext, broadcastTypesInto, isBroadcastRecipient } from "@/features/workspace/broadcast";
 import type { TerminalCommand } from "@/features/workspace/shortcuts";
 import { paneSignals } from "@/features/workspace/pane-signals";
+import { directoryVisits } from "@/features/files/recent-directories";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import {
   incomingPane,
@@ -733,6 +734,7 @@ export function TerminalSurface({
         reportedCwd = event.path;
         latestCwd = event.path;
         paneSignals.cwd(paneId, event.path);
+        directoryVisits.report(paneId, hostRef.current, event.path);
         return;
       }
       if (event.type === "shellIntegration") {
@@ -809,6 +811,7 @@ export function TerminalSurface({
         const recovered = !connected && event.state.state === "connected";
         if (connected && !up && durable) keptShell = shellIntegration.store.getState().get(paneId);
         connected = up;
+        if (!up) directoryVisits.leave(paneId);
         // Not counted as output: the offset stays the core's byte count.
         if (recovered) xterm.write(RECONNECT_RESET);
         if (!durable) {
@@ -901,6 +904,7 @@ export function TerminalSurface({
       output.close();
       paneSignals.progress(paneId, null);
       paneSignals.cwd(paneId, undefined);
+      directoryVisits.leave(paneId);
       paneSignals.alternateScreen(paneId, false);
       unregisterMove?.();
       if (id !== undefined) void closeTerminal(id).catch(() => undefined);
@@ -1050,6 +1054,7 @@ export function TerminalSurface({
       triggers.dispose();
       paneSignals.progress(paneId, null);
       paneSignals.cwd(paneId, undefined);
+      directoryVisits.leave(paneId);
       paneSignals.alternateScreen(paneId, false);
       removeWriter();
       stopBroadcastWatch?.();

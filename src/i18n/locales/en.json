@@ -671,6 +671,7 @@
     "commandsNeedTerminal": "@ lists the commands of the focused remote Terminal. Focus one first.",
     "groups": {
       "recent": "Recent Hosts",
+      "directories": "Recent directories",
       "hosts": "Hosts",
       "tabs": "Tabs",
       "actions": "Actions",

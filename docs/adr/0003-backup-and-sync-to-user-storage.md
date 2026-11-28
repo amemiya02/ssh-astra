@@ -160,6 +160,7 @@ Portability is declared in one table, `src-tauri/crates/sshastra-core/src/settin
 | `layout` | local | | Panel sizes, sidebar state and the Snippet bar |
 | `workspace` | local | | Open tabs |
 | `recentHosts` | local | | Recent use |
+| `recentDirectories` | local | | Recent use; paths on this computer's Hosts |
 | `hostList` | local | | Collapsed Groups |
 | `shortcuts` | local | | Bindings are captured per platform |
 | `loginLaunch`, `loginLaunchPreferences` | local | | OS registration |
