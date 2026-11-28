@@ -12,6 +12,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::recording::RecordingWriter;
+use super::tmux::{ControlEvent, TmuxEvent};
 use super::{
     OutputBuffer, OutputFlow, Result, TerminalError, TerminalEvent, TerminalLogText, TerminalSize,
 };
@@ -100,9 +101,17 @@ impl TerminalOutput {
         let output = Arc::clone(self);
         move |event| {
             output.observe(&event);
-            if let TerminalEvent::Output(bytes) = &event {
-                output.buffer.push(bytes);
-                output.flow.delivered(bytes.len());
+            match &event {
+                TerminalEvent::Output(bytes) => {
+                    output.buffer.push(bytes);
+                    output.flow.delivered(bytes.len());
+                }
+                // A tmux pane's output is no screen byte, but its view
+                // acknowledges it like one.
+                TerminalEvent::Tmux(TmuxEvent::Control(ControlEvent::Output { data, .. })) => {
+                    output.flow.delivered(data.len());
+                }
+                _ => {}
             }
             sink(event);
         }

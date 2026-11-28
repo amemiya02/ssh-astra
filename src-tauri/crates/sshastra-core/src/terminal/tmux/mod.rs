@@ -9,7 +9,9 @@
 //! screen, so none of it is a screen byte: it is not counted by output
 //! offsets or backpressure, not logged or recorded, and not in a saved
 //! screen. tmux's notifications, command replies and pane output are
-//! [`TmuxEvent::Control`] events instead.
+//! [`TmuxEvent::Control`] events instead. Pane output counts toward the
+//! Terminal's backpressure ([`super::OutputFlow`]) like screen output: the
+//! views that write it acknowledge it.
 
 mod control;
 
@@ -21,6 +23,14 @@ use serde::Serialize;
 /// What tmux prints when control mode starts with `-CC`: a DCS sequence
 /// that terminals which do not know it ignore.
 pub const CONTROL_MODE_START: &[u8] = b"\x1bP1000p";
+
+/// The answer to one command sent with [`super::Terminal::tmux_command`]:
+/// `ok` is false when tmux reported an error, `lines` what it printed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TmuxReply {
+    pub ok: bool,
+    pub lines: Vec<String>,
+}
 
 /// A Terminal entering, using or leaving tmux view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +91,7 @@ impl TmuxView {
     }
 
     /// Splits the next chunk of output into screen output and tmux events.
+    /// Output a pane printed in one go comes as one [`ControlEvent::Output`].
     pub fn feed(&mut self, bytes: Vec<u8>) -> Vec<Piece> {
         let mut pieces = Vec::new();
         let mut bytes = if self.held.is_empty() {
@@ -97,6 +108,17 @@ impl TmuxView {
                     match event {
                         // Told with leaving tmux view, once the terminator is read.
                         ControlEvent::Exit { reason } => self.exit = Some(reason),
+                        ControlEvent::Output { pane, data } => {
+                            match pieces.last_mut() {
+                                Some(Piece::Tmux(TmuxEvent::Control(ControlEvent::Output {
+                                    pane: last,
+                                    data: joined,
+                                }))) if *last == pane => joined.extend_from_slice(&data),
+                                _ => pieces.push(Piece::Tmux(TmuxEvent::Control(
+                                    ControlEvent::Output { pane, data },
+                                ))),
+                            }
+                        }
                         event => pieces.push(Piece::Tmux(TmuxEvent::Control(event))),
                     }
                 }
@@ -252,6 +274,26 @@ mod tests {
         assert_eq!(screen(&first), b"a");
         assert_eq!(screen(&second), b"\x1b[0mb");
         assert!(view.take_held().is_empty());
+    }
+
+    #[test]
+    fn a_pane_s_output_lines_in_a_row_come_as_one_event() {
+        let mut view = TmuxView::new();
+        view.feed(b"\x1bP1000p".to_vec());
+
+        let pieces = view
+            .feed(b"%output %1 a\\015\\012\n%output %1 b\n%output %2 c\n%output %1 d\n".to_vec());
+
+        let output = |pane, data: &[u8]| {
+            Piece::Tmux(TmuxEvent::Control(ControlEvent::Output {
+                pane: PaneId(pane),
+                data: data.to_vec(),
+            }))
+        };
+        assert_eq!(
+            pieces,
+            [output(1, b"a\r\nb"), output(2, b"c"), output(1, b"d")]
+        );
     }
 
     #[test]

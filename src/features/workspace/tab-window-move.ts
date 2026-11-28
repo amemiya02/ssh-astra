@@ -50,7 +50,10 @@ export function registerMovableTerminal(paneId: string, id: TerminalId, xterm: X
 }
 
 export function canMoveToWindow(tab: Tab, live: ReadonlyMap<string, unknown>): boolean {
+  // A tmux view's tabs show one Terminal's channel: they stay in its Window while it lasts.
+  if (tab.tmux) return false;
   return tabPanes(tab).every((pane) => {
+    if (pane.tmuxView) return false;
     if (pane.kind === "local-terminal") return live.has(pane.id);
     if (pane.kind === "remote-terminal") {
       // A restored pane that has not started connecting has nothing running to move.

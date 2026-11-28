@@ -272,7 +272,11 @@ impl TerminalRegistry {
     }
 
     /// Sends a tmux command to a Terminal in tmux view ([`Terminal::tmux_command`]).
-    pub fn tmux_command(&self, id: TerminalId, command: &str) -> Result<()> {
+    pub fn tmux_command(
+        &self,
+        id: TerminalId,
+        command: &str,
+    ) -> Result<tokio::sync::oneshot::Receiver<super::tmux::TmuxReply>> {
         self.with(id, |terminal| terminal.tmux_command(command))
     }
 

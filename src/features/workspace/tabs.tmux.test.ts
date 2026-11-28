@@ -1,0 +1,159 @@
+import { describe, expect, it } from "vitest";
+import { parseTmuxLayout } from "@/features/tmux/tmux-layout";
+import type { Host } from "@/lib/ipc/hosts";
+import {
+  canDuplicateTab,
+  canSplit,
+  tabPanes,
+  tabsReducer,
+  tabTitle,
+  tmuxPaneId,
+  tmuxTabId,
+  type Pane,
+  type PaneLayout,
+  type TabsAction,
+  type TabsState,
+  type TmuxWindow,
+} from "./tabs";
+import { serializeWorkspaceLayout } from "./workspace-layout";
+
+const host: Host = {
+  id: "web", name: "web", address: "10.0.0.5", port: 22, user: "deploy", auth: { type: "password" }, jumpHost: null, groupId: null, forwards: [],
+};
+const gateway: Pane = { id: "g", kind: "remote-terminal", host, status: "connected", terminalId: 7 };
+const t = (key: string) => key;
+
+function window(id: number, layout: string, name = `w${id}`, activePane?: number): TmuxWindow {
+  return { id, name, layout: parseTmuxLayout(layout)!, activePane };
+}
+
+function inTmuxView(): TabsState {
+  const state: TabsState = {
+    tabs: [
+      { id: "a", layout: { type: "pane", pane: gateway }, activePaneId: "g" },
+      { id: "b", layout: { type: "pane", pane: { id: "b.1", kind: "local-terminal" } }, activePaneId: "b.1" },
+    ],
+    activeId: "a",
+  };
+  return tabsReducer(state, { type: "tmuxView", paneId: "g", active: true });
+}
+
+const run = (state: TabsState, ...actions: TabsAction[]) => actions.reduce(tabsReducer, state);
+
+/** A layout as tmux pane numbers and ratios, to compare with what tmux described. */
+function shape(layout: PaneLayout): unknown {
+  if (layout.type === "pane") {
+    const pane = layout.pane;
+    return pane.kind === "tmux-pane" ? `%${pane.tmuxPane} ${pane.cols}x${pane.rows}` : pane.id;
+  }
+  return { [layout.orientation]: layout.children.map((child) => [Math.round(child.ratio * 1000) / 1000, shape(child.layout)]) };
+}
+
+describe("tmux view: windows become tabs and panes become panes", () => {
+  it("lays a window out as tmux does, nested and in tmux's proportions, as a tab right after its Terminal", () => {
+    // %1 on the left (60 columns); on the right %2 (16 rows) above %3 (7 rows).
+    const state = run(inTmuxView(), {
+      type: "tmuxWindows", paneId: "g", current: 1,
+      windows: [window(1, "c0de,100x24,0,0{60x24,0,0,1,39x24,61,0[39x16,61,0,2,39x7,61,17,3]}", "vim")],
+    });
+
+    expect(state.tabs.map((tab) => tab.id)).toEqual(["a", tmuxTabId("g", 1), "b"]);
+    const tab = state.tabs[1]!;
+    expect(shape(tab.layout)).toEqual({ horizontal: [
+      [0.606, "%1 60x24"],
+      [0.394, { vertical: [[0.696, "%2 39x16"], [0.304, "%3 39x7"]] }],
+    ] });
+    expect(tabPanes(tab).every((pane) => pane.kind === "tmux-pane" && pane.view === "g" && pane.host === host)).toBe(true);
+    expect(tabTitle(tab, t, 1)).toBe("vim");
+    // The user started tmux from this Terminal, so tmux's current window is shown.
+    expect(state.activeId).toBe(tab.id);
+  });
+
+  it("follows new windows, splits and closed windows, keeping each pane's identity", () => {
+    const first = run(inTmuxView(), { type: "tmuxWindows", paneId: "g", windows: [window(1, "b25d,80x24,0,0,1")] });
+    const pane = tabPanes(first.tabs[1]!)[0]!;
+    const split = run(first, {
+      type: "tmuxWindows", paneId: "g",
+      windows: [window(1, "c0de,80x24,0,0[80x12,0,0,1,80x11,0,13,4]"), window(2, "b25d,80x24,0,0,2", "logs")],
+    });
+
+    expect(split.tabs.map((tab) => tab.id)).toEqual(["a", tmuxTabId("g", 1), tmuxTabId("g", 2), "b"]);
+    expect(shape(split.tabs[1]!.layout)).toEqual({ vertical: [[0.522, "%1 80x12"], [0.478, "%4 80x11"]] });
+    expect(tabPanes(split.tabs[1]!)[0]!.id).toBe(pane.id);
+
+    const closed = run(split, { type: "tmuxWindows", paneId: "g", windows: [window(2, "b25d,80x24,0,0,2", "logs")] });
+    expect(closed.tabs.map((tab) => tab.id)).toEqual(["a", tmuxTabId("g", 2), "b"]);
+  });
+
+  it("holds more panes than a tab of the app may", () => {
+    const cells = Array.from({ length: 10 }, (_, i) => `8x24,${i * 9},0,${i}`).join(",");
+    const state = run(inTmuxView(), { type: "tmuxWindows", paneId: "g", windows: [window(1, `c0de,89x24,0,0{${cells}}`)] });
+
+    expect(tabPanes(state.tabs[1]!)).toHaveLength(10);
+  });
+
+  it("moves focus to the pane tmux makes active, and to tmux's current window only while the user looks at tmux view", () => {
+    const layout = "c0de,80x24,0,0{40x24,0,0,1,39x24,41,0,2}";
+    let state = run(inTmuxView(), { type: "tmuxWindows", paneId: "g", windows: [window(1, layout, "w1", 1)], current: 1 });
+    const tabId = tmuxTabId("g", 1);
+    state = run(state, { type: "focusPane", paneId: tmuxPaneId("g", 2) });
+    // A rename in tmux leaves the focus the user chose.
+    state = run(state, { type: "tmuxWindows", paneId: "g", windows: [window(1, layout, "renamed", 1)] });
+    expect(state.tabs[1]!.activePaneId).toBe(tmuxPaneId("g", 2));
+    state = run(state, { type: "focusPane", paneId: tmuxPaneId("g", 1) });
+    state = run(state, { type: "tmuxWindows", paneId: "g", windows: [window(1, layout, "renamed", 2)] });
+    expect(state.tabs[1]!.activePaneId).toBe(tmuxPaneId("g", 2));
+
+    state = run(state, { type: "activate", id: "b" });
+    state = run(state, { type: "tmuxWindows", paneId: "g", windows: [window(1, layout), window(2, "b25d,80x24,0,0,3")], current: 2 });
+    expect(state.activeId).toBe("b");
+    state = run(state, { type: "activate", id: tabId });
+    state = run(state, { type: "tmuxWindows", paneId: "g", windows: [window(1, layout), window(2, "b25d,80x24,0,0,3")], current: 2 });
+    expect(state.activeId).toBe(tmuxTabId("g", 2));
+  });
+
+  it("closes the tmux windows' tabs, back to the Terminal, once tmux view ends or its Terminal closes", () => {
+    const shown = run(inTmuxView(),
+      { type: "tmuxWindows", paneId: "g", windows: [window(1, "b25d,80x24,0,0,1"), window(2, "b25d,80x24,0,0,2")], current: 2 });
+
+    const left = run(shown, { type: "tmuxView", paneId: "g", active: false });
+    expect(left.tabs.map((tab) => tab.id)).toEqual(["a", "b"]);
+    expect(left.activeId).toBe("a");
+
+    const closed = run(shown, { type: "close", id: "a" });
+    expect(closed.tabs.map((tab) => tab.id)).toEqual(["b"]);
+    // Windows reported for a Terminal no longer in tmux view open nothing.
+    expect(run(left, { type: "tmuxWindows", paneId: "g", windows: [window(1, "b25d,80x24,0,0,1")] })).toBe(left);
+  });
+
+  it("leaves a tmux window's layout, name and life to tmux", () => {
+    const state = run(inTmuxView(),
+      { type: "tmuxWindows", paneId: "g", windows: [window(1, "c0de,80x24,0,0{40x24,0,0,1,39x24,41,0,2}")], current: 1 });
+    const tab = state.tabs[1]!;
+    const [one, two] = tabPanes(tab);
+
+    expect(canSplit(tab)).toBe(false);
+    expect(canDuplicateTab(tab)).toBe(false);
+    for (const action of [
+      { type: "closePane", paneId: one!.id },
+      { type: "close", id: tab.id },
+      { type: "renameTab", id: tab.id, title: "mine" },
+      { type: "resizeSplit", tabId: tab.id, path: [], after: 0, fraction: 0.3 },
+      { type: "resizePane", direction: "right" },
+      { type: "swapPane", direction: "right" },
+      { type: "movePane", paneId: one!.id, targetPaneId: two!.id, zone: "center" },
+      { type: "moveTabToPane", tabId: tab.id, targetPaneId: "b.1", side: "right" },
+      { type: "moveTabToPane", tabId: "b", targetPaneId: one!.id, side: "right" },
+    ] satisfies TabsAction[]) {
+      expect(tabsReducer(state, action), action.type).toEqual(state);
+    }
+    // Closing the others keeps the Terminal tmux runs in, and so its windows.
+    expect(run(state, { type: "closeOthers", id: tab.id }).tabs.map((tab) => tab.id)).toEqual(["a", tab.id]);
+  });
+
+  it("is never saved: tmux view starts again from tmux", () => {
+    const state = run(inTmuxView(), { type: "tmuxWindows", paneId: "g", windows: [window(1, "b25d,80x24,0,0,1")] });
+
+    expect(serializeWorkspaceLayout(state).tabs.map((tab) => tab.id)).toEqual(["a", "b"]);
+  });
+});

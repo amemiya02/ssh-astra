@@ -1,7 +1,31 @@
 import type { Host } from "@/lib/ipc/hosts";
 import { tabPanes, type Tab } from "./tabs";
 
-export type TabGroup = { type: "host"; host: Host; tabs: Tab[] } | { type: "tab"; tab: Tab };
+export type TabGroup =
+  | { type: "host"; host: Host; tabs: Tab[] }
+  /** The tabs of one tmux view's windows (`Tab.tmux.view`). */
+  | { type: "tmux"; view: string; tabs: Tab[] }
+  | { type: "tab"; tab: Tab };
+
+/** Each tmux view's tabs together, where its first one is; every other tab on its own. */
+export function groupTmuxTabs(tabs: readonly Tab[]): TabGroup[] {
+  const views = new Map<string, { type: "tmux"; view: string; tabs: Tab[] }>();
+  const groups: TabGroup[] = [];
+  for (const tab of tabs) {
+    if (!tab.tmux) {
+      groups.push({ type: "tab", tab });
+      continue;
+    }
+    const group = views.get(tab.tmux.view);
+    if (group) group.tabs.push(tab);
+    else {
+      const opened = { type: "tmux" as const, view: tab.tmux.view, tabs: [tab] };
+      views.set(tab.tmux.view, opened);
+      groups.push(opened);
+    }
+  }
+  return groups;
+}
 
 /** Group in the order each Host first appears, without changing the order of its tabs. */
 export function groupTabsByHost(tabs: readonly Tab[]): TabGroup[] {

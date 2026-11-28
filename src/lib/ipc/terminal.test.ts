@@ -83,3 +83,17 @@ describe("decodeTerminalMessage for tmux view", () => {
     });
   });
 });
+
+describe("decodeTerminalMessage for tmux view's content", () => {
+  it("reads notifications and a pane's base64 output", () => {
+    expect(decodeTerminalMessage({ tmux: { type: "notification", notification: { type: "windowAdd", window: 2 } } })).toEqual({
+      type: "tmux",
+      change: { type: "notification", notification: { type: "windowAdd", window: 2 } },
+    });
+    expect(decodeTerminalMessage({ tmuxOutput: { pane: 3, data: "G1sxbWhpDQo=" } })).toEqual({
+      type: "tmuxOutput",
+      pane: 3,
+      data: new Uint8Array([0x1b, 0x5b, 0x31, 0x6d, 0x68, 0x69, 0x0d, 0x0a]),
+    });
+  });
+});
