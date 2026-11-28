@@ -1146,7 +1146,8 @@
     },
     "menu": {
       "label": "終端機選單",
-      "clear": "清除畫面"
+      "clear": "清除畫面",
+      "pasteSelection": "貼上選取內容"
     },
     "search": {
       "label": "在終端機中尋找",
@@ -1438,6 +1439,7 @@
         "find": "在終端機中尋找",
         "commandHistory": "命令歷史",
         "completionList": "補全清單",
+        "pasteSelection": "貼上選取內容",
         "previousCommand": "跳到上一個命令",
         "nextCommand": "跳到下一個命令",
         "selectToPreviousCommand": "選取到上一個命令",
@@ -1673,6 +1675,10 @@
       "optionAsMeta": {
         "label": "將 Option 用作 Meta 鍵",
         "description": "按 Option 加某個鍵時傳送 Esc 和該鍵，用於 Option+B 等 shell 和 Emacs 快速鍵。開啟後在終端機中無法再用 Option 輸入 ∫、é 等字元。"
+      },
+      "ctrlCCopies": {
+        "label": "Ctrl+C 複製選取內容",
+        "description": "有選取的文字時，Ctrl+C 會複製並取消選取；沒有選取內容時，Ctrl+C 仍會中斷正在執行的程式。"
       },
       "copyOnSelect": {
         "label": "選取時複製",

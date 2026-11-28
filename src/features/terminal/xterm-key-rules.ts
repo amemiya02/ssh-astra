@@ -27,7 +27,7 @@ interface Core {
 }
 
 export function attachKeyRules(
-  xterm: Terminal, platform: KeyRulePlatform, options: { optionAsMeta(): boolean },
+  xterm: Terminal, platform: KeyRulePlatform, options: { optionAsMeta(): boolean; ctrlCCopies(): boolean },
 ): XtermKeyRules {
   const core = (xterm as unknown as { _core: Core })._core;
   const element = xterm.element;
@@ -63,6 +63,8 @@ export function attachKeyRules(
     optionAsMeta: options.optionAsMeta(),
     alternateScreen: xterm.buffer.active.type === "alternate",
     applicationCursorKeys: xterm.modes.applicationCursorKeysMode,
+    ctrlCCopies: options.ctrlCCopies(),
+    hasSelection: xterm.hasSelection(),
   });
 
   return {

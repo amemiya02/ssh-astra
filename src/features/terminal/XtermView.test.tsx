@@ -1216,6 +1216,124 @@ describe("line editing keys and Option as Meta", () => {
   });
 });
 
+describe("Ctrl+C copying a selection, and Paste selection", () => {
+  const userAgents = {
+    mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    windows: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Edg/120.0",
+    linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  };
+  const onPlatform = (platform: keyof typeof userAgents) =>
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgents[platform]);
+  const press = (terminal: Terminal, init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    act(() => { terminal.textarea!.dispatchEvent(event); });
+    return event;
+  };
+  const ctrlC = { key: "c", code: "KeyC", keyCode: 67, ctrlKey: true };
+  const write = (terminal: Terminal, data: string) =>
+    act(async () => new Promise<void>((resolve) => terminal.write(data, resolve)));
+
+  /** Mounts on `platform` with Ctrl+C copying `on`, the screen showing "Build passed". */
+  async function mount(platform: keyof typeof userAgents, ctrlCCopies: boolean) {
+    onPlatform(platform);
+    const previous = getSetting(terminalSetting);
+    setSetting(terminalSetting, { ...previous, copyOnSelect: false, ctrlCCopies });
+    vi.mocked(writeText).mockResolvedValue(undefined);
+    const mounted = mountTerminal();
+    await write(mounted.terminal, "Build passed");
+    return {
+      ...mounted,
+      cleanup() {
+        mounted.cleanup();
+        vi.mocked(writeText).mockReset();
+        vi.mocked(readText).mockReset();
+        setSetting(terminalSetting, previous);
+      },
+    };
+  }
+
+  it.each(["windows", "linux"] as const)("copies the selection with Ctrl+C on %s, then interrupts once nothing is selected", async (platform) => {
+    const { terminal, input, cleanup } = await mount(platform, true);
+    try {
+      act(() => terminal.select(6, 0, 6));
+      expect(press(terminal, ctrlC).defaultPrevented).toBe(true);
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("passed");
+      expect(input).toEqual([]);
+      expect(terminal.hasSelection()).toBe(false);
+
+      press(terminal, ctrlC);
+      expect(input).toEqual(["\x03"]);
+      expect(writeText).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("interrupts with Ctrl+C over a selection while the setting is off", async () => {
+    const { terminal, input, cleanup } = await mount("linux", false);
+    try {
+      act(() => terminal.select(6, 0, 6));
+      press(terminal, ctrlC);
+      expect(input).toEqual(["\x03"]);
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("keeps Ctrl+C an interrupt on macOS whatever the setting", async () => {
+    const { terminal, input, cleanup } = await mount("mac", true);
+    try {
+      act(() => terminal.select(6, 0, 6));
+      press(terminal, ctrlC);
+      expect(input).toEqual(["\x03"]);
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it.each([
+    { platform: "mac" as const, chord: { key: "V", code: "KeyV", keyCode: 86, metaKey: true, shiftKey: true } },
+    { platform: "linux" as const, chord: { key: "V", code: "KeyV", keyCode: 86, ctrlKey: true, altKey: true, shiftKey: true } },
+  ])("types the selection at the prompt with its shortcut on $platform, leaving the clipboard alone", async ({ platform, chord }) => {
+    const { terminal, input, cleanup } = await mount(platform, false);
+    try {
+      expect(press(terminal, chord).defaultPrevented).toBe(true);
+      expect(input).toEqual([]);
+
+      act(() => terminal.select(6, 0, 6));
+      press(terminal, chord);
+      expect(input).toEqual(["passed"]);
+      expect(readText).not.toHaveBeenCalled();
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("offers Paste selection in the Terminal menu, through the paste rules", async () => {
+    const { terminal, input, cleanup } = await mount("linux", false);
+    try {
+      await openContextMenu(terminal);
+      expect(menuItem("Paste selection")?.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+      await write(terminal, "\r\nsecond line");
+      act(() => terminal.selectLines(0, 1));
+      await openContextMenu(terminal);
+      await chooseMenuItem("Paste selection");
+      // Two lines ask first, as a clipboard paste does.
+      expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe("Paste 2 lines?");
+      expect(input).toEqual([]);
+      expect(readText).not.toHaveBeenCalled();
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+    }
+  });
+});
+
 const pasteDialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 
 function pasteText(terminal: Terminal, text: string, types: string[] = ["text/plain"]) {

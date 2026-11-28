@@ -212,3 +212,52 @@ it.each([
     vi.unstubAllGlobals();
   }
 });
+
+it.each([
+  { platform: "macOS", agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", shown: false },
+  { platform: "Windows", agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", shown: true },
+  { platform: "Linux", agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15", shown: true },
+])("finds Ctrl+C copying in every language on Windows and Linux only ($platform)", async ({ agent, shown }) => {
+  const userAgent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
+  startI18n();
+  await i18n.changeLanguage("en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  window.matchMedia ??= ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  })) as unknown as typeof window.matchMedia;
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const enterQuery = (query: string) => {
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setValue.call(input, query);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const found = (label: string) => container.querySelector(`[aria-label="${label}"]`) !== null;
+
+  try {
+    act(() => root.render(<ThemeProvider><SettingsPage /></ThemeProvider>));
+    enterQuery("interrupt");
+    expect(found("Ctrl+C copies a selection")).toBe(shown);
+    if (!shown) expect(container.querySelector('[role="status"]')?.textContent).toBe("No matching settings.");
+
+    await act(() => i18n.changeLanguage("zh"));
+    enterQuery("中断");
+    expect(found("Ctrl+C 复制选区")).toBe(shown);
+
+    await act(() => i18n.changeLanguage("zh-Hant"));
+    enterQuery("中斷");
+    expect(found("Ctrl+C 複製選取內容")).toBe(shown);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    await i18n.changeLanguage("en");
+    userAgent.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

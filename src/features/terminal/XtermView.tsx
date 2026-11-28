@@ -1,4 +1,4 @@
-import { Activity, ArrowDown, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed } from "lucide-react";
+import { Activity, ArrowDown, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed, TextCursorInput } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -216,6 +216,15 @@ export function XtermView({
     });
   }, [captureRecipients, imagePasteRef, pasteImage, requestPaste]);
 
+  /** Types the selection as a paste (through `planPaste`), never touching the clipboard. */
+  const pasteSelection = useCallback(() => {
+    const text = xtermRef.current?.getSelection();
+    if (text) requestPaste(text, captureRecipients());
+  }, [captureRecipients, requestPaste]);
+  /** For the shortcut, which xterm's key handler sees before React renders. */
+  const pasteSelectionRef = useRef(pasteSelection);
+  useEffect(() => { pasteSelectionRef.current = pasteSelection; });
+
   const fitIfVisible = useCallback(() => resizerRef.current?.fit(), []);
 
   useEffect(() => {
@@ -285,13 +294,23 @@ export function XtermView({
     fitIfVisible();
 
     const platform = currentPlatform();
-    const keyRules = attachKeyRules(xterm, operatingSystem(), { optionAsMeta: () => prefsRef.current.optionAsMeta });
+    const keyRules = attachKeyRules(xterm, operatingSystem(), {
+      optionAsMeta: () => prefsRef.current.optionAsMeta,
+      ctrlCCopies: () => prefsRef.current.ctrlCCopies,
+    });
     xterm.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown") return true;
       // Input method keys belong to xterm's composition handling, never to a shortcut or feature.
       const rule = keyRules.keydown(event);
       if (rule === "inputMethod") return true;
       if (rule === "inputMethodText") return false;
+      if (rule === "copySelection") {
+        // Cleared, so the next Ctrl+C interrupts again.
+        event.preventDefault();
+        void copyTextWithToast(xterm.getSelection()).catch(() => undefined);
+        xterm.clearSelection();
+        return false;
+      }
       const shortcut = matchTerminalShortcut(event, getResolvedShortcuts(platform));
       if (onTerminalKeyRef.current?.(event, shortcut)) {
         event.preventDefault();
@@ -301,6 +320,11 @@ export function XtermView({
         event.preventDefault();
         openSearchRef.current();
         searchInputRef.current?.focus();
+        return false;
+      }
+      if (shortcut === "pasteSelection") {
+        event.preventDefault();
+        pasteSelectionRef.current();
         return false;
       }
       if (shortcut === "commandHistory" && historyHostRef.current !== undefined) {
@@ -616,6 +640,9 @@ export function XtermView({
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={pasteFromClipboard}>
                   <ClipboardPaste />{t("macosMenu.paste")}
+                </ContextMenuItem>
+                <ContextMenuItem disabled={!canCopy} onSelect={pasteSelection}>
+                  <TextCursorInput />{t("terminal.menu.pasteSelection")}
                 </ContextMenuItem>
                 <ContextMenuItem onSelect={() => xtermRef.current?.selectAll()}>
                   <SquareDashed />{t("macosMenu.selectAll")}

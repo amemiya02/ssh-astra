@@ -37,6 +37,10 @@ describe("settings search", () => {
     },
   );
 
+  it.each(["Ctrl+C copy interrupt", "复制 中断", "複製 中斷"])("finds Ctrl+C copying a selection in any language (%s)", (query) => {
+    expect(filterSettingsRows(rows, query)).toEqual([settingRows.ctrlCCopies]);
+  });
+
   it("finds the interface language setting with a Traditional Chinese keyword", () => {
     expect(filterSettingsRows(rows, "繁體")).toEqual([settingRows.language]);
   });
