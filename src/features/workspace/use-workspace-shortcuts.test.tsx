@@ -86,3 +86,50 @@ describe("useWorkspaceShortcuts: pane numbers", () => {
     expect(shown).toEqual([true, false]);
   });
 });
+
+describe("useWorkspaceShortcuts: F2", () => {
+  /** Renders `html` beside the shortcuts and presses F2 on the element `selector` finds. */
+  function pressF2(html: string, selector: string) {
+    container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.append(container);
+    const run = vi.fn<(command: WorkspaceCommand) => void>();
+    root = createRoot(container.appendChild(document.createElement("div")));
+    act(() => root!.render(<Shortcuts run={run} onPaneNumbers={() => undefined} />));
+    const target = container.querySelector(selector)!;
+    const reached: string[] = [];
+    target.addEventListener("keydown", (event) => {
+      reached.push((event as KeyboardEvent).key);
+      if (target.hasAttribute("data-renames")) event.preventDefault();
+    });
+    act(() => {
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", code: "F2", bubbles: true, cancelable: true }));
+    });
+    return { run, reached };
+  }
+
+  it("renames the tab when the focused element leaves the key alone", () => {
+    const { run, reached } = pressF2('<button id="tab" role="tab">Tab</button>', "#tab");
+    expect(run).toHaveBeenCalledWith({ type: "renameTab" });
+    expect(reached).toEqual(["F2"]);
+  });
+
+  it("leaves F2 to a File panel or Host list row that renames its selection", () => {
+    const { run, reached } = pressF2('<div id="row" tabindex="0" data-renames></div>', "#row");
+    expect(run).not.toHaveBeenCalled();
+    expect(reached).toEqual(["F2"]);
+  });
+
+  it("leaves F2 to the shell in a Terminal", () => {
+    const { run, reached } = pressF2('<div class="xterm"><textarea class="xterm-helper-textarea"></textarea></div>', "textarea");
+    expect(run).not.toHaveBeenCalled();
+    expect(reached).toEqual(["F2"]);
+  });
+
+  it("does nothing in a text field or a dialog", () => {
+    expect(pressF2('<input id="field">', "#field").run).not.toHaveBeenCalled();
+    act(() => root?.unmount());
+    container?.remove();
+    expect(pressF2('<div role="dialog"><button id="ok">OK</button></div>', "#ok").run).not.toHaveBeenCalled();
+  });
+});
