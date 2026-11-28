@@ -11,7 +11,6 @@ import { paneSignals } from "@/features/workspace/pane-signals";
 import { TabActivityContext } from "@/features/workspace/tab-activity";
 import {
   incomingPane,
-  markTmuxView,
   movedTerminalReady,
   movingSourcePane,
   quietScreen,
@@ -28,7 +27,9 @@ import { currentPlatform } from "@/features/workspace/shortcuts";
 import { e2eHooks } from "@/lib/e2e";
 import { probeRemotePaths } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
+import { createTmuxView, tmuxViews, type TmuxWorkspaceChange } from "@/features/tmux/tmux-view";
 import {
+  acknowledgeTerminalOutput,
   answerAgentScreen,
   answerDownloadQuestion,
   answerTransferQuestion,
@@ -163,6 +164,8 @@ interface Props {
   durable?: DurableTerminalRef;
   /** Whether the pane's screen is saved for after a restart (not for panes that are not restored). */
   savesScreen?: boolean;
+  /** It entered or left tmux view, or its tmux windows changed: the workspace shows them as tabs. */
+  onTmux?(change: TmuxWorkspaceChange): void;
 }
 
 /**
@@ -186,6 +189,7 @@ export function TerminalSurface({
   uploadRef,
   durable: restoredDurable,
   savesScreen = true,
+  onTmux,
 }: Props) {
   const { t } = useTranslation();
   const { broadcast, tabId } = useContext(BroadcastPaneContext) ?? {};
@@ -200,6 +204,7 @@ export function TerminalSurface({
   const onOpenedRef = useRef(onOpened);
   const onExitRef = useRef(onExit);
   const onTitleChangeRef = useRef(onTitleChange);
+  const onTmuxRef = useRef(onTmux);
   const labelRef = useRef(label);
   const activeRef = useRef(active);
   const historyHostRef = useRef(historyHostId);
@@ -235,11 +240,6 @@ export function TerminalSurface({
   /** tmux control mode runs in this Terminal: its screen gets no output and typing does not reach the shell. */
   const [tmuxView, setTmuxView] = useState(false);
   const tmuxDetachRef = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    // A tab showing a tmux view cannot move to another Window yet.
-    markTmuxView(paneId, tmuxView);
-    return () => markTmuxView(paneId, false);
-  }, [paneId, tmuxView]);
   const [completionView, setCompletionView] = useState<{
     view: CompletionView; textarea: HTMLTextAreaElement | undefined; cursor: CellRect | undefined;
   }>();
@@ -251,6 +251,7 @@ export function TerminalSurface({
     onOpenedRef.current = onOpened;
     onExitRef.current = onExit;
     onTitleChangeRef.current = onTitleChange;
+    onTmuxRef.current = onTmux;
     labelRef.current = label;
     hostRef.current = host;
     activeRef.current = active;
@@ -668,6 +669,31 @@ export function TerminalSurface({
       if (id !== undefined) void tmuxCommand(id, "detach-client").catch(() => undefined);
     };
 
+    /** Pane output written while the Terminal had no id yet (a replay after a restart), acknowledged once it has. */
+    let owedTmuxAcks = 0;
+    const acknowledgeTmux = (bytes: number) => {
+      if (id === undefined) owedTmuxAcks += bytes;
+      else void acknowledgeTerminalOutput(id, bytes).catch(() => undefined);
+    };
+    /** tmux view started before the Terminal had an id: its windows are listed once it has. */
+    let tmuxStartPending = false;
+    const enterTmux = () => {
+      const view = createTmuxView({
+        command: (command) => id === undefined ? Promise.reject(new Error("not open")) : tmuxCommand(id, command),
+        acknowledge: acknowledgeTmux,
+      }, (change) => onTmuxRef.current?.({ type: "windows", ...change }));
+      tmuxViews.open(paneId, view);
+      onTmuxRef.current?.({ type: "view", active: true });
+      if (id === undefined) tmuxStartPending = true;
+      else view.start();
+    };
+    const leaveTmux = () => {
+      tmuxStartPending = false;
+      if (!tmuxViews.get(paneId)) return;
+      tmuxViews.close(paneId);
+      onTmuxRef.current?.({ type: "view", active: false });
+    };
+
     /** The pane closed with End: its Durable Terminal ends instead of detaching. */
     let endedOnClose = false;
     void openSurface((event) => {
@@ -679,6 +705,12 @@ export function TerminalSurface({
           if (activity.claimOutputNotice(activityTabId)) notifyNewOutput(labelRef.current, activityTabId);
         }
         screenOutput.push(event.data);
+        return;
+      }
+      if (event.type === "tmuxOutput") {
+        const view = tmuxViews.get(paneId);
+        if (view) view.output(event.pane, event.data);
+        else acknowledgeTmux(event.data.byteLength);
         return;
       }
       // Whatever follows output acts on the screen once that output is on it.
@@ -722,7 +754,14 @@ export function TerminalSurface({
         return;
       }
       if (event.type === "tmux") {
-        setTmuxView(event.change.type === "entered");
+        const { change } = event;
+        if (change.type === "notification") {
+          tmuxViews.get(paneId)?.notification(change.notification);
+          return;
+        }
+        setTmuxView(change.type === "entered");
+        if (change.type === "entered") enterTmux();
+        else leaveTmux();
         return;
       }
       if (event.type === "replaying") {
@@ -837,6 +876,7 @@ export function TerminalSurface({
       exited = true;
       setDownloadQuestion(null);
       setTmuxView(false);
+      leaveTmux();
       resetSuggestions();
       marks.interrupt();
       invalidateAgentReview(paneId, true);
@@ -870,6 +910,12 @@ export function TerminalSurface({
         id = opened;
         tellBroadcasting();
         acks.attach(opened);
+        if (owedTmuxAcks > 0) acknowledgeTmux(owedTmuxAcks);
+        owedTmuxAcks = 0;
+        if (tmuxStartPending) {
+          tmuxStartPending = false;
+          tmuxViews.get(paneId)?.start();
+        }
         shellIntegration.attach(paneId, opened);
         suggestions.refresh();
         output.attach(opened);
@@ -1001,6 +1047,7 @@ export function TerminalSurface({
       stopBell();
       shellIntegration.close(paneId);
       tmuxDetachRef.current = null;
+      leaveTmux();
       endedOnClose = durableClose.take(paneId);
       if (id !== undefined) void closeTerminal(id, !endedOnClose);
     };

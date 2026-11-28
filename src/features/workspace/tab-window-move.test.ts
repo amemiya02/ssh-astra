@@ -25,7 +25,7 @@ describe("dragging a tab out of its Window", () => {
   const connected = { ...newPane({ kind: "remote-terminal", host }, "p"), status: "connected" } as Pane;
   const live = new Map<string, unknown>([["p", {}]]);
   const into = (destination: "newWindow" | "window", extra: Partial<Parameters<typeof dragOutRefusal>[1]> = {}) =>
-    ({ live, tmuxView: new Set<string>(), destination, onlyTab: false, ...extra });
+    ({ live, destination, onlyTab: false, ...extra });
 
   it("moves a Terminal tab to a new Window or into another one", () => {
     expect(dragOutRefusal(terminalTab(connected), into("newWindow"))).toBeNull();
@@ -47,8 +47,10 @@ describe("dragging a tab out of its Window", () => {
     }
   });
 
-  it("refuses a tab showing a tmux view", () => {
-    expect(dragOutRefusal(terminalTab(connected), into("newWindow", { tmuxView: new Set(["p"]) }))).toBe("tmuxView");
+  it("refuses the Terminal tmux runs in and a tmux view's tabs", () => {
+    expect(dragOutRefusal(terminalTab({ ...connected, tmuxView: true }), into("window"))).toBe("tmuxView");
+    const tmuxPane = newPane({ kind: "tmux-pane", host, view: "p", tmuxPane: 1, cols: 80, rows: 24 }, "tp");
+    expect(dragOutRefusal({ ...terminalTab(tmuxPane), tmux: { view: "p", window: 1, name: "vim" } }, into("window"))).toBe("tmuxView");
   });
 
   it("refuses a Terminal still opening", () => {

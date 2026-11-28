@@ -688,7 +688,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       case "renameTab": {
         // The tab with keyboard focus on the strip, else the active one.
         const target = tabs.find(({ id }) => document.activeElement?.id === tabButtonId(id)) ?? tab;
-        if (target) setRenamingTabId(target.id);
+        // tmux names a tmux window's tab.
+        if (target && !target.tmux) setRenamingTabId(target.id);
         return;
       }
       case "toggleFocusMode":
@@ -882,6 +883,9 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
                 dispatch({ type: "durableTerminal", paneId, durable, ended });
               }}
               onLocalCwd={(paneId, cwd) => dispatch({ type: "localCwd", paneId, cwd })}
+              onTmux={(paneId, change) => dispatch(change.type === "view"
+                ? { type: "tmuxView", paneId, active: change.active }
+                : { type: "tmuxWindows", paneId, windows: change.windows, current: change.current })}
               onStatusChange={setStatus}
               onTerminalEnded={(paneId, end) => {
                 // A Terminal leaving for another Window ends here without its shell ending.

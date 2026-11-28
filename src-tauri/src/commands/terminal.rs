@@ -22,6 +22,13 @@
 //!   answered with `terminal_transfer_answer` (`commands::in_terminal_transfer`;
 //!   `"acceptDownload"` with `terminal_transfer_accept`), and withdrawn with
 //!   `{ "inTerminalTransferWithdrawn": 1 }`,
+//! - a Terminal in tmux view says so with JSON `{ "tmux": { "type": "entered" } }`,
+//!   passes on what tmux notifies as `{ "tmux": { "type": "notification",
+//!   "notification": { "type": "layoutChange", ... } } }`, sends a tmux pane's
+//!   output as `{ "tmuxOutput": { "pane": 3, "data": "<base64>" } }` (counted
+//!   and acknowledged like screen output), and ends with `{ "tmux": { "type":
+//!   "left", "reason": "exited" | "connectionLost" } }`; a command's reply is
+//!   the result of `terminal_tmux_command`,
 //! - the final message is JSON `{ "exitCode": number | null }`.
 //!
 //! The renderer acknowledges output bytes once xterm has written them
@@ -38,7 +45,9 @@ use sshastra_core::files::{FsError, SftpFs};
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::durable::DurableId;
 use sshastra_core::ssh::{ConnectError, QuickConnectTarget, RemoteTerminal, RemoteTerminalOptions};
-use sshastra_core::terminal::tmux::{TmuxEvent, TmuxLeft};
+use sshastra_core::terminal::tmux::{
+    ControlEvent, Notification, PaneId, TmuxEvent, TmuxLeft, TmuxReply,
+};
 use sshastra_core::terminal::{
     local_shell_command, local_shells, local_wsl_paths, ConnectionState, InTerminalTransfer,
     LocalPty, LocalShell, OutputBuffer, OutputKind, OutputStatus, SavedTerminalMetadata,
@@ -82,8 +91,8 @@ struct ShellIntegrationMessage {
     shell_integration: ShellIntegrationEvent,
 }
 
-/// A Terminal entering or leaving tmux view. What tmux says in it is not
-/// sent to the Window yet.
+/// A Terminal entering or leaving tmux view, or a notification from tmux
+/// in it.
 #[derive(Serialize)]
 struct TmuxMessage {
     tmux: TmuxViewMessage,
@@ -93,7 +102,31 @@ struct TmuxMessage {
 #[serde(tag = "type", rename_all = "camelCase")]
 enum TmuxViewMessage {
     Entered,
+    Notification { notification: Notification },
     Left(TmuxLeft),
+}
+
+/// What a tmux pane printed, base64.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TmuxOutputMessage {
+    tmux_output: TmuxPaneOutput,
+}
+
+#[derive(Serialize)]
+struct TmuxPaneOutput {
+    pane: PaneId,
+    data: String,
+}
+
+fn tmux_output_message(pane: PaneId, data: &[u8]) -> TmuxOutputMessage {
+    use base64::Engine as _;
+    TmuxOutputMessage {
+        tmux_output: TmuxPaneOutput {
+            pane,
+            data: base64::engine::general_purpose::STANDARD.encode(data),
+        },
+    }
 }
 
 pub struct TerminalOutputDirectory(pub PathBuf);
@@ -230,7 +263,22 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
                     },
                 );
             }
-            TerminalEvent::Tmux(TmuxEvent::Control(_)) => {}
+            TerminalEvent::Tmux(TmuxEvent::Control(ControlEvent::Notification(notification))) => {
+                send_routed_json(
+                    &route,
+                    &TmuxMessage {
+                        tmux: TmuxViewMessage::Notification { notification },
+                    },
+                );
+            }
+            TerminalEvent::Tmux(TmuxEvent::Control(ControlEvent::Output { pane, data })) => {
+                send_routed_json(&route, &tmux_output_message(pane, &data));
+            }
+            // A reply is the result of `terminal_tmux_command`; `%exit` comes
+            // as leaving tmux view.
+            TerminalEvent::Tmux(TmuxEvent::Control(
+                ControlEvent::Reply { .. } | ControlEvent::Exit { .. },
+            )) => {}
             TerminalEvent::Exit { code } => {
                 send_routed_json(&route, &ExitMessage { exit_code: code });
             }
@@ -536,15 +584,19 @@ pub async fn terminal_follow_file_directory(
     })
 }
 
-/// Sends one tmux command to a Terminal in tmux view (the "Detach" button).
+/// Sends one tmux command to a Terminal in tmux view and resolves with its
+/// reply (an error once the Terminal leaves tmux view unanswered).
 #[tauri::command]
 pub async fn terminal_tmux_command(
     window: WebviewWindow,
     registry: State<'_, TerminalRegistry>,
     id: TerminalId,
     command: String,
-) -> CommandResult<()> {
-    with_terminal(&window, id, || Ok(registry.tmux_command(id, &command)?))
+) -> CommandResult<TmuxReply> {
+    let reply = with_terminal(&window, id, || Ok(registry.tmux_command(id, &command)?))?;
+    reply
+        .await
+        .map_err(|_| TerminalError::Io("the Terminal left tmux view".into()).into())
 }
 
 /// Answers a question sent on a `remote_terminal_open` prompt channel.
@@ -831,6 +883,7 @@ pub async fn terminal_recording_stop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sshastra_core::terminal::tmux::WindowId;
 
     #[test]
     fn tmux_view_changes_keep_their_wire_shape() {
@@ -849,6 +902,29 @@ mod tests {
         assert_eq!(
             json(TmuxViewMessage::Left(TmuxLeft::ConnectionLost)),
             r#"{"tmux":{"type":"left","reason":"connectionLost"}}"#
+        );
+        assert_eq!(
+            json(TmuxViewMessage::Notification {
+                notification: Notification::LayoutChange {
+                    window: WindowId(1),
+                    layout: "b25d,80x24,0,0,2".into(),
+                    visible_layout: None,
+                    flags: "*".into(),
+                }
+            }),
+            r#"{"tmux":{"type":"notification","notification":{"type":"layoutChange","window":1,"layout":"b25d,80x24,0,0,2","visibleLayout":null,"flags":"*"}}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&tmux_output_message(PaneId(3), b"\x1b[1mhi\r\n")).unwrap(),
+            r#"{"tmuxOutput":{"pane":3,"data":"G1sxbWhpDQo="}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&TmuxReply {
+                ok: true,
+                lines: vec!["@1 1".into()]
+            })
+            .unwrap(),
+            r#"{"ok":true,"lines":["@1 1"]}"#
         );
     }
 }

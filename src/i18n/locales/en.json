@@ -656,7 +656,8 @@
       "detached": "Durable Terminal detached",
       "ended": "Durable Terminal ended"
     },
-    "durableEndFailed": "The Durable Terminal on {{host}} could not be ended and keeps running: {{message}}. End it from the Host's menu, under Durable Terminals."
+    "durableEndFailed": "The Durable Terminal on {{host}} could not be ended and keeps running: {{message}}. End it from the Host's menu, under Durable Terminals.",
+    "tmuxWindow": "tmux window"
   },
   "palette": {
     "title": "Command palette",
@@ -1531,8 +1532,9 @@
       "failed": "Could not save the Terminal content: {{message}}"
     },
     "tmuxView": {
-      "active": "tmux view: tmux runs in control mode in this Terminal, so typing here does not reach the shell.",
-      "detach": "Detach"
+      "active": "tmux view: tmux runs in control mode in this Terminal, so typing here does not reach the shell. Its windows are the tmux tabs beside this one.",
+      "detach": "Detach",
+      "paneLabel": "tmux pane %{{pane}}"
     }
   },
   "proxy": {

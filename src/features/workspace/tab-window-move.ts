@@ -50,7 +50,10 @@ export function registerMovableTerminal(paneId: string, id: TerminalId, xterm: X
 }
 
 export function canMoveToWindow(tab: Tab, live: ReadonlyMap<string, unknown>): boolean {
+  // A tmux view's tabs show one Terminal's channel: they stay in its Window while it lasts.
+  if (tab.tmux) return false;
   return tabPanes(tab).every((pane) => {
+    if (pane.tmuxView) return false;
     if (pane.kind === "local-terminal") return live.has(pane.id);
     if (pane.kind === "remote-terminal") {
       // A restored pane that has not started connecting has nothing running to move.
@@ -61,16 +64,9 @@ export function canMoveToWindow(tab: Tab, live: ReadonlyMap<string, unknown>): b
   });
 }
 
-/** Terminal panes in this Window whose Terminal shows a tmux view, which cannot move yet. */
-const tmuxViewPanes = new Set<string>();
-
-export function markTmuxView(paneId: string, on: boolean) {
-  if (on) tmuxViewPanes.add(paneId);
-  else tmuxViewPanes.delete(paneId);
-}
-
+/** A tmux view's tab, or a tab with the Terminal tmux runs in: neither can move yet. */
 export function tmuxViewIn(tab: Tab): boolean {
-  return tabPanes(tab).some((pane) => tmuxViewPanes.has(pane.id));
+  return tab.tmux !== undefined || tabPanes(tab).some((pane) => pane.tmuxView);
 }
 
 /** Why a tab dragged out of its Window stays: `null` when it moves. */
@@ -82,24 +78,23 @@ export type DragOutRefusal = "home" | "notTerminal" | "tmuxView" | "notReady" | 
  * other pages open again in any Window). A locked tab moves and stays locked. A Window's only tab
  * moves only into another Window: on the desktop it would just be the same Window again.
  */
-export function dragOutRefusal(tab: Tab, { live, tmuxView, destination, onlyTab }: {
+export function dragOutRefusal(tab: Tab, { live, destination, onlyTab }: {
   live: ReadonlyMap<string, unknown>;
-  tmuxView: ReadonlySet<string>;
   destination: "newWindow" | "window";
   onlyTab: boolean;
 }): DragOutRefusal | null {
   const panes = tabPanes(tab);
   if (panes.some((pane) => pane.kind === "home")) return "home";
+  if (tmuxViewIn(tab)) return "tmuxView";
   if (panes.some((pane) => pane.kind !== "local-terminal" && pane.kind !== "remote-terminal")) return "notTerminal";
-  if (panes.some((pane) => tmuxView.has(pane.id))) return "tmuxView";
   if (!canMoveToWindow(tab, live)) return "notReady";
   if (onlyTab && destination === "newWindow") return "onlyTab";
   return null;
 }
 
-/** `dragOutRefusal` with this Window's live Terminals and tmux views. */
+/** `dragOutRefusal` with this Window's live Terminals. */
 export function dragOutRefusalNow(tab: Tab, destination: "newWindow" | "window", onlyTab: boolean): DragOutRefusal | null {
-  return dragOutRefusal(tab, { live: liveMoveTerminals.getState(), tmuxView: tmuxViewPanes, destination, onlyTab });
+  return dragOutRefusal(tab, { live: liveMoveTerminals.getState(), destination, onlyTab });
 }
 
 interface Fence {
@@ -147,7 +142,7 @@ export function moveTabIntoWindow(tab: Tab, label: string): Promise<void> {
 
 async function moveTab(tab: Tab, into: string | undefined, drop?: TabDrop): Promise<void> {
   const live = liveMoveTerminals.getState();
-  if (fence || !canMoveToWindow(tab, live) || tmuxViewIn(tab)) throw new Error("The tab is not ready to move");
+  if (fence || !canMoveToWindow(tab, live)) throw new Error("The tab is not ready to move");
   const token = crypto.randomUUID();
   const panes = tabPanes(tab);
   const moving = panes.flatMap((pane) => {

@@ -6,7 +6,8 @@ import { startI18n } from "@/i18n";
 import { TabStrip, type TabDragOut } from "./TabStrip";
 import { WorkspaceDragContext } from "./WorkspaceDragContext";
 import { createTabActivity } from "./tab-activity";
-import { emptyTabs, newPane, tabsReducer, type TabMenuAction, type TabsState } from "./tabs";
+import { parseTmuxLayout } from "@/features/tmux/tmux-layout";
+import { emptyTabs, newPane, tabsReducer, tmuxTabId, type TabMenuAction, type TabsState } from "./tabs";
 
 let root: Root | null = null;
 
@@ -168,5 +169,26 @@ describe("TabStrip: dragging a tab out of the Window", () => {
     const { draggedOut, tab } = render(twoTabs);
     drag(tab("one").closest<HTMLElement>("[data-tab]")!, { x: 300, y: 300 });
     expect(draggedOut).toEqual([]);
+  });
+});
+
+describe("TabStrip: tmux view", () => {
+  it("groups a tmux view's window tabs, named by tmux, with no close button", () => {
+    const tmuxHost = { id: "web", name: "web", address: "10.0.0.5", port: 22, user: "deploy", auth: { type: "password" as const }, jumpHost: null, groupId: null, forwards: [] };
+    let state = tabsReducer(twoTabs, { type: "open", tabId: "gw", pane: { ...newPane({ kind: "remote-terminal", host: tmuxHost }, "g"), status: "connected" } });
+    state = tabsReducer(state, { type: "tmuxView", paneId: "g", active: true });
+    state = tabsReducer(state, { type: "tmuxWindows", paneId: "g", current: 1, windows: [
+      { id: 1, name: "vim", layout: parseTmuxLayout("b25d,80x24,0,0,1")! },
+      { id: 2, name: "logs", layout: parseTmuxLayout("b25d,80x24,0,0,2")! },
+    ] });
+    const { tab } = render(state);
+
+    const vim = tab(tmuxTabId("g", 1));
+    const group = vim.closest("[data-tmux-group]")!;
+    expect([...group.querySelectorAll('[role="tab"]')].map((tab) => tab.getAttribute("aria-label"))).toEqual([
+      "vim (tmux window)", "logs (tmux window)",
+    ]);
+    expect(tab("gw").closest("[data-tmux-group]")).toBeNull();
+    expect(group.querySelector('button[aria-label^="Close"]')).toBeNull();
   });
 });

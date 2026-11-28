@@ -14,6 +14,8 @@ import { SftpWorkspace } from "@/features/files/SftpWorkspace";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { TerminalPaneMenuContext } from "@/features/terminal/terminal-pane-menu";
 import { RemoteTerminalView } from "@/features/terminal/RemoteTerminalView";
+import { TmuxPaneView } from "@/features/tmux/TmuxPaneView";
+import type { TmuxWorkspaceChange } from "@/features/tmux/tmux-view";
 import type { Host, QuickConnectTarget } from "@/lib/ipc/hosts";
 import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
 import { cn } from "@/lib/utils";
@@ -63,6 +65,8 @@ interface TabPanelsProps {
   /** A remote pane's shell is this Durable Terminal (`undefined`: it ended). */
   onDurableTerminal?(paneId: string, durable: DurableTerminalRef | undefined, ended?: boolean): void;
   onLocalCwd(paneId: string, cwd: string): void;
+  /** A remote Terminal entered or left tmux view, or its tmux windows changed (`tmuxView` / `tmuxWindows`). */
+  onTmux?(paneId: string, change: TmuxWorkspaceChange): void;
   onStatusChange(paneId: string, status: ConnectionStatus, reconnecting?: ReconnectProgress): void;
   /** A Terminal's shell exited or its Connection was lost for good; the pane may close (`terminalEnded`). */
   onTerminalEnded?(paneId: string, end: TerminalEnd): void;
@@ -160,7 +164,8 @@ function PaneBody({ tab, pane, focused, activity, broadcast, active, visible, au
   return (
     <div data-pane-content className="h-full w-full" onFocusCapture={focus} onPointerDown={focus}>
       <TabActivityContext.Provider value={{ activity, tabId: tab.id }}>
-        <BroadcastPaneContext.Provider value={broadcast && { broadcast, tabId: tab.id, paneId: pane.id }}>
+        {/* Nothing types into a tmux pane for the app: no Broadcast, Snippets or Timed send. */}
+        <BroadcastPaneContext.Provider value={broadcast && pane.kind !== "tmux-pane" ? { broadcast, tabId: tab.id, paneId: pane.id } : undefined}>
           <TerminalPaneMenuContext.Provider value={{
             hostId: pane.kind === "remote-terminal" ? pane.host.id : undefined,
             host: pane.kind === "remote-terminal" ? pane.host : undefined,
@@ -271,11 +276,12 @@ function SplitPanes({ broadcast, tab, state, active, numbered, paneNode, onResiz
                 className="bg-primary text-primary-foreground shadow-overlay pointer-events-none absolute top-1/2 left-1/2 z-20 grid size-10 -translate-x-1/2 -translate-y-1/2 place-content-center rounded-md text-lg font-semibold tabular-nums"
               >{index + 1}</span>
             )}
-            {split && !maximized && active && onPaneDrop && <PaneHandle paneId={pane.id} />}
+            {split && !maximized && active && onPaneDrop && !tab.tmux && <PaneHandle paneId={pane.id} />}
           </PaneFrame>
         );
       })}
-      {!maximized && dividers.map((divider) => (
+      {/* tmux lays out a tmux window's panes: no divider to drag. */}
+      {!maximized && !tab.tmux && dividers.map((divider) => (
         <PaneDivider
           key={divider.id}
           divider={divider}
@@ -423,6 +429,7 @@ function PaneContent({
   onTerminalEnded,
   onRemoteTerminal,
   onDurableTerminal,
+  onTmux,
   onClosePane,
   onEditHost,
   renderHome,
@@ -467,6 +474,7 @@ function PaneContent({
           onStatusChange={(status, reconnecting) => onStatusChange(pane.id, status, reconnecting)}
           onEnded={(end) => onTerminalEnded?.(pane.id, end)}
           onDurable={(durable, ended) => onDurableTerminal?.(pane.id, durable, ended)}
+          onTmux={(change) => onTmux?.(pane.id, change)}
           onCwd={(path) => terminalCwds.report(pane.id, path)}
           onTerminal={(id, savedHost) => {
             terminalCwds.attach(pane.id, id);
@@ -482,6 +490,8 @@ function PaneContent({
       return <GlobalTransfersPane visible={active} />;
     case "port-forwards":
       return <PortForwardsPanel host={pane.host} active={active} />;
+    case "tmux-pane":
+      return <TmuxPaneView pane={pane} active={active} visible={visible} />;
   }
 }
 

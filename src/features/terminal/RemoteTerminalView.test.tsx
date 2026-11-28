@@ -24,6 +24,8 @@ import { RemoteTerminalView } from "./RemoteTerminalView";
 import { XtermView } from "./XtermView";
 import { terminalSetting } from "./terminal-prefs";
 import { OUTPUT_MERGE_MS } from "./output-merge";
+import { LIST_WINDOWS, tmuxViews, type TmuxWorkspaceChange } from "@/features/tmux/tmux-view";
+import { screenText } from "./screen-text";
 import { TriggerSendDialog } from "./TriggerSendDialog";
 import { triggerApprovalSetting } from "./trigger-send";
 import { triggerSetting } from "./triggers";
@@ -1367,23 +1369,71 @@ describe("tmux view", () => {
       };
       const emit = (message: TerminalMessage) => act(() => onEvent.onmessage(message));
       const detachButton = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Detach");
-      const tmuxCommands = () => ipc.mock.calls.filter(([command]) => command === "terminal_tmux_command");
+      const detaches = () => ipc.mock.calls.filter(([command, args]) =>
+        command === "terminal_tmux_command" && (args as { command: string }).command === "detach-client");
       expect(detachButton()).toBeUndefined();
 
       emit({ tmux: { type: "entered" } });
       expect(container.textContent).toContain("tmux view: tmux runs in control mode in this Terminal");
       browse.active = true;
       act(() => detachButton()!.click());
-      expect(tmuxCommands()).toEqual([]);
+      expect(detaches()).toEqual([]);
       browse.active = false;
       act(() => detachButton()!.click());
-      expect(tmuxCommands()).toEqual([["terminal_tmux_command", { id: 7, command: "detach-client" }]]);
+      expect(detaches()).toEqual([["terminal_tmux_command", { id: 7, command: "detach-client" }]]);
 
       emit({ tmux: { type: "left", reason: "exited", message: null } });
       expect(detachButton()).toBeUndefined();
       emit({ tmux: { type: "entered" } });
       emit({ tmux: { type: "left", reason: "connectionLost" } });
       expect(detachButton()).toBeUndefined();
+    } finally {
+      act(() => {
+        detach?.();
+        terminal.dispose();
+        root.unmount();
+      });
+    }
+  });
+
+  it("gives the workspace tmux's windows, its panes their output, and takes them back once tmux view ends", async () => {
+    const root = createRoot(document.createElement("div"));
+    const terminal = new Terminal({ allowProposedApi: true });
+    const ipc = vi.mocked(invoke);
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "remote_terminal_open") return { id: 7, savedHost: true };
+      if (command === "terminal_tmux_command" && (args as { command: string }).command === LIST_WINDOWS) {
+        return { ok: true, lines: ["@1 1 %2 c0de,80x24,0,0{40x24,0,0,2,39x24,41,0,3}  bash"] };
+      }
+      return undefined;
+    });
+    const changes: TmuxWorkspaceChange[] = [];
+    act(() => root.render(<RemoteTerminalView paneId="gateway" host={host} onEditHost={() => {}} onClose={() => {}}
+      onTmux={(change) => changes.push(change)} />));
+    let detach: (() => void) | undefined;
+    try {
+      await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing); });
+      const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+        onEvent: { onmessage: (message: TerminalMessage) => void };
+      };
+      await act(async () => { onEvent.onmessage({ tmux: { type: "entered" } }); });
+      expect(changes[0]).toEqual({ type: "view", active: true });
+      expect(changes[1]).toMatchObject({ type: "windows", current: 1, windows: [{ id: 1, name: "bash", activePane: 2 }] });
+
+      act(() => onEvent.onmessage({ tmux: { type: "notification", notification: { type: "windowRenamed", window: 1, name: "vim" } } }));
+      expect(changes.at(-1)).toMatchObject({ type: "windows", windows: [{ id: 1, name: "vim" }] });
+
+      // A pane's output goes to its screen; the Terminal's own screen gets none of it.
+      const drawn: string[] = [];
+      tmuxViews.get("gateway")!.attach(2, { write: (data, done) => { drawn.push(new TextDecoder().decode(data)); done(); } });
+      act(() => onEvent.onmessage({ tmuxOutput: { pane: 2, data: btoa("$ ls\r\n") } }));
+      expect(drawn).toEqual(["$ ls\r\n"]);
+      await new Promise<void>((resolve) => terminal.write("", resolve));
+      expect(screenText(terminal)).not.toContain("ls");
+
+      act(() => onEvent.onmessage({ tmux: { type: "left", reason: "exited", message: null } }));
+      expect(changes.at(-1)).toEqual({ type: "view", active: false });
+      expect(tmuxViews.get("gateway")).toBeUndefined();
     } finally {
       act(() => {
         detach?.();
