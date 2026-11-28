@@ -32,6 +32,7 @@ import { tabSeen, type TabActivity } from "./tab-activity";
 import { strongestTabStatus, tabCommandStatus, tabStatusLabels } from "./tab-status";
 import { TabStatusIndicator } from "./TabStatusIndicator";
 import { usePaneStatuses } from "./use-pane-statuses";
+import { paneTitleLive } from "./title-template";
 import { privacyModeSetting, workspaceHostName } from "./privacy-mode";
 import { groupTabsByHost, type TabGroup } from "./tab-groups";
 import { workspaceSetting } from "./workspace-prefs";
@@ -58,6 +59,8 @@ interface TabStripProps {
   activeId: string | null;
   platform: Platform;
   titleSource: TerminalTitleSource;
+  /** The Terminal tab title when `titleSource` is `template`; the default template when missing. */
+  titleTemplate?: string;
   onActivate(id: string): void;
   onTabAction(action: TabMenuAction): void;
   /** Drop the dragged tab `id` at index `to`. */
@@ -103,6 +106,7 @@ export function TabStrip({
   activeId,
   platform,
   titleSource,
+  titleTemplate,
   onActivate,
   onTabAction,
   onMove,
@@ -228,7 +232,9 @@ export function TabStrip({
     const active = tab.id === activeId;
     const pane = activePane(tab);
     const host = "host" in pane ? savedById.get(pane.host.id) ?? pane.host : undefined;
-    const title = tabTitle(tab, t, ordinals.get(tab.id)!, titleSource, privacyMode);
+    const title = tabTitle(tab, t, ordinals.get(tab.id)!, titleSource, privacyMode, titleTemplate === undefined
+      ? undefined
+      : { template: titleTemplate, live: paneTitleLive(paneStatuses.get(pane.id)) });
     const status = tabStatus(tab);
     const commandStatus = statusOf(tab);
     const bellRang = flashing.has(tab.id);

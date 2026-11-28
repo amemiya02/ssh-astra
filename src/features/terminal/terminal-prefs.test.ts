@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import sample from "@/theme/fixtures/sample.itermcolors?raw";
 import { parseItermColors } from "@/theme/iterm-colors";
 import { openSettings, type SettingsBackend } from "@/lib/storage";
-import { defaultTerminalPrefs, normalizeTerminalPrefs, terminalSetting } from "./terminal-prefs";
+import { defaultTerminalPrefs, defaultTitleTemplate, normalizeTerminalPrefs, terminalSetting } from "./terminal-prefs";
 
 function memoryBackend(initial: Record<string, unknown> = {}): SettingsBackend & { file: Record<string, unknown> } {
   const file = structuredClone(initial);
@@ -62,7 +62,8 @@ describe("terminal preferences", () => {
       cursorStyle: "bar" as const,
       cursorBlink: false,
       wordSeparator: " ,./",
-      titleSource: "host" as const,
+      titleSource: "template" as const,
+      titleTemplate: "{host}: {dir}",
       bell: "sound" as const,
       ligatures: true,
       inlineImages: false,
@@ -104,6 +105,7 @@ describe("terminal preferences", () => {
       cursorBlink: "off",
       wordSeparator: " ,./ ",
       titleSource: "directory",
+      titleTemplate: "  ",
       bell: "both",
     })).toMatchObject({
       fontWeight: 900,
@@ -113,8 +115,11 @@ describe("terminal preferences", () => {
       cursorBlink: true,
       wordSeparator: " ,./ ",
       titleSource: "shell",
+      titleTemplate: defaultTitleTemplate,
       bell: "none",
     });
+    expect(normalizeTerminalPrefs({ titleTemplate: "{dir}\n{command}\u0007" }).titleTemplate).toBe("{dir}{command}");
+    expect(normalizeTerminalPrefs({ titleTemplate: "x".repeat(300) }).titleTemplate).toHaveLength(200);
     expect(normalizeTerminalPrefs({
       fontWeight: "heavy",
       lineHeight: Infinity,

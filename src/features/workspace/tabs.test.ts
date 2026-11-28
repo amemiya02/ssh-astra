@@ -656,6 +656,49 @@ describe("tabTitle", () => {
   it("names a remote Terminal after its Host", () => {
     expect(tabTitle(tab("r", [remote("r.1", host("h", "web-1"))]), t, 1)).toBe("web-1");
   });
+
+  describe("with a title template", () => {
+    const live = { cwd: "/srv/app", command: "npm test", progress: "40%" };
+    const titled = (pane: Pane) => tab("r", [{ ...pane, title: "deploy@10.0.0.5: ~" }]);
+
+    it("fills a remote Terminal's template from its Host, directory, command, program title and progress", () => {
+      const terminal = titled(remote("r.1", host("h", "web-1")));
+      expect(tabTitle(terminal, t, 1, "template", false, { template: "{host} {dir} — {command} {progress}", live }))
+        .toBe("web-1 app — npm test 40%");
+      expect(tabTitle(terminal, t, 1, "template", false, { template: "{title}", live })).toBe("deploy@10.0.0.5: ~");
+      expect(tabTitle(terminal, t, 1, "template", false, { template: "{dir} — {command}", live: { cwd: "/srv/app" } }))
+        .toBe("app");
+    });
+
+    it("gives a Local terminal its label as the Host and its own directory", () => {
+      const terminal = tab("l", [{ id: "l.1", kind: "local-terminal", cwd: "/Users/me/src" }]);
+      expect(tabTitle(terminal, t, 2, "template", false, { template: "{host}: {dir}" })).toBe("Local terminal 2: src");
+    });
+
+    it("falls back to the automatic title when the template leaves nothing", () => {
+      expect(tabTitle(tab("r", [remote("r.1", host("h", "web-1"))]), t, 1, "template", false, { template: "{command}" }))
+        .toBe("web-1");
+    });
+
+    it("yields to a custom title", () => {
+      const renamed = { ...titled(remote("r.1", host("h", "web-1"))), customTitle: "Deploy" };
+      expect(tabTitle(renamed, t, 1, "template", false, { template: "{host} {command}", live })).toBe("Deploy");
+    });
+
+    it("only applies to Terminals", () => {
+      expect(tabTitle(tab("s", [{ id: "s.1", kind: "settings" }]), t, 1, "template", false, { template: "{host}", live }))
+        .toBe("Settings");
+    });
+
+    it("in privacy mode leaves out the program title, the command line and a Temporary Host's address", () => {
+      const temporary = { ...host("tmp", "deploy@10.0.0.5"), temporary: true as const };
+      const terminal = titled(remote("r.1", temporary));
+      expect(tabTitle(terminal, t, 1, "template", true, { template: "{host} {title} {command} {dir} {progress}", live }))
+        .toBe("Temporary Host app 40%");
+      expect(tabTitle({ ...terminal, customTitle: "deploy@10.0.0.5" }, t, 1, "template", true, { template: "{title}", live }))
+        .toBe("Temporary Host");
+    });
+  });
 });
 
 describe("emptyTabs", () => {
