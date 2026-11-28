@@ -66,7 +66,7 @@ A Terminal whose shell keeps running on the Host while the app is detached from 
 _Avoid_: Persistent session, tmux session, screen session
 
 **tmux view**:
-The tabs and panes a Terminal's tmux windows and panes become once the user starts tmux in control mode (`tmux -CC`) in it. While it lasts, tmux's output goes to them instead of the Terminal's own screen, and what is typed into that Terminal does not reach tmux; what the user does to those tabs and panes (split, close, rename, resize, rearrange, focus) is done by tmux; it ends when tmux leaves control mode or the Connection drops (a Durable Terminal's shell keeps it). The tmux session itself keeps running on the Host.
+The tabs and panes a Terminal's tmux windows and panes become once the user starts tmux in control mode (`tmux -CC`) in it. While it lasts, tmux's output goes to them instead of the Terminal's own screen, and what is typed into that Terminal does not reach tmux; what the user does to those tabs and panes (split, close, rename, resize, rearrange, focus) is done by tmux; it ends when tmux leaves control mode or the Connection drops (a Durable Terminal's shell keeps it). The tmux session itself keeps running on the Host: after a drop or a restart the new shell attaches to that same session again, when tmux still has it, and its tabs come back where they were.
 _Avoid_: tmux integration, control mode tab
 
 **Agent access**:
