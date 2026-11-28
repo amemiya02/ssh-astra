@@ -1,4 +1,5 @@
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { save } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { BroadcastPaneContext, createBroadcast } from "@/features/workspace/broadcast";
@@ -38,6 +39,7 @@ vi.hoisted(() => {
 
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ readText: vi.fn(), writeText: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => {}) }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("@tauri-apps/api/core", { spy: true });
 
 vi.mock("@xterm/addon-webgl", () => ({
@@ -175,6 +177,26 @@ it("selects all Terminal output and copies the xterm selection from the right-cl
     cleanup();
     vi.mocked(writeText).mockReset();
     setSetting(terminalSetting, original);
+  }
+});
+
+it("saves the whole Terminal as text from the right-click menu, with wrapped lines joined", async () => {
+  const { terminal, cleanup } = mountTerminal();
+  vi.mocked(save).mockResolvedValue("/tmp/terminal.txt");
+  const ipc = vi.mocked(invoke).mockResolvedValue(undefined);
+  try {
+    const long = "x".repeat(terminal.cols + 5);
+    await act(async () => new Promise<void>((resolve) => terminal.write(`$ make   \r\n${long}\r\ndone`, resolve)));
+    await openContextMenu(terminal);
+    await chooseMenuItem("Save content as text…");
+
+    await vi.waitFor(() => expect(ipc).toHaveBeenCalledWith("text_file_save", { path: "/tmp/terminal.txt", text: `$ make\n${long}\ndone\n` }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ title: "Save Terminal content", defaultPath: expect.stringMatching(/^terminal-.*\.txt$/) }));
+    await vi.waitFor(() => expect(toastStore.getState().visible.map((toast) => toast.message(i18n.t))).toContain("Saved to /tmp/terminal.txt"));
+  } finally {
+    cleanup();
+    vi.mocked(invoke).mockReset();
+    vi.mocked(save).mockReset();
   }
 });
 

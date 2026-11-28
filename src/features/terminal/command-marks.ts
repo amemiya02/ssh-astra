@@ -1,6 +1,7 @@
 import type { IMarker, Terminal } from "@xterm/xterm";
 import type { ShellIntegrationEvent } from "@/lib/ipc/terminal";
 import { hideRows, showRows, type HiddenRow } from "./buffer-fold";
+import { screenText } from "./screen-text";
 
 /** One executed command's place in a Terminal's screen history. */
 export interface CommandMark {
@@ -520,6 +521,10 @@ export function attachCommandMarks(xterm: Terminal, options: CommandMarkOptions 
     /** A finished command's output; a running one's output so far. `maxLines` keeps only its start. */
     outputText(view: CommandMark, maxLines?: number): string | undefined {
       return outputText(marks.find((mark) => mark.view === view), maxLines);
+    },
+    /** The whole Terminal as text (`screenText`), every folded command's output in full; folds stay. */
+    screenText(): string {
+      return screenText(xterm, new Map(folded().map(({ fold }) => [fold!.marker.line, fold!.rows])));
     },
     /** The output of the newest finished command. */
     lastOutput(): string | undefined {

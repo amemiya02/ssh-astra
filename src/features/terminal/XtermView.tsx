@@ -1,4 +1,4 @@
-import { Activity, ArrowDown, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed, TextCursorInput } from "lucide-react";
+import { Activity, ArrowDown, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, FileDown, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed, TextCursorInput } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -61,6 +61,11 @@ import { attachBrowseMode, type BrowseMode } from "./xterm-browse-mode";
 import { browseModes, refuseBrowseInput } from "./browse-mode";
 import { attachWordHighlights } from "./xterm-word-highlights";
 import { attachTerminalRenderer } from "./terminal-renderer";
+import { usePaletteActions } from "@/features/palette/palette-actions";
+import { readCommandError } from "@/lib/ipc/connect";
+import { commandOutlines } from "./command-outline";
+import { saveScreenAsText } from "./screen-save";
+import { screenText } from "./screen-text";
 
 type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
 
@@ -693,6 +698,24 @@ export function XtermView({
     find(selected, "next", true);
   }, [find, searching]);
   useEffect(() => { openSearchRef.current = openSearch; });
+
+  /** Saves the whole Terminal, screen history and folded output included, as a text file. */
+  const saveScreen = useCallback(() => {
+    const xterm = xtermRef.current;
+    if (!xterm) return;
+    const marks = paneId === undefined ? undefined : commandOutlines.get(paneId)?.marks;
+    void saveScreenAsText(xterm, {
+      title: t("terminal.saveScreen.title"),
+      name: label ?? "terminal",
+      read: () => marks ? marks.screenText() : screenText(xterm),
+    }).then(
+      (path) => path !== null && showToast((t) => t("terminal.saveScreen.saved", { path })),
+      (error: unknown) => showToast((t) => t("terminal.saveScreen.failed", { message: readCommandError(error).message }), "error"),
+    );
+  }, [label, paneId, t]);
+  usePaletteActions(useMemo(() => active
+    ? [{ id: "terminal.saveScreen", title: t("terminal.saveScreen.action"), run: saveScreen }]
+    : [], [active, saveScreen, t]));
   useEffect(() => {
     findAgainRef.current = (direction) => {
       if (!searching || !query) return;
@@ -836,6 +859,12 @@ export function XtermView({
                   </ContextMenuItem>
                   <ContextMenuItem onSelect={() => xtermRef.current?.clear()}>
                     <Eraser />{t("terminal.menu.clear")}
+                  </ContextMenuItem>
+                  <ContextMenuItem onSelect={() => {
+                    menuFocus.current = "managed";
+                    saveScreen();
+                  }}>
+                    <FileDown />{t("terminal.saveScreen.action")}
                   </ContextMenuItem>
                   {paneId !== undefined && <CommandFoldMenuItems paneId={paneId} />}
                   {paneMenu && (
