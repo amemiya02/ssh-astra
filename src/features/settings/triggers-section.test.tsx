@@ -80,6 +80,26 @@ it("adds a Trigger, refusing a pattern that matches an empty line", () => {
   expect(container.querySelector('[aria-label="Triggers"] li')?.textContent).toContain("OOM");
 });
 
+it("adds a Trigger that types text, warning that the text is saved in plain text", () => {
+  click(button("Add Trigger"));
+  setValue(field("Name"), "Confirm");
+  setValue(field("Pattern"), "continue");
+  setValue(field<HTMLSelectElement>("Action"), "send");
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("never put a password here");
+  const save = button("Save");
+  setValue(field("Text to type"), "  \t ");
+  expect(save.disabled).toBe(true);
+  setValue(field("Text to type"), "Continue now");
+  expect(document.querySelector('[role="status"]')?.textContent).toBe("This pattern matches the text it types, so it would fire again on its own echo.");
+  expect(save.disabled).toBe(true);
+  setValue(field("Text to type"), " y ");
+  click(field("Press Enter after the text"));
+  click(save);
+
+  expect(saved()).toEqual([expect.objectContaining({ name: "Confirm", action: { type: "send", text: "y", enter: false } })]);
+  expect(container.querySelector('[aria-label="Triggers"] li')?.textContent).toContain("Type text");
+});
+
 it("edits, turns off and removes a Trigger", () => {
   act(() => setSetting(triggerSetting, { rules: [{
     id: "t1", name: "Disk", pattern: "No space left", kind: "text", enabled: true,
