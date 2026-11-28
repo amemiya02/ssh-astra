@@ -10,8 +10,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::oneshot;
 
 use super::{
-    FileEntry, FileReader, FileStat, FileWriter, FsCapabilities, FsResult, NameSearchMode,
-    NameSearchResult, OpenRemote, PackedRead, PackedWrite, RemoteFs,
+    FileEntry, FileReader, FileStat, FileWriter, FsCapabilities, FsResult, KeptMetadata,
+    NameSearchMode, NameSearchResult, OpenRemote, PackedKeep, PackedRead, PackedWrite, RemoteFs,
 };
 use crate::ssh::BoxFuture;
 
@@ -136,8 +136,9 @@ impl RemoteFs for LiveHostFs {
         &'a self,
         base: &'a str,
         roots: &'a [String],
+        keep: PackedKeep,
     ) -> BoxFuture<'a, FsResult<PackedWrite>> {
-        Box::pin(async move { self.fs().await?.write_packed(base, roots).await })
+        Box::pin(async move { self.fs().await?.write_packed(base, roots, keep).await })
     }
 
     fn remove_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {
@@ -150,6 +151,14 @@ impl RemoteFs for LiveHostFs {
 
     fn set_permissions<'a>(&'a self, path: &'a str, mode: u32) -> BoxFuture<'a, FsResult<()>> {
         Box::pin(async move { self.fs().await?.set_permissions(path, mode).await })
+    }
+
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a str,
+        change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move { self.fs().await?.set_metadata(path, change).await })
     }
 
     fn set_ownership<'a>(

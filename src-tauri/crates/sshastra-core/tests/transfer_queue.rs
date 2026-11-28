@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use sshastra_core::files::{
     ConflictAnswer, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsError, FsResult,
-    LocalFs, OpenRemote, RemoteFs, RemoteTransfer, StagedRemoteWrite, Transfer, TransferDirection,
-    TransferHost, TransferQueue, TransferState,
+    KeptMetadata, LocalFs, OpenRemote, RemoteFs, RemoteTransfer, StagedRemoteWrite, Transfer,
+    TransferDirection, TransferHost, TransferQueue, TransferState,
 };
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::BoxFuture;
@@ -111,6 +111,8 @@ struct MemoryFs {
     calls: Mutex<HashMap<&'static str, usize>>,
     /// Reads that found the end of a file.
     eof_reads: Arc<AtomicUsize>,
+    /// Modification times by path; a file without one reports none.
+    times: Mutex<HashMap<String, u64>>,
 }
 
 /// How a read stops partway through a file.
@@ -154,6 +156,14 @@ impl MemoryFs {
             .lock()
             .unwrap()
             .insert(path.to_owned(), Node::File(data.into(), 0o644));
+    }
+
+    fn touch(&self, path: &str, modified: u64) {
+        self.times.lock().unwrap().insert(path.to_owned(), modified);
+    }
+
+    fn modified(&self, path: &str) -> Option<u64> {
+        self.times.lock().unwrap().get(path).copied()
     }
 
     fn read(&self, path: &str) -> Option<Vec<u8>> {
@@ -213,7 +223,10 @@ impl MemoryFs {
         let node = nodes
             .get(path)
             .ok_or_else(|| FsError::NotFound(path.to_owned()))?;
-        Ok(stat(node))
+        Ok(FileStat {
+            modified: self.modified(path),
+            ..stat(node)
+        })
     }
 
     fn list_path(&self, path: &str) -> FsResult<Vec<FileEntry>> {
@@ -239,7 +252,7 @@ impl MemoryFs {
                         kind: s.kind,
                         size: s.size,
                         size_unknown: false,
-                        modified: None,
+                        modified: self.modified(p),
                         permissions: s.permissions,
                         uid: None,
                         gid: None,
@@ -304,6 +317,8 @@ impl MemoryFs {
             _ => 0o644,
         };
         nodes.insert(path.to_owned(), Node::File(Vec::new(), mode));
+        // Writing a file gives it a time of its own, which this fake leaves unknown.
+        self.times.lock().unwrap().remove(path);
         Ok(self.writer(path, 0, handle))
     }
 
@@ -346,6 +361,16 @@ impl MemoryFs {
         }
     }
 
+    fn set_metadata_path(&self, path: &str, change: KeptMetadata) -> FsResult<()> {
+        if let Some(mode) = change.permissions {
+            self.set_mode(path, mode)?;
+        }
+        if let Some(modified) = change.modified {
+            self.touch(path, modified);
+        }
+        Ok(())
+    }
+
     fn create_dir_path(&self, path: &str) -> FsResult<()> {
         let mut nodes = self.nodes.lock().unwrap();
         if nodes.contains_key(path) {
@@ -376,6 +401,7 @@ impl MemoryFs {
             return Err(FsError::Protocol("directory not empty".into()));
         }
         nodes.remove(path);
+        self.times.lock().unwrap().remove(path);
         Ok(())
     }
 
@@ -397,9 +423,15 @@ impl MemoryFs {
         if moved.is_empty() {
             return Err(FsError::NotFound(from.to_owned()));
         }
+        let mut times = self.times.lock().unwrap();
         for old in moved {
+            let new = format!("{to}{}", &old[from.len()..]);
             let node = nodes.remove(&old).unwrap();
-            nodes.insert(format!("{to}{}", &old[from.len()..]), node);
+            nodes.insert(new.clone(), node);
+            match times.remove(&old) {
+                Some(time) => times.insert(new, time),
+                None => times.remove(&new),
+            };
         }
         Ok(())
     }
@@ -581,6 +613,13 @@ impl LocalFs for MemoryFs {
     fn set_permissions<'a>(&'a self, path: &'a Path, mode: u32) -> BoxFuture<'a, FsResult<()>> {
         Box::pin(async move { self.set_mode(&local_str(path), mode) })
     }
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a Path,
+        change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move { self.set_metadata_path(&local_str(path), change) })
+    }
     fn create_dir<'a>(&'a self, path: &'a Path) -> BoxFuture<'a, FsResult<()>> {
         Box::pin(async move { self.create_dir_path(&local_str(path)) })
     }
@@ -651,6 +690,13 @@ impl RemoteFs for MemoryFs {
     }
     fn set_permissions<'a>(&'a self, path: &'a str, mode: u32) -> BoxFuture<'a, FsResult<()>> {
         Box::pin(async move { self.set_mode(path, mode) })
+    }
+    fn set_metadata<'a>(
+        &'a self,
+        path: &'a str,
+        change: KeptMetadata,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move { self.set_metadata_path(path, change) })
     }
 }
 
@@ -1371,6 +1417,45 @@ async fn next_conflict(h: &Harness, id: sshastra_core::files::TransferId) -> Str
 }
 
 #[tokio::test]
+async fn a_file_the_same_as_its_source_is_skipped_and_counted_as_done() {
+    let h = conflicting_upload();
+    // Same size and time as the source: skipped, though the bytes differ.
+    h.local.touch("/up/a", 1_700_000_000);
+    h.remote.touch("/up/a", 1_700_000_000);
+    // Another time: asked about.
+    h.local.touch("/up/b", 1_700_000_000);
+    h.remote.touch("/up/b", 1_600_000_000);
+    h.remote.remove_path("/up/c", false).unwrap();
+
+    let id = h.upload("/up", "/");
+    assert_eq!(next_conflict(&h, id).await, "/up/b");
+    h.queue.answer(id, ConflictAnswer::Overwrite);
+    h.until_state(id, TransferState::Done).await;
+
+    assert_eq!(h.remote.read("/up/a").unwrap(), b"old");
+    assert_eq!(h.remote.read("/up/b").unwrap(), b"new");
+    assert_eq!(h.remote.read("/up/c").unwrap(), b"new");
+    let done = h.transfer(id);
+    assert_eq!((done.files_done, done.files_total), (3, 3));
+    assert_eq!((done.bytes_done, done.bytes_total), (9, 9));
+}
+
+#[tokio::test]
+async fn with_skipping_off_a_file_the_same_as_its_source_is_asked_about() {
+    let h = conflicting_upload();
+    h.queue.set_skip_identical(false);
+    for side in [&h.local, &h.remote] {
+        side.touch("/up/a", 1_700_000_000);
+    }
+
+    let id = h.upload("/up", "/");
+    assert_eq!(next_conflict(&h, id).await, "/up/a");
+    h.queue.answer(id, ConflictAnswer::OverwriteAll);
+    h.until_state(id, TransferState::Done).await;
+    assert_eq!(h.remote.read("/up/a").unwrap(), b"new");
+}
+
+#[tokio::test]
 async fn an_existing_file_is_overwritten_or_skipped_as_the_user_answers_each_time() {
     let h = conflicting_upload();
     let id = h.upload("/up", "/");
@@ -1482,6 +1567,7 @@ async fn cancelling_a_running_transfer_stops_it_and_frees_its_slot() {
 #[tokio::test]
 async fn cancelling_overwrite_all_keeps_the_in_progress_original_and_finished_replacements() {
     let h = conflicting_upload();
+    h.queue.set_keep_metadata(false);
     h.local.file("/up/b", vec![7u8; 10_000]);
     h.local.break_reads("/up/b", Break::Stall);
     h.remote.set_mode("/up/a", 0o750).unwrap();
@@ -1569,8 +1655,105 @@ async fn a_new_download_leaves_a_file_created_at_its_final_name_during_copy() {
 }
 
 #[tokio::test]
-async fn a_successful_download_overwrite_preserves_permissions() {
+async fn a_copied_file_keeps_its_source_time_and_permissions() {
     let h = Harness::new();
+    h.local.file("/upload", "up");
+    h.local.set_mode("/upload", 0o750).unwrap();
+    h.local.touch("/upload", 1_600_000_000);
+    h.remote.file("/download", "down");
+    h.remote.set_mode("/download", 0o600).unwrap();
+    h.remote.touch("/download", 1_500_000_000);
+    h.remote.dir("/up");
+    h.local.dir("/down");
+
+    let up = h.upload("/upload", "/up");
+    let down = h.download("/download", "/down");
+    h.until_state(up, TransferState::Done).await;
+    h.until_state(down, TransferState::Done).await;
+
+    let uploaded = RemoteFs::stat(&*h.remote, "/up/upload").await.unwrap();
+    assert_eq!(
+        (uploaded.modified, uploaded.permissions),
+        (Some(1_600_000_000), Some(0o750))
+    );
+    let downloaded = LocalFs::stat(&*h.local, Path::new("/down/download"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (downloaded.modified, downloaded.permissions),
+        (Some(1_500_000_000), Some(0o600))
+    );
+}
+
+#[tokio::test]
+async fn an_overwritten_file_takes_its_source_time_and_permissions() {
+    let h = conflicting_upload();
+    h.local.set_mode("/up/a", 0o755).unwrap();
+    h.local.touch("/up/a", 1_600_000_000);
+    h.remote.set_mode("/up/a", 0o600).unwrap();
+
+    let id = h.upload("/up", "/");
+    next_conflict(&h, id).await;
+    h.queue.answer(id, ConflictAnswer::OverwriteAll);
+    h.until_state(id, TransferState::Done).await;
+
+    let a = RemoteFs::stat(&*h.remote, "/up/a").await.unwrap();
+    assert_eq!(
+        (a.modified, a.permissions),
+        (Some(1_600_000_000), Some(0o755))
+    );
+}
+
+#[tokio::test]
+async fn a_private_upload_keeps_neither_time_nor_permissions() {
+    let h = Harness::new();
+    h.local.file("/image.png", "png");
+    h.local.set_mode("/image.png", 0o755).unwrap();
+    h.local.touch("/image.png", 1_600_000_000);
+    h.remote.dir("/cache");
+
+    let (_, complete) = h.queue.upload_private_file(
+        remote_endpoint(&h.remote, "host", "Host"),
+        PathBuf::from("/image.png"),
+        "/cache".into(),
+    );
+    tokio::time::timeout(Duration::from_secs(5), complete)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+
+    let uploaded = RemoteFs::stat(&*h.remote, "/cache/image.png")
+        .await
+        .unwrap();
+    assert_eq!(
+        (uploaded.modified, uploaded.permissions),
+        (None, Some(0o644))
+    );
+}
+
+#[tokio::test]
+async fn with_metadata_not_kept_a_copied_file_has_its_own_time() {
+    let h = Harness::new();
+    h.queue.set_keep_metadata(false);
+    h.local.file("/upload", "up");
+    h.local.set_mode("/upload", 0o750).unwrap();
+    h.local.touch("/upload", 1_600_000_000);
+
+    let id = h.upload("/upload", "/");
+    h.until_state(id, TransferState::Done).await;
+
+    let uploaded = RemoteFs::stat(&*h.remote, "/upload").await.unwrap();
+    assert_eq!(
+        (uploaded.modified, uploaded.permissions),
+        (None, Some(0o644))
+    );
+}
+
+#[tokio::test]
+async fn with_metadata_not_kept_a_download_overwrite_preserves_permissions() {
+    let h = Harness::new();
+    h.queue.set_keep_metadata(false);
     h.remote.file("/download", "new");
     h.local.dir("/down");
     h.local.file("/down/download", "old");

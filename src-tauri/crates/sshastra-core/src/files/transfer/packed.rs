@@ -1,8 +1,10 @@
 //! Packed folder transfers: a folder with many files moves as one archive
 //! stream between the local disk and the Host instead of one round trip or
 //! more per file. Only files and folders new at the destination go into the
-//! archive. Conflicts are all asked about before anything is unpacked, and
-//! files to overwrite then copy one by one as usual.
+//! archive. Files the same as their source are skipped and conflicts all
+//! asked about before anything is unpacked, and files to overwrite then
+//! copy one by one as usual. Files get their source's time and permissions
+//! exactly when a file-by-file copy would give them.
 //!
 //! A download unpacks each entry here, after checking it: a regular file
 //! that was asked for, at its declared size, at a path inside the
@@ -16,6 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
@@ -27,7 +30,8 @@ use super::{
 use crate::files::staged_write::Side;
 use crate::files::tar::{self, EntryKind};
 use crate::files::{
-    FileKind, FileWriter, FsError, FsResult, PackedPublished, PackedRead, PackedWrite, RemoteFs,
+    FileEntry, FileKind, FileStat, FileWriter, FsError, FsResult, PackedKeep, PackedPublished,
+    PackedRead, PackedWrite, RemoteFs,
 };
 
 /// A folder with fewer files copies file by file: the archive's start-up
@@ -103,7 +107,7 @@ impl Inner {
             .expect("a running transfer is listed")
             .packed_tried = true;
 
-        let found = match interruptible(control, true, scan(target, items)).await {
+        let (found, existing) = match interruptible(control, true, scan(target, items)).await {
             Ok(Some(found)) => found,
             Ok(None) => return Ok(None),
             Err(Stop::Failed(error)) => {
@@ -124,8 +128,13 @@ impl Inner {
             if found[&item.rel] != Found::File {
                 continue;
             }
-            let path = target.at(&item.rel).display();
-            let overwrite = interruptible(control, true, self.overwrite(id, path)).await?;
+            let overwrite = match existing.get(&item.rel) {
+                Some(destination) if self.skips(stat, destination) => false,
+                _ => {
+                    let path = target.at(&item.rel).display();
+                    interruptible(control, true, self.overwrite(id, path)).await?
+                }
+            };
             if overwrite {
                 kept.push(item.rel.as_str());
                 self.lock()
@@ -239,6 +248,11 @@ impl Inner {
             .collect();
         let PackedRead { archive } =
             interruptible(control, true, remote.read_packed(&root, &members)).await?;
+        let keep = self.lock().keep_metadata;
+        let stats: HashMap<&str, &FileStat> = fresh
+            .iter()
+            .filter_map(|item| Some((item.rel.as_str(), item.stat.as_ref()?)))
+            .collect();
         let mut reader = tar::Reader::new(archive);
         let mut buf = vec![0; CHUNK];
         while let Some(header) = interruptible(control, true, reader.next()).await? {
@@ -287,7 +301,14 @@ impl Inner {
             }
             drop(writer);
             let published = match copied {
-                Ok(()) => temp.publish(&file, false).await.map_err(Stop::from),
+                Ok(()) => async {
+                    if keep {
+                        temp.keep_metadata(stats[rel.as_str()], None).await?;
+                    }
+                    temp.publish(&file, false).await
+                }
+                .await
+                .map_err(Stop::from),
                 Err(stop) => Err(stop),
             };
             if let Err(stop) = published {
@@ -347,20 +368,45 @@ impl Inner {
         if roots.iter().map(|root| root.len() + 4).sum::<usize>() > MAX_ROOT_BYTES {
             return Err(FsError::ArchiveUnavailable.into());
         }
+        let times = self.lock().keep_metadata;
+        let keep = PackedKeep {
+            times,
+            // A source without modes (Windows) leaves every file to the
+            // Host's defaults, as a file-by-file copy does.
+            permissions: times
+                && fresh
+                    .iter()
+                    .filter_map(|item| item.stat.as_ref())
+                    .all(|stat| stat.permissions.is_some()),
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         let PackedWrite {
             mut archive,
             published,
-        } = interruptible(control, true, remote.write_packed(&base, &roots)).await?;
+        } = interruptible(control, true, remote.write_packed(&base, &roots, keep)).await?;
 
         let mut buf = vec![0; CHUNK];
         for item in fresh {
             let path = member(&item.rel);
             let Some(stat) = &item.stat else {
-                let header = tar::header(&path, true, 0);
+                // Folders are made fresh, as a file-by-file copy makes them.
+                let modified = if times { now } else { 0 };
+                let header = tar::header(&path, true, 0, tar::DIR_MODE, modified);
                 interruptible(control, true, put(&mut archive, &header)).await?;
                 continue;
             };
-            let header = tar::header(&path, false, stat.size);
+            let mode = match stat.permissions {
+                Some(mode) if keep.permissions => mode & 0o7777,
+                _ => tar::FILE_MODE,
+            };
+            let modified = match stat.modified {
+                Some(modified) if times => modified,
+                _ if times => now,
+                _ => 0,
+            };
+            let header = tar::header(&path, false, stat.size, mode, modified);
             interruptible(control, true, put(&mut archive, &header)).await?;
             let file = source.at(&item.rel);
             let mut reader = interruptible(control, true, file.open_read_at(0)).await?;
@@ -440,10 +486,11 @@ fn within(rel: &str, dir: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// What the destination holds for each item, by relative path. `None`
+/// What the destination holds for each item, by relative path, and the
+/// metadata of the files there (when the listing gave their size). `None`
 /// when something there (a link, or an entry of another kind) needs the
 /// file-by-file rules.
-async fn scan(target: &Side, items: &[Item]) -> FsResult<Option<HashMap<String, Found>>> {
+async fn scan(target: &Side, items: &[Item]) -> FsResult<Option<Scanned>> {
     let root = match target.lstat().await {
         Ok(stat) if stat.kind == FileKind::Dir => Found::Dir,
         Ok(_) => return Ok(None),
@@ -451,7 +498,8 @@ async fn scan(target: &Side, items: &[Item]) -> FsResult<Option<HashMap<String, 
         Err(e) => return Err(e),
     };
     let mut found = HashMap::from([(String::new(), root)]);
-    let mut listings: HashMap<String, HashMap<String, FileKind>> = HashMap::new();
+    let mut existing = HashMap::new();
+    let mut listings: HashMap<String, HashMap<String, FileEntry>> = HashMap::new();
     // A folder comes before its contents.
     for item in items.iter().filter(|item| !item.rel.is_empty()) {
         let dir = parent(&item.rel);
@@ -460,13 +508,28 @@ async fn scan(target: &Side, items: &[Item]) -> FsResult<Option<HashMap<String, 
             Some(Found::Dir) => {
                 if !listings.contains_key(dir) {
                     let entries = target.at(dir).list_dir_no_follow().await?;
-                    let kinds = entries.into_iter().map(|e| (e.name, e.kind)).collect();
-                    listings.insert(dir.to_owned(), kinds);
+                    let entries = entries.into_iter().map(|e| (e.name.clone(), e)).collect();
+                    listings.insert(dir.to_owned(), entries);
                 }
-                match (listings[dir].get(name(&item.rel)), item.stat.is_some()) {
+                let entry = listings[dir].get(name(&item.rel));
+                match (entry.map(|e| e.kind), item.stat.is_some()) {
                     (None, _) => Found::New,
                     (Some(FileKind::Dir), false) => Found::Dir,
-                    (Some(FileKind::File), true) => Found::File,
+                    (Some(FileKind::File), true) => {
+                        let entry = entry.expect("a listed file");
+                        if !entry.size_unknown {
+                            existing.insert(
+                                item.rel.clone(),
+                                FileStat {
+                                    kind: FileKind::File,
+                                    size: entry.size,
+                                    modified: entry.modified,
+                                    permissions: entry.permissions,
+                                },
+                            );
+                        }
+                        Found::File
+                    }
                     _ => return Ok(None),
                 }
             }
@@ -474,8 +537,12 @@ async fn scan(target: &Side, items: &[Item]) -> FsResult<Option<HashMap<String, 
         };
         found.insert(item.rel.clone(), here);
     }
-    Ok(Some(found))
+    Ok(Some((found, existing)))
 }
+
+/// [`scan`]'s findings: what is at each item's path, and the metadata of
+/// the files there.
+type Scanned = (HashMap<String, Found>, HashMap<String, FileStat>);
 
 /// The relative path of an archive entry a download may unpack: a regular
 /// file inside the destination that was asked for, at its declared size,

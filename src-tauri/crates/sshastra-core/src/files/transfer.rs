@@ -20,7 +20,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, watch};
 
 use super::staged_write::{OpenedWrite, Partial, Side, StageLease, StageSlots, StagedWrite};
-use super::{join, FileEntry, FileKind, FileStat, FsError, FsResult, LocalFs, RemoteFs};
+use super::{
+    compare, join, Comparison, FileEntry, FileKind, FileStat, FsError, FsResult, LocalFs, RemoteFs,
+};
 use crate::{
     hosts::HostId,
     ssh::{BoxFuture, ConnectionAvailability},
@@ -54,6 +56,11 @@ pub struct TransferSettings {
     /// Move a folder with many files as one archive stream when the Host
     /// allows it ([`FsCapabilities::packed`](super::FsCapabilities::packed)).
     pub pack_folders: bool,
+    /// Give each copied file its source's modification time and permissions.
+    pub keep_metadata: bool,
+    /// Skip a file whose destination has the same size and modification
+    /// time ([`compare`](super::compare)) instead of asking about it.
+    pub skip_identical: bool,
 }
 
 impl Default for TransferSettings {
@@ -62,6 +69,8 @@ impl Default for TransferSettings {
             concurrency: 3,
             prevent_sleep: true,
             pack_folders: true,
+            keep_metadata: true,
+            skip_identical: true,
         }
     }
 }
@@ -207,6 +216,10 @@ struct State {
     starts: u64,
     /// [`TransferSettings::pack_folders`].
     pack_folders: bool,
+    /// [`TransferSettings::keep_metadata`].
+    keep_metadata: bool,
+    /// [`TransferSettings::skip_identical`].
+    skip_identical: bool,
 }
 
 struct Entry {
@@ -352,6 +365,8 @@ impl TransferQueue {
                     publishing: false,
                     starts: 0,
                     pack_folders: TransferSettings::default().pack_folders,
+                    keep_metadata: TransferSettings::default().keep_metadata,
+                    skip_identical: TransferSettings::default().skip_identical,
                 }),
                 asking: tokio::sync::Mutex::new(()),
                 stages: StageSlots::default(),
@@ -370,6 +385,17 @@ impl TransferQueue {
     /// Whether a folder with many files may move as one archive stream.
     pub fn set_pack_folders(&self, on: bool) {
         self.inner.lock().pack_folders = on;
+    }
+
+    /// Whether copied files get their source's modification time and
+    /// permissions. Applies to files that start copying afterwards.
+    pub fn set_keep_metadata(&self, on: bool) {
+        self.inner.lock().keep_metadata = on;
+    }
+
+    /// Whether a destination file the same as its source is skipped without asking.
+    pub fn set_skip_identical(&self, on: bool) {
+        self.inner.lock().skip_identical = on;
     }
 
     /// Queues copying the local file or folder `local` into the remote
@@ -1222,6 +1248,7 @@ impl Inner {
                 Some(stat) if stat.kind == FileKind::Dir => {
                     Err(FsError::NotADirectory(destination.display()).into())
                 }
+                Some(stat) if self.skips(source_stat, &stat) => Ok((Some(stat), false)),
                 Some(stat) => {
                     let asked = self
                         .lock()
@@ -1303,6 +1330,12 @@ impl Inner {
         }
         self.file_done(id, rel, source_stat.size);
         Ok(())
+    }
+
+    /// Whether a destination file is left alone without asking, being the
+    /// same as its source.
+    fn skips(&self, source: &FileStat, destination: &FileStat) -> bool {
+        self.lock().skip_identical && compare(source, destination) == Comparison::Same
     }
 
     /// Whether to overwrite `path`: the standing answer, or the user's.
@@ -1413,11 +1446,15 @@ impl Inner {
         }
         drop(writer);
 
+        // A private upload stays readable by its owner alone.
+        let kept = (self.lock().keep_metadata && !stage.private()).then_some(source_stat);
         let result = async {
             copied?;
             if !unprotected {
                 control.borrow().check()?;
-                stage.prepare().await?;
+                stage.prepare(kept).await?;
+            } else if let Some(source) = kept {
+                stage.target().keep_metadata(source, None).await?;
             }
             if *control.borrow() == Control::Cancel {
                 return Err(Stop::Cancelled);
@@ -1568,20 +1605,23 @@ struct Listing {
 }
 
 impl Listing {
-    /// Whether `file` existed, when the listing can tell (symlinks and
-    /// special files need a `stat`).
+    /// Whether `file` existed, when the listing can tell (symlinks, special
+    /// files and files of unknown size need a `stat`).
     fn existing(&self, file: &Side) -> Option<Option<FileStat>> {
         let Some(entry) = self.entries.get(file.file_name()?) else {
             return Some(None);
         };
-        matches!(entry.kind, FileKind::File | FileKind::Dir).then(|| {
-            Some(FileStat {
-                kind: entry.kind,
-                size: entry.size,
-                modified: entry.modified,
-                permissions: entry.permissions,
-            })
-        })
+        let known = match entry.kind {
+            FileKind::File => !entry.size_unknown,
+            FileKind::Dir => true,
+            _ => false,
+        };
+        known.then_some(Some(FileStat {
+            kind: entry.kind,
+            size: entry.size,
+            modified: entry.modified,
+            permissions: entry.permissions,
+        }))
     }
 
     fn holds(&self, file: &Side) -> bool {

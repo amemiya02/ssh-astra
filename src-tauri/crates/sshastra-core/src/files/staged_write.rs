@@ -16,8 +16,8 @@ use uuid::Uuid;
 use crate::hosts::HostId;
 
 use super::{
-    join, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsError, FsResult, LocalFs,
-    OpenRemote, RemoteFs,
+    join, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsError, FsResult, KeptMetadata,
+    LocalFs, OpenRemote, RemoteFs,
 };
 
 /// A concrete path on either side of a transfer.
@@ -216,6 +216,46 @@ impl Side {
         match self {
             Self::Local(fs, path) => fs.set_permissions(path, mode).await,
             Self::Remote(fs, path, ..) => fs.set_permissions(path, mode).await,
+        }
+    }
+
+    async fn set_metadata(&self, change: KeptMetadata) -> FsResult<()> {
+        match self {
+            Self::Local(fs, path) => fs.set_metadata(path, change).await,
+            Self::Remote(fs, path, ..) => fs.set_metadata(path, change).await,
+        }
+    }
+
+    /// Gives this file `source`'s modification time and permissions where
+    /// the destination allows it. Only `required`, the mode an overwritten
+    /// file must keep when the source has none, has to be set; failing to
+    /// set the rest leaves the file as written.
+    pub(super) async fn keep_metadata(
+        &self,
+        source: &FileStat,
+        required: Option<u32>,
+    ) -> FsResult<()> {
+        let change = KeptMetadata {
+            modified: source.modified,
+            permissions: source.permissions.or(required),
+        };
+        let result = match (change.modified, change.permissions) {
+            (Some(_), _) => self.set_metadata(change).await,
+            (None, Some(mode)) => self.set_permissions(mode).await,
+            (None, None) => return Ok(()),
+        };
+        let Err(error) = result else {
+            return Ok(());
+        };
+        log::warn!("transfer metadata not kept error={}", error.log_kind());
+        // The time may be what the destination refused.
+        let retried = match change.permissions {
+            Some(mode) if change.modified.is_some() => self.set_permissions(mode).await,
+            _ => Err(error),
+        };
+        match retried {
+            Err(error) if required.is_some() => Err(error),
+            _ => Ok(()),
         }
     }
 
@@ -669,6 +709,11 @@ impl<'a> StagedWrite<'a> {
         self.target
     }
 
+    /// The file is created readable by its owner alone ([`Side::create_new`]).
+    pub(super) fn private(&self) -> bool {
+        self.private
+    }
+
     pub(super) async fn begin_in_place(&self) -> FsResult<FileWriter> {
         self.target.create_write().await
     }
@@ -723,24 +768,28 @@ impl<'a> StagedWrite<'a> {
         })
     }
 
-    pub(super) async fn prepare(&self) -> FsResult<()> {
-        let Some(original) = &self.original else {
-            return Ok(());
+    /// Gives the staged file its final metadata: `kept`'s time and
+    /// permissions when the source's are kept, and otherwise the mode of
+    /// the file it replaces.
+    pub(super) async fn prepare(&self, kept: Option<&FileStat>) -> FsResult<()> {
+        let required = match &self.original {
+            None => None,
+            Some(original) => match self.target.stat().await {
+                Ok(stat) if stat.kind == FileKind::Dir => {
+                    return Err(FsError::NotADirectory(self.target.display()));
+                }
+                Ok(stat) => stat.permissions,
+                Err(FsError::NotFound(_)) => original.permissions,
+                Err(e) => return Err(e),
+            },
         };
-        let permissions = match self.target.stat().await {
-            Ok(stat) if stat.kind == FileKind::Dir => {
-                return Err(FsError::NotADirectory(self.target.display()));
-            }
-            Ok(stat) => stat.permissions,
-            Err(FsError::NotFound(_)) => original.permissions,
-            Err(e) => return Err(e),
-        };
-        if let Some(mode) = permissions {
-            // Set the final mode before publishing, so a chmod failure
-            // leaves the original intact.
-            self.temp.set_permissions(mode).await?;
+        // Set the final mode before publishing, so a chmod failure leaves
+        // the original intact.
+        match (kept, required) {
+            (Some(source), _) => self.temp.keep_metadata(source, required).await,
+            (None, Some(mode)) => self.temp.set_permissions(mode).await,
+            (None, None) => Ok(()),
         }
-        Ok(())
     }
 
     pub(super) async fn commit(&self) -> FsResult<()> {
