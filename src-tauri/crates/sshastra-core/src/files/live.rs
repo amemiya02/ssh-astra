@@ -98,6 +98,13 @@ impl RemoteFs for LiveHostFs {
         Box::pin(async move { self.fs().await?.rename(from, to).await })
     }
 
+    fn environment_variable<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> BoxFuture<'a, FsResult<Option<String>>> {
+        Box::pin(async move { self.fs().await?.environment_variable(name).await })
+    }
+
     fn compress<'a>(
         &'a self,
         directory: &'a str,

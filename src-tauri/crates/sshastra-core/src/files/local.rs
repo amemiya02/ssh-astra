@@ -397,6 +397,7 @@ impl RemoteFs for DiskBrowser {
             archive: false,
             resume: true,
             packed: false,
+            environment: false,
         }
     }
 

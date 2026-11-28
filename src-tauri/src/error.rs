@@ -239,6 +239,7 @@ impl From<FsError> for CommandError {
             }
             TimedOut => Self::new("timedOut", &err),
             CommandTimedOut => Self::new("commandTimedOut", &err),
+            EnvironmentUnavailable(_) => Self::new("environmentUnavailable", &err),
             Protocol(_) | AtomicReplacementUnavailable => Self::new("protocol", &err),
             Io(_) => Self::new("io", &err),
         }

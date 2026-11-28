@@ -7,6 +7,7 @@
 
 mod archive;
 mod compare;
+mod environment;
 mod live;
 mod local;
 mod packed;
@@ -17,6 +18,7 @@ mod tar;
 mod transfer;
 
 pub use compare::{compare, Comparison};
+pub use environment::is_variable_name;
 pub use live::LiveHostFs;
 pub use local::{DiskBrowser, DiskFs, LocalFs};
 pub use packed::{PackedKeep, PackedPublished, PackedRead, PackedWrite};
@@ -165,6 +167,8 @@ pub struct FsCapabilities {
     /// A folder with many files can move as one archive stream
     /// ([`RemoteFs::read_packed`], [`RemoteFs::write_packed`]).
     pub packed: bool,
+    /// [`RemoteFs::environment_variable`], for `$NAME` in the path bar.
+    pub environment: bool,
 }
 
 impl FsCapabilities {
@@ -175,6 +179,7 @@ impl FsCapabilities {
         archive: true,
         resume: true,
         packed: true,
+        environment: true,
     };
 }
 
@@ -218,6 +223,10 @@ pub enum FsError {
     /// A command run on the Host (e.g. an archive tool) passed its deadline.
     #[error("the command on the Host did not finish in time")]
     CommandTimedOut,
+    /// The Host's environment variables could not be read (e.g. the
+    /// Connection allows no commands).
+    #[error("could not read the environment: {0}")]
+    EnvironmentUnavailable(String),
     /// The SFTP session or its Connection failed, or the server refused
     /// for another reason.
     #[error("SFTP error: {0}")]
@@ -248,6 +257,7 @@ impl FsError {
             Self::TooLarge { .. } => "tooLarge",
             Self::TimedOut => "timedOut",
             Self::CommandTimedOut => "commandTimedOut",
+            Self::EnvironmentUnavailable(_) => "environmentUnavailable",
             Self::Protocol(_) => "protocol",
             Self::Io(_) => "io",
         }
@@ -366,6 +376,19 @@ pub trait RemoteFs: Send + Sync {
         _archive: &'a str,
     ) -> BoxFuture<'a, FsResult<()>> {
         Box::pin(async { Err(FsError::ArchiveUnavailable) })
+    }
+
+    /// The value of the environment variable `name` on the Host (`None`: not
+    /// set), as text to use in a path. `name` must pass [`is_variable_name`].
+    fn environment_variable<'a>(
+        &'a self,
+        _name: &'a str,
+    ) -> BoxFuture<'a, FsResult<Option<String>>> {
+        Box::pin(async {
+            Err(FsError::EnvironmentUnavailable(
+                "this file system has no environment".into(),
+            ))
+        })
     }
 
     /// Whether [`Self::read_packed`] and [`Self::write_packed`] can run now:

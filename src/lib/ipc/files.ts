@@ -81,6 +81,8 @@ export interface FsCapabilities {
   packed: boolean;
   /** A stopped transfer continues from its staged bytes instead of starting over. */
   resume: boolean;
+  /** `$NAME` in the path bar is looked up on the Host (`environmentVariable`). */
+  environment: boolean;
 }
 
 /** Mirrors `sshastra_core::files::PermissionChange`. */
@@ -102,6 +104,14 @@ export function openFiles(hostId: HostId): Promise<FsId> {
 /** The optional operations the open file system `id` supports. */
 export function fileCapabilities(id: FsId): Promise<FsCapabilities> {
   return invoke<FsCapabilities>("files_capabilities", { id });
+}
+
+/**
+ * The value of the environment variable `name` (letters, digits and `_`, not starting with a
+ * digit) where the file system `id` lives; `null` when it is not set. The value is plain text.
+ */
+export function environmentVariable(id: FsId, name: string): Promise<string | null> {
+  return invoke<string | null>("files_environment_variable", { id, name });
 }
 
 /** Resolves the remote Home folder over the Host's live Connection. */
