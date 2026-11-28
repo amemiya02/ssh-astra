@@ -19,8 +19,9 @@ pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 
 const PROBE: &str = r#"uname -sm; printf '%s\n' "$HOME""#;
-/// Linux's socket path limit (107 bytes) minus `/.sshastra/run/<16 hex>.sock`.
-const MAX_HOME: usize = 107 - 37;
+/// Linux's socket path limit (107 bytes) minus `/.sshastra/run/<16 hex>.sock`
+/// (36 bytes).
+const MAX_HOME: usize = 107 - 36;
 
 /// The helper, checked and ready to run on one Connection's Host.
 #[derive(Debug)]
@@ -279,16 +280,16 @@ mod tests {
 
     #[test]
     fn a_home_too_long_for_the_socket_path_is_refused() {
-        let fits = format!("/{}", "h".repeat(69));
+        let fits = format!("/{}", "h".repeat(70));
         let output = format!("Linux x86_64\n{fits}\n");
         assert!(parse_probe(output.as_bytes(), 0).is_ok());
-        // `<home>/.sshastra/run/<16 hex>.sock` is the home plus 37 bytes.
+        // `<home>/.sshastra/run/<16 hex>.sock` is the home plus 36 bytes.
         assert_eq!(
             format!("{fits}/.sshastra/run/0123456789abcdef.sock").len(),
             107
         );
 
-        let long = format!("/{}", "h".repeat(70));
+        let long = format!("/{}", "h".repeat(71));
         let output = format!("Linux x86_64\n{long}\n");
         assert_eq!(
             parse_probe(output.as_bytes(), 0),
