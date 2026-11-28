@@ -198,6 +198,21 @@
   background: var(--command-mark-color);
 }
 
+/* The rows of the command under the pointer, beside its Command mark in the left padding; xterm-screen is its containing block. */
+.xterm .terminal-command-range {
+  position: absolute;
+  left: -7px;
+  width: 2px;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: 1px;
+  background: var(--command-mark-color);
+}
+
+.xterm .terminal-command-range[hidden] {
+  display: none;
+}
+
 /* A command revealed from the Command outline: its prompt and command line, for a moment. */
 .xterm .terminal-command-highlight {
   pointer-events: none;
@@ -214,6 +229,24 @@
 @keyframes terminal-command-highlight {
   0%, 60% { opacity: 1; }
   100% { opacity: 0; }
+}
+
+/* The row a folded command's output left: how many rows it hides; a click unfolds it. The Terminal's font and colour are set inline. */
+.xterm .terminal-command-fold {
+  box-sizing: border-box;
+  padding-inline: 1ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  opacity: 0.65;
+  border-radius: 3px;
+  background: color-mix(in oklch, currentColor 8%, transparent);
+}
+
+.xterm .terminal-command-fold:hover {
+  opacity: 0.9;
+  background: color-mix(in oklch, currentColor 14%, transparent);
 }
 
 /* The command line pinned over the top rows of its output; the Terminal's font and colours are set inline. */

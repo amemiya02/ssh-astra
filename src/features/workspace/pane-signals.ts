@@ -6,9 +6,11 @@ export const progressTimeout = 5000;
 export interface PaneSignal {
   needsInput?: boolean;
   progress?: TerminalProgress;
+  /** The directory its remote shell last reported. */
+  cwd?: string;
 }
 
-/** What a Terminal pane reports to its tab beside its Command marks, by pane id. */
+/** What a Terminal pane reports to its tab beside its Command marks (status, title), by pane id. */
 export function createPaneSignals() {
   const signals = new Map<string, PaneSignal>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -16,7 +18,7 @@ export function createPaneSignals() {
   const changed = () => listeners.forEach((listener) => listener());
 
   const set = (paneId: string, next: PaneSignal) => {
-    if (next.needsInput || next.progress) signals.set(paneId, next);
+    if (next.needsInput || next.progress || next.cwd) signals.set(paneId, next);
     else signals.delete(paneId);
     changed();
   };
@@ -47,6 +49,12 @@ export function createPaneSignals() {
       const current = signals.get(paneId);
       if (!progress && !current?.progress) return;
       set(paneId, { ...current, progress: progress ?? undefined });
+    },
+    /** The shell reported its directory; `undefined` forgets it (the Terminal went away). */
+    cwd(paneId: string, path: string | undefined) {
+      const current = signals.get(paneId);
+      if (current?.cwd === path) return;
+      set(paneId, { ...current, cwd: path });
     },
     remove(paneId: string) {
       stopTimer(paneId);

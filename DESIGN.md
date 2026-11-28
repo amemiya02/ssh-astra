@@ -390,9 +390,17 @@ The bundled catalog supplies command names, subcommands and options. A path argu
 
 With Shell integration, each executed command gets a 3px rounded bar in the Terminal's left padding beside its prompt line and a tick on the left third of the scrollbar's overview ruler. Running is `primary`, success `success`, failure (non-zero exit) `destructive`, and a command whose shell went away without an exit code `muted-foreground`. `themes.test.ts` holds each to 3:1 on the theme's own Terminal background. Pointing at a bar shows a popover-surface tooltip to its right: the command line in mono, then the start time, the duration (or Running) and the exit code. Clicking a bar opens a menu to its right: Copy command, Copy output, Copy command and output, then Run again, which is disabled unless the Terminal shows an empty prompt. The ruler and bars hide while a full-screen program has the alternate screen. Settings → Terminal → Command marks turns both off.
 
+### Command range
+
+While the pointer is over a remote Terminal's command, from its prompt to its last row of output (the cursor's row while it runs), a 2px line in that command's mark colour runs down the left padding beside those rows, behind its mark bar, cut off at the edges of the view. It goes away when the pointer leaves the command or the Terminal. A command taller than 500 rows gets no line, nor does anything while a full-screen program has the alternate screen. Settings → Terminal → Command range turns it off.
+
 ### Pinned command
 
 While the top row of a remote Terminal shows a command's output and that command's prompt has scrolled out of view, the prompt and command line are pinned over the top rows, copied as plain text in the Terminal's font, foreground and background, with a 1px `border` line and a soft shadow below. They take at most five rows and at most 40% of the Terminal's rows (a longer prompt keeps its first rows), and go away before they would cover the next prompt. Pointing at them tints them `primary/12%`; clicking scrolls back to the command and highlights it as the Command outline does. Nothing is pinned while a full-screen program has the alternate screen. Settings → Terminal → Pin command while scrolling turns it off, and Commands not to pin lists program names (by default pagers, editors, `top`-style monitors, `clear` and `history`) that are never pinned.
+
+### Fix suggestions
+
+When the newest command of a remote Terminal matches a row of the fix table (`command-fixes.ts`), a popover-surface bar with `shadow-overlay` and an 8px radius sits in the Terminal's lower-right corner, 16px from the right edge so it clears the scrollbar: a `primary` lightbulb, what the fix does in muted text, the suggested command or link in mono (truncated, full text in its title), a Use (or Open link) button and a Dismiss button. It shows only while the Terminal has an empty prompt, so typing hides it, and it goes away once taken, dismissed or when the next command starts. Use types the command into the prompt without Enter; Open link opens the page in the browser. Settings → Terminal → Fix suggestions turns it off.
 
 ### Command outline
 

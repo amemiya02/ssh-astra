@@ -3,7 +3,7 @@ import type { CommandMark, CommandMarks } from "./command-marks";
 
 /** What the Command outline reads from and does to one Terminal. */
 export interface CommandOutlineSource {
-  marks: Pick<CommandMarks, "commands" | "subscribe" | "outputText">;
+  marks: Pick<CommandMarks, "commands" | "subscribe" | "outputText" | "canFold" | "folded" | "fold" | "unfold" | "foldAll" | "unfoldAll">;
   /** Scrolls the Terminal to the command and highlights it for a moment; false if it cannot be shown. */
   reveal(mark: CommandMark): boolean;
   /** Types the command line plus Enter, only at an empty prompt; true once sent. */

@@ -25,6 +25,8 @@ export interface TerminalPrefs {
   /** Literal characters that separate words when selecting with the mouse. */
   wordSeparator: string;
   titleSource: TerminalTitleSource;
+  /** The Terminal tab title in `template` mode (`evaluateTitleTemplate`). */
+  titleTemplate: string;
   bell: (typeof terminalBellModes)[number];
   /** Draw programming ligatures (`->`, `!=`) when the font has them. */
   ligatures: boolean;
@@ -65,13 +67,28 @@ export interface TerminalPrefs {
   stickyCommand: boolean;
   /** Command names (the program, without its directory) never pinned. */
   stickyCommandExclude: readonly string[];
+  /** Mark the rows of the command under the pointer with a line at the left edge (`command-range.ts`). */
+  commandRange: boolean;
+  /** Offer a fix after a command fails in a common way (`command-fixes.ts`); it is only filled in. */
+  commandFixes: boolean;
 }
 
 export const minFontSize = 8;
 export const maxFontSize = 32;
 export const cursorStyles = ["block", "bar", "underline"] as const;
 export const terminalBellModes = ["none", "flash", "sound"] as const;
-export type TerminalTitleSource = "shell" | "host";
+/** Where a Terminal tab's title comes from: the program's title, the Host name, or `titleTemplate`. */
+export type TerminalTitleSource = "shell" | "host" | "template";
+export const terminalTitleSources: readonly TerminalTitleSource[] = ["shell", "host", "template"];
+export const defaultTitleTemplate = "{dir} — {command}";
+const maxTitleTemplateLength = 200;
+
+/** One line of at most 200 characters without control characters; blank gives the default. */
+export function normalizeTitleTemplate(raw: unknown): string {
+  if (typeof raw !== "string") return defaultTitleTemplate;
+  const template = raw.replace(/\p{Cc}/gu, "").slice(0, maxTitleTemplateLength);
+  return template.trim() ? template : defaultTitleTemplate;
+}
 
 /** Programs that draw their own screen or leave nothing worth pinning. */
 export const defaultStickyCommandExclude: readonly string[] = [
@@ -107,6 +124,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   cursorBlink: true,
   wordSeparator: ' ()[]{}\',"`',
   titleSource: "shell",
+  titleTemplate: defaultTitleTemplate,
   bell: "none",
   ligatures: false,
   colorScheme: "app",
@@ -128,6 +146,8 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   commandDecorations: true,
   stickyCommand: true,
   stickyCommandExclude: defaultStickyCommandExclude,
+  commandRange: true,
+  commandFixes: true,
 };
 
 /** The `terminal` section of the settings file. */
@@ -168,7 +188,8 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     wordSeparator: typeof raw.wordSeparator === "string" && raw.wordSeparator && !/\p{Cc}/u.test(raw.wordSeparator)
       ? raw.wordSeparator
       : d.wordSeparator,
-    titleSource: raw.titleSource === "host" ? "host" : d.titleSource,
+    titleSource: terminalTitleSources.find((source) => source === raw.titleSource) ?? d.titleSource,
+    titleTemplate: normalizeTitleTemplate(raw.titleTemplate),
     bell: terminalBellModes.find((mode) => mode === raw.bell) ?? d.bell,
     ligatures: bool(raw.ligatures, d.ligatures),
     colorScheme: isTerminalColorScheme(raw.colorScheme, importedSchemes) ? raw.colorScheme : d.colorScheme,
@@ -190,5 +211,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     commandDecorations: bool(raw.commandDecorations, d.commandDecorations),
     stickyCommand: bool(raw.stickyCommand, d.stickyCommand),
     stickyCommandExclude: normalizeCommandNames(raw.stickyCommandExclude),
+    commandRange: bool(raw.commandRange, d.commandRange),
+    commandFixes: bool(raw.commandFixes, d.commandFixes),
   };
 }

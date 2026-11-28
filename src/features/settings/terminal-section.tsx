@@ -2,7 +2,15 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
-import { cursorStyles, normalizeCommandNames, terminalBellModes, terminalNumberFields, type TerminalPrefs, type TerminalTitleSource } from "@/features/terminal/terminal-prefs";
+import {
+  cursorStyles,
+  normalizeCommandNames,
+  terminalBellModes,
+  terminalNumberFields,
+  terminalTitleSources,
+  type TerminalPrefs,
+  type TerminalTitleSource,
+} from "@/features/terminal/terminal-prefs";
 import { TerminalSchemeSelect } from "@/features/terminal/TerminalSchemeSelect";
 import { showToast } from "@/features/toasts/toastStore";
 import { readCommandError } from "@/lib/ipc/connect";
@@ -13,8 +21,9 @@ import { LocalShellSetting } from "./local-shell-setting";
 import { settingRows } from "./setting-rows";
 import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
 import { TerminalSchemeSettings } from "./terminal-scheme-settings";
+import { TitleTemplateSetting } from "./title-template-setting";
 
-type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency";
+type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "confirmMultilinePaste" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency";
 
 export function TerminalSection() {
   const { t } = useTranslation();
@@ -133,13 +142,15 @@ export function TerminalSection() {
         <SegmentedControl<TerminalTitleSource>
           label={titleLabel}
           value={prefs.titleSource}
-          options={[
-            { value: "shell", label: t("settings.terminal.titleSource.options.shell") },
-            { value: "host", label: t("settings.terminal.titleSource.options.host") },
-          ]}
+          options={terminalTitleSources.map((value) => ({ value, label: t(`settings.terminal.titleSource.options.${value}`) }))}
           onChange={(titleSource) => updatePrefs({ titleSource })}
         />
       </SettingRow>
+      {prefs.titleSource === "template" && (
+        <SettingRow setting={settingRows.titleTemplate}>
+          <TitleTemplateSetting value={prefs.titleTemplate} onCommit={(titleTemplate) => updatePrefs({ titleTemplate })} />
+        </SettingRow>
+      )}
       {toggle("showLatency")}
       <SettingRow setting={settingRows.bell}>
         <SegmentedControl
@@ -170,6 +181,8 @@ export function TerminalSection() {
       {toggle("inlineSuggestions")}
       {toggle("completionList")}
       {toggle("commandDecorations")}
+      {toggle("commandRange")}
+      {toggle("commandFixes")}
       {toggle("stickyCommand")}
       <SettingRow setting={settingRows.stickyCommandExclude}>
         <CommitField

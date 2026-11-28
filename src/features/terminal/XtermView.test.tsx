@@ -14,6 +14,8 @@ import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeContext } from "@/theme/theme-context";
 import { appearanceSetting } from "@/theme/theme";
 import { appThemes } from "@/theme/themes";
+import { attachCommandMarks } from "./command-marks";
+import { commandOutlines } from "./command-outline";
 import { XtermView } from "./XtermView";
 import { terminalSetting } from "./terminal-prefs";
 
@@ -325,6 +327,39 @@ it("clears the Terminal display and scrollback without typing a shell command", 
     expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe("$ ");
     expect(input).toEqual([]);
   } finally {
+    cleanup();
+  }
+});
+
+it("folds and unfolds every command's output from the right-click menu", async () => {
+  const { terminal, cleanup } = mountTerminal(createBroadcast());
+  const marks = attachCommandMarks(terminal);
+  const unregister = commandOutlines.register("source", { marks, reveal: () => false, rerun: () => false });
+  const write = (text: string) => act(async () => new Promise<void>((resolve) => terminal.write(text, resolve)));
+  const shown = () => Array.from({ length: 4 }, (_, i) => terminal.buffer.normal.getLine(i)?.translateToString(true));
+  try {
+    await write("\x1b]6973;prompt\x07$ ");
+    marks.event({ type: "promptStart", promptId: 1 });
+    await write("seq 2\r\n\x1b]6973;start;1;seq 2\x07");
+    marks.event({ type: "commandStart", commandLine: "seq 2" });
+    await write("1\r\n2\r\n\x1b]6973;end;0\x07");
+    marks.event({ type: "commandEnd", exitCode: 0 });
+    await write("\x1b]6973;prompt\x07$ ");
+    marks.event({ type: "promptStart", promptId: 2 });
+    await write("");
+
+    await openContextMenu(terminal);
+    expect(menuItem("Unfold all command output")?.getAttribute("aria-disabled")).toBe("true");
+    await chooseMenuItem("Fold all command output");
+    expect(shown()).toEqual(["$ seq 2", "", "$ ", ""]);
+
+    await openContextMenu(terminal);
+    expect(menuItem("Fold all command output")?.getAttribute("aria-disabled")).toBe("true");
+    await chooseMenuItem("Unfold all command output");
+    expect(shown()).toEqual(["$ seq 2", "1", "2", "$ "]);
+  } finally {
+    unregister();
+    marks.dispose();
     cleanup();
   }
 });

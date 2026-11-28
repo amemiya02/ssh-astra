@@ -1,12 +1,13 @@
 import { hostHue } from "@/features/hosts/hostHue";
 import type { TabNotify } from "@/features/notifications/notification-policy";
-import type { TerminalTitleSource } from "@/features/terminal/terminal-prefs";
+import { defaultTitleTemplate, type TerminalTitleSource } from "@/features/terminal/terminal-prefs";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
 import type { TerminalId } from "@/lib/ipc/terminal";
 import type { AnsiHue } from "@/theme/monogram-ink";
 import { paneNeighbors, resizePaneLayout, type PaneDirection, type SplitResize } from "./pane-layout";
 import { workspaceHostName } from "./privacy-mode";
+import { evaluateTitleTemplate, type PaneTitleLive } from "./title-template";
 
 /** A remote Terminal's link to its Host, shown as the state dot on its tab. */
 export type ConnectionStatus = "connecting" | "connected" | "disconnected";
@@ -234,26 +235,50 @@ export function remoteTerminalPaneIds(state: TabsState): string[] {
   return state.tabs.flatMap(tabPanes).filter((pane) => pane.kind === "remote-terminal").map((pane) => pane.id);
 }
 
+export interface TabTitleTemplate {
+  template: string;
+  /** The focused pane's live values. */
+  live?: PaneTitleLive;
+}
+
+type TabTitleKey =
+  | "tabs.home" | "tabs.localTerminal" | "tabs.settings" | "tabs.portForwards" | "tabs.sftp"
+  | "quickConnect.temporaryHost" | "transfers.title";
+
 /**
  * The tab's custom title or its focused pane's automatic label. In shell mode, a program's title
- * takes priority over the kind's name. Privacy mode uses only automatic labels because
- * custom and shell titles can contain connection details. `ordinal` is 1-based among tabs of the same kind.
+ * takes priority over the kind's name; in template mode a Terminal's title is `template`
+ * (`evaluateTitleTemplate`), or the automatic label when that leaves nothing. Privacy mode uses
+ * only automatic labels because custom and shell titles can contain connection details, and
+ * leaves the program title and command line out of a template. `ordinal` is 1-based among tabs
+ * of the same kind.
  */
 export function tabTitle(
   tab: Tab,
-  t: (key:
-    | "tabs.home" | "tabs.localTerminal" | "tabs.settings" | "tabs.portForwards" | "tabs.sftp"
-    | "quickConnect.temporaryHost" | "transfers.title"
-  ) => string,
+  t: (key: TabTitleKey) => string,
   ordinal: number,
   titleSource: TerminalTitleSource = "shell",
   privacyMode = false,
+  template?: TabTitleTemplate,
 ): string {
   const pane = activePane(tab);
   if (!privacyMode) {
     if (tab.customTitle) return tab.customTitle;
     if (titleSource === "shell" && pane.title) return pane.title;
   }
+  const automatic = automaticTitle(pane, t, ordinal, privacyMode);
+  if (titleSource !== "template" || (pane.kind !== "local-terminal" && pane.kind !== "remote-terminal")) return automatic;
+  const live = template?.live;
+  return evaluateTitleTemplate(template?.template ?? defaultTitleTemplate, {
+    host: automatic,
+    cwd: pane.kind === "local-terminal" ? pane.cwd : live?.cwd,
+    title: privacyMode ? undefined : pane.title,
+    command: privacyMode ? undefined : live?.command,
+    progress: live?.progress,
+  }) || automatic;
+}
+
+function automaticTitle(pane: Pane, t: (key: TabTitleKey) => string, ordinal: number, privacyMode: boolean): string {
   switch (pane.kind) {
     case "home":
       return t("tabs.home");

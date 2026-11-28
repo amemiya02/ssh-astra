@@ -999,10 +999,34 @@
       "copyCommand": "Copy command",
       "copyOutput": "Copy output",
       "copyCommandAndOutput": "Copy command and output",
-      "rerun": "Run again"
+      "rerun": "Run again",
+      "fold": "Fold output",
+      "unfold": "Unfold output"
+    },
+    "commandFold": {
+      "rows_one": "{{count}} row folded",
+      "rows_other": "{{count}} rows folded",
+      "unfold": "Click to unfold",
+      "foldAll": "Fold all command output",
+      "unfoldAll": "Unfold all command output"
     },
     "stickyCommand": {
       "goTo": "Go to command"
+    },
+    "commandFix": {
+      "label": "Suggested fix",
+      "use": "Use",
+      "useTitle": "Put it in the command line without running it",
+      "open": "Open link",
+      "dismiss": "Dismiss",
+      "rules": {
+        "gitSetUpstream": "Push and set the upstream branch",
+        "openMergeRequest": "Create the merge request",
+        "similarCommand": "Did you mean",
+        "twoDashes": "Did you mean",
+        "unknownCommand": "Did you mean",
+        "freePort": "Stop what holds the port"
+      }
     },
     "commandOutline": {
       "title": "Command outline",
@@ -1514,10 +1538,19 @@
       },
       "titleSource": {
         "label": "Tab title source",
-        "description": "Use the shell title or the Host name. In Host mode, Local terminals use their default names. Custom tab names take priority.",
+        "description": "Use the shell title, the Host name, or a template. In Host mode, Local terminals use their default names. Custom tab names take priority.",
         "options": {
           "shell": "Shell title",
-          "host": "Host name"
+          "host": "Host name",
+          "template": "Template"
+        }
+      },
+      "titleTemplate": {
+        "label": "Tab title template",
+        "description": "Variables: {host} Host name, {cwd} directory, {dir} directory name, {title} program title, {command} running command, {progress} progress. Text between two variables appears only when both have a value. When nothing is filled in, the tab shows the Host name. Privacy mode leaves out the program title and the command.",
+        "preview": {
+          "running": "Running a command",
+          "idle": "At the prompt"
         }
       },
       "showLatency": {
@@ -1590,6 +1623,14 @@
       "commandDecorations": {
         "label": "Command marks",
         "description": "Mark each command at the start of its prompt line and on the scrollbar: success, failure or still running. Point at a mark to see when it started, how long it took and its exit code. Requires Shell integration."
+      },
+      "commandRange": {
+        "label": "Command range",
+        "description": "Point at a command's output to see a line at the left edge from its prompt to its last line. Not drawn for very long outputs. Requires Shell integration."
+      },
+      "commandFixes": {
+        "label": "Fix suggestions",
+        "description": "After a command fails in a common way (a taken port, a push with no upstream branch, a misspelled command) or a push prints a merge request link, offer a fix you can take with one click. A fix is only put in the command line, never run. Requires Shell integration."
       },
       "stickyCommand": {
         "label": "Pin command while scrolling",

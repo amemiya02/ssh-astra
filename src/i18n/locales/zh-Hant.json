@@ -999,10 +999,34 @@
       "copyCommand": "複製命令",
       "copyOutput": "複製輸出",
       "copyCommandAndOutput": "複製命令和輸出",
-      "rerun": "重新執行"
+      "rerun": "重新執行",
+      "fold": "摺疊輸出",
+      "unfold": "展開輸出"
+    },
+    "commandFold": {
+      "rows_one": "已摺疊 {{count}} 行",
+      "rows_other": "已摺疊 {{count}} 行",
+      "unfold": "按一下展開",
+      "foldAll": "摺疊全部命令輸出",
+      "unfoldAll": "展開全部命令輸出"
     },
     "stickyCommand": {
       "goTo": "回到這條命令"
+    },
+    "commandFix": {
+      "label": "修正建議",
+      "use": "採用",
+      "useTitle": "填入命令列，不執行",
+      "open": "開啟連結",
+      "dismiss": "忽略",
+      "rules": {
+        "gitSetUpstream": "推送並設定上游分支",
+        "openMergeRequest": "新建合併請求",
+        "similarCommand": "你是不是要",
+        "twoDashes": "你是不是要",
+        "unknownCommand": "你是不是要",
+        "freePort": "結束佔用連接埠的程序"
+      }
     },
     "commandOutline": {
       "title": "命令大綱",
@@ -1514,10 +1538,19 @@
       },
       "titleSource": {
         "label": "分頁標題來源",
-        "description": "使用 Shell 標題或 Host 名稱。選擇 Host 名稱時，本機終端機使用預設名稱。自訂分頁名優先。",
+        "description": "使用 Shell 標題、Host 名稱或範本。選擇 Host 名稱時，本機終端機使用預設名稱。自訂分頁名優先。",
         "options": {
           "shell": "Shell 標題",
-          "host": "Host 名稱"
+          "host": "Host 名稱",
+          "template": "範本"
+        }
+      },
+      "titleTemplate": {
+        "label": "分頁標題範本",
+        "description": "變數：{host} Host 名稱，{cwd} 目錄，{dir} 目錄名稱，{title} 程式設定的標題，{command} 正在執行的命令，{progress} 進度。兩個變數之間的文字只在兩側都有值時顯示。什麼都沒有填上時，分頁顯示 Host 名稱。隱私模式下不顯示程式標題和命令。",
+        "preview": {
+          "running": "執行命令時",
+          "idle": "在提示字元處"
         }
       },
       "showLatency": {
@@ -1590,6 +1623,14 @@
       "commandDecorations": {
         "label": "命令標記",
         "description": "在每條命令的提示字元行首和捲軸上標出它成功、失敗還是仍在執行。滑鼠停在標記上可查看開始時間、耗時和結束代碼。需要 Shell 整合。"
+      },
+      "commandRange": {
+        "label": "命令範圍",
+        "description": "滑鼠停在某條命令的輸出上時，左側顯示一條豎線，從它的提示字元一直到輸出的最後一行。輸出過長時不顯示。需要 Shell 整合。"
+      },
+      "commandFixes": {
+        "label": "修正建議",
+        "description": "命令因常見原因失敗（連接埠被佔用、推送缺少上游分支、命令拼錯）或推送給出新建合併請求的連結時，提供一鍵採用的建議。建議只填入命令列，不會執行。需要 Shell 整合。"
       },
       "stickyCommand": {
         "label": "捲動時固定命令",

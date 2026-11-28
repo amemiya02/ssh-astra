@@ -77,6 +77,8 @@ import { useNotificationTabs } from "@/features/notifications/use-notification-t
 import { ShortcutCaptureContext, useWorkspaceShortcuts } from "@/features/workspace/use-workspace-shortcuts";
 import { serializeWorkspaceLayout, workspaceLayoutSetting } from "@/features/workspace/workspace-layout";
 import { workspaceSetting } from "@/features/workspace/workspace-prefs";
+import { paneTitleLive } from "@/features/workspace/title-template";
+import { paneStatus } from "@/features/workspace/use-pane-statuses";
 import { createTemporaryHost, forgetTemporaryHost, isTemporaryHost, type Host, type HostId, type QuickConnectTarget } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/ssh-links";
 import { newWindow } from "@/lib/ipc/windows";
@@ -107,7 +109,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
   const { t } = useTranslation();
   const shortcuts = useResolvedShortcuts(platform);
   const [privacyMode] = useSetting(privacyModeSetting);
-  const { prefs: { titleSource } } = useTerminalPrefs();
+  const { prefs: { titleSource, titleTemplate } } = useTerminalPrefs();
   const [state, dispatch] = useReducer(tabsReducer, initialTabs);
   const { tabs, activeId } = state;
   const [resourceHistories] = useState<ResourceHistories>(() => new Map());
@@ -322,9 +324,12 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
       tabs.map((tab, index) => {
         const kind = activePane(tab).kind;
         const ordinal = tabs.slice(0, index + 1).filter((other) => activePane(other).kind === kind).length;
-        return { id: tab.id, title: tabTitle(tab, t, ordinal, titleSource, privacyMode) };
+        const live = paneTitleLive(paneStatus(activePane(tab).id));
+        return { id: tab.id, title: tabTitle(tab, t, ordinal, titleSource, privacyMode, { template: titleTemplate, live }) };
       }),
-    [tabs, t, titleSource, privacyMode],
+    // A template reads Terminals' live values; opening the palette brings them up to date.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tabs, t, titleSource, titleTemplate, privacyMode, paletteOpen],
   );
   usePaletteActions(
     useMemo(
@@ -555,6 +560,7 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
             activeId={activeId}
             platform={platform}
             titleSource={titleSource}
+            titleTemplate={titleTemplate}
             onActivate={(id) => dispatch({ type: "activate", id })}
             onTabAction={(action) => {
               switch (action.type) {
