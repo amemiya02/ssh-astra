@@ -8,6 +8,7 @@ import {
   terminalBellModes,
   terminalExitBehaviors,
   terminalClipboardWriteModes,
+  terminalRemoteFileDropModes,
   terminalRightClickModes,
   terminalLinkOpenModes,
   terminalNumberFields,
@@ -208,6 +209,14 @@ export function TerminalSection() {
       {toggle("searchRegex")}
       {toggle("confirmMultilinePaste")}
       {toggle("pasteImages")}
+      <SettingRow setting={settingRows.remoteFileDrop}>
+        <SegmentedControl
+          label={t(settingRows.remoteFileDrop.title)}
+          value={prefs.remoteFileDrop}
+          options={terminalRemoteFileDropModes.map((value) => ({ value, label: t(`settings.terminal.remoteFileDrop.options.${value}`) }))}
+          onChange={(remoteFileDrop) => updatePrefs({ remoteFileDrop })}
+        />
+      </SettingRow>
       {toggle("shellIntegration")}
       {toggle("commandHistory", !prefs.shellIntegration
         ? t("settings.terminal.commandHistory.shellIntegrationDisabled")

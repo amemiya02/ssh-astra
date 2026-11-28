@@ -1086,7 +1086,12 @@
       "home": "主目录",
       "cancel": "取消",
       "uploadFailed": "无法开始向 {{host}} 上传文件。",
-      "pasteFailed": "无法将拖入的路径粘贴到此 shell。"
+      "pasteFailed": "无法将拖入的路径粘贴到此 shell。",
+      "actionTitle": "上传文件还是输入路径？",
+      "actionBody": "将拖入的文件上传到 {{host}}，或将它们在本机上的路径输入到 shell。",
+      "upload": "上传",
+      "typePaths": "输入路径",
+      "remember": "记住我的选择"
     },
     "commandHistory": {
       "title": "命令历史",
@@ -1763,6 +1768,15 @@
       "pasteImages": {
         "label": "将剪贴板图片粘贴为路径",
         "description": "剪贴板中只有图片时，将图片保存为 PNG 并粘贴其路径。远程终端会将 PNG 上传到该主机的 SSH Astra 缓存目录。"
+      },
+      "remoteFileDrop": {
+        "label": "拖到远程终端上的文件",
+        "description": "将文件上传到终端的当前目录，或将它们在本机上的路径输入到 shell。选择“询问”则每次拖放时选择。",
+        "options": {
+          "ask": "询问",
+          "upload": "上传",
+          "path": "输入路径"
+        }
       },
       "shellIntegration": {
         "label": "Shell 集成",

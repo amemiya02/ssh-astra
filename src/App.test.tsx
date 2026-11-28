@@ -27,10 +27,11 @@ import type { Host, HostDraft, HostImportSource, HostOsChange, QuickConnectTarge
 import type { Snippet } from "@/lib/ipc/snippets";
 import type { TerminalMessage } from "@/lib/ipc/terminal";
 import type { Transfer } from "@/lib/ipc/transfers";
-import { getSetting, startSettings, type SettingsBackend } from "@/lib/storage";
+import { getSetting, setSetting, startSettings, type SettingsBackend } from "@/lib/storage";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 import { statusClearDelay } from "@/features/workspace/tab-activity";
 import { OUTPUT_MERGE_MS } from "@/features/terminal/output-merge";
+import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import { App } from "./App";
 
 vi.hoisted(() => {
@@ -476,8 +477,11 @@ async function dropFiles(selector: string, paths: string[]) {
 }
 
 const uploads = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "transfers_upload");
+/** Files dropped on a remote Terminal upload without asking whether to type their paths instead. */
+const rememberUpload = () => setSetting(terminalSetting, { ...getSetting(terminalSetting), remoteFileDrop: "upload" });
 
 it("uploads system files to the split Terminal under the pointer, using its reported directory", async () => {
+  rememberUpload();
   vi.stubGlobal("devicePixelRatio", 2);
   await render(workspace(
     { type: "open", tabId: "drop-remote", pane: remote("drop-target") },
@@ -496,6 +500,7 @@ it("uploads system files to the split Terminal under the pointer, using its repo
 });
 
 it("asks where to upload when the Terminal has no directory report, and respects each answer", async () => {
+  rememberUpload();
   panelListings.set(host.id, { path: "/srv/panel", entries: [] });
   await render(workspace({ type: "open", tabId: "unknown-directory", pane: remote("unknown-directory") }));
   const paths = ["/tmp/file.txt"];
@@ -533,6 +538,7 @@ it("continues to upload system files dropped directly in the File panel", async 
 });
 
 it("offers only the Home folder when the Terminal has no File panel folder", async () => {
+  rememberUpload();
   const other = { ...host, id: "drop-other-host", name: "Other Host" };
   panelListings.set(other.id, { path: "/srv/other-host", entries: [] });
   await render(workspace(
@@ -551,6 +557,7 @@ it("offers only the Home folder when the Terminal has no File panel folder", asy
 });
 
 it("asks for a destination after reconnecting when the replacement shell has yet to report", async () => {
+  rememberUpload();
   await render(workspace({ type: "open", tabId: "drop-reconnected", pane: remote("drop-reconnected") }));
   await sendTerminalMessage({ cwd: "/srv/old-shell" });
   await sendTerminalMessage({ connection: { state: "reconnecting", attempt: 1, attempts: 3 } });

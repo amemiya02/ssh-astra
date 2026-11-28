@@ -37,6 +37,13 @@ describe("settings search", () => {
     },
   );
 
+  it.each(["drag drop upload remember", "拖放 上传 记住", "拖放 上傳 記住"])(
+    "finds what files dropped on a remote Terminal do, to change a remembered choice, in any language (%s)",
+    (query) => {
+      expect(filterSettingsRows(rows, query)).toEqual([settingRows.remoteFileDrop]);
+    },
+  );
+
   it.each(["Ctrl+C copy interrupt", "复制 中断", "複製 中斷"])("finds Ctrl+C copying a selection in any language (%s)", (query) => {
     expect(filterSettingsRows(rows, query)).toEqual([settingRows.ctrlCCopies]);
   });
