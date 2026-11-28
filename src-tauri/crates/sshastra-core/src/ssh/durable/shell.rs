@@ -137,7 +137,6 @@ impl DurableShell {
     }
 
     /// The raw offset after the last output byte received from the helper.
-    #[allow(dead_code)] // The reattach after a drop (ticket 313) asks from here.
     pub(crate) fn received(&self) -> u64 {
         self.received.load(Ordering::Acquire)
     }
