@@ -21,8 +21,8 @@ use russh::{cipher, ChannelMsg, Preferred};
 use russh_sftp::client::{Config as SftpConfig, SftpSession};
 use serde_json::json;
 use sshastra_core::files::{
-    DiskFs, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsResult, LocalFs,
-    NameSearchMode, NameSearchResult, OpenRemote, RemoteFs, TransferQueue, TransferState,
+    DiskFs, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities, FsResult,
+    LocalFs, NameSearchMode, NameSearchResult, OpenRemote, RemoteFs, TransferQueue, TransferState,
 };
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::{HostKey, KnownHosts};
@@ -369,6 +369,10 @@ impl CountedRemote {
 }
 
 impl RemoteFs for CountedRemote {
+    fn capabilities(&self) -> FsCapabilities {
+        self.inner.capabilities()
+    }
+
     fn transfer_namespace(&self) -> Option<&str> {
         self.inner.transfer_namespace()
     }
