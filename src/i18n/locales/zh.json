@@ -1251,6 +1251,30 @@
       "untitled": "未命名",
       "allow": "允许并输入",
       "deny": "不输入"
+    },
+    "timedSend": {
+      "menu": "定时逐行发送…",
+      "title": "定时逐行发送",
+      "body": "逐行输入文字，每行后按回车，行与行之间等待设定的间隔。",
+      "text": "要发送的文字",
+      "lines_one": "{{count}} 行",
+      "lines_other": "{{count}} 行",
+      "interval": "间隔（毫秒）",
+      "intervalRange": "请输入 {{min}} 到 {{max}} 之间的整数。",
+      "targets": "Terminal",
+      "noTargets": "此窗口中没有可以接收输入的 Terminal。",
+      "cancel": "取消",
+      "send": "发送",
+      "dangerTitle": "发送危险命令？",
+      "dangerBody_one": "以下命令会删除、格式化或关机：",
+      "dangerBody_other": "以下 {{count}} 处命令会删除、格式化或关机：",
+      "dangerLine": "第 {{line}} 行",
+      "back": "返回",
+      "sendAnyway": "仍然发送",
+      "unavailable": "选中的 Terminal 现在都不能接收输入。",
+      "progress": "已发送 {{sent}} / {{total}} 行",
+      "stop": "停止",
+      "stopped": "Terminal 已关闭或连接已断开，共 {{total}} 行，只发送了 {{sent}} 行，其余未发送。"
     }
   },
   "proxy": {

@@ -93,6 +93,23 @@ export function createBroadcast() {
         },
       };
     },
+    /** The open panes whose shell takes input now. */
+    inputPanes(): string[] {
+      return [...store.getState().writers.keys()].filter((id) => openPanes.has(id));
+    },
+    /**
+     * One pane's live shell, typed into directly (no Broadcast relay). `live()` turns false for
+     * good once the pane closes or its shell goes; a reconnected shell is a new writer.
+     */
+    inputTarget(paneId: string) {
+      const writer = store.getState().writers.get(paneId);
+      if (!writer || !openPanes.has(paneId)) return;
+      return {
+        live: () => openPanes.has(paneId) && store.getState().writers.get(paneId) === writer,
+        bracketedPaste: () => writer.bracketedPaste(),
+        write: (data: string) => Promise.resolve(writer.write(data)),
+      };
+    },
     /** Capture the focused shell and Broadcast audience before a Snippet can prompt for variables. */
     captureInput(paneId: string) {
       const route = captureRoute(paneId);

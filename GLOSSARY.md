@@ -117,6 +117,10 @@ _Avoid_: Session recording, capture
 Sending the focused Terminal's keyboard input or paste to every running Terminal in the selected tab or window.
 _Avoid_: Sync input, multi-exec
 
+**Timed send**:
+Typing a text into chosen Terminals one line at a time, each followed by Enter, with a set interval between lines; it can be stopped, and a Terminal whose Connection drops never gets the rest.
+_Avoid_: Slow paste, macro
+
 **File panel**:
 The SFTP file browser beside a Terminal, browsing the same Host over the same Connection.
 _Avoid_: SFTP browser, file manager, explorer

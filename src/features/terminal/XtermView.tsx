@@ -25,6 +25,7 @@ import { CommandFoldMenuItems } from "./CommandFoldMenuItems";
 import { CommandHistoryDialog } from "./CommandHistoryDialog";
 import { PasteConfirmDialog } from "./PasteConfirmDialog";
 import { TerminalOutputMenuItems } from "./TerminalOutputMenuItems";
+import { TimedSendMenuItem, TimedSendProgress } from "./TimedSendControls";
 import { TerminalSearchBar, type SearchDirection, type SearchResults } from "./TerminalSearchBar";
 import { BroadcastPaneContext, type Broadcast } from "@/features/workspace/broadcast";
 import { movingSourcePane } from "@/features/workspace/tab-window-move";
@@ -823,6 +824,9 @@ export function XtermView({
                     {broadcast && <SnippetMenu broadcast={broadcast} paneId={paneId} hostId={paneMenu?.hostId} onRun={(snippet) => {
                       if (snippetRunner.run(snippet)) menuFocus.current = "managed";
                     }} />}
+                    {broadcast && <TimedSendMenuItem broadcast={broadcast} paneId={paneId} browsing={browsing}
+                      selection={() => xtermRef.current?.getSelection() ?? ""}
+                      onOpen={() => { menuFocus.current = "managed"; }} />}
                     <TerminalOutputMenuItems paneId={paneId} />
                   </>
                 )}
@@ -905,6 +909,7 @@ export function XtermView({
           <TooltipContent side="top" sideOffset={4}>{t("terminal.scrollToBottom.label")}</TooltipContent>
         </Tooltip>
       )}
+      <TimedSendProgress paneId={paneId} />
       {searching && (
         <TerminalSearchBar inputRef={searchInputRef} query={query} onQueryChange={setQuery} options={prefs}
           onToggleOption={toggleSearchOption} results={results} onFind={find} onClose={closeSearch} />
