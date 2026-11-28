@@ -165,6 +165,20 @@ describe("AppShell", () => {
     }
   });
 
+  it("shows when the focused Terminal is in browse mode, and leaves it from there", () => {
+    const stop = vi.fn();
+    const container = render("local-terminal");
+    const status: StatusInfo = { connected: [], reconnecting: [], forwards: [], transfers: { count: 0, bytesPerSecond: 0 }, activeRemote: null };
+    const segment = () => container.querySelector<HTMLButtonElement>('footer button[aria-label="Leave browse mode"]');
+    expect(segment()).toBeNull();
+    act(() => root!.render(shell("local-terminal", { ...status, browse: { stop } })));
+    expect(segment()?.textContent).toBe("Browse mode");
+    act(() => segment()!.click());
+    expect(stop).toHaveBeenCalledOnce();
+    act(() => root!.render(shell("local-terminal", { ...status, browse: null })));
+    expect(segment()).toBeNull();
+  });
+
   it("changes the tab orientation without replacing the selected tab or focused workspace", () => {
     const container = render("local-terminal");
     const list = container.querySelector('[role="tablist"]')!;

@@ -265,3 +265,25 @@ it("keeps following, or keeps the user's place, when the Terminal changes size",
   await write(xterm, numbered(5, 46));
   expect(topRow(xterm)).toBe(top);
 });
+
+it("holds the view still while frozen, even at the bottom and through a redraw, and leaves the pin to the caller", async () => {
+  const { xterm, pin } = screen({ scrollback: 30 });
+  await write(xterm, numbered(20));
+  const release = pin.freeze();
+  const top = topRow(xterm);
+  await write(xterm, numbered(5, 21));
+  expect(topRow(xterm)).toBe(top);
+  await redraw(xterm, numbered(3, 26));
+  expect(topRow(xterm)).toBe(top);
+  // The history is full: the rows on screen stay put as the oldest rows go.
+  await write(xterm, numbered(20, 29));
+  expect(topRow(xterm)).toBe(top);
+
+  release();
+  await write(xterm, numbered(2, 49));
+  expect(topRow(xterm)).toBe(top);
+  pin.toBottom();
+  expect(atBottom(xterm)).toBe(true);
+  await write(xterm, numbered(2, 51));
+  expect(atBottom(xterm)).toBe(true);
+});

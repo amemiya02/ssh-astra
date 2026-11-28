@@ -298,6 +298,15 @@ describe("Screen select", () => {
   });
 });
 
+describe("Browse mode", () => {
+  it("is Cmd+Shift+M on macOS and Ctrl+Shift+M elsewhere", () => {
+    expect(matchTerminalShortcut(chord("M", { metaKey: true, shiftKey: true }, "KeyM"), "mac")).toBe("browseMode");
+    expect(matchTerminalShortcut(chord("M", { ctrlKey: true, shiftKey: true }, "KeyM"), "other")).toBe("browseMode");
+    expect(shortcutLabel("browseMode", "mac")).toBe("⇧⌘M");
+    expect(shortcutLabel("browseMode", "other")).toBe("Ctrl+Shift+M");
+  });
+});
+
 describe("Command mark shortcuts", () => {
   const arrow = (key: "ArrowUp" | "ArrowDown", mods: Partial<Omit<KeyChord, "key" | "code">>) => chord(key, mods, key);
 

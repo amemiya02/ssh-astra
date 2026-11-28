@@ -5,13 +5,17 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { useOsFileDrop } from "@/features/transfers/use-os-file-drop";
-import { startI18n } from "@/i18n";
+import { toastStore } from "@/features/toasts/toastStore";
+import i18n, { startI18n } from "@/i18n";
 import type { Host } from "@/lib/ipc/hosts";
 import { getSetting, setSetting } from "@/lib/storage";
 import { appThemes } from "@/theme/themes";
 import { RemoteTerminalView } from "./RemoteTerminalView";
 import { XtermView } from "./XtermView";
 import { defaultTerminalPrefs, terminalSetting, type TerminalRemoteFileDrop } from "./terminal-prefs";
+
+/** Browse mode as a backend sees it, never on. */
+const notBrowsing = { active: false, onChange: () => ({ dispose() {} }) };
 
 vi.mock("./XtermView", () => ({ XtermView: vi.fn(() => null) }));
 vi.mock("@/theme/theme-context", async (original) => ({
@@ -62,14 +66,14 @@ afterEach(() => {
   terminalCwds.resetReport(paneId);
 });
 
-async function view(remoteFileDrop: TerminalRemoteFileDrop) {
+async function view(remoteFileDrop: TerminalRemoteFileDrop, browse = notBrowsing) {
   setSetting(terminalSetting, { ...defaultTerminalPrefs, remoteFileDrop });
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   const terminal = new Terminal({ allowProposedApi: true });
   act(() => root.render(<RemoteTerminalView paneId={paneId} host={host} onEditHost={() => {}} onClose={() => {}} />));
   let detach: (() => void) | undefined;
-  await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal, { hover() {} }); });
+  await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal, { hover() {} }, browse); });
   const calls = (name: string) => vi.mocked(invoke).mock.calls.filter(([command]) => command === name).map(([, args]) => args);
   return {
     drop: async (dropped: string[]) => {
@@ -148,6 +152,22 @@ it("still asks for a folder when uploading before the shell has reported one", a
     await screen.click("Upload");
     expect(screen.dialog()?.textContent).toContain("Choose an upload folder");
     expect(screen.uploads()).toEqual([]);
+  } finally {
+    screen.cleanUp();
+  }
+});
+
+it("types no paths into a Terminal in browse mode, and still uploads", async () => {
+  const screen = await view("path", { active: true, onChange: () => ({ dispose() {} }) });
+  try {
+    await screen.drop(paths);
+    expect(screen.writes()).toEqual([]);
+    expect(toastStore.getState().visible.map(({ message }) => message(i18n.t))).toContain(
+      "Browse mode is on, so nothing is typed into this Terminal. Press Esc to leave it.",
+    );
+    setSetting(terminalSetting, { ...defaultTerminalPrefs, remoteFileDrop: "upload" });
+    await screen.drop(paths);
+    expect(screen.uploads()).toHaveLength(1);
   } finally {
     screen.cleanUp();
   }

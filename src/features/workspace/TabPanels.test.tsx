@@ -14,6 +14,7 @@ import { TabStrip } from "./TabStrip";
 import { createTabActivity, statusClearDelay } from "./tab-activity";
 import { emptyTabs, newPane, tabNotifySettings, tabsReducer, type Pane, type TabsAction } from "./tabs";
 import { workspaceSetting } from "./workspace-prefs";
+import type { TerminalBrowse } from "@/features/terminal/XtermView";
 
 const { testTerminals } = vi.hoisted(() => ({ testTerminals: new Set<Terminal>() }));
 
@@ -22,11 +23,11 @@ vi.mock("@/features/terminal/LocalTerminalView", () => ({
   LocalTerminalView: () => <input aria-label="Test terminal" />,
 }));
 vi.mock("@/features/terminal/XtermView", () => ({
-  XtermView: ({ attach }: { attach(terminal: Terminal, links: { hover(): void }): () => void }) => {
+  XtermView: ({ attach }: { attach(terminal: Terminal, links: { hover(): void }, browse: TerminalBrowse): () => void }) => {
     useEffect(() => {
       const terminal = new Terminal({ allowProposedApi: true });
       testTerminals.add(terminal);
-      const detach = attach(terminal, { hover() {} });
+      const detach = attach(terminal, { hover() {} }, { active: false, onChange: () => ({ dispose() {} }) });
       return () => {
         detach();
         testTerminals.delete(terminal);

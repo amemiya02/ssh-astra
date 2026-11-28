@@ -269,6 +269,15 @@
   opacity: 0.55;
 }
 
+/* Browse mode's cursor (`xterm-browse-mode.ts`): one cell ringed in primary over whatever the Terminal draws. */
+.xterm .terminal-browse-cursor {
+  pointer-events: none;
+  box-sizing: border-box;
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 2px var(--primary);
+  background: color-mix(in oklch, var(--primary) 24%, transparent);
+}
+
 /* The row a folded command's output left: how many rows it hides; a click unfolds it. The Terminal's font and colour are set inline. */
 .xterm .terminal-command-fold {
   box-sizing: border-box;

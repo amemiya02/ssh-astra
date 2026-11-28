@@ -52,6 +52,10 @@ describe("settings search", () => {
     expect(filterSettingsRows(rows, query)).toEqual(expect.arrayContaining([settingRows.screenSelectKinds, settingRows.screenSelectPattern]));
   });
 
+  it.each(["browse mode", "只读浏览", "唯讀瀏覽"])("finds Browse mode and its keys in any language (%s)", (query) => {
+    expect(filterSettingsRows(rows, query)).toEqual([settingRows.browseMode]);
+  });
+
   it("finds the interface language setting with a Traditional Chinese keyword", () => {
     expect(filterSettingsRows(rows, "繁體")).toEqual([settingRows.language]);
   });

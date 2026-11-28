@@ -44,7 +44,8 @@ import { commandOutlines } from "./command-outline";
 import { CommandMarkTooltip } from "./CommandMarkTooltip";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { terminalPasteInput } from "./terminal-input";
-import { XtermView } from "./XtermView";
+import { XtermView, type TerminalBrowse } from "./XtermView";
+import { refuseBrowseInput } from "./browse-mode";
 import { PathLinkTooltip } from "./PathLinkTooltip";
 import { createPathProbe } from "./path-probe";
 import type { TerminalLinks } from "./link-click";
@@ -202,7 +203,7 @@ export function TerminalSurface({
     rangeRef.current?.update({ colors: markColors, enabled: prefs.commandRange });
   }, [markColors]);
 
-  const attach = useCallback((xterm: XTerm, links: TerminalLinks) => {
+  const attach = useCallback((xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse) => {
     let id: TerminalId | undefined;
     const lifetime = new AbortController();
     const stopNotifications = watchTerminalNotifications(xterm, (body) => {
@@ -225,7 +226,7 @@ export function TerminalSurface({
       },
     });
     // Only this Terminal's own live shell on the normal screen, never a Broadcast or a password prompt.
-    const canTriggerSend = () => id !== undefined && connected && !exited && !lifetime.signal.aborted &&
+    const canTriggerSend = () => id !== undefined && connected && !exited && !lifetime.signal.aborted && !browse.active &&
       !movingSourcePane(paneId) && xterm.buffer.active.type === "normal" &&
       !(broadcast && isBroadcastRecipient(broadcast.store.getState(), paneId));
     const sendFromTrigger = async (trigger: Trigger, action: Extract<TriggerAction, { type: "send" }>, line: string) => {
@@ -248,13 +249,17 @@ export function TerminalSurface({
     let latestCwd = moved?.cwd;
     let unregisterMove: (() => void) | undefined;
     let unregisterWriter: (() => void) | undefined;
-    const sendInput = (id: TerminalId, data: string, generation?: number) => {
+    /** What xterm sends: it drops the user's own input itself while browse mode is on. */
+    const writeInput = (id: TerminalId, data: string, generation?: number) => {
       completion.close();
       suggestions.observeInput(shellIntegration.canPasteAtPrompt(paneId) ? promptInput.observeInput(data) : undefined);
       shellIntegration.input(paneId, data);
       const write = writeTerminal(id, data, generation);
       return e2eHooks ? write.then(() => e2eHooks?.trackInput(xterm, data.length)) : write;
     };
+    /** What the app types (Broadcast, Triggers, suggestions, pastes it makes): nothing while browse mode is on. */
+    const sendInput = (id: TerminalId, data: string, generation?: number) =>
+      browse.active ? Promise.resolve() : writeInput(id, data, generation);
     const promptInput = trackShellPromptInput(xterm);
     const marks = attachCommandMarks(xterm, {
       integrated: () => ["available", "starting"].includes(shellIntegration.get(paneId).status),
@@ -338,6 +343,10 @@ export function TerminalSurface({
     suggestionsRef.current = suggestions;
     // Types into an empty prompt of this Terminal only (never through Broadcast), with Enter to run it.
     const typeAtPrompt = (text: string, enter: boolean) => {
+      if (browse.active) {
+        refuseBrowseInput();
+        return false;
+      }
       if (id === undefined || !connected || exited || lifetime.signal.aborted || movingSourcePane(paneId) ||
         xterm.buffer.active.type !== "normal" || !shellIntegration.get(paneId).atEmptyPrompt) return false;
       const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
@@ -420,6 +429,10 @@ export function TerminalSurface({
       if (typeRef) {
         typeRef.current = async (text) => {
           if (movingSourcePane(paneId)) throw new Error("The Terminal is moving to another window");
+          if (browse.active) {
+            refuseBrowseInput();
+            return;
+          }
           const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
           await sendInput(opened, terminalPasteInput(text, bracketed, false), sourceGeneration);
         };
@@ -567,7 +580,7 @@ export function TerminalSurface({
           eligible: () => activeRef.current && connected && !exited && !lifetime.signal.aborted && id === request.terminalId
             && generation === requestedGeneration && !movingSourcePane(paneId)
             && (request.kind === "fileWrite"
-              || (xterm.buffer.active.type === "normal" && shellIntegration.isEmptyPrompt(paneId, request.promptId))),
+              || (!browse.active && xterm.buffer.active.type === "normal" && shellIntegration.isEmptyPrompt(paneId, request.promptId))),
         });
         return;
       }
@@ -656,8 +669,10 @@ export function TerminalSurface({
     const onData = xterm.onData((data) => {
       if (id === undefined) return;
       if (data === "\r") marks.enter();
-      void sendInput(id, data);
+      void writeInput(id, data);
     });
+    // A command the agent asked to run waits for no browsing Terminal.
+    const onBrowse = browse.onChange(() => invalidateAgentReview(paneId));
     const onBufferChange = xterm.buffer.onBufferChange((buffer) => {
       if (buffer.type === "alternate") shellIntegration.invalidatePrompt(paneId);
       paneSignals.alternateScreen(paneId, buffer.type === "alternate");
@@ -707,6 +722,7 @@ export function TerminalSurface({
       removeWriter();
       unregisterMove?.();
       onData.dispose();
+      onBrowse.dispose();
       onResize.dispose();
       resizes.detach();
       onBufferChange.dispose();

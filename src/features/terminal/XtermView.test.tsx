@@ -1919,3 +1919,175 @@ describe("Screen select", () => {
     }
   });
 });
+
+describe("Browse mode", () => {
+  const shortcut = { key: "M", code: "KeyM", ctrlKey: true, shiftKey: true };
+  /** A key as the browser sends it: keydown, then keypress for a character. */
+  const type = (terminal: Terminal, init: KeyboardEventInit) => {
+    const down = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    act(() => { terminal.textarea!.dispatchEvent(down); });
+    if (init.key?.length === 1 && !down.defaultPrevented) {
+      act(() => { terminal.textarea!.dispatchEvent(new KeyboardEvent("keypress", { bubbles: true, cancelable: true, ...init, charCode: init.key!.charCodeAt(0) })); });
+    }
+    return down;
+  };
+  const letter = (key: string, shiftKey = false) => ({ key, code: `Key${key.toUpperCase()}`, keyCode: key.toUpperCase().charCodeAt(0), shiftKey });
+  const escape = { key: "Escape", code: "Escape", keyCode: 27 };
+  const write = (terminal: Terminal, data: string) =>
+    act(async () => new Promise<void>((resolve) => terminal.write(data, resolve)));
+  const numbered = (count: number, from = 1) => Array.from({ length: count }, (_, i) => `line ${from + i}\r\n`).join("");
+  const hint = (container: HTMLElement) =>
+    [...container.querySelectorAll('[role="status"]')].find((element) => /Esc leaves/.test(element.textContent ?? ""));
+  const atBottom = (terminal: Terminal) => terminal.buffer.active.viewportY === terminal.buffer.active.baseY;
+
+  async function mount() {
+    const previous = getSetting(terminalSetting);
+    setSetting(terminalSetting, { ...previous, copyOnSelect: false });
+    vi.mocked(writeText).mockResolvedValue(undefined);
+    const mounted = mountTerminal();
+    return {
+      ...mounted,
+      cleanup() {
+        mounted.cleanup();
+        vi.mocked(writeText).mockReset();
+        setSetting(terminalSetting, previous);
+      },
+    };
+  }
+
+  it("keeps the view still while output arrives, and leaves at the newest output", async () => {
+    const { container, terminal, cleanup } = await mount();
+    try {
+      await write(terminal, numbered(40));
+      expect(atBottom(terminal)).toBe(true);
+      const top = terminal.buffer.active.viewportY;
+
+      expect(type(terminal, shortcut).defaultPrevented).toBe(true);
+      expect(hint(container)).toBeDefined();
+      expect(terminal.textarea!.readOnly).toBe(true);
+      await write(terminal, numbered(30, 41));
+      expect(terminal.buffer.active.viewportY).toBe(top);
+
+      type(terminal, escape);
+      expect(hint(container)).toBeUndefined();
+      expect(terminal.textarea!.readOnly).toBe(false);
+      expect(atBottom(terminal)).toBe(true);
+      await write(terminal, numbered(3, 71));
+      expect(atBottom(terminal)).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("lets no key, paste or composed text reach the shell, until it ends", async () => {
+    const { terminal, input, cleanup } = await mount();
+    try {
+      await write(terminal, numbered(3));
+      type(terminal, shortcut);
+      for (const key of ["j", "x", "a"]) expect(type(terminal, letter(key)).defaultPrevented).toBe(true);
+      type(terminal, { key: "Enter", code: "Enter", keyCode: 13 });
+      type(terminal, { key: "Tab", code: "Tab", keyCode: 9 });
+      act(() => {
+        const paste = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+        Object.defineProperty(paste, "clipboardData", { value: { getData: () => "rm -rf /", types: ["text/plain"] } });
+        terminal.textarea!.dispatchEvent(paste);
+      });
+      act(() => terminal.paste("direct"));
+      act(() => terminal.input("from an input method"));
+      expect(input).toEqual([]);
+
+      type(terminal, letter("q"));
+      type(terminal, letter("x"));
+      expect(input).toEqual(["x"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("still answers a program's queries while it is on", async () => {
+    const { terminal, input, cleanup } = await mount();
+    try {
+      type(terminal, shortcut);
+      // Device status report: the cursor's position.
+      await write(terminal, "\x1b[6n");
+      expect(input).toEqual(["\x1b[1;1R"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("moves a cursor by keyboard, selects from it and copies the selection", async () => {
+    const { container, terminal, input, cleanup } = await mount();
+    try {
+      await write(terminal, "alpha beta\r\ngamma delta");
+      type(terminal, shortcut);
+      await vi.waitFor(() => expect(container.querySelector(".terminal-browse-cursor")).not.toBeNull());
+      type(terminal, { key: "Home", code: "Home", keyCode: 36 });
+      type(terminal, letter("v"));
+      for (let step = 0; step < 4; step++) type(terminal, letter("l"));
+      expect(terminal.getSelection()).toBe("gamma");
+      type(terminal, letter("y"));
+      expect(writeText).toHaveBeenCalledWith("gamma");
+
+      // Nothing selected: the cursor's row.
+      type(terminal, letter("v"));
+      type(terminal, letter("k"));
+      type(terminal, letter("v"));
+      act(() => terminal.clearSelection());
+      type(terminal, letter("y"));
+      expect(writeText).toHaveBeenLastCalledWith("alpha beta");
+      expect(input).toEqual([]);
+
+      type(terminal, escape);
+      await vi.waitFor(() => expect(container.querySelector(".terminal-browse-cursor")).toBeNull());
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("scrolls the view only to keep the cursor on it", async () => {
+    const { terminal, cleanup } = await mount();
+    try {
+      await write(terminal, numbered(60));
+      type(terminal, shortcut);
+      const top = terminal.buffer.active.viewportY;
+      type(terminal, letter("k"));
+      expect(terminal.buffer.active.viewportY).toBe(top);
+      type(terminal, letter("g"));
+      expect(terminal.buffer.active.viewportY).toBe(0);
+      type(terminal, letter("G", true));
+      expect(atBottom(terminal)).toBe(true);
+      type(terminal, { key: "PageUp", code: "PageUp", keyCode: 33 });
+      expect(terminal.buffer.active.viewportY).toBeLessThan(top);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("does not start on the alternate screen, and ends when a program takes it", async () => {
+    const { container, terminal, cleanup } = await mount();
+    for (let visible = toastStore.getState().visible; visible.length; visible = toastStore.getState().visible) {
+      visible.forEach(({ id }) => toastStore.getState().dismiss(id));
+    }
+    const shown: string[] = [];
+    const stopWatching = toastStore.subscribe(({ visible }, before) => {
+      for (const toast of visible) if (!before.visible.includes(toast)) shown.push(toast.message(i18n.t));
+    });
+    try {
+      await write(terminal, "\x1b[?1049h");
+      type(terminal, shortcut);
+      expect(hint(container)).toBeUndefined();
+      expect(shown).toContain("Browse mode works on the normal screen, not in a full-screen program.");
+
+      await write(terminal, "\x1b[?1049l");
+      type(terminal, shortcut);
+      expect(hint(container)).toBeDefined();
+      await write(terminal, "\x1b[?1049h");
+      expect(hint(container)).toBeUndefined();
+      expect(terminal.textarea!.readOnly).toBe(false);
+    } finally {
+      stopWatching();
+      cleanup();
+    }
+  });
+});
