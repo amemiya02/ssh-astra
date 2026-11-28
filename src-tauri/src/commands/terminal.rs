@@ -38,6 +38,7 @@ use sshastra_core::files::{FsError, SftpFs};
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::durable::DurableId;
 use sshastra_core::ssh::{ConnectError, QuickConnectTarget, RemoteTerminal, RemoteTerminalOptions};
+use sshastra_core::terminal::tmux::{TmuxEvent, TmuxLeft};
 use sshastra_core::terminal::{
     local_shell_command, local_shells, local_wsl_paths, ConnectionState, InTerminalTransfer,
     LocalPty, LocalShell, OutputBuffer, OutputKind, OutputStatus, SavedTerminalMetadata,
@@ -79,6 +80,20 @@ struct LocalShellFallbackMessage {
 #[serde(rename_all = "camelCase")]
 struct ShellIntegrationMessage {
     shell_integration: ShellIntegrationEvent,
+}
+
+/// A Terminal entering or leaving tmux view. What tmux says in it is not
+/// sent to the Window yet.
+#[derive(Serialize)]
+struct TmuxMessage {
+    tmux: TmuxViewMessage,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum TmuxViewMessage {
+    Entered,
+    Left(TmuxLeft),
 }
 
 pub struct TerminalOutputDirectory(pub PathBuf);
@@ -199,6 +214,23 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
             TerminalEvent::Replaying(replaying) => {
                 send_routed_json(&route, &DurableMessage::Replaying(replaying));
             }
+            TerminalEvent::Tmux(TmuxEvent::Entered) => {
+                send_routed_json(
+                    &route,
+                    &TmuxMessage {
+                        tmux: TmuxViewMessage::Entered,
+                    },
+                );
+            }
+            TerminalEvent::Tmux(TmuxEvent::Left(left)) => {
+                send_routed_json(
+                    &route,
+                    &TmuxMessage {
+                        tmux: TmuxViewMessage::Left(left),
+                    },
+                );
+            }
+            TerminalEvent::Tmux(TmuxEvent::Control(_)) => {}
             TerminalEvent::Exit { code } => {
                 send_routed_json(&route, &ExitMessage { exit_code: code });
             }
@@ -504,6 +536,17 @@ pub async fn terminal_follow_file_directory(
     })
 }
 
+/// Sends one tmux command to a Terminal in tmux view (the "Detach" button).
+#[tauri::command]
+pub async fn terminal_tmux_command(
+    window: WebviewWindow,
+    registry: State<'_, TerminalRegistry>,
+    id: TerminalId,
+    command: String,
+) -> CommandResult<()> {
+    with_terminal(&window, id, || Ok(registry.tmux_command(id, &command)?))
+}
+
 /// Answers a question sent on a `remote_terminal_open` prompt channel.
 #[tauri::command]
 pub fn prompt_answer(window: WebviewWindow, id: u64, answer: PromptAnswer) {
@@ -783,4 +826,29 @@ pub async fn terminal_recording_stop(
     id: TerminalId,
 ) -> CommandResult<()> {
     with_terminal(&window, id, || Ok(registry.stop_recording(id)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tmux_view_changes_keep_their_wire_shape() {
+        let json = |tmux| serde_json::to_string(&TmuxMessage { tmux }).unwrap();
+
+        assert_eq!(
+            json(TmuxViewMessage::Entered),
+            r#"{"tmux":{"type":"entered"}}"#
+        );
+        assert_eq!(
+            json(TmuxViewMessage::Left(TmuxLeft::Exited {
+                message: Some("server exited".into())
+            })),
+            r#"{"tmux":{"type":"left","reason":"exited","message":"server exited"}}"#
+        );
+        assert_eq!(
+            json(TmuxViewMessage::Left(TmuxLeft::ConnectionLost)),
+            r#"{"tmux":{"type":"left","reason":"connectionLost"}}"#
+        );
+    }
 }

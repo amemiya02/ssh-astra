@@ -1521,6 +1521,10 @@
       "title": "儲存終端機內容",
       "saved": "已儲存到 {{path}}",
       "failed": "無法儲存終端機內容：{{message}}"
+    },
+    "tmuxView": {
+      "active": "tmux 檢視：tmux 正以控制模式在此終端機中執行，在這裡輸入不會送到 shell。",
+      "detach": "分離"
     }
   },
   "proxy": {

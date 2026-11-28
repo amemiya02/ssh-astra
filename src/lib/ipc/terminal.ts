@@ -97,6 +97,16 @@ export type TerminalOutputStatus =
   | { state: "stopped" }
   | { state: "failed"; message: string };
 
+/** Why a remote Terminal left tmux view. */
+export type TmuxLeft =
+  /** tmux control mode ended; `message` is tmux's reason, if it gave one. */
+  | { reason: "exited"; message: string | null }
+  /** The Connection dropped, taking the tmux client with it (the tmux session goes on on the Host). */
+  | { reason: "connectionLost" };
+
+/** A remote Terminal entering or leaving tmux view (`tmux -CC`). */
+export type TmuxViewChange = { type: "entered" } | ({ type: "left" } & TmuxLeft);
+
 export type TerminalEvent =
   | { type: "output"; data: Uint8Array }
   /** Remote Terminals only. */
@@ -110,6 +120,8 @@ export type TerminalEvent =
   /** The shell's current directory, from the local process or remote Shell integration. */
   | { type: "cwd"; path: string }
   | { type: "shellIntegration"; event: ShellIntegrationEvent }
+  /** Remote Terminals only: tmux control mode started or ended; the screen gets no output meanwhile. */
+  | { type: "tmux"; change: TmuxViewChange }
   | { type: "terminalLog" | "recording"; status: TerminalOutputStatus }
   | { type: "agentScreen"; request: AgentScreenRequest }
   | { type: "inTerminalTransfer"; question: TransferQuestion }
@@ -133,6 +145,7 @@ export type TerminalMessage =
   | { replaying: boolean }
   | { cwd: string }
   | { shellIntegration: ShellIntegrationEvent }
+  | { tmux: TmuxViewChange }
   | { terminalLog: TerminalOutputStatus }
   | { recording: TerminalOutputStatus }
   | { agentScreen: AgentScreenRequest }
@@ -154,6 +167,7 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if ("replaying" in message) return { type: "replaying", replaying: message.replaying };
   if ("cwd" in message) return { type: "cwd", path: message.cwd };
   if ("shellIntegration" in message) return { type: "shellIntegration", event: message.shellIntegration };
+  if ("tmux" in message) return { type: "tmux", change: message.tmux };
   if ("terminalLog" in message) return { type: "terminalLog", status: message.terminalLog };
   if ("recording" in message) return { type: "recording", status: message.recording };
   if ("agentReview" in message) return { type: "agentReview", request: message.agentReview };
@@ -207,6 +221,11 @@ export function writeTerminal(id: TerminalId, data: string, generation?: number)
 
 export async function drainTerminalWrites(ids: readonly TerminalId[]): Promise<void> {
   await Promise.allSettled(ids.flatMap((id) => [...pendingWrites.get(id) ?? []]));
+}
+
+/** Sends one tmux command to a Terminal in tmux view, e.g. `detach-client`. */
+export function tmuxCommand(id: TerminalId, command: string): Promise<void> {
+  return invoke("terminal_tmux_command", { id, command });
 }
 
 /** Changes directories on the same prompt the File panel observed, if it is still idle. */
