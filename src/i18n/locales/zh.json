@@ -1819,10 +1819,11 @@
     },
     "restoreTabs": {
       "label": "恢复标签",
-      "description": "选择下次启动 SSH Astra 时如何恢复标签和分屏。",
+      "description": "选择下次启动 SSH Astra 时如何恢复标签和分屏。“恢复布局”等你点击“连接”；“切到标签时连接”在你第一次切到某个标签时连接它；“恢复并连接”在启动时连接所有标签。",
       "options": {
         "none": "从主页开始",
         "layout": "恢复布局",
+        "connectOnSwitch": "切到标签时连接",
         "connect": "恢复并连接"
       }
     },

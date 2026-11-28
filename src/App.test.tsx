@@ -19,6 +19,7 @@ import { updatesStore } from "@/features/updates/updatesStore";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import { emptyTabs, newPane, tabsReducer, type TabsAction, type TabsState } from "@/features/workspace/tabs";
 import { restoreWorkspaceLayout, serializeWorkspaceLayout, workspaceLayoutSetting } from "@/features/workspace/workspace-layout";
+import { savedScreens } from "@/features/terminal/screen-history";
 import i18n, { startI18n } from "@/i18n";
 import type { ConnectPrompt } from "@/lib/ipc/connect";
 import type { Listing } from "@/lib/ipc/files";
@@ -459,6 +460,38 @@ it("connects startup Hosts after restoring connections and continues after an or
   await act(async () => hostsStore.getState().saveHost({ ...manual, openOnStartup: true }, manual.id));
   expect(tabIds()).toHaveLength(3);
   expect(remoteOpenHostIds()).toEqual([restored.id, broken.id, optedIn.id]);
+});
+
+it("connects a restored tab when it is switched to, every pane of its split, and leaves the others alone", async () => {
+  settingsFile = { workspacePreferences: { restoreTabs: "connectOnSwitch" } };
+  await startSettings(settingsBackend);
+  const away = { ...host, name: "Away Host", id: "away" };
+  savedHosts = [host, away];
+  await hostsStore.getState().load();
+  const saved = serializeWorkspaceLayout(workspace(
+    { type: "open", tabId: "away-tab", pane: newPane({ kind: "remote-terminal", host: away }, "away-a") },
+    { type: "split", orientation: "horizontal", pane: newPane({ kind: "remote-terminal", host: away }, "away-b") },
+    { type: "open", tabId: "shown-tab", pane: remote("shown") },
+  ));
+  const restored = restoreWorkspaceLayout(saved, savedHosts, "connectOnSwitch");
+  savedScreens.expect(["away-a", "away-b", "shown"]);
+  await render(restored, true);
+
+  expect(remoteOpenHostIds()).toEqual([host.id]);
+  const screenLoads = () => vi.mocked(invoke).mock.calls
+    .filter(([command]) => command === "screen_snapshot_load").map(([, args]) => (args as { paneId: string }).paneId);
+  // The tab not shown yet keeps its saved screens for when it is.
+  await vi.waitFor(() => expect(screenLoads()).toEqual(["shown"]));
+  const connectedSegment = (name: string) => document.querySelector(`[title="Connected to ${name}"]`);
+  expect(connectedSegment(host.name)).not.toBeNull();
+  expect(connectedSegment(away.name)).toBeNull();
+  expect(document.getElementById("pane-away-a")?.textContent).not.toContain("Connect");
+
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="tab"]#tab-away-tab')!.click());
+  expect(remoteOpenHostIds()).toEqual([host.id, away.id, away.id]);
+  expect(connectedSegment(away.name)).not.toBeNull();
+  expect(screenLoads()).toEqual(["shown", "away-a", "away-b"]);
+  expect(screenDeletes()).toEqual([]);
 });
 
 async function sendTerminalMessage(message: TerminalMessage, openCommand = "remote_terminal_open", index = 0) {

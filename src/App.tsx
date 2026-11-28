@@ -70,6 +70,7 @@ import {
   durableTerminalsClosing,
   newPane,
   nextQueuedOrder,
+  queueShownTab,
   reconnectingHosts,
   remoteTerminalPaneIds,
   tabNotifySettings,
@@ -125,8 +126,11 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   const [privacyMode] = useSetting(privacyModeSetting);
   const { prefs: { titleSource, titleTemplate } } = useTerminalPrefs();
   // Privacy mode keeps no closed tabs to reopen.
-  const [state, dispatch] = useReducer(workspaceReducer, initialTabs, (tabs): WorkspaceState =>
-    getSetting(privacyModeSetting) ? { ...tabs, closedTabsOff: true } : tabs);
+  // A tab moved here is shown at once: panes waiting for their tab to be shown start connecting.
+  const [state, dispatch] = useReducer(workspaceReducer, initialTabs, (initial): WorkspaceState => {
+    const tabs = queueShownTab(initial);
+    return getSetting(privacyModeSetting) ? { ...tabs, closedTabsOff: true } : tabs;
+  });
   const { tabs, activeId } = state;
   useEffect(() => dispatch({ type: "keepClosedTabs", keep: !privacyMode }), [privacyMode]);
   const [resourceHistories] = useState<ResourceHistories>(() => new Map());
