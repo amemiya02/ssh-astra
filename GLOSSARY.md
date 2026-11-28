@@ -159,6 +159,10 @@ _Avoid_: Background connection, headless session
 
 ### Carrying data between computers
 
+**In-terminal transfer**:
+A file transfer started by a command on the Host (`tsz`, later `trz`, `rz`, `sz`) and carried through the Terminal's own byte stream, not over SFTP. While it runs, the Terminal shows progress text instead of its output, and Ctrl-C stops it.
+_Avoid_: Zmodem transfer
+
 **Backup**:
 A passphrase-encrypted file holding the Hosts, Groups, Tags, Snippets, Bookmarks and portable settings, without any credentials.
 _Avoid_: Export (that is the unencrypted Host list export)

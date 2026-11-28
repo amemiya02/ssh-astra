@@ -28,8 +28,10 @@ import { probeRemotePaths } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import {
   answerAgentScreen,
+  answerTransferQuestion,
   closeTerminal,
   isUp,
+  pickTerminalOutputDirectory,
   resizeTerminal,
   saveClipboardImage,
   writeTerminal,
@@ -719,6 +721,14 @@ export function TerminalSurface({
       }
       if (event.type === "agentReviewClosed") {
         dismissAgentReview(event.id);
+        return;
+      }
+      if (event.type === "inTerminalTransfer") {
+        const { requestId } = event.question;
+        void pickTerminalOutputDirectory(tRef.current("terminal.inTerminalTransfer.downloadTitle"))
+          .catch(() => null)
+          .then((path) => answerTransferQuestion(requestId, path))
+          .catch(() => undefined);
         return;
       }
       if (event.type === "agentScreen") {

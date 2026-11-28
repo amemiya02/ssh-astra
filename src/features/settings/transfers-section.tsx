@@ -1,6 +1,10 @@
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { showToast } from "@/features/toasts/toastStore";
 import { concurrencyChoices, transferSetting } from "@/features/transfers/transfer-settings";
+import { readCommandError } from "@/lib/ipc/connect";
+import { pickTerminalOutputDirectory } from "@/lib/ipc/terminal";
 import { useSetting } from "@/lib/storage";
 import { SettingRow } from "./SettingRow";
 import { settingRows } from "./setting-rows";
@@ -21,6 +25,17 @@ export function TransfersSection() {
     { value: "on", label: t("settings.on") },
     { value: "off", label: t("settings.off") },
   ];
+  const downloads = settingRows.inTerminalDownloadDirectory;
+  const downloadFolder = settings.inTerminalDownloadDirectory;
+  const chooseDownloadFolder = async () => {
+    try {
+      const folder = await pickTerminalOutputDirectory(t(downloads.title));
+      if (folder !== null) setSettings({ ...settings, inTerminalDownloadDirectory: folder });
+    } catch (error) {
+      const { message } = readCommandError(error);
+      showToast((translate) => translate("settings.transfers.inTerminalDownloadDirectory.failed", { message }), "error");
+    }
+  };
   return (
     <>
       <SettingRow setting={settingRows.concurrency}>
@@ -68,6 +83,21 @@ export function TransfersSection() {
           options={onOff}
           onChange={(value) => setSettings({ ...settings, skipIdentical: value === "on" })}
         />
+      </SettingRow>
+      <SettingRow setting={downloads}>
+        <div className="flex min-w-0 max-w-72 flex-wrap items-center justify-end gap-2">
+          <span className="text-muted-foreground w-full truncate text-right text-xs" title={downloadFolder ?? undefined}>
+            {downloadFolder ?? t("settings.transfers.inTerminalDownloadDirectory.ask")}
+          </span>
+          <Button variant="outline" size="sm" onClick={() => void chooseDownloadFolder()}>
+            {t("settings.transfers.inTerminalDownloadDirectory.choose")}
+          </Button>
+          {downloadFolder && (
+            <Button variant="ghost" size="sm" onClick={() => setSettings({ ...settings, inTerminalDownloadDirectory: null })}>
+              {t("settings.transfers.inTerminalDownloadDirectory.reset")}
+            </Button>
+          )}
+        </div>
       </SettingRow>
     </>
   );
