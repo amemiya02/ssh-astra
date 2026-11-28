@@ -208,7 +208,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       }
       endMove();
     });
-  }, incomingTabMoveFailed), [beginMove, endMove]);
+  }, incomingTabMoveFailed), [beginMove, dispatch, endMove]);
 
   const refuseMove = (reason: DragOutRefusal) => showToast((t) => t(`tabs.moveRefused.${reason}`));
 

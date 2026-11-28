@@ -189,7 +189,10 @@ describe("TabStrip: tmux view", () => {
       "vim (tmux window)", "logs (tmux window)",
     ]);
     expect(tab("gw").closest("[data-tmux-group]")).toBeNull();
-    act(() => group.querySelector<HTMLButtonElement>('button[aria-label="Close logs"]')!.click());
+    expect(group.querySelector('button[aria-label="Close logs"]')).not.toBeNull();
+    act(() => {
+      tab(tmuxTabId("g", 2)).dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    });
     // The close goes to tmux (`tmuxRequestFor`); the tab goes once tmux closes the window.
     expect(actions).toEqual([{ type: "close", id: tmuxTabId("g", 2) }]);
     expect(tab(tmuxTabId("g", 2))).toBeTruthy();
