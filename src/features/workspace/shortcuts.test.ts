@@ -154,6 +154,43 @@ describe("pane layout shortcuts", () => {
   });
 });
 
+describe("focus by direction shortcuts", () => {
+  const arrows = [
+    ["ArrowLeft", "left", "focusPaneLeft", "←"],
+    ["ArrowRight", "right", "focusPaneRight", "→"],
+    ["ArrowUp", "up", "focusPaneUp", "↑"],
+    ["ArrowDown", "down", "focusPaneDown", "↓"],
+  ] as const;
+
+  it.each([
+    ["mac", { ctrlKey: true, metaKey: true }, "⌃⌘"],
+    ["other", { altKey: true, shiftKey: true }, "Alt+Shift+"],
+  ] as const)("moves focus with arrows from a focused Terminal on %s", (platform, mods, prefix) => {
+    for (const [code, direction, name, label] of arrows) {
+      expect(matchShortcut(chord(code, mods), platform)).toEqual({ type: "focusPaneInDirection", direction });
+      expect(shortcutLabel(name, platform)).toBe(prefix + label);
+    }
+  });
+
+  it.each(["mac", "other"] as const)("takes no chord another default binds on %s", (platform) => {
+    // Restoring a default reports every other action already on its chord, pane swaps included.
+    for (const [, , name] of arrows) expect(editShortcut(platform, {}, name, undefined)).toEqual({ overrides: {} });
+  });
+
+  it("can be rebound, freeing the default chord", () => {
+    const rebound = editShortcut("mac", {}, "focusPaneLeft", { code: "KeyH", key: "h", mods: ["ctrl", "meta"] });
+    if (!("overrides" in rebound)) throw new Error("unexpected conflict");
+    const resolved = resolveShortcuts("mac", rebound.overrides);
+    expect(matchShortcut(chord("h", { ctrlKey: true, metaKey: true }), resolved)).toEqual({ type: "focusPaneInDirection", direction: "left" });
+    expect(matchShortcut(chord("ArrowLeft", { ctrlKey: true, metaKey: true }), resolved)).toBeNull();
+  });
+
+  it("reports the swap it would displace when rebound onto a swap chord", () => {
+    const swapLeft = { code: "ArrowLeft", key: "ArrowLeft", mods: ["meta", "alt"] } as const;
+    expect(editShortcut("mac", {}, "focusPaneLeft", swapLeft)).toEqual({ conflicts: ["swapPaneLeft"] });
+  });
+});
+
 describe("shortcutLabel", () => {
   it("shows each platform's own notation", () => {
     expect(shortcutLabel("newTab", "mac")).toBe("⌘T");

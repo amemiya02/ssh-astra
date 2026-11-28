@@ -45,7 +45,7 @@ import { paneNeighbors } from "@/features/workspace/pane-layout";
 import { privacyModeSetting, togglePrivacyMode } from "@/features/workspace/privacy-mode";
 import { QuitConfirmation } from "@/features/workspace/QuitConfirmation";
 import { useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
-import { currentPlatform, paneSwapShortcuts, shortcutLabel, type WorkspaceCommand } from "@/features/workspace/shortcuts";
+import { currentPlatform, paneFocusShortcuts, paneSwapShortcuts, shortcutLabel, type WorkspaceCommand } from "@/features/workspace/shortcuts";
 import { TabPanels } from "@/features/workspace/TabPanels";
 import { ConflictDialog } from "@/features/transfers/ConflictDialog";
 import { TriggerSendDialog } from "@/features/terminal/TriggerSendDialog";
@@ -537,6 +537,14 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
           shortcut: shortcutLabel("toggleMaximizePane", shortcuts),
           run: () => dispatch({ type: "toggleMaximizePane" }),
         },
+        ...paneFocusShortcuts
+          .filter(({ direction }) => neighbors[direction])
+          .map(({ name, direction }): PaletteAction => ({
+            id: `workspace.${name}`,
+            title: t(`tabs.${name}`),
+            shortcut: shortcutLabel(name, shortcuts),
+            run: () => dispatch({ type: "focusPaneInDirection", direction }),
+          })),
         ...paneSwapShortcuts
           .filter(({ direction }) => neighbors[direction])
           .map(({ name, direction }): PaletteAction => ({
@@ -565,6 +573,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       case "cycleTab":
         return dispatch({ type: "cycle", step: command.step });
       case "toggleMaximizePane":
+      case "focusPaneInDirection":
       case "swapPane":
         return dispatch(command);
       case "cyclePane":
