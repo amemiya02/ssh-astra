@@ -277,6 +277,17 @@ describe("matchTerminalShortcut", () => {
   });
 });
 
+describe("Paste selection", () => {
+  it("is Cmd+Shift+V on macOS and Ctrl+Alt+Shift+V elsewhere, leaving Ctrl+Shift+V to the clipboard paste", () => {
+    expect(matchTerminalShortcut(chord("V", { metaKey: true, shiftKey: true }), "mac")).toBe("pasteSelection");
+    expect(matchTerminalShortcut(chord("V", { ctrlKey: true, altKey: true, shiftKey: true }), "other")).toBe("pasteSelection");
+    expect(matchTerminalShortcut(chord("V", { ctrlKey: true, shiftKey: true }), "other")).toBeNull();
+    expect(matchTerminalShortcut(chord("v", { ctrlKey: true }), "other")).toBeNull();
+    expect(shortcutLabel("pasteSelection", "mac")).toBe("⇧⌘V");
+    expect(shortcutLabel("pasteSelection", "other")).toBe("Ctrl+Alt+Shift+V");
+  });
+});
+
 describe("Command mark shortcuts", () => {
   const arrow = (key: "ArrowUp" | "ArrowDown", mods: Partial<Omit<KeyChord, "key" | "code">>) => chord(key, mods, key);
 

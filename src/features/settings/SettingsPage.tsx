@@ -16,7 +16,7 @@ function availableRows() {
   const mac = currentPlatform() === "mac";
   return [...Object.values(settingRows), ...shortcutRows.values()].filter((row) =>
     settingsPageSections.some(({ id }) => id === row.category) &&
-    (row !== settingRows.openSshSync || isTauri()) && (row !== settingRows.optionAsMeta || mac)
+    (row !== settingRows.openSshSync || isTauri()) && (row !== settingRows.optionAsMeta || mac) && (row !== settingRows.ctrlCCopies || !mac)
   );
 }
 

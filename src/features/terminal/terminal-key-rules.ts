@@ -34,7 +34,9 @@ export type KeyRuleAction =
   | "lineStart"
   | "lineEnd"
   /** Option as Meta: Esc, then the key without Option. */
-  | "meta";
+  | "meta"
+  /** Windows and Linux, `ctrlCCopies` on: Ctrl+C copies the selection (and clears it) instead of interrupting. */
+  | "copySelection";
 
 /** What the rules know about the Terminal besides the key. */
 export interface KeyRuleContext {
@@ -44,9 +46,15 @@ export interface KeyRuleContext {
   alternateScreen: boolean;
   /** The program asked for application cursor keys (DECCKM). */
   applicationCursorKeys: boolean;
+  /** The `ctrlCCopies` Terminal setting (Windows and Linux). */
+  ctrlCCopies: boolean;
+  /** Text is selected in the Terminal. */
+  hasSelection: boolean;
 }
 
-const plainShell: KeyRuleContext = { optionAsMeta: false, alternateScreen: false, applicationCursorKeys: false };
+const plainShell: KeyRuleContext = {
+  optionAsMeta: false, alternateScreen: false, applicationCursorKeys: false, ctrlCCopies: false, hasSelection: false,
+};
 
 /** The parts of a `KeyboardEvent` the rules read. */
 export type KeyRuleEvent = Pick<KeyboardEvent,
@@ -113,6 +121,12 @@ export const terminalKeyRules: readonly KeyRule[] = [
       (event.shiftKey && (/^Digit\d$/.test(event.code) || event.code === "Space"))
     ),
     action: "inputMethodText",
+  },
+  {
+    // Only with a selection, so Ctrl+C still interrupts whenever nothing is selected.
+    platforms: ["windows", "other"],
+    matches: (event, { ctrlCCopies, hasSelection }) => ctrlCCopies && hasSelection && chord("KeyC", "ctrlKey")(event),
+    action: "copySelection",
   },
   // macOS text editing keys. xterm sends Esc [1;3D for Option+Left, which shells don't bind, and nothing for Cmd+Left.
   { platforms: ["mac"], matches: chord("ArrowLeft", "altKey"), action: "wordLeft" },

@@ -46,6 +46,7 @@ describe("terminal preferences", () => {
     expect(prefs.commandFixes).toBe(true);
     expect(prefs.exitBehavior).toBe("keep");
     expect(prefs.optionAsMeta).toBe(false);
+    expect(prefs.ctrlCCopies).toBe(false);
     expect(prefs.stickyCommandExclude).toEqual(expect.arrayContaining(["clear", "less", "man", "vim"]));
   });
 
@@ -71,6 +72,11 @@ describe("terminal preferences", () => {
   it("keeps Option as Meta when it was turned on and repairs a damaged value", async () => {
     expect((await openSettings(memoryBackend({ terminal: { optionAsMeta: true } }))).get(terminalSetting).optionAsMeta).toBe(true);
     expect((await openSettings(memoryBackend({ terminal: { optionAsMeta: "yes" } }))).get(terminalSetting).optionAsMeta).toBe(false);
+  });
+
+  it("keeps Ctrl+C copying when it was turned on and repairs a damaged value", async () => {
+    expect((await openSettings(memoryBackend({ terminal: { ctrlCCopies: true } }))).get(terminalSetting).ctrlCCopies).toBe(true);
+    expect((await openSettings(memoryBackend({ terminal: { ctrlCCopies: 1 } }))).get(terminalSetting).ctrlCCopies).toBe(false);
   });
 
   it("survives a restart", async () => {
@@ -101,6 +107,7 @@ describe("terminal preferences", () => {
       },
       copyOnSelect: false,
       optionAsMeta: true,
+      ctrlCCopies: true,
       rightClick: "copyOrPaste" as const,
       linkOpen: "modifierClick" as const,
       clipboardWrites: "always" as const,

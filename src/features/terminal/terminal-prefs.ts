@@ -40,6 +40,11 @@ export interface TerminalPrefs {
   /** macOS: Option types Meta (Esc + the key, `terminal-key-rules.ts`) instead of its own characters. */
   optionAsMeta: boolean;
   /**
+   * Windows and Linux: Ctrl+C copies the selection when there is one (`terminal-key-rules.ts`);
+   * with nothing selected it still interrupts.
+   */
+  ctrlCCopies: boolean;
+  /**
    * What a right-click in a Terminal does (`XtermView`). A program that reports the mouse gets the
    * click instead, unless Shift is held (`xterm-mouse.ts`). Replaced the old `rightClickPaste` switch.
    */
@@ -165,6 +170,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   inlineImages: true,
   copyOnSelect: true,
   optionAsMeta: false,
+  ctrlCCopies: false,
   rightClick: "menu",
   clipboardWrites: "focused",
   linkOpen: "click",
@@ -237,6 +243,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs |
     inlineImages: bool(raw.inlineImages, d.inlineImages),
     copyOnSelect: bool(raw.copyOnSelect, d.copyOnSelect),
     optionAsMeta: bool(raw.optionAsMeta, d.optionAsMeta),
+    ctrlCCopies: bool(raw.ctrlCCopies, d.ctrlCCopies),
     // Before the four actions, a switch: on pasted, off opened the menu.
     rightClick: terminalRightClickModes.find((mode) => mode === raw.rightClick) ??
       (raw.rightClickPaste === true ? "paste" : d.rightClick),

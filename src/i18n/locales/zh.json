@@ -1146,7 +1146,8 @@
     },
     "menu": {
       "label": "终端菜单",
-      "clear": "清屏"
+      "clear": "清屏",
+      "pasteSelection": "粘贴选区"
     },
     "search": {
       "label": "在终端中查找",
@@ -1438,6 +1439,7 @@
         "find": "在终端中查找",
         "commandHistory": "命令历史",
         "completionList": "补全列表",
+        "pasteSelection": "粘贴选区",
         "previousCommand": "跳到上一条命令",
         "nextCommand": "跳到下一条命令",
         "selectToPreviousCommand": "选中到上一条命令",
@@ -1673,6 +1675,10 @@
       "optionAsMeta": {
         "label": "将 Option 用作 Meta 键",
         "description": "按 Option 加某个键时发送 Esc 和该键，用于 Option+B 等 shell 和 Emacs 快捷键。开启后在终端中不能再用 Option 输入 ∫、é 等字符。"
+      },
+      "ctrlCCopies": {
+        "label": "Ctrl+C 复制选区",
+        "description": "有选中的文字时，Ctrl+C 复制它并取消选择；没有选区时，Ctrl+C 仍然中断正在运行的程序。"
       },
       "copyOnSelect": {
         "label": "选中即复制",

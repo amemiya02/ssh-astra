@@ -63,7 +63,9 @@ describe("terminalKeyRule", () => {
   });
 });
 
-const shell: KeyRuleContext = { optionAsMeta: false, alternateScreen: false, applicationCursorKeys: false };
+const shell: KeyRuleContext = {
+  optionAsMeta: false, alternateScreen: false, applicationCursorKeys: false, ctrlCCopies: false, hasSelection: false,
+};
 const fullScreen: KeyRuleContext = { ...shell, alternateScreen: true };
 
 /** What a key types after its rule: `undefined` leaves the key to xterm. */
@@ -122,6 +124,36 @@ describe("line editing keys on Windows and Linux", () => {
     expect(terminalKeyRule(key({ ...left, metaKey: true }), "other")).toBeUndefined();
     expect(terminalKeyRule(key({ ...left, altKey: true }), "windows")).toBeUndefined();
     expect(terminalKeyRule(key({ ...left, ctrlKey: true }), "mac")).toBeUndefined();
+  });
+});
+
+describe("Ctrl+C copies a selection on Windows and Linux", () => {
+  const ctrlC = { key: "c", code: "KeyC", keyCode: 67, ctrlKey: true };
+  const copies = { ...shell, ctrlCCopies: true, hasSelection: true };
+
+  it.each(["windows", "other"] as const)("copies while something is selected on %s", (platform) => {
+    expect(terminalKeyRule(key(ctrlC), platform, copies)).toBe("copySelection");
+    expect(typed(ctrlC, platform, copies)).toBeUndefined();
+    // A full-screen program's selection is the app's too.
+    expect(terminalKeyRule(key(ctrlC), platform, { ...copies, alternateScreen: true })).toBe("copySelection");
+  });
+
+  it.each(["windows", "other"] as const)("interrupts with nothing selected on %s", (platform) => {
+    expect(terminalKeyRule(key(ctrlC), platform, { ...copies, hasSelection: false })).toBeUndefined();
+  });
+
+  it.each(["windows", "other"] as const)("is off by default on %s", (platform) => {
+    expect(terminalKeyRule(key(ctrlC), platform, { ...shell, hasSelection: true })).toBeUndefined();
+  });
+
+  it("leaves other chords and composing keys alone", () => {
+    expect(terminalKeyRule(key({ ...ctrlC, shiftKey: true }), "other", copies)).toBeUndefined();
+    expect(terminalKeyRule(key({ ...ctrlC, altKey: true }), "windows", copies)).toBeUndefined();
+    expect(terminalKeyRule(key({ ...ctrlC, keyCode: 229, isComposing: true }), "other", copies)).toBe("inputMethod");
+  });
+
+  it("never applies on macOS, where Cmd+C copies", () => {
+    expect(terminalKeyRule(key(ctrlC), "mac", copies)).toBeUndefined();
   });
 });
 
@@ -191,10 +223,10 @@ describe("key rules and shortcuts", () => {
 
   it.each(platforms)("never takes a key the shortcut table binds on %s", (platform) => {
     const table = platform === "mac" ? "mac" : "other";
-    const context = { ...shell, optionAsMeta: true };
+    const context = { ...shell, optionAsMeta: true, ctrlCCopies: true, hasSelection: true };
     const taken = chords.filter((chord) => {
       const action = terminalKeyRule(chord, platform, context);
-      return action !== undefined && keyRuleSequence(action, chord, context) !== undefined;
+      return action === "copySelection" || (action !== undefined && keyRuleSequence(action, chord, context) !== undefined);
     });
     expect(taken.length).toBeGreaterThan(0);
     const conflicts = taken.filter((chord) =>
