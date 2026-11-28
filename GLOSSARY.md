@@ -57,6 +57,10 @@ _Avoid_: Macro, script, quick command
 Command lines the app records locally for each saved Host after the user runs them in a Terminal.
 _Avoid_: Shell history, which belongs to the shell
 
+**Command mark**:
+The place of one executed command in a Terminal's screen history: its prompt, command line, directory, where its output starts and ends, its start and end times and its exit code. It exists only while Shell integration is available, and goes away when its lines are trimmed from the screen history.
+_Avoid_: Block, cell
+
 **Local terminal**:
 A Terminal running a shell on the user's own machine, with no Connection.
 _Avoid_: Local session

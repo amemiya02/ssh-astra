@@ -1,6 +1,7 @@
 import { SerializeAddon } from "@xterm/addon-serialize";
 import type { Terminal as XTerm } from "@xterm/xterm";
 import { createStore } from "zustand/vanilla";
+import type { CommandMarkSnapshot } from "@/features/terminal/command-marks";
 import type { TrackedShell } from "@/features/terminal/shellIntegration";
 import { terminalOutputs } from "@/features/terminal/terminal-outputs";
 import { isTemporaryHost } from "@/lib/ipc/hosts";
@@ -13,6 +14,7 @@ type TerminalState = {
   local?: { shellProgram: string; wslDistribution: string | null; shellFallback: boolean };
   generation?: number;
   shell?: TrackedShell;
+  marks?: CommandMarkSnapshot[];
 };
 
 interface MovedPane extends TerminalState {
@@ -177,13 +179,19 @@ export function movedTerminalReady(paneId: string): Promise<void> | undefined {
   return incoming.ready;
 }
 
-export async function restoreTerminalScreen(xterm: XTerm, moved: MovedPane, signal: AbortSignal): Promise<void> {
+type MovedScreen = Pick<MovedPane, "grid" | "screen" | "scrollOffset">;
+
+/** `onScreen` runs once the screen is written at its original size, before it reflows to this Window's. */
+export async function restoreTerminalScreen(
+  xterm: XTerm, moved: MovedScreen, signal: AbortSignal, onScreen?: () => void,
+): Promise<void> {
   const { cols, rows } = xterm;
   const visible = Boolean(xterm.element?.offsetWidth);
   xterm.options.disableStdin = true;
   xterm.resize(moved.grid.cols, moved.grid.rows);
   await new Promise<void>((resolve) => xterm.write(moved.screen, resolve));
   signal.throwIfAborted();
+  onScreen?.();
   if (visible) xterm.resize(cols, rows);
   xterm.scrollToLine(xterm.buffer.active.baseY - moved.scrollOffset);
   xterm.options.disableStdin = false;
