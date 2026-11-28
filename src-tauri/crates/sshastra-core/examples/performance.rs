@@ -381,6 +381,11 @@ impl RemoteFs for CountedRemote {
         self.inner.transfer_connection_lost(error)
     }
 
+    fn open_handle_limit(&self) -> BoxFuture<'_, Option<usize>> {
+        self.ledger
+            .time("remote open_handle_limit", self.inner.open_handle_limit())
+    }
+
     fn home(&self) -> BoxFuture<'_, FsResult<String>> {
         self.ledger.time("remote home", self.inner.home())
     }

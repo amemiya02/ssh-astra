@@ -35,7 +35,8 @@ plain_port=$(docker compose -f "$compose_file" port ssh 22)
 delayed_port=$(docker compose -f "$compose_file" --profile performance port delayed 22)
 cargo run --locked --manifest-path src-tauri/Cargo.toml --release -p sshastra-core \
   --example performance -- list "${plain_port##*:}" "${delayed_port##*:}"
-docker compose -f "$compose_file" --profile performance down --rmi all
+docker compose -f "$compose_file" --profile performance down
+docker image rm "$SSHASTRA_IT_PROJECT-sshd"
 ```
 
 ### Results
@@ -166,3 +167,23 @@ Measured on 2026-11-28 on the Apple M2 with 24 GiB RAM, macOS 27.3, Docker Engin
 1. **Large files (≥ 80% of `scp`):** keep at least 2 MiB of writes in flight per upload, for example 64 requests with `russh-sftp` `Config.max_concurrent_writes`, writes up to the server's advertised `limits@openssh.com` length, or both. Size the copy loop's chunk to whole writes: each 256 KiB chunk now becomes eight full writes and one small remainder (1,152 writes for 32 MiB). A 16 MiB receive window is a smaller gain for downloads on slow links. Only the 100 ms upload is below target today, and the change measured above it. Buffers in flight exist only while a file uploads, so idle memory is unaffected.
 2. **Small files in parallel:** run several files of a folder at once on the shared SFTP session. 16 in flight measured 8 to 31 times faster than TransferQueue at 100 ms, and well under the 10 s target on loopback even under heavy load. Cut sequential requests per file too. Send close without waiting for the write's reply, take destination existence from one listing of the target folder instead of a `stat` per file, skip the staging `lstat` when no partial is recorded, and stop reading at the known size instead of probing for the end.
 3. **Packed folder transfer:** worthwhile only with latency. At 100 ms, an archive stream moved 1,000 files in about 1 s, compared with 27–45 s for 16 files in flight. On loopback it gained nothing. Build it after parallel transfers, then measure again with `pnpm performance:transfers`.
+
+### Parallel files in a folder
+
+A folder's transfer copies up to the concurrency setting's number of its files at once (default 3), fewer when the server's `limits@openssh.com` handle limit would not fit every running transfer. While it is the only transfer running, one listing of each destination folder replaces a `stat` of each destination file and an `lstat` of its staging sibling (a new folder needs no listing), and each file copies the size the walk found instead of reading until the end. That leaves three requests per uploaded file (exclusive create, close after the write, rename into place) and two per downloaded file (open, read).
+
+Measured with one round of `pnpm performance:transfers` on the Apple M2 before and after the change. Before is `dac86a3` on the plain link only; the 100 ms before column is the #244 round above (`20353e9`, same queue code for small files). After is `53c0ea8` on both links, at the default concurrency of 3. Other agents' builds ran throughout: the plain link's SFTP `stat` round trip was 0.38 ms before (load average 28) and 1.17 ms after (load average 69), so the plain columns compare best through "vs `scp`", measured in the same round. Round trips per file divide the time per file by that `stat` round trip; #244 did not record it for its 100 ms round.
+
+| 1,000 × 1 KiB | Plain before | Plain after | 100 ms before | 100 ms after |
+| --- | --- | --- | --- | --- |
+| Upload, seconds | 2.8 | 4.0 | 827.5 | 148.8 |
+| Upload, round trips per file | 7.4 | 3.4 | — | 1.4 |
+| Upload vs `scp`, same round | 39% | 44% | 61% | 293% |
+| Download, seconds | 1.1 | 2.9 | 351.6 | 78.6 |
+| Download, round trips per file | 4.1 | 2.5 | — | 0.7 |
+| Download vs `scp`, same round | 112% | 116% | 178% | 552% |
+
+- At 100 ms the queue is 5.6 times faster up and 4.5 times faster down, and beats `scp` and `sftp` in both directions. It is still slower than the SFTP library with 16 files in flight (20 s and 27 s in the same round), which is what a higher concurrency setting buys.
+- On loopback both directions stay within the 10 s target, also under the heavy load of the after round. There the server, not round trips, set the pace: each request took 3 to 5 ms against a 1.2 ms `stat`, and the library with one file at a time took about as long as the queue (3.7 s up, 3.4 s down).
+- The 32 MiB file copies as one file, as before. Its plain numbers fell with the load in the after round as much as the bare library's (26 MiB/s against 125 MiB/s before); at 100 ms it measured 3.6 MiB/s, as in #244.
+- The write's reply still arrives before the close is sent: `russh-sftp` waits for every write before closing a file.

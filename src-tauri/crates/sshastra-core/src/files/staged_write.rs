@@ -72,6 +72,22 @@ impl Side {
         }
     }
 
+    /// Lists without following symlinks where that saves requests.
+    pub(super) async fn list_dir_no_follow(&self) -> FsResult<Vec<FileEntry>> {
+        match self {
+            Self::Local(fs, path) => fs.list_dir(path).await,
+            Self::Remote(fs, path, ..) => fs.list_dir_no_follow(path).await,
+        }
+    }
+
+    /// The last component of the path.
+    pub(super) fn file_name(&self) -> Option<&str> {
+        match self {
+            Self::Local(_, path) => path.file_name()?.to_str(),
+            Self::Remote(_, path, ..) => path.rsplit('/').next(),
+        }
+    }
+
     async fn open_read_at(&self, offset: u64) -> FsResult<FileReader> {
         match self {
             Self::Local(fs, path) => fs.open_read_at(path, offset).await,
@@ -519,7 +535,12 @@ impl<'a> StagedWrite<'a> {
 
     /// Give the writable path a unique name before reading or changing existing
     /// bytes. Other processes can claim only quiescent files at the shared name.
-    pub(super) async fn claim(&mut self, previous: Option<&Partial>) -> FsResult<()> {
+    /// `skip_parked` says the caller knows nothing is parked at that name.
+    pub(super) async fn claim(
+        &mut self,
+        previous: Option<&Partial>,
+        skip_parked: bool,
+    ) -> FsResult<()> {
         if let Some(previous) = previous.filter(|p| p.parked_stat.is_none()) {
             let owned = previous.at(&self.temp);
             match owned.lstat().await {
@@ -531,6 +552,9 @@ impl<'a> StagedWrite<'a> {
                 Err(FsError::NotFound(_)) => {}
                 Err(e) => return Err(e),
             }
+        }
+        if skip_parked {
+            return Ok(());
         }
         match self.parked.lstat().await {
             Ok(stat) if matches!(stat.kind, FileKind::File | FileKind::Symlink) => {}

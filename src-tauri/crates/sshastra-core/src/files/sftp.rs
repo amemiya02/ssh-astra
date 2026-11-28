@@ -24,6 +24,7 @@ use crate::ssh::{BoxFuture, Connection};
 /// Seconds to wait for each SFTP reply; slow links list big directories.
 const REQUEST_TIMEOUT_SECS: u64 = 30;
 const POSIX_RENAME: &str = "posix-rename@openssh.com";
+const LIMITS: &str = "limits@openssh.com";
 const NAME_SEARCH_LIMIT: usize = 1_000;
 const SFTP_READ_CHUNK: usize = 32 * 1024;
 
@@ -33,6 +34,7 @@ const SFTP_READ_CHUNK: usize = 32 * 1024;
 pub struct SftpFs {
     session: Arc<SftpSession>,
     rename_session: OnceCell<Option<RawSftpSession>>,
+    handle_limit: OnceCell<Option<usize>>,
     connection: Arc<Connection>,
 }
 
@@ -286,6 +288,7 @@ impl SftpFs {
         Ok(Self {
             session: Arc::new(session),
             rename_session: OnceCell::new(),
+            handle_limit: OnceCell::new(),
             connection,
         })
     }
@@ -350,6 +353,25 @@ impl SftpFs {
         }
     }
 
+    /// The high-level session keeps the server's limits to itself, so ask
+    /// on a short-lived channel of our own. `None` if the server does not say.
+    async fn query_handle_limit(&self) -> Option<usize> {
+        let session = self.raw_session().await.ok()?;
+        let limit = async {
+            let version = session.init().await.ok()?;
+            if version.extensions.get(LIMITS).map(String::as_str) != Some("1") {
+                return None;
+            }
+            let limits = session.limits().await.ok()?;
+            usize::try_from(limits.max_open_handles)
+                .ok()
+                .filter(|&n| n > 0)
+        }
+        .await;
+        let _ = session.close_session();
+        limit
+    }
+
     async fn posix_rename(&self, session: &RawSftpSession, from: &str, to: &str) -> FsResult<()> {
         let payload =
             russh_sftp::ser::to_bytes(&(from, to)).map_err(|e| FsError::Protocol(e.to_string()))?;
@@ -408,6 +430,15 @@ impl RemoteFs for SftpFs {
             .get_ref()
             .and_then(|inner| inner.downcast_ref::<SftpError>())
             .is_some_and(|error| connection_was_lost(&self.connection, error))
+    }
+
+    fn open_handle_limit(&self) -> BoxFuture<'_, Option<usize>> {
+        Box::pin(async move {
+            *self
+                .handle_limit
+                .get_or_init(|| self.query_handle_limit())
+                .await
+        })
     }
 
     fn home(&self) -> BoxFuture<'_, FsResult<String>> {
