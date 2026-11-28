@@ -230,7 +230,7 @@ vi.mock("@/features/terminal/XtermView", async (importOriginal) => {
 });
 
 const host: Host = {
-  id: "test-host", name: "Test Host", address: "example.com", port: 22, user: "deploy",
+  id: "test-host", name: "Test Host", address: "deploy-box.lan", port: 22, user: "deploy",
   auth: { type: "password" }, jumpHost: null, groupId: null, forwards: [],
 };
 let savedHosts: Host[] = [];
@@ -1891,7 +1891,7 @@ const paletteOptions = () => [...dialog()!.querySelectorAll<HTMLElement>('[role=
 
 it("opens a Temporary Host from an empty Home and discards it when its last tab closes", async () => {
   await render(emptyTabs);
-  const target = "deploy@[2001:db8::1]:2222";
+  const target = "deploy@[fd00:abcd::1]:2222";
   await search(homeSearch(), target);
   expect(document.body.textContent).toContain(`Connect to ${target}`);
   await enter(homeSearch());
@@ -1904,12 +1904,12 @@ it("opens a Temporary Host from an empty Home and discards it when its last tab 
   expect(opens()).toHaveLength(1);
   const { hostId: id, onPrompt } = opens()[0]!;
   expect(vi.mocked(invoke)).toHaveBeenCalledWith("temporary_host_create", {
-    target: { address: "2001:db8::1", user: "deploy", port: 2222 },
+    target: { address: "fd00:abcd::1", user: "deploy", port: 2222 },
   });
   expect(JSON.stringify(settingsFile)).not.toContain(id);
 
   await act(async () => onPrompt.onmessage({
-    type: "password", id: 1, host: "2001:db8::1", user: "deploy", retry: false, canSave: false,
+    type: "password", id: 1, host: "fd00:abcd::1", user: "deploy", retry: false, canSave: false,
   }));
   expect(dialog()?.querySelector('[role="checkbox"]')).toBeNull();
   expect(dialog()?.textContent).not.toContain("keychain");
@@ -1922,12 +1922,14 @@ it("opens a Temporary Host from an empty Home and discards it when its last tab 
   expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "host_save")).toBe(false);
 
   await clickButton("Privacy mode");
-  expect(container?.innerHTML).not.toContain("2001:db8::1");
+  expect(container?.innerHTML).not.toContain("fd00:abcd::1");
   expect(container?.innerHTML).not.toContain("deploy@");
-  await clickButton("Close Temporary Host");
+  const shown = document.getElementById(tabIds()[0]!)!.getAttribute("aria-label")!.replace(/ \(.*\)$/, "");
+  expect(shown).toMatch(/^\[2001:db8(:[0-9a-f]{1,4}){6}\]:2222$/);
+  await clickButton(`Close ${shown}`);
   await clickButton("Close", dialog()!);
   expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("temporary_host_forget", { hostId: id });
-  await clickButton("Close SFTP · Temporary Host");
+  await clickButton(`Close SFTP · ${shown}`);
   expect(vi.mocked(invoke)).toHaveBeenCalledWith("temporary_host_forget", { hostId: id });
   expect(document.body.textContent).toContain("No Hosts yet");
 
@@ -2170,7 +2172,7 @@ it("shows Host details in Home list rows and opens the exact match from search",
     const row = hostButton(scope, gateway.name);
     expect(row.querySelector('[data-host-icon="ubuntu"]')).not.toBeNull();
     expect(row.querySelector(".bg-ansi-magenta")).not.toBeNull();
-    expect(row.textContent).toContain("deploy@example.com:2222");
+    expect(row.textContent).toContain("deploy@deploy-box.lan:2222");
     expect(row.textContent).toContain("West Coast");
     expect(row.textContent).toContain("Production");
     expect(row.textContent).toContain("Connected");
@@ -2182,6 +2184,12 @@ it("shows Host details in Home list rows and opens the exact match from search",
   await clickButton("Privacy mode");
   expect(hostButton(home, gateway.name).outerHTML).not.toContain(gateway.address);
   expect(hostButton(home, gateway.name).outerHTML).not.toContain(gateway.user);
+  const standIn = /host-[0-9a-f]{6}\.example\.com:2222/;
+  const [shownTarget] = standIn.exec(hostButton(home, gateway.name).textContent!) ?? [];
+  expect(shownTarget).toBeDefined();
+  const listRow = hostButton(document.querySelector('section[aria-label="Hosts"]')!, gateway.name);
+  expect(listRow.textContent).toContain(shownTarget);
+  expect(listRow.outerHTML).not.toContain(gateway.address);
   await enter(homeSearch());
   expect(vi.mocked(invoke)).toHaveBeenCalledWith("remote_terminal_open", expect.objectContaining({ hostId: gateway.id }));
 });
@@ -2249,7 +2257,7 @@ it("saves a Temporary Host in place after canceling and retrying the Host editor
   await clickButton("Cancel", dialog()!);
   expect(calls("temporary_host_save")).toHaveLength(0);
   expect(hostsStore.getState().tree.hosts).toEqual([]);
-  expect(document.getElementById(tab!)?.getAttribute("aria-label")).toBe("Temporary Host (Connected)");
+  expect(document.getElementById(tab!)?.getAttribute("aria-label")).toMatch(/^host-[0-9a-f]{6}\.example\.com:2200 \(Connected\)$/);
 
   await clickButton("Save as Host", document.querySelector("footer")!);
   await search(document.querySelector<HTMLInputElement>("#host-form-name")!, "Lab");
@@ -2384,23 +2392,26 @@ it("persists privacy mode and lets the status bar and palette toggle it", async 
 
   await render(initialTabs);
   expect(toggle()?.getAttribute("aria-pressed")).toBe("false");
-  expect(status().textContent).toContain("deploy@example.com");
+  expect(status().textContent).toContain("deploy@deploy-box.lan");
 
   await clickButton("Privacy mode", status());
   expect(toggle()?.getAttribute("aria-pressed")).toBe("true");
   expect(status().textContent).toContain(host.name);
   expect(status().innerHTML).not.toContain(host.address);
   expect(status().innerHTML).not.toContain(host.user);
+  const [standIn] = /host-[0-9a-f]{6}\.example\.com/.exec(status().textContent!) ?? [];
+  expect(standIn, "the focused Terminal's address shows its stand-in").toBeDefined();
 
   await unmount();
   await startSettings(settingsBackend);
   await render(initialTabs);
   expect(toggle()?.getAttribute("aria-pressed")).toBe("true");
   expect(status().innerHTML).not.toContain(host.address);
+  expect(status().textContent, "the same address keeps its stand-in for the run").toContain(standIn);
 
   await paletteAction("Turn off privacy mode");
   expect(toggle()?.getAttribute("aria-pressed")).toBe("false");
-  expect(status().textContent).toContain("deploy@example.com");
+  expect(status().textContent).toContain("deploy@deploy-box.lan");
 });
 
 it("starts and stops Broadcast from the palette and ends it when its tab or window closes", async () => {

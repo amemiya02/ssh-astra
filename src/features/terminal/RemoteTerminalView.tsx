@@ -138,7 +138,7 @@ export function RemoteTerminalView({
   const { t } = useTranslation();
   const [privacyMode] = useSetting(privacyModeSetting);
   const temporary = isTemporaryHost(host);
-  const displayHost = { id: host.id, name: workspaceHostName(host, t, privacyMode) };
+  const displayHost = { id: host.id, name: workspaceHostName(host, privacyMode) };
   const [pending, setPending] = useState<PendingPrompt | null>(null);
   const [error, setError] = useState<CommandError | null>(null);
   const [opened, setOpened] = useState(false);

@@ -25,7 +25,7 @@ beforeAll(() => {
 
 const host = (id: string, address: string): Host =>
   ({ id, name: id, address, user: "me", port: 22, tags: [], groupId: null, forwards: [] }) as unknown as Host;
-const web = host("web", "web.example.com");
+const web = host("web", "web.corp.lan");
 const db = host("db", "10.0.0.5");
 
 let root: ReturnType<typeof createRoot>;
@@ -150,14 +150,14 @@ it("explains @ when the focused Terminal has no commands yet", () => {
 });
 
 it("lists the focused Terminal's commands after @, newest first, and jumps to one", () => {
-  const commands = [mark("ssh deploy@web.example.com", 1), mark(null, 2), mark("git status", 3)];
+  const commands = [mark("ssh deploy@web.corp.lan", 1), mark(null, 2), mark("git status", 3)];
   const reveal = vi.fn(() => true);
   const unregister = commandOutlines.register("pane", marksSource(commands, reveal));
   try {
     render({ commandsPaneId: "pane" });
     search("@");
     expect(options().map((node) => node.textContent)).toEqual([
-      "git status", "Unknown command", "ssh deploy@web.example.comFolded",
+      "git status", "Unknown command", "ssh deploy@web.corp.lanFolded",
     ]);
     search("@ git");
     expect(options().map((node) => node.textContent)).toEqual(["git status"]);
@@ -171,16 +171,31 @@ it("lists the focused Terminal's commands after @, newest first, and jumps to on
   }
 });
 
-it("hides addresses in command lines in privacy mode", () => {
+const fakeIpv4 = String.raw`(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}`;
+const fakeName = String.raw`host-[0-9a-f]{6}\.example\.com`;
+
+it("shows stand-ins for addresses in command lines in privacy mode", () => {
   setSetting(privacyModeSetting, true);
-  const unregister = commandOutlines.register("pane", marksSource([mark("ssh deploy@web.example.com && ping 192.168.1.4", 1)]));
+  const unregister = commandOutlines.register("pane", marksSource([mark("ssh deploy@web.corp.lan && ping 192.168.1.4", 1)]));
   try {
     render({ commandsPaneId: "pane" });
     search("@");
-    expect(options()[0]?.textContent).toBe("ssh deploy@[address hidden] && ping [address hidden]Folded");
-    search("@ example");
+    expect(options()[0]?.textContent).toMatch(new RegExp(`^ssh deploy@${fakeName} && ping ${fakeIpv4}Folded$`));
+    search("@ corp");
     expect(options()).toHaveLength(0);
   } finally {
     unregister();
   }
+});
+
+it("shows Host rows and Quick connect with stand-in addresses and no user in privacy mode, still found by the real address", () => {
+  setSetting(privacyModeSetting, true);
+  render();
+  search("10.0.0.5");
+  const row = option("host:db").textContent!;
+  expect(row).toMatch(new RegExp(`db${fakeIpv4}$`));
+  expect(row).not.toContain("me@");
+  expect(row).not.toContain("10.0.0.5");
+  search("root@172.16.0.9");
+  expect(options()[0]?.textContent).toMatch(new RegExp(`^Connect to ${fakeIpv4}$`));
 });

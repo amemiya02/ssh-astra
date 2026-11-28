@@ -84,6 +84,14 @@ describe("forwardStatusText", () => {
     expect(forwardStatusText(socks, en())).toBe("SOCKS localhost:1080");
   });
 
+  it("shows stand-ins for the addresses at both ends in privacy mode, keeping loopback ones", () => {
+    const wide: PortForward = { ...rule("w", 15432), bindAddress: "10.1.2.3", remoteHost: "db.corp.lan" } as PortForward;
+    expect(forwardStatusText(wide, en(), true))
+      .toMatch(/^(192\.0\.2|198\.51\.100|203\.0\.113)\.\d+:15432 → host-[0-9a-f]{6}\.example\.com:5432$/);
+    const socks: PortForward = { id: "s", label: "", autoStart: false, type: "dynamic", bindAddress: "127.0.0.1", bindPort: 1080 };
+    expect(forwardStatusText(socks, en(), true)).toBe("SOCKS localhost:1080");
+  });
+
   it("shows an HTTP CONNECT proxy and its listening port", () => {
     const http: PortForward = { id: "h", label: "", autoStart: false, type: "http", bindAddress: "127.0.0.1", bindPort: 8080 };
     expect(forwardStatusText(http, en())).toBe("HTTP CONNECT localhost:8080");

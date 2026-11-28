@@ -26,8 +26,8 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
         ? 100
         : 0;
   const Direction = { upload: ArrowUp, download: ArrowDown, copy: ArrowRight }[transfer.direction];
-  const sourceName = transfer.sourceHost && workspaceHostName(transfer.sourceHost, t, privacyMode);
-  const targetName = transfer.targetHost && workspaceHostName(transfer.targetHost, t, privacyMode);
+  const sourceName = transfer.sourceHost && workspaceHostName(transfer.sourceHost, privacyMode);
+  const targetName = transfer.targetHost && workspaceHostName(transfer.targetHost, privacyMode);
   const source = sourceName ? `${sourceName} · ${transfer.source}` : transfer.source;
   const target = targetName ? `${targetName} · ${transfer.target}` : transfer.target;
   const route = `${source} → ${target}`;

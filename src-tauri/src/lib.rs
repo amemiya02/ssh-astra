@@ -359,6 +359,7 @@ pub fn run() {
             commands::known_hosts::known_hosts_reveal,
             commands::notifications::notification_show,
             commands::notifications::notification_request_attention,
+            commands::privacy::privacy_salt,
             commands::diagnostics::diagnostics_event,
             commands::diagnostics::diagnostics_open_logs,
             commands::diagnostics::diagnostics_report,

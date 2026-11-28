@@ -175,7 +175,7 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, onStatus
             <ResizableHandle />
             <ResizablePanel id="remote" minSize="32%">
               <div ref={remoteDrop} className="h-full">
-                <WorkspaceColumn store={remote} side="remote" name={workspaceHostName(host, t, privacyMode)} copy={copyRemote}
+                <WorkspaceColumn store={remote} side="remote" name={workspaceHostName(host, privacyMode)} copy={copyRemote}
                   dragSide={dragSide} osOver={osDrop.over && remoteReady} reconnect={reconnect} bookmarkHostId={host.id}
                   connectionError={connectionError} />
               </div>

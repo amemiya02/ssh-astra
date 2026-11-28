@@ -5,6 +5,7 @@ import { HostMonogram } from "@/features/hosts/HostMonogram";
 import { useHosts } from "@/features/hosts/hostsStore";
 import { SidebarHeader } from "@/features/shell/SidebarHeader";
 import type { Host } from "@/lib/ipc/hosts";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { cn } from "@/lib/utils";
 import { runningForwards, useForwards } from "./forwardsStore";
 import { hostsWithForwards } from "./forwardsSummary";
@@ -12,6 +13,7 @@ import { hostsWithForwards } from "./forwardsSummary";
 /** The sidebar's Port forwards view: Hosts that have rules, each with its running count; click opens its tab. */
 export function ForwardsSidebar({ onOpenForwards }: { onOpenForwards(host: Host): void }) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   const hosts = useHosts((s) => s.tree.hosts);
   const states = useForwards((s) => s.states);
   const rows = useMemo(() => hostsWithForwards(hosts, runningForwards({ states })), [hosts, states]);
@@ -36,7 +38,7 @@ export function ForwardsSidebar({ onOpenForwards }: { onOpenForwards(host: Host)
                   onClick={() => onOpenForwards(host)}
                 >
                   <HostMonogram host={host} />
-                  <span className="min-w-0 flex-1 truncate font-medium">{host.name}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{privacy.hostName(host)}</span>
                   <span
                     className={cn("shrink-0 text-xs tabular-nums", running > 0 ? "text-success" : "text-muted-foreground")}
                     title={t("forwards.sidebar.runningOf", { running, total })}

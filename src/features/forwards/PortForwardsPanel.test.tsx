@@ -4,6 +4,10 @@ import { expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
 import type { Host } from "@/lib/ipc/hosts";
+import { privacyModeSetting } from "@/features/workspace/privacy-mode";
+import { setSetting } from "@/lib/storage";
+import { hostsStore } from "@/features/hosts/hostsStore";
+import { forwardsStore } from "./forwardsStore";
 import { PortForwardsPanel } from "./PortForwardsPanel";
 
 it("lists an HTTP CONNECT rule and offers only its listening end in the editor", () => {
@@ -47,6 +51,47 @@ it("lists an HTTP CONNECT rule and offers only its listening end in the editor",
   } finally {
     act(() => root.unmount());
     container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows a rule's ends, its label and a failure with stand-in addresses in privacy mode", () => {
+  startI18n();
+  const host: Host = {
+    id: "db",
+    name: "db.corp.lan",
+    address: "db.corp.lan",
+    port: 22,
+    user: "dev",
+    auth: { type: "password" },
+    jumpHost: null,
+    groupId: null,
+    forwards: [{
+      id: "pg", type: "local", label: "pg on 10.4.0.2", autoStart: false,
+      bindAddress: "127.0.0.1", bindPort: 15432, remoteHost: "10.4.0.2", remotePort: 5432,
+    }],
+  };
+  forwardsStore.setState({ states: { pg: { hostId: "db", forwardId: "pg", status: { state: "failed", reason: "connect to 10.4.0.2:5432 via db.corp.lan refused" } } } });
+  hostsStore.setState({ tree: { hosts: [host], groups: [] }, status: "ready" });
+  setSetting(privacyModeSetting, true);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+
+  try {
+    act(() => root.render(<TooltipProvider><PortForwardsPanel host={host} /></TooltipProvider>));
+    const text = container.textContent!;
+    expect(container.innerHTML).not.toContain("10.4.0.2");
+    expect(container.innerHTML).not.toContain("db.corp.lan");
+    const ip = /(192\.0\.2|198\.51\.100|203\.0\.113)\.\d+/.exec(text)?.[0] ?? "missing";
+    expect(text).toContain(`pg on ${ip}`);
+    expect(text).toContain(`localhost:15432${ip}:5432`);
+    expect(text).toMatch(new RegExp(`connect to ${ip.replaceAll(".", "\\.")}:5432 via host-[0-9a-f]{6}\\.example\\.com refused`));
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    setSetting(privacyModeSetting, false);
     vi.unstubAllGlobals();
   }
 });

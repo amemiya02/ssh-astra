@@ -27,6 +27,7 @@ import {
 } from "./forwardForm";
 import { forwardsStore, statusOf, useForwards } from "./forwardsStore";
 import { forwardKind, forwardTypes } from "./kinds";
+import { usePrivacy } from "@/features/workspace/privacy-mode";
 
 interface PendingPrompt {
   prompt: ConnectPrompt;
@@ -49,6 +50,7 @@ interface PortForwardsPanelProps {
  */
 export function PortForwardsPanel({ host: opened, active = true }: PortForwardsPanelProps) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   const host = useHosts((s) => s.tree.hosts.find((h) => h.id === opened.id)) ?? opened;
   const states = useForwards((s) => s.states);
   const [editing, setEditing] = useState<Editing>(null);
@@ -124,7 +126,7 @@ export function PortForwardsPanel({ host: opened, active = true }: PortForwardsP
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h2 className="text-lg font-semibold">{t("forwards.title")}</h2>
-            <p className="text-muted-foreground mt-0.5">{t("forwards.lead", { host: host.name })}</p>
+            <p className="text-muted-foreground mt-0.5">{t("forwards.lead", { host: privacy.hostName(host) })}</p>
           </div>
           {host.forwards.length > 0 && editing?.kind !== "new" && (
             <Button variant="outline" size="sm" className="shrink-0" onClick={() => setEditing({ kind: "new" })}>
@@ -136,7 +138,7 @@ export function PortForwardsPanel({ host: opened, active = true }: PortForwardsP
 
         {actionError && (
           <p role="alert" className="text-destructive mt-3 text-xs">
-            {actionError}
+            {privacy.text(actionError)}
           </p>
         )}
 
@@ -152,7 +154,7 @@ export function PortForwardsPanel({ host: opened, active = true }: PortForwardsP
             </Button>
           </div>
         ) : (
-          <ul aria-label={t("forwards.listLabel", { host: host.name })} className="mt-5 divide-y border-y">
+          <ul aria-label={t("forwards.listLabel", { host: privacy.hostName(host) })} className="mt-5 divide-y border-y">
             {host.forwards.map((rule) =>
               editing?.kind === "edit" && editing.id === rule.id ? (
                 <li key={rule.id} className="py-3">
@@ -217,15 +219,17 @@ interface ForwardRowProps {
 
 function ForwardRow({ rule, status, starting, startError, onStart, onStop, onEdit, onDelete }: ForwardRowProps) {
   const { t } = useTranslation();
-  const { from, to } = describeForward(rule);
-  const name = rule.label || (to === null ? from : `${from} → ${to}`);
+  const privacy = usePrivacy();
+  const { from, to } = describeForward(rule, privacy.privacyMode);
+  const label = privacy.text(rule.label);
+  const name = label || (to === null ? from : `${from} → ${to}`);
   const state = starting ? "starting" : status.state;
   const entries: MenuEntry[] = [
     { type: "item", label: t("forwards.edit"), icon: <Pencil />, onSelect: onEdit },
     { type: "separator" },
     { type: "item", label: t("forwards.delete"), icon: <Trash2 />, destructive: true, onSelect: onDelete },
   ];
-  const failure = status.state === "failed" ? failureText(t, status.reason, startError) : null;
+  const failure = status.state === "failed" ? privacy.text(failureText(t, status.reason, startError)) : null;
 
   return (
     <RowContextMenu entries={entries}>
@@ -234,7 +238,7 @@ function ForwardRow({ rule, status, starting, startError, onStart, onStop, onEdi
           <StateDot state={state} />
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-2">
-              <span className="truncate font-medium">{rule.label || t(`forwards.kinds.${rule.type}`)}</span>
+              <span className="truncate font-medium">{label || t(`forwards.kinds.${rule.type}`)}</span>
               <span className="text-muted-foreground shrink-0 text-xs">{t(`forwards.status.${state}`)}</span>
               {rule.autoStart && <span className="text-muted-foreground shrink-0 text-xs">{t("forwards.autoStartBadge")}</span>}
             </div>
@@ -319,6 +323,7 @@ interface ForwardFormProps {
 /** The inline editor for one Port forward of any kind. */
 function ForwardForm({ initial, isNew = false, running = false, onSave, onCancel }: ForwardFormProps) {
   const { t } = useTranslation();
+  const privacy = usePrivacy();
   const [values, setValues] = useState(initial);
   const [errors, setErrors] = useState<Partial<Record<ForwardFormField, ForwardFormError>>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -424,7 +429,7 @@ function ForwardForm({ initial, isNew = false, running = false, onSave, onCancel
       {running && <p className="text-muted-foreground text-xs">{t("forwards.restartHint")}</p>}
       {saveError && (
         <p role="alert" className="text-destructive text-xs">
-          {saveError}
+          {privacy.text(saveError)}
         </p>
       )}
       <div className="flex justify-end gap-2">

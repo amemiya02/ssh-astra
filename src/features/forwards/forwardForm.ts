@@ -1,3 +1,4 @@
+import { privateAddress } from "@/features/workspace/privacy-mode";
 import type { ForwardDraft, ForwardType, PortForward } from "@/lib/ipc/forwards";
 import { forwardKind } from "./kinds";
 
@@ -78,10 +79,12 @@ const hostPort = (host: string, port: number) => (host.includes(":") ? `[${host}
 
 /**
  * The two ends of a rule, as `host:port` text: where it listens (on the server for a remote
- * forward) and where connections go (`null` for proxies, whose clients choose).
+ * forward) and where connections go (`null` for proxies, whose clients choose). Privacy mode
+ * shows the addresses' stand-ins.
  */
-export function describeForward(rule: ForwardDraft): { from: string; to: string | null } {
+export function describeForward(rule: ForwardDraft, privacyMode = false): { from: string; to: string | null } {
   const bind = rule.bindAddress === "127.0.0.1" ? "localhost" : rule.bindAddress;
   const target = forwardKind(rule.type).target(rule);
-  return { from: hostPort(bind, rule.bindPort), to: target && hostPort(target.host, target.port) };
+  const end = (host: string, port: number) => hostPort(privateAddress(host, privacyMode), port);
+  return { from: end(bind, rule.bindPort), to: target && end(target.host, target.port) };
 }
