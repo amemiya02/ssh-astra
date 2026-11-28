@@ -7,6 +7,8 @@ export interface FilePanelDockValue {
   /** Hidden: content may skip work (e.g. opening an SFTP session) until it is shown. */
   collapsed: boolean;
   collapse(): void;
+  /** Shows the dock at its last (or default) size. */
+  expand(): void;
 }
 
 export const FilePanelDockContext = createContext<FilePanelDockValue | null>(null);

@@ -14,11 +14,17 @@ import type { ConnectProgress } from "@/lib/ipc/connect";
 import type { Host } from "@/lib/ipc/hosts";
 import type { ConnectionState, ShellIntegrationEvent, TerminalMessage } from "@/lib/ipc/terminal";
 import { getSetting, setSetting, startSettings } from "@/lib/storage";
+import { appThemes } from "@/theme/themes";
 import { RemoteTerminalView } from "./RemoteTerminalView";
 import { XtermView } from "./XtermView";
 import { terminalSetting } from "./terminal-prefs";
 
 vi.mock("./XtermView", () => ({ XtermView: vi.fn(() => null) }));
+// The mocked XtermView leaves no ThemeProvider to need; the Command marks still read the painted theme.
+vi.mock("@/theme/theme-context", async (original) => ({
+  ...await original<typeof import("@/theme/theme-context")>(),
+  useTheme: () => ({ theme: appThemes.light }),
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class<T> {
     constructor(public onmessage: (message: T) => void) {}
@@ -165,7 +171,7 @@ it("shows the exact remote path and byte count and requires approval for each wr
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  const terminal = new Terminal();
+  const terminal = new Terminal({ allowProposedApi: true });
   const ipc = vi.mocked(invoke);
   const terminalPrefs = getSetting(terminalSetting);
   ipc.mockImplementation(async (command, args) => {
@@ -220,7 +226,7 @@ it("shows the exact remote path and byte count and requires approval for each wr
 it("pastes an uploaded image only into the initiating Host and exact shell", async () => {
   const paneId = "image-pane";
   const root = createRoot(document.createElement("div"));
-  const terminal = new Terminal();
+  const terminal = new Terminal({ allowProposedApi: true });
   const peer = vi.fn();
   const broadcast = createBroadcast();
   broadcast.register("other-tab", "peer-pane", peer);
@@ -277,7 +283,7 @@ it("follows the File panel only on its own ready Terminal, even with Broadcast e
   await startSettings({ load: async () => ({}), save: async () => undefined });
   const paneId = "files-pane";
   const root = createRoot(document.createElement("div"));
-  const terminal = new Terminal();
+  const terminal = new Terminal({ allowProposedApi: true });
   const peerWrite = vi.fn();
   const broadcast = createBroadcast();
   broadcast.register("peer-tab", "peer-pane", peerWrite);
@@ -367,7 +373,7 @@ it("shows progress for each hop and keeps the failed attempt visible until Recon
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
   const container = document.createElement("div");
   const root = createRoot(container);
-  const terminal = new Terminal();
+  const terminal = new Terminal({ allowProposedApi: true });
   act(() => root.render(<RemoteTerminalView paneId="pane" host={host} onEditHost={() => {}} onClose={() => {}} />));
   let detach: (() => void) | undefined;
   try {
@@ -439,7 +445,7 @@ it("reports a long-running shell command only after that shell reports its exit 
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
   const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
   const root = createRoot(document.createElement("div"));
-  const terminal = new Terminal();
+  const terminal = new Terminal({ allowProposedApi: true });
   act(() => root.render(<RemoteTerminalView paneId="pane" host={host} onEditHost={() => {}} onClose={() => {}} />));
   let detach: (() => void) | undefined;
 

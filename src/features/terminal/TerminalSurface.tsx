@@ -1,5 +1,5 @@
 import type { Terminal as XTerm } from "@xterm/xterm";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { dismissAgentReview, invalidateAgentReview, openAgentReview } from "@/features/agent/agent-review";
 import { notifySystem } from "@/features/notifications/system-notifications";
@@ -23,8 +23,14 @@ import {
 } from "@/lib/ipc/terminal";
 import type { TransferHost } from "@/lib/ipc/transfers";
 import { getSetting, watchSetting } from "@/lib/storage";
+import { useTheme } from "@/theme/theme-context";
+import { commandMarkColors } from "@/theme/terminal-themes";
 import { readAgentScreen } from "./agent-screen";
-import { attachCommandMarks, type CommandMarks } from "./command-marks";
+import { attachCommandDecorations, type CommandDecorations } from "./command-decorations";
+import { attachCommandMarks, type CommandMark, type CommandMarks } from "./command-marks";
+import { CommandMarkMenu } from "./CommandMarkMenu";
+import { commandOutlines } from "./command-outline";
+import { CommandMarkTooltip } from "./CommandMarkTooltip";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { terminalPasteInput } from "./terminal-input";
 import { XtermView } from "./XtermView";
@@ -103,7 +109,7 @@ export function TerminalSurface({
   const { t } = useTranslation();
   const { broadcast, tabId } = useContext(BroadcastPaneContext) ?? {};
   const { activity, tabId: activityTabId } = useContext(TabActivityContext) ?? {};
-  const { status } = useShellIntegration(paneId);
+  const { status, atEmptyPrompt } = useShellIntegration(paneId);
   const unavailable = status === "disabled" || status === "unsupported" || status === "timedOut";
   // Read through refs: the Terminal is opened once per mount; later prop changes don't reopen it.
   const openRef = useRef(open);
@@ -119,6 +125,21 @@ export function TerminalSurface({
   const suggestionsRef = useRef<ReturnType<typeof attachHistorySuggestions> | null>(null);
   const completionRef = useRef<ReturnType<typeof trackTerminalCompletion> | null>(null);
   const marksRef = useRef<CommandMarks | null>(null);
+  const xtermRef = useRef<XTerm | null>(null);
+  const rerunRef = useRef<((commandLine: string) => boolean) | null>(null);
+  const { theme } = useTheme();
+  const markColors = useMemo(() => commandMarkColors(theme), [theme]);
+  const markColorsRef = useRef(markColors);
+  const decorationsRef = useRef<CommandDecorations | null>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const [hoveredMark, setHoveredMark] = useState<{ mark: CommandMark; left: number; top: number }>();
+  const [markMenu, setMarkMenu] = useState<{ mark: CommandMark; left: number; top: number; height: number }>();
+  // Hiding the tab closes the menu rather than leaving it to reappear.
+  const [shownActive, setShownActive] = useState(active);
+  if (shownActive !== active) {
+    setShownActive(active);
+    if (!active) setMarkMenu(undefined);
+  }
   const [completionView, setCompletionView] = useState<{ view: CompletionView; textarea: HTMLTextAreaElement | undefined }>();
   const tRef = useRef(t);
 
@@ -136,6 +157,11 @@ export function TerminalSurface({
     completionRef.current?.refresh();
     invalidateAgentReview(paneId);
   });
+
+  useEffect(() => {
+    markColorsRef.current = markColors;
+    decorationsRef.current?.update({ colors: markColors, enabled: getSetting(terminalSetting).commandDecorations });
+  }, [markColors]);
 
   const attach = useCallback((xterm: XTerm) => {
     let id: TerminalId | undefined;
@@ -165,6 +191,30 @@ export function TerminalSurface({
     const promptInput = trackShellPromptInput(xterm);
     const marks = attachCommandMarks(xterm);
     marksRef.current = marks;
+    xtermRef.current = xterm;
+    const decorations = attachCommandDecorations(xterm, marks, {
+      colors: markColorsRef.current,
+      enabled: getSetting(terminalSetting).commandDecorations,
+      onHover: (mark, element) => {
+        const surface = surfaceRef.current;
+        if (!mark || !element || !surface) {
+          setHoveredMark(undefined);
+          return;
+        }
+        const at = element.getBoundingClientRect();
+        const base = surface.getBoundingClientRect();
+        setHoveredMark({ mark, left: at.right - base.left + 6, top: at.top - base.top });
+      },
+      onClick: (mark, element) => {
+        const surface = surfaceRef.current;
+        if (!surface) return;
+        const at = element.getBoundingClientRect();
+        const base = surface.getBoundingClientRect();
+        setHoveredMark(undefined);
+        setMarkMenu({ mark, left: at.right - base.left, top: at.top - base.top, height: at.height });
+      },
+    });
+    decorationsRef.current = decorations;
     const historyHost = () => {
       const prefs = getSetting(terminalSetting);
       if (id !== undefined && connected && !exited && !lifetime.signal.aborted && activeRef.current &&
@@ -183,6 +233,24 @@ export function TerminalSurface({
       },
     });
     suggestionsRef.current = suggestions;
+    // Runs a command line again, only at an empty prompt of this Terminal (never through Broadcast).
+    const rerun = (commandLine: string) => {
+      if (id === undefined || !connected || exited || lifetime.signal.aborted || movingSourcePane(paneId) ||
+        xterm.buffer.active.type !== "normal" || !shellIntegration.get(paneId).atEmptyPrompt) return false;
+      const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
+      void sendInput(id, terminalPasteInput(commandLine, bracketed, true), generation).catch(() => undefined);
+      return true;
+    };
+    rerunRef.current = rerun;
+    const unregisterOutline = commandOutlines.register(paneId, {
+      marks,
+      reveal: (mark) => decorations.reveal(mark),
+      rerun: (commandLine) => {
+        if (!rerun(commandLine)) return false;
+        xterm.focus();
+        return true;
+      },
+    });
     const completion = trackTerminalCompletion(xterm, {
       enabled: () => getSetting(terminalSetting).completionList && activeRef.current && !lifetime.signal.aborted,
       source: () => {
@@ -200,6 +268,7 @@ export function TerminalSurface({
     });
     completionRef.current = completion;
     const stopSuggestionSettings = watchSetting(terminalSetting, () => {
+      decorations.update({ colors: markColorsRef.current, enabled: getSetting(terminalSetting).commandDecorations });
       suggestions.refresh();
       completion.refresh();
     });
@@ -438,6 +507,12 @@ export function TerminalSurface({
       suggestionsRef.current = null;
       completionRef.current = null;
       marksRef.current = null;
+      xtermRef.current = null;
+      rerunRef.current = null;
+      decorationsRef.current = null;
+      unregisterOutline();
+      setMarkMenu(undefined);
+      decorations.dispose();
       marks.dispose();
       completion.dispose();
       stopSuggestionSettings();
@@ -461,7 +536,7 @@ export function TerminalSurface({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="relative min-h-0 flex-1">
+      <div ref={surfaceRef} className="relative min-h-0 flex-1">
         <XtermView label={label} active={active} colorScheme={colorScheme} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach}
           historyHostId={historyHostId} canPasteHistory={() => shellIntegration.canPasteAtPrompt(paneId)}
           onTerminalKey={(event, shortcut) => {
@@ -472,6 +547,14 @@ export function TerminalSurface({
           }} />
         {completionView && active && <TerminalCompletionList {...completionView}
           accept={(candidate) => { completionRef.current?.accept(candidate); }} />}
+        {hoveredMark && active && !markMenu && <CommandMarkTooltip {...hoveredMark} />}
+        {markMenu && active && <CommandMarkMenu {...markMenu} canRerun={atEmptyPrompt}
+          output={() => marksRef.current?.outputText(markMenu.mark)}
+          rerun={(commandLine) => { rerunRef.current?.(commandLine); }}
+          onClose={() => {
+            setMarkMenu(undefined);
+            xtermRef.current?.focus();
+          }} />}
       </div>
       {unavailable && (
         <p className="border-border text-muted-foreground shrink-0 border-t px-3 py-1 text-xs" role="status">

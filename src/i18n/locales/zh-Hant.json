@@ -973,6 +973,31 @@
     "followSystemAction": "主題：依照系統"
   },
   "terminal": {
+    "commandMark": {
+      "started": "開始於 {{time}}",
+      "took": "耗時 {{duration}}",
+      "running": "執行中",
+      "exitCode": "結束代碼 {{code}}",
+      "noExitCode": "結束時沒有結束代碼",
+      "menu": "命令",
+      "copyCommand": "複製命令",
+      "copyOutput": "複製輸出",
+      "copyCommandAndOutput": "複製命令和輸出",
+      "rerun": "重新執行"
+    },
+    "commandOutline": {
+      "title": "命令大綱",
+      "tab": "命令",
+      "show": "顯示命令大綱",
+      "hide": "隱藏命令大綱",
+      "filter": "篩選命令",
+      "empty": "尚未執行任何命令。",
+      "noMatches": "沒有符合的命令。",
+      "needsShellIntegration": "此終端機的 Shell 整合可用後，執行過的命令會列在這裡。",
+      "unknownCommand": "未知的命令",
+      "noOutput": "沒有輸出",
+      "actions": "命令操作"
+    },
     "imagePaste": {
       "failed": "無法儲存或貼上剪貼簿圖片。"
     },
@@ -1542,6 +1567,10 @@
           "menu": "開啟選單",
           "paste": "直接貼上"
         }
+      },
+      "commandDecorations": {
+        "label": "命令標記",
+        "description": "在每條命令的提示字元行首和捲軸上標出它成功、失敗還是仍在執行。滑鼠停在標記上可查看開始時間、耗時和結束代碼。需要 Shell 整合。"
       },
       "confirmMultilinePaste": {
         "label": "多行貼上前確認",

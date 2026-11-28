@@ -7,7 +7,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal as XTerm } from "@xterm/xterm";
-import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { exposeTerminal } from "@/lib/e2e";
 import { SnippetMenu } from "@/features/snippets/SnippetMenu";
 import { useSnippetRunner } from "@/features/snippets/use-snippet-runner";
@@ -86,7 +86,9 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
   const rendererRef = useRef<Renderer | null>(null);
   const imagesRef = useRef<ReturnType<typeof attachTerminalImages> | null>(null);
   const prefsRef = useRef(prefs);
-  const xtermTheme = resolveTerminalTheme(prefs.colorScheme, colorScheme, theme, prefs.importedSchemes);
+  const palette = resolveTerminalTheme(prefs.colorScheme, colorScheme, theme, prefs.importedSchemes);
+  // The scrollbar's overview ruler (Command marks, search matches) draws no edge of its own.
+  const xtermTheme = useMemo(() => ({ ...palette, overviewRulerBorder: palette.background }), [palette]);
   const themeRef = useRef(xtermTheme);
   const attachRef = useRef(attach);
   const onTitleChangeRef = useRef(onTitleChange);

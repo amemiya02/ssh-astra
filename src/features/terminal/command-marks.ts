@@ -85,6 +85,8 @@ export function attachCommandMarks(xterm: Terminal) {
   const pending: { kind: MarkerKind; position?: Position }[] = [];
   let lastJump: { mark: Mark; viewportY: number } | undefined;
   let selection: { anchor: number; start: number; end: number } | undefined;
+  const listeners = new Set<() => void>();
+  const changed = () => listeners.forEach((listener) => listener());
 
   const cursor = (): Cell => {
     const buffer = xterm.buffer.normal;
@@ -105,6 +107,7 @@ export function attachCommandMarks(xterm: Terminal) {
     disposePosition(mark.prompt);
     disposePosition(mark.command);
     disposePosition(mark.end);
+    if (mark.command) changed();
   };
 
   const watch = (mark: Mark, position: Position) => {
@@ -163,11 +166,13 @@ export function attachCommandMarks(xterm: Terminal) {
     if (event.type === "commandStart" && last && !last.command && position) {
       last.command = { ...position, commandLine: event.commandLine, startedAt: Date.now() };
       watch(last, position);
+      changed();
       return;
     }
     if (event.type === "commandEnd" && last?.command && !last.end && position) {
       last.end = { ...position, exitCode: event.exitCode, endedAt: Date.now() };
       watch(last, position);
+      changed();
       return;
     }
     disposePosition(position);
@@ -186,14 +191,15 @@ export function attachCommandMarks(xterm: Terminal) {
     if (!position) return;
     last.end = { ...position, endedAt: Date.now() };
     watch(last, position);
+    changed();
   };
 
-  /** The text between two cells, with soft-wrapped rows joined into logical lines. */
-  const textBetween = (from: Cell, to: Cell): string => {
+  /** The text between two cells, with soft-wrapped rows joined into logical lines; at most `maxLines` of them. */
+  const textBetween = (from: Cell, to: Cell, maxLines = Infinity): string => {
     const buffer = xterm.buffer.normal;
     const lines: string[] = [];
     let text = "";
-    for (let row = from.line; row <= to.line; row++) {
+    for (let row = from.line; row <= to.line && lines.length < maxLines; row++) {
       const line = buffer.getLine(row);
       if (!line) break;
       const start = row === from.line ? from.column : 0;
@@ -209,9 +215,9 @@ export function attachCommandMarks(xterm: Terminal) {
     return lines.join("\n");
   };
 
-  const outputText = (mark: Mark | undefined): string | undefined => {
+  const outputText = (mark: Mark | undefined, maxLines?: number): string | undefined => {
     if (!mark?.command) return;
-    return textBetween(cell(mark.command), mark.end ? cell(mark.end) : cursor());
+    return textBetween(cell(mark.command), mark.end ? cell(mark.end) : cursor(), maxLines);
   };
 
   const executed = () => marks.filter((mark) => mark.command);
@@ -276,9 +282,18 @@ export function attachCommandMarks(xterm: Terminal) {
     interrupt() {
       xterm.write("", interrupt);
     },
-    /** A finished command's output; a running one's output so far. */
-    outputText(view: CommandMark): string | undefined {
-      return outputText(marks.find((mark) => mark.view === view));
+    /** Calls `listener` whenever a command starts, ends or leaves the screen history. */
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    /** The marker on a command's prompt line, for decorating it. */
+    marker(view: CommandMark): IMarker | undefined {
+      return marks.find((mark) => mark.view === view)?.prompt.marker;
+    },
+    /** A finished command's output; a running one's output so far. `maxLines` keeps only its start. */
+    outputText(view: CommandMark, maxLines?: number): string | undefined {
+      return outputText(marks.find((mark) => mark.view === view), maxLines);
     },
     /** The output of the newest finished command. */
     lastOutput(): string | undefined {
@@ -302,6 +317,21 @@ export function attachCommandMarks(xterm: Terminal) {
         lastJump = undefined;
       }
       return true;
+    },
+    /**
+     * Scrolls to a command's prompt, so `jump` goes on from there. Gives the
+     * prompt's marker and how many rows the prompt and command line take, or
+     * nothing while a full-screen program has the screen or once the command
+     * left the history.
+     */
+    reveal(view: CommandMark): { marker: IMarker; rows: number } | undefined {
+      const mark = marks.find((candidate) => candidate.view === view);
+      if (xterm.buffer.active.type !== "normal" || !mark?.command) return;
+      const { marker } = mark.prompt;
+      xterm.scrollToLine(marker.line);
+      lastJump = { mark, viewportY: xterm.buffer.active.viewportY };
+      const rows = mark.command.marker.line - marker.line + (mark.command.column > 0 ? 1 : 0);
+      return { marker, rows: Math.min(Math.max(rows, 1), xterm.rows) };
     },
     /** Selects the output of the newest finished command. */
     selectOutput(): boolean {
@@ -341,10 +371,12 @@ export function attachCommandMarks(xterm: Terminal) {
           watch(mark, end);
         }
       }
+      changed();
     },
     dispose() {
       osc.dispose();
       pending.splice(0).forEach(({ position }) => disposePosition(position));
+      listeners.clear();
       [...marks].forEach(drop);
     },
   };

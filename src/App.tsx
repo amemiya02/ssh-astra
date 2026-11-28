@@ -606,9 +606,10 @@ export function App({ initialTabs, startupTabsAcrossWindows, incomingMove }: {
             terminalId={focusedPane.status === "connected" ? focusedPane.terminalId ?? null : null}
             generation={focusedPane.connectionGeneration}
             histories={resourceHistories}
-            resources={focusedPane.showResources === true}
+            paneId={focusedPane.id}
+            view={focusedPane.dockView ?? "files"}
             paused={moving}
-            onSelect={(show) => dispatch({ type: "showResources", paneId: focusedPane.id, show })}
+            onSelect={(view) => dispatch({ type: "showDockView", paneId: focusedPane.id, view })}
           >
             <FilePanelContent pane={filePanelPane} peers={filePanelPeers} onOpenSftp={openSftp} tabbed />
           </TerminalDock>

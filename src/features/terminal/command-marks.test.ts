@@ -151,6 +151,30 @@ it("selects or copies the previous command's whole output", async () => {
   expect(marks.lastOutput()).toBe("three\nthree\nthree");
 });
 
+it("scrolls to a chosen command, and jumps on from there", async () => {
+  const { xterm, marks } = await threeCommands();
+  const [first, second] = marks.commands() as [CommandMark, CommandMark];
+
+  // The prompt and the command line above its output: one row each here.
+  expect(marks.reveal(second)).toMatchObject({ rows: 1 });
+  expect(marks.reveal(second)?.marker.line).toBe(4);
+  expect(xterm.buffer.active.viewportY).toBe(4);
+  marks.jump("previous");
+  expect(xterm.buffer.active.viewportY).toBe(0);
+  expect(marks.reveal(first)?.marker.line).toBe(0);
+});
+
+it("scrolls to nothing while a full-screen program runs or once the command left the history", async () => {
+  const { xterm, marks } = screen(20, 5, 10);
+  await run(xterm, marks, "first", "one\r\n", 0);
+  const [first] = marks.commands() as [CommandMark];
+  await write(xterm, "\x1b[?1049h");
+  expect(marks.reveal(first)).toBeUndefined();
+  await write(xterm, "\x1b[?1049l");
+  await run(xterm, marks, "seq 12", Array.from({ length: 12 }, (_, i) => `${i + 1}\r\n`).join(""), 0);
+  expect(marks.reveal(first)).toBeUndefined();
+});
+
 it("leaves the keys to the program while there is nothing to jump to or a full-screen program runs", async () => {
   const { xterm, marks } = screen();
   expect(marks.jump("previous")).toBe(false);

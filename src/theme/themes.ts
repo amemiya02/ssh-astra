@@ -176,7 +176,7 @@ export const appThemes: Record<AppThemeId, AppTheme> = {
       border: "#ccd0da",
       primary: "#1e66f5",
       primaryForeground: "#ffffff",
-      success: "#40a02b",
+      success: "#3d9a29",
       warning: "#df8e1d",
       destructive: "#d20f39",
     },

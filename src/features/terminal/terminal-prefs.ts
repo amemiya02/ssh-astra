@@ -59,6 +59,8 @@ export interface TerminalPrefs {
   logDirectory: string | null;
   /** Ask before pasting more than one line (`PasteConfirmDialog`), since a shell runs each as it arrives. */
   confirmMultilinePaste: boolean;
+  /** Mark each Shell integration command at its prompt and on the scrollbar (`command-decorations.ts`). */
+  commandDecorations: boolean;
 }
 
 export const minFontSize = 8;
@@ -102,6 +104,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   showLatency: false,
   logDirectory: null,
   confirmMultilinePaste: true,
+  commandDecorations: true,
 };
 
 /** The `terminal` section of the settings file. */
@@ -161,5 +164,6 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs, 
     showLatency: bool(raw.showLatency, d.showLatency),
     logDirectory: typeof raw.logDirectory === "string" && raw.logDirectory.trim() ? raw.logDirectory : null,
     confirmMultilinePaste: bool(raw.confirmMultilinePaste, d.confirmMultilinePaste),
+    commandDecorations: bool(raw.commandDecorations, d.commandDecorations),
   };
 }
