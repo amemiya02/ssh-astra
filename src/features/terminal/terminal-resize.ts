@@ -15,7 +15,8 @@ const sameSize = (a: TerminalSize, b: TerminalSize) => a.cols === b.cols && a.ro
  * apply at once; a new column count reflows the history, so it waits until the width settles,
  * unless the history is short or the screen was hidden until now. Calls `xterm.resize` at the
  * moment, so its wrappers (Command mark folds) run. `onSize` hears each new size of a screen
- * already shown (the size overlay), as measured, before the columns settle.
+ * already shown (the size overlay), as measured, before the columns settle, except from a
+ * `quiet` fit: the app's own chrome beside the screen changed (the Snippet bar), not the user.
  */
 export function createScreenResizer(
   xterm: Terminal, measure: () => TerminalSize | undefined, onSize?: (size: TerminalSize) => void,
@@ -32,14 +33,14 @@ export function createScreenResizer(
     if (!sameSize(size, xterm)) xterm.resize(size.cols, size.rows);
   };
   return {
-    fit() {
+    fit({ quiet = false }: { quiet?: boolean } = {}) {
       const size = measure();
       const wasShown = shown;
       shown = size !== undefined;
       if (!size) return;
       const previous = measured;
       measured = size;
-      if (wasShown && previous && !sameSize(previous, size)) onSize?.(size);
+      if (wasShown && previous && !sameSize(previous, size) && !quiet) onSize?.(size);
       if (!wasShown || size.cols === xterm.cols || xterm.buffer.normal.length < SHORT_HISTORY_ROWS) {
         cancel();
         apply(size);

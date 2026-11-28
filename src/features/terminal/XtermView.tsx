@@ -2,15 +2,17 @@ import { Activity, ArrowDown, ClipboardPaste, Columns2, Copy, Eraser, ExternalLi
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal as XTerm } from "@xterm/xterm";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { exposeTerminal } from "@/lib/e2e";
 import { quickConnectLabel } from "@/features/connect/quick-connect";
+import { SnippetBar } from "@/features/snippets/SnippetBar";
 import { SnippetMenu } from "@/features/snippets/SnippetMenu";
+import { useSnippetBar } from "@/features/snippets/use-snippet-bar";
 import { useSnippetRunner } from "@/features/snippets/use-snippet-runner";
 import { showToast } from "@/features/toasts/toastStore";
 import { getSetting } from "@/lib/storage";
@@ -94,6 +96,8 @@ interface XtermViewProps {
    * While `browse.active`, nothing the backend types for the app (Triggers, Broadcast, dropped paths) may reach the shell.
    */
   attach(xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse): () => void;
+  /** The backend's overlays, placed over the screen (above the Snippet bar). */
+  children?: ReactNode;
 }
 
 function appearanceOptions(
@@ -113,6 +117,7 @@ function appearanceOptions(
  */
 export function XtermView({
   label, active, visible = active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
+  children,
 }: XtermViewProps) {
   const { t, i18n } = useTranslation();
   const { theme } = useTheme();
@@ -185,6 +190,8 @@ export function XtermView({
     reportError: (message) => { if (message) showToast(() => message, "error"); },
     onCloseAutoFocus: restoreTerminalFocus,
   });
+  const { bar: snippetBar, setShown: showSnippetBar } = useSnippetBar();
+  const snippetBarShown = snippetBar.shown && broadcast !== undefined && paneId !== undefined;
 
   useEffect(() => {
     prefsRef.current = prefs;
@@ -282,6 +289,11 @@ export function XtermView({
   useEffect(() => { pasteSelectionRef.current = pasteSelection; });
 
   const fitIfVisible = useCallback(() => resizerRef.current?.fit(), []);
+  // The Snippet bar's rows go before the browser paints, so the screen never sits under it; the
+  // app changed the height, not the user, so no size overlay.
+  useLayoutEffect(() => {
+    resizerRef.current?.fit({ quiet: true });
+  }, [snippetBarShown]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -727,241 +739,254 @@ export function XtermView({
   };
 
   return (
-    <div className="relative h-full w-full">
-      <ContextMenu onOpenChange={(open) => {
-        if (open) {
-          menuFocus.current = "terminal";
-          setFullMenu(keyboardMenu.current || prefsRef.current.rightClick === "menu");
-          setMenuLink(keyboardMenu.current ? undefined : hoveredLinkRef.current);
-          keyboardMenu.current = false;
-          const xterm = xtermRef.current;
-          setCanCopy(xterm?.hasSelection() ?? false);
-          setHighlightText(xterm?.hasSelection() ? highlightableSelection(xterm.getSelection()) : undefined);
-          setHasHighlights((manualHighlightsRef.current?.list().length ?? 0) > 0);
-          xtermRef.current?.focus();
-        }
-      }}>
-        <ContextMenuTrigger asChild onContextMenu={onTerminalContextMenu}>
-          <div
-            ref={containerRef}
-            className={cn("h-full w-full py-2 pr-1 pl-3", !prefs.inlineImages && "[&_.xterm-image-layer]:hidden")}
-            aria-label={label}
-          />
-        </ContextMenuTrigger>
-        {(fullMenu || menuLink) && (
-          <ContextMenuContent aria-label={t("terminal.menu.label")} onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            if (!active || pendingPaste) return;
-            if (menuFocus.current === "search") searchInputRef.current?.focus();
-            if (menuFocus.current === "terminal") xtermRef.current?.focus();
-          }}>
-            {menuLink?.kind === "ip" && (
-              <>
-                {runAtPrompt && (
-                  <ContextMenuItem disabled={!atEmptyPrompt || !menuLink.connectable || browsing}
-                    onSelect={() => runAtPrompt(pingCommand(menuLink.address))}>
-                    <Activity />{t("terminal.address.ping", { address: menuLink.address })}
+    <div className="flex h-full w-full flex-col">
+      <div className="relative min-h-0 w-full flex-1">
+        <ContextMenu onOpenChange={(open) => {
+          if (open) {
+            menuFocus.current = "terminal";
+            setFullMenu(keyboardMenu.current || prefsRef.current.rightClick === "menu");
+            setMenuLink(keyboardMenu.current ? undefined : hoveredLinkRef.current);
+            keyboardMenu.current = false;
+            const xterm = xtermRef.current;
+            setCanCopy(xterm?.hasSelection() ?? false);
+            setHighlightText(xterm?.hasSelection() ? highlightableSelection(xterm.getSelection()) : undefined);
+            setHasHighlights((manualHighlightsRef.current?.list().length ?? 0) > 0);
+            xtermRef.current?.focus();
+          }
+        }}>
+          <ContextMenuTrigger asChild onContextMenu={onTerminalContextMenu}>
+            <div
+              ref={containerRef}
+              className={cn("h-full w-full py-2 pr-1 pl-3", !prefs.inlineImages && "[&_.xterm-image-layer]:hidden")}
+              aria-label={label}
+            />
+          </ContextMenuTrigger>
+          {(fullMenu || menuLink) && (
+            <ContextMenuContent aria-label={t("terminal.menu.label")} onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              if (!active || pendingPaste) return;
+              if (menuFocus.current === "search") searchInputRef.current?.focus();
+              if (menuFocus.current === "terminal") xtermRef.current?.focus();
+            }}>
+              {menuLink?.kind === "ip" && (
+                <>
+                  {runAtPrompt && (
+                    <ContextMenuItem disabled={!atEmptyPrompt || !menuLink.connectable || browsing}
+                      onSelect={() => runAtPrompt(pingCommand(menuLink.address))}>
+                      <Activity />{t("terminal.address.ping", { address: menuLink.address })}
+                    </ContextMenuItem>
+                  )}
+                  {paneMenu?.quickConnect && (
+                    <ContextMenuItem disabled={!menuLink.connectable} onSelect={() => {
+                      menuFocus.current = "managed";
+                      paneMenu.quickConnect?.({ address: menuLink.address, port: 22 });
+                    }}>
+                      <Plug />{t("quickConnect.connectTo", { target: quickConnectLabel({ address: menuLink.address, port: 22 }) })}
+                    </ContextMenuItem>
+                  )}
+                  <ContextMenuItem onSelect={() => void copyTextWithToast(menuLink.address).catch(() => undefined)}>
+                    <Copy />{t("terminal.address.copy")}
                   </ContextMenuItem>
-                )}
-                {paneMenu?.quickConnect && (
-                  <ContextMenuItem disabled={!menuLink.connectable} onSelect={() => {
-                    menuFocus.current = "managed";
-                    paneMenu.quickConnect?.({ address: menuLink.address, port: 22 });
+                </>
+              )}
+              {menuLink && menuLink.kind !== "ip" && (
+                <>
+                  <ContextMenuItem onSelect={menuLink.open}>
+                    <ExternalLink />{t("terminal.link.openLink")}
+                  </ContextMenuItem>
+                  <ContextMenuItem onSelect={() => void copyTextWithToast(menuLink.address).catch(() => undefined)}>
+                    <Link />{t("terminal.link.copyAddress")}
+                  </ContextMenuItem>
+                </>
+              )}
+              {menuLink && fullMenu && <ContextMenuSeparator />}
+              {fullMenu && (
+                <>
+                  <ContextMenuItem disabled={!canCopy} onSelect={() => {
+                    const text = xtermRef.current?.getSelection();
+                    if (text) void copyTextWithToast(text).catch(() => undefined);
                   }}>
-                    <Plug />{t("quickConnect.connectTo", { target: quickConnectLabel({ address: menuLink.address, port: 22 }) })}
+                    <Copy />{t("macosMenu.copy")}
                   </ContextMenuItem>
-                )}
-                <ContextMenuItem onSelect={() => void copyTextWithToast(menuLink.address).catch(() => undefined)}>
-                  <Copy />{t("terminal.address.copy")}
-                </ContextMenuItem>
-              </>
-            )}
-            {menuLink && menuLink.kind !== "ip" && (
-              <>
-                <ContextMenuItem onSelect={menuLink.open}>
-                  <ExternalLink />{t("terminal.link.openLink")}
-                </ContextMenuItem>
-                <ContextMenuItem onSelect={() => void copyTextWithToast(menuLink.address).catch(() => undefined)}>
-                  <Link />{t("terminal.link.copyAddress")}
-                </ContextMenuItem>
-              </>
-            )}
-            {menuLink && fullMenu && <ContextMenuSeparator />}
-            {fullMenu && (
-              <>
-                <ContextMenuItem disabled={!canCopy} onSelect={() => {
-                  const text = xtermRef.current?.getSelection();
-                  if (text) void copyTextWithToast(text).catch(() => undefined);
-                }}>
-                  <Copy />{t("macosMenu.copy")}
-                </ContextMenuItem>
-                <ContextMenuItem disabled={browsing} onSelect={pasteFromClipboard}>
-                  <ClipboardPaste />{t("macosMenu.paste")}
-                </ContextMenuItem>
-                <ContextMenuItem disabled={!canCopy || browsing} onSelect={pasteSelection}>
-                  <TextCursorInput />{t("terminal.menu.pasteSelection")}
-                </ContextMenuItem>
-                <ContextMenuItem onSelect={() => xtermRef.current?.selectAll()}>
-                  <SquareDashed />{t("macosMenu.selectAll")}
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem onSelect={() => {
-                  menuFocus.current = "search";
-                  openSearch();
-                }}>
-                  <Search />{t("terminal.search.placeholder")}
-                </ContextMenuItem>
-                <ContextMenuItem disabled={highlightText === undefined} onSelect={() => {
-                  if (highlightText !== undefined) manualHighlightsRef.current?.add(highlightText);
-                }}>
-                  <Highlighter />{t("terminal.highlights.add")}
-                </ContextMenuItem>
-                <ContextMenuItem disabled={!hasHighlights} onSelect={() => manualHighlightsRef.current?.clear()}>
-                  <RemoveFormatting />{t("terminal.highlights.clear")}
-                </ContextMenuItem>
-                <ContextMenuItem onSelect={() => xtermRef.current?.clear()}>
-                  <Eraser />{t("terminal.menu.clear")}
-                </ContextMenuItem>
-                {paneId !== undefined && <CommandFoldMenuItems paneId={paneId} />}
-                {paneMenu && (
-                  <>
-                    <ContextMenuSeparator />
-                    <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
-                      menuFocus.current = "managed";
-                      paneMenu.split?.("horizontal");
-                    }}>
-                      <Columns2 />{t("tabs.splitRight")}
-                    </ContextMenuItem>
-                    <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
-                      menuFocus.current = "managed";
-                      paneMenu.split?.("vertical");
-                    }}>
-                      <Rows2 />{t("tabs.splitDown")}
-                    </ContextMenuItem>
-                  </>
-                )}
-                {paneId !== undefined && (
-                  <>
-                    <ContextMenuSeparator />
-                    {broadcast && <SnippetMenu broadcast={broadcast} paneId={paneId} hostId={paneMenu?.hostId} onRun={(snippet) => {
-                      if (snippetRunner.run(snippet)) menuFocus.current = "managed";
-                    }} />}
-                    {broadcast && <TimedSendMenuItem broadcast={broadcast} paneId={paneId} browsing={browsing}
-                      selection={() => xtermRef.current?.getSelection() ?? ""}
-                      onOpen={() => { menuFocus.current = "managed"; }} />}
-                    <TerminalOutputMenuItems paneId={paneId} />
-                  </>
-                )}
-              </>
-            )}
-          </ContextMenuContent>
-        )}
-      </ContextMenu>
-      {shownSize && (
-        <div
-          role="status"
-          data-terminal-size
-          aria-label={t("terminal.size.label", { cols: shownSize.cols, rows: shownSize.rows })}
-          className="pointer-events-none absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-md border border-border bg-popover px-3 py-1.5 text-sm text-popover-foreground tabular-nums shadow-overlay"
-        >
-          {t("terminal.size.overlay", { cols: shownSize.cols, rows: shownSize.rows })}
-        </div>
-      )}
-      {linkDestination && (
-        <div
-          role="tooltip"
-          dir="ltr"
-          className="pointer-events-none absolute inset-x-3 bottom-2 z-10 w-fit max-w-full wrap-anywhere rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
-        >
-          {linkDestination}
-          {prefs.linkOpen === "modifierClick" && (
-            <span className="text-muted-foreground">
-              {" · "}{t("terminal.link.open", {
-                click: t("terminal.link.modifierClick", { modifier: linkModifier(currentPlatform() === "mac") }),
-              })}
-            </span>
+                  <ContextMenuItem disabled={browsing} onSelect={pasteFromClipboard}>
+                    <ClipboardPaste />{t("macosMenu.paste")}
+                  </ContextMenuItem>
+                  <ContextMenuItem disabled={!canCopy || browsing} onSelect={pasteSelection}>
+                    <TextCursorInput />{t("terminal.menu.pasteSelection")}
+                  </ContextMenuItem>
+                  <ContextMenuItem onSelect={() => xtermRef.current?.selectAll()}>
+                    <SquareDashed />{t("macosMenu.selectAll")}
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem onSelect={() => {
+                    menuFocus.current = "search";
+                    openSearch();
+                  }}>
+                    <Search />{t("terminal.search.placeholder")}
+                  </ContextMenuItem>
+                  <ContextMenuItem disabled={highlightText === undefined} onSelect={() => {
+                    if (highlightText !== undefined) manualHighlightsRef.current?.add(highlightText);
+                  }}>
+                    <Highlighter />{t("terminal.highlights.add")}
+                  </ContextMenuItem>
+                  <ContextMenuItem disabled={!hasHighlights} onSelect={() => manualHighlightsRef.current?.clear()}>
+                    <RemoveFormatting />{t("terminal.highlights.clear")}
+                  </ContextMenuItem>
+                  <ContextMenuItem onSelect={() => xtermRef.current?.clear()}>
+                    <Eraser />{t("terminal.menu.clear")}
+                  </ContextMenuItem>
+                  {paneId !== undefined && <CommandFoldMenuItems paneId={paneId} />}
+                  {paneMenu && (
+                    <>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
+                        menuFocus.current = "managed";
+                        paneMenu.split?.("horizontal");
+                      }}>
+                        <Columns2 />{t("tabs.splitRight")}
+                      </ContextMenuItem>
+                      <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
+                        menuFocus.current = "managed";
+                        paneMenu.split?.("vertical");
+                      }}>
+                        <Rows2 />{t("tabs.splitDown")}
+                      </ContextMenuItem>
+                    </>
+                  )}
+                  {paneId !== undefined && (
+                    <>
+                      <ContextMenuSeparator />
+                      {broadcast && <SnippetMenu broadcast={broadcast} paneId={paneId} hostId={paneMenu?.hostId} onRun={(snippet) => {
+                        if (snippetRunner.run(snippet)) menuFocus.current = "managed";
+                      }} />}
+                      {broadcast && (
+                        <ContextMenuCheckboxItem checked={snippetBar.shown} onCheckedChange={showSnippetBar}>
+                          {t("snippets.bar.label")}
+                        </ContextMenuCheckboxItem>
+                      )}
+                      {broadcast && <TimedSendMenuItem broadcast={broadcast} paneId={paneId} browsing={browsing}
+                        selection={() => xtermRef.current?.getSelection() ?? ""}
+                        onOpen={() => { menuFocus.current = "managed"; }} />}
+                      <TerminalOutputMenuItems paneId={paneId} />
+                    </>
+                  )}
+                </>
+              )}
+            </ContextMenuContent>
           )}
-        </div>
+        </ContextMenu>
+        {shownSize && (
+          <div
+            role="status"
+            data-terminal-size
+            aria-label={t("terminal.size.label", { cols: shownSize.cols, rows: shownSize.rows })}
+            className="pointer-events-none absolute top-1/2 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-md border border-border bg-popover px-3 py-1.5 text-sm text-popover-foreground tabular-nums shadow-overlay"
+          >
+            {t("terminal.size.overlay", { cols: shownSize.cols, rows: shownSize.rows })}
+          </div>
+        )}
+        {linkDestination && (
+          <div
+            role="tooltip"
+            dir="ltr"
+            className="pointer-events-none absolute inset-x-3 bottom-2 z-10 w-fit max-w-full wrap-anywhere rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
+          >
+            {linkDestination}
+            {prefs.linkOpen === "modifierClick" && (
+              <span className="text-muted-foreground">
+                {" · "}{t("terminal.link.open", {
+                  click: t("terminal.link.modifierClick", { modifier: linkModifier(currentPlatform() === "mac") }),
+                })}
+              </span>
+            )}
+          </div>
+        )}
+        {selectedTime && (
+          <div
+            role="status"
+            aria-label={t("terminal.timestamp.label")}
+            className="pointer-events-none absolute right-3 bottom-2 z-10 w-fit max-w-[calc(100%-1.5rem)] rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
+          >
+            <span className="text-muted-foreground">{t("terminal.timestamp.label")} · </span>
+            {t("terminal.timestamp.value", timestampTexts(selectedTime, i18n.language))}
+          </div>
+        )}
+        {screenSelecting && (
+          <div
+            role="status"
+            className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-fit max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-overlay"
+          >
+            {t("terminal.screenSelect.hint")}
+          </div>
+        )}
+        {browsing && !screenSelecting && (
+          <div
+            role="status"
+            className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-fit max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-overlay"
+          >
+            {t("terminal.browse.hint")}
+          </div>
+        )}
+        {scrollView.away && !screenSelecting && !browsing && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="outline"
+                size="xs"
+                aria-label={t(scrollView.newOutput ? "terminal.scrollToBottom.newOutputLabel" : "terminal.scrollToBottom.label")}
+                className="bg-popover text-popover-foreground shadow-overlay absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full"
+                // Keep focus in the Terminal.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  scrollPinRef.current?.toBottom();
+                  xtermRef.current?.focus();
+                }}
+              >
+                <ArrowDown />
+                {scrollView.newOutput && t("terminal.scrollToBottom.newOutput")}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top" sideOffset={4}>{t("terminal.scrollToBottom.label")}</TooltipContent>
+          </Tooltip>
+        )}
+        <TimedSendProgress paneId={paneId} onAnswered={() => { if (active) xtermRef.current?.focus(); }} />
+        {searching && (
+          <TerminalSearchBar inputRef={searchInputRef} query={query} onQueryChange={setQuery} options={prefs}
+            onToggleOption={toggleSearchOption} results={results} onFind={find} onClose={closeSearch} />
+        )}
+        {snippetRunner.dialog}
+        <CommandHistoryDialog
+          hostId={active && historyHost === historyHostId ? historyHost : undefined}
+          onClose={() => setHistoryHost(undefined)}
+          onCloseAutoFocus={restoreTerminalFocus}
+          onPaste={(command) => {
+            const xterm = xtermRef.current;
+            if (!xterm || xterm.buffer.active.type !== "normal" || !canPasteHistory?.()) return "promptUnavailable";
+            // Only a bracketed paste can carry CR, LF or Tab without acting as a key.
+            // Reject other control characters, including an embedded end-paste sequence.
+            const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
+            if (/(?![\t\r\n])\p{Cc}/u.test(command) || (!bracketed && /[\t\r\n]/.test(command))) return "unsafePaste";
+            applyPaste(command, undefined);
+            setHistoryHost(undefined);
+          }}
+        />
+        <PasteConfirmDialog
+          paste={pendingPaste?.preview ?? null}
+          onCloseAutoFocus={restoreTerminalFocus}
+          lineByLine={!!broadcast && paneId !== undefined}
+          onConfirm={({ choice, text }) => {
+            if (pendingPaste) confirmPaste(choice, text, pendingPaste.recipients);
+            setPendingPaste(null);
+          }}
+          onCancel={() => setPendingPaste(null)}
+        />
+        {children}
+      </div>
+      {snippetBarShown && (
+        <SnippetBar broadcast={broadcast} paneId={paneId} hostId={paneMenu?.hostId} onRun={(snippet) => {
+          if (!snippetRunner.run(snippet)) xtermRef.current?.focus();
+        }} />
       )}
-      {selectedTime && (
-        <div
-          role="status"
-          aria-label={t("terminal.timestamp.label")}
-          className="pointer-events-none absolute right-3 bottom-2 z-10 w-fit max-w-[calc(100%-1.5rem)] rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
-        >
-          <span className="text-muted-foreground">{t("terminal.timestamp.label")} · </span>
-          {t("terminal.timestamp.value", timestampTexts(selectedTime, i18n.language))}
-        </div>
-      )}
-      {screenSelecting && (
-        <div
-          role="status"
-          className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-fit max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-overlay"
-        >
-          {t("terminal.screenSelect.hint")}
-        </div>
-      )}
-      {browsing && !screenSelecting && (
-        <div
-          role="status"
-          className="pointer-events-none absolute bottom-3 left-1/2 z-10 w-fit max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-overlay"
-        >
-          {t("terminal.browse.hint")}
-        </div>
-      )}
-      {scrollView.away && !screenSelecting && !browsing && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="outline"
-              size="xs"
-              aria-label={t(scrollView.newOutput ? "terminal.scrollToBottom.newOutputLabel" : "terminal.scrollToBottom.label")}
-              className="bg-popover text-popover-foreground shadow-overlay absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full"
-              // Keep focus in the Terminal.
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                scrollPinRef.current?.toBottom();
-                xtermRef.current?.focus();
-              }}
-            >
-              <ArrowDown />
-              {scrollView.newOutput && t("terminal.scrollToBottom.newOutput")}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={4}>{t("terminal.scrollToBottom.label")}</TooltipContent>
-        </Tooltip>
-      )}
-      <TimedSendProgress paneId={paneId} onAnswered={() => { if (active) xtermRef.current?.focus(); }} />
-      {searching && (
-        <TerminalSearchBar inputRef={searchInputRef} query={query} onQueryChange={setQuery} options={prefs}
-          onToggleOption={toggleSearchOption} results={results} onFind={find} onClose={closeSearch} />
-      )}
-      {snippetRunner.dialog}
-      <CommandHistoryDialog
-        hostId={active && historyHost === historyHostId ? historyHost : undefined}
-        onClose={() => setHistoryHost(undefined)}
-        onCloseAutoFocus={restoreTerminalFocus}
-        onPaste={(command) => {
-          const xterm = xtermRef.current;
-          if (!xterm || xterm.buffer.active.type !== "normal" || !canPasteHistory?.()) return "promptUnavailable";
-          // Only a bracketed paste can carry CR, LF or Tab without acting as a key.
-          // Reject other control characters, including an embedded end-paste sequence.
-          const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
-          if (/(?![\t\r\n])\p{Cc}/u.test(command) || (!bracketed && /[\t\r\n]/.test(command))) return "unsafePaste";
-          applyPaste(command, undefined);
-          setHistoryHost(undefined);
-        }}
-      />
-      <PasteConfirmDialog
-        paste={pendingPaste?.preview ?? null}
-        onCloseAutoFocus={restoreTerminalFocus}
-        lineByLine={!!broadcast && paneId !== undefined}
-        onConfirm={({ choice, text }) => {
-          if (pendingPaste) confirmPaste(choice, text, pendingPaste.recipients);
-          setPendingPaste(null);
-        }}
-        onCancel={() => setPendingPaste(null)}
-      />
     </div>
   );
 }

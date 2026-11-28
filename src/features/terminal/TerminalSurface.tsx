@@ -837,29 +837,30 @@ export function TerminalSurface({
             if (completionRef.current?.key(event)) return true;
             if (shortcut && marksRef.current && runCommandMarkShortcut(marksRef.current, shortcut)) return true;
             return suggestionsRef.current?.accept(event) ?? false;
-          }} />
-        {completionView && active && <TerminalCompletionList {...completionView}
-          accept={(candidate) => { completionRef.current?.accept(candidate); }} />}
-        {hoveredMark && active && !markMenu && <CommandMarkTooltip {...hoveredMark} />}
-        {pathLink && active && <PathLinkTooltip target={pathLink} remote mac={currentPlatform() === "mac"} />}
-        {fix && active && atEmptyPrompt && !markMenu && <CommandFixPrompt fix={fix}
-          onUse={() => {
-            if (fix.kind === "link") void openExternalUrl(fix.text).catch(() => undefined);
-            else if (!fillRef.current?.(fix.text)) return;
-            setFix(undefined);
-            xtermRef.current?.focus();
-          }}
-          onDismiss={() => {
-            setFix(undefined);
-            xtermRef.current?.focus();
-          }} />}
-        {markMenu && active && <CommandMarkMenu {...markMenu} canRerun={atEmptyPrompt}
-          output={() => marksRef.current?.outputText(markMenu.mark)}
-          rerun={(commandLine) => { rerunRef.current?.(commandLine); }}
-          onClose={() => {
-            setMarkMenu(undefined);
-            xtermRef.current?.focus();
-          }} />}
+          }}>
+          {completionView && active && <TerminalCompletionList {...completionView}
+            accept={(candidate) => { completionRef.current?.accept(candidate); }} />}
+          {hoveredMark && active && !markMenu && <CommandMarkTooltip {...hoveredMark} />}
+          {pathLink && active && <PathLinkTooltip target={pathLink} remote mac={currentPlatform() === "mac"} />}
+          {fix && active && atEmptyPrompt && !markMenu && <CommandFixPrompt fix={fix}
+            onUse={() => {
+              if (fix.kind === "link") void openExternalUrl(fix.text).catch(() => undefined);
+              else if (!fillRef.current?.(fix.text)) return;
+              setFix(undefined);
+              xtermRef.current?.focus();
+            }}
+            onDismiss={() => {
+              setFix(undefined);
+              xtermRef.current?.focus();
+            }} />}
+          {markMenu && active && <CommandMarkMenu {...markMenu} canRerun={atEmptyPrompt}
+            output={() => marksRef.current?.outputText(markMenu.mark)}
+            rerun={(commandLine) => { rerunRef.current?.(commandLine); }}
+            onClose={() => {
+              setMarkMenu(undefined);
+              xtermRef.current?.focus();
+            }} />}
+        </XtermView>
       </div>
       {unavailable && (
         <p className="border-border text-muted-foreground shrink-0 border-t px-3 py-1 text-xs" role="status">

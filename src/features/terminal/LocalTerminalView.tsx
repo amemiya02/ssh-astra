@@ -371,9 +371,10 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         </p>
       )}
       <div className="min-h-0 flex-1">
-        <XtermView active={active} visible={visible} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach} />
+        <XtermView active={active} visible={visible} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach}>
+          {pathLink && active && <PathLinkTooltip target={pathLink} remote={false} mac={currentPlatform() === "mac"} />}
+        </XtermView>
       </div>
-      {pathLink && active && <PathLinkTooltip target={pathLink} remote={false} mac={currentPlatform() === "mac"} />}
       {drop.over && <span aria-hidden className="ring-primary pointer-events-none absolute inset-1 z-10 rounded-md ring-2 ring-inset" />}
     </div>
   );
