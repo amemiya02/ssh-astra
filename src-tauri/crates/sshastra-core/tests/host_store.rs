@@ -8,6 +8,7 @@ use std::thread;
 
 use sshastra_core::hosts::{
     Bookmark, GroupId, Host, HostAuth, HostDraft, HostId, HostStore, HostStoreError, HostTagChange,
+    InTerminalDownloads,
 };
 
 fn draft(name: &str) -> HostDraft {
@@ -34,6 +35,7 @@ fn draft(name: &str) -> HostDraft {
         terminal_backspace: None,
         default_directory: None,
         durable_terminal: false,
+        in_terminal_downloads: Default::default(),
     }
 }
 
@@ -137,6 +139,7 @@ fn a_hosts_durable_terminal_choice_is_saved_and_read_back() {
             None,
             HostDraft {
                 durable_terminal: true,
+                in_terminal_downloads: Default::default(),
                 ..draft("durable")
             },
         )
@@ -171,6 +174,61 @@ fn a_hosts_durable_terminal_choice_is_saved_and_read_back() {
             .get(&durable.id)
             .unwrap()
             .durable_terminal
+    );
+}
+
+#[test]
+fn a_kept_answer_for_in_terminal_downloads_is_saved_and_changed_back_in_the_form() {
+    let (_dir, path) = store_path();
+    let mut store = HostStore::open(&path).unwrap();
+    let host = store.upsert(None, draft("web")).unwrap();
+    assert_eq!(host.in_terminal_downloads, InTerminalDownloads::Ask);
+
+    store
+        .remember_in_terminal_downloads(&host.id, InTerminalDownloads::Accept)
+        .unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["hosts"][0]["inTerminalDownloads"], "accept");
+    let mut reopened = HostStore::open(&path).unwrap();
+    assert_eq!(
+        reopened.get(&host.id).unwrap().in_terminal_downloads,
+        InTerminalDownloads::Accept
+    );
+
+    // The Host form shows the kept answer and saves the one chosen there.
+    reopened
+        .upsert(Some(host.id.clone()), draft("web"))
+        .unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(file["hosts"][0].get("inTerminalDownloads").is_none());
+    assert_eq!(
+        HostStore::open(&path)
+            .unwrap()
+            .get(&host.id)
+            .unwrap()
+            .in_terminal_downloads,
+        InTerminalDownloads::Ask
+    );
+    assert!(matches!(
+        reopened.remember_in_terminal_downloads(
+            &HostId::from("gone".to_owned()),
+            InTerminalDownloads::Decline
+        ),
+        Err(HostStoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn an_unknown_answer_for_in_terminal_downloads_reads_as_ask() {
+    let (_dir, path) = store_path();
+    let mut store = HostStore::open(&path).unwrap();
+    store.upsert(None, draft("web")).unwrap();
+    let mut file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    file["hosts"][0]["inTerminalDownloads"] = serde_json::json!({ "always": true });
+    fs::write(&path, file.to_string()).unwrap();
+    assert_eq!(
+        HostStore::open(&path).unwrap().list()[0].in_terminal_downloads,
+        InTerminalDownloads::Ask
     );
 }
 
@@ -242,7 +300,7 @@ fn a_version_4_file_is_migrated_with_no_default_directories() {
     store.upsert(None, draft("new")).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 24);
+    assert_eq!(json["version"], 25);
 }
 
 #[test]
@@ -425,7 +483,7 @@ fn the_file_is_versioned_json() {
 
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 24);
+    assert_eq!(json["version"], 25);
     assert_eq!(json["hosts"][0]["name"], "web");
     assert_eq!(json["hosts"][0]["auth"]["type"], "password");
 }

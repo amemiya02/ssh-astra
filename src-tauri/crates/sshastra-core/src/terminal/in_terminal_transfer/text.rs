@@ -28,6 +28,9 @@ pub enum TransferText {
     Interrupted,
     /// A transfer program started while Broadcast types into this Terminal.
     DuringBroadcast,
+    /// A download was turned down because the user declines every download
+    /// from this Host ([`DownloadAnswer::Refuse`](super::DownloadAnswer::Refuse)).
+    DownloadsDeclined,
     /// The transfer failed on this side.
     Failed(TransferFailure),
 }
@@ -117,6 +120,9 @@ impl TransferText {
             Self::Interrupted => "Interrupted: the Connection dropped".into(),
             Self::DuringBroadcast => {
                 "Not transferred: Broadcast is typing into this Terminal".into()
+            }
+            Self::DownloadsDeclined => {
+                "Not saved: downloads from this Host are declined in its settings".into()
             }
             Self::Failed(failure) => format!("Transfer failed: {}", failure.english()),
         }

@@ -29,8 +29,9 @@ use sshastra_core::ssh::{
     Prompter, RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{
-    ConnectionState, InTerminalTransfer, LocalEnd, OutputFlow, ShellIntegrationEvent,
-    ShellIntegrationStatus, Terminal, TerminalEvent, TerminalOutput, TerminalSize,
+    ConnectionState, DownloadAnswer, InTerminalTransfer, LocalEnd, OutputFlow,
+    ShellIntegrationEvent, ShellIntegrationStatus, Terminal, TerminalEvent, TerminalOutput,
+    TerminalSize,
 };
 use support::{Service, Sshd};
 use tokio::sync::{mpsc, Mutex};
@@ -100,6 +101,7 @@ fn host(sshd: &Sshd) -> Host {
         bookmarks: Vec::new(),
         open_ssh_source: None,
         durable_terminal: true,
+        in_terminal_downloads: Default::default(),
     }
 }
 
@@ -989,6 +991,8 @@ async fn clearing_app_files_ends_every_durable_terminal_and_leaves_nothing_on_th
 /// In-terminal downloads go to one folder; counts how often it was asked.
 struct SaveTo {
     folder: PathBuf,
+    /// How often a download was offered (and accepted).
+    offered: AtomicUsize,
     asked: AtomicUsize,
 }
 
@@ -996,6 +1000,7 @@ impl SaveTo {
     fn new(folder: &Path) -> Arc<Self> {
         Arc::new(Self {
             folder: folder.to_owned(),
+            offered: AtomicUsize::new(0),
             asked: AtomicUsize::new(0),
         })
     }
@@ -1004,6 +1009,11 @@ impl SaveTo {
 impl LocalEnd for SaveTo {
     fn fs(&self) -> Arc<dyn LocalFs> {
         Arc::new(DiskFs)
+    }
+
+    fn accept_download(&self) -> BoxFuture<'static, DownloadAnswer> {
+        self.offered.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { DownloadAnswer::Accept })
     }
 
     fn download_directory(&self) -> BoxFuture<'static, Option<PathBuf>> {
@@ -1150,6 +1160,8 @@ async fn replayed_output_never_starts_a_transfer() {
     assert!(replayed.contains("away-42"), "{replayed}");
     second.type_line("echo after-$((40+2))");
     second.until_output("after-42").await;
+    // Nor is the user asked to accept one.
+    assert_eq!(end.offered.load(Ordering::SeqCst), 0);
     assert_eq!(end.asked.load(Ordering::SeqCst), 0);
     second.terminal.close().unwrap();
     second.until("exit", |shell| shell.exit.is_some()).await;
