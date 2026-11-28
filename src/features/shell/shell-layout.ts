@@ -19,9 +19,16 @@ export interface ShellLayout {
   groups: Record<string, GroupLayout>;
   /** The Snippet bar below this Window's Terminals. */
   snippetBar: SnippetBarLayout;
+  /**
+   * Focus mode: only the tabs and the workspace show. A display rule over the rest: the sizes and
+   * collapsed panels above stay what they were, so leaving it brings the chrome back as it was.
+   */
+  focusMode: boolean;
 }
 
-export const defaultShellLayout: ShellLayout = { dock: "right", sidebarView: "hosts", groups: {}, snippetBar: defaultSnippetBar };
+export const defaultShellLayout: ShellLayout = {
+  dock: "right", sidebarView: "hosts", groups: {}, snippetBar: defaultSnippetBar, focusMode: false,
+};
 
 /** The `layout` section of the settings file. The window's own size and position are kept by Tauri. */
 export const layoutSetting = defineSection<ShellLayout>("layout", defaultShellLayout, (raw) => {
@@ -35,7 +42,7 @@ export const layoutSetting = defineSection<ShellLayout>("layout", defaultShellLa
       if (isGroupLayout(layout)) groups[id] = layout;
     }
   }
-  return { dock, sidebarView, groups, snippetBar: parseSnippetBar(raw.snippetBar) };
+  return { dock, sidebarView, groups, snippetBar: parseSnippetBar(raw.snippetBar), focusMode: raw.focusMode === true };
 });
 
 /** Collapsible panels collapse to 0%; sub-percent leftovers from rounding count as collapsed too. */

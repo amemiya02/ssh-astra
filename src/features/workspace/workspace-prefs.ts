@@ -1,6 +1,6 @@
 import { defineSection } from "@/lib/storage";
 
-export const restoreTabsOptions = ["none", "layout", "connect"] as const;
+export const restoreTabsOptions = ["none", "layout", "connectOnSwitch", "connect"] as const;
 export type RestoreTabs = (typeof restoreTabsOptions)[number];
 
 export const tabOrientations = ["horizontal", "vertical"] as const;

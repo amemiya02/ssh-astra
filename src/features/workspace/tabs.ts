@@ -71,8 +71,11 @@ export type Pane = {
   dockView?: TerminalDockView;
   /** A registered Terminal that opened on a saved Host. */
   savedHostTerminal?: boolean;
-  /** A remote pane waiting for a manual click after restore or for its turn in the startup queue. */
-  restoreConnection?: "manual" | { order: number };
+  /**
+   * A restored remote pane not connected yet: waiting for a click (`manual`), for its tab to be
+   * shown (`whenShown`, then it joins the queue) or for its turn in the startup queue.
+   */
+  restoreConnection?: "manual" | "whenShown" | { order: number };
   /** While a dropped Connection is retried: which try this is, of how many. */
   reconnecting?: ReconnectProgress;
   /** Its Durable Terminal ended (not saved: a restored pane starts a new one). */
@@ -398,7 +401,18 @@ function automaticTitle(pane: Pane, t: (key: TabTitleKey) => string, ordinal: nu
 
 /** Every change goes through here so the focus histories follow whatever moved focus. */
 export function tabsReducer(state: TabsState, action: TabsAction): TabsState {
-  return recordFocus(state, reduceTabs(state, action));
+  return queueShownTab(recordFocus(state, reduceTabs(state, action)));
+}
+
+/** The shown tab's panes that wait to be shown join the startup queue, after every pane already in it. */
+export function queueShownTab<S extends TabsState>(state: S): S {
+  const tab = activeTab(state);
+  if (!tab || !tabPanes(tab).some((pane) => pane.restoreConnection === "whenShown")) return state;
+  let order = nextQueuedOrder(state.tabs);
+  const layout = mapLeaves(tab.layout, (leaf) => leaf.pane.restoreConnection === "whenShown"
+    ? { ...leaf, pane: { ...leaf.pane, restoreConnection: { order: order++ } } }
+    : leaf)!;
+  return { ...state, tabs: state.tabs.map((t) => t === tab ? { ...tab, layout } : t) };
 }
 
 function reduceTabs(state: TabsState, action: TabsAction): TabsState {

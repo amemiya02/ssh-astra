@@ -66,7 +66,12 @@
     "navigation": "Navigation",
     "sidebar": "Sidebar",
     "showHosts": "Show Hosts",
-    "showForwards": "Show Port forwards"
+    "showForwards": "Show Port forwards",
+    "focusMode": {
+      "enter": "Enter Focus mode",
+      "leave": "Leave Focus mode",
+      "keywords": "distraction free zen hide chrome sidebar status bar"
+    }
   },
   "snippets": {
     "title": "Snippets",
@@ -572,9 +577,8 @@
     "moveToNewWindow": "Move to New Window",
     "moveToNewWindowFailed": "Could not move the tab to a new Window.",
     "rename": "Rename tab",
-    "renameHint": "Clear the title to use the automatic name.",
+    "renameHint": "Enter saves, Esc cancels. Clear the title to use the automatic name.",
     "title": "Tab title",
-    "save": "Save",
     "cancel": "Cancel",
     "lock": "Lock tab",
     "notifyOnFinish": "Notify when a command finishes",
@@ -1730,6 +1734,7 @@
         "splitRight": "Split right",
         "splitDown": "Split down",
         "toggleMaximizePane": "Toggle pane maximization",
+        "toggleFocusMode": "Toggle Focus mode",
         "focusPaneLeft": "Focus the pane to the left",
         "focusPaneRight": "Focus the pane to the right",
         "focusPaneUp": "Focus the pane above",
@@ -1756,6 +1761,7 @@
         "previousPane": "Previous pane",
         "moveTabRight": "Move tab later",
         "moveTabLeft": "Move tab earlier",
+        "renameTab": "Rename tab",
         "tab1": "Go to tab 1",
         "tab2": "Go to tab 2",
         "tab3": "Go to tab 3",
@@ -1833,10 +1839,11 @@
     },
     "restoreTabs": {
       "label": "Restore tabs",
-      "description": "Choose what happens to your tabs and panes the next time SSH Astra starts.",
+      "description": "Choose what happens to your tabs and panes the next time SSH Astra starts. Restore layout waits for you to click Connect, Connect on switch connects a tab the first time you switch to it, and Restore and connect connects every tab at startup.",
       "options": {
         "none": "Start on Home",
         "layout": "Restore layout",
+        "connectOnSwitch": "Connect on switch",
         "connect": "Restore and connect"
       }
     },

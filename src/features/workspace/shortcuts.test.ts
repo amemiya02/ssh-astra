@@ -4,6 +4,7 @@ import {
   editShortcut,
   matchFileHistoryShortcut,
   matchShortcut,
+  matchUnclaimedShortcut,
   matchTerminalShortcut,
   paneNumberModifiers,
   resolveShortcuts,
@@ -143,6 +144,16 @@ it.each([
   expect(shortcutLabel("reopenClosedTab", platform)).toBe(label);
   // Ctrl+Shift+T stays New Local terminal elsewhere.
   expect(matchShortcut(chord("T", { ctrlKey: true, shiftKey: true }), "other")).toEqual({ type: "newTab" });
+});
+
+it.each([
+  ["mac", { metaKey: true, shiftKey: true }, "⇧⌘F"],
+  ["other", { ctrlKey: true, altKey: true, shiftKey: true }, "Ctrl+Alt+Shift+F"],
+] as const)("toggles Focus mode from a focused Terminal on %s", (platform, mods, label) => {
+  expect(matchShortcut(chord("F", mods), platform, "terminal")).toEqual({ type: "toggleFocusMode" });
+  expect(shortcutLabel("toggleFocusMode", platform)).toBe(label);
+  // Ctrl+Shift+F stays Find in Terminal elsewhere.
+  expect(matchTerminalShortcut(chord("F", { ctrlKey: true, shiftKey: true }), "other")).toBe("find");
 });
 
 describe("pane layout shortcuts", () => {
@@ -342,11 +353,14 @@ describe("keys a focused Terminal keeps (vim, tmux, emacs)", () => {
     ["Escape", chord("Escape")],
     ["Tab", chord("Tab")],
     ["Shift+Tab", chord("Tab", { shiftKey: true })],
+    // mc, htop and byobu menus.
+    ...Array.from({ length: 12 }, (_, i): [string, KeyChord] => [`F${i + 1}`, chord(`F${i + 1}`)]),
   ];
 
   for (const platform of ["mac", "other"] as const) {
     it(`all reach the remote on ${platform}`, () => {
-      const taken = terminalChords.filter(([, c]) => matchShortcut(c, platform, "terminal") !== null).map(([n]) => n);
+      const taken = terminalChords.filter(([, c]) =>
+        matchShortcut(c, platform, "terminal") !== null || matchUnclaimedShortcut(c, platform, "terminal") !== null).map(([n]) => n);
       expect(taken).toEqual([]);
     });
   }
@@ -445,5 +459,37 @@ describe("Command mark shortcuts", () => {
     expect(matchTerminalShortcut(chord("p", { metaKey: true, altKey: true }), resolved)).toBe("previousCommand");
     expect(matchTerminalShortcut(arrow("ArrowUp", { metaKey: true }), resolved)).toBeNull();
     expect(shortcutLabel("previousCommand", resolved)).toBe("⌥⌘P");
+  });
+});
+
+describe("Rename tab", () => {
+  const f2 = chord("F2");
+  const rename = { type: "renameTab" };
+
+  it("is F2 once the key reaches the window unhandled, outside a Terminal", () => {
+    for (const platform of ["mac", "other"] as const) {
+      expect(matchUnclaimedShortcut(f2, platform, "app")).toEqual(rename);
+      expect(matchUnclaimedShortcut(f2, platform, "terminal")).toBeNull();
+      // Before the focused element had its turn: the File panel and the Host list rename their selection with F2.
+      expect(matchShortcut(f2, platform, "app")).toBeNull();
+      expect(matchUnclaimedShortcut(chord("F2", { shiftKey: true }), platform, "app")).toBeNull();
+    }
+    expect(shortcutLabel("renameTab", "mac")).toBe("F2");
+  });
+
+  it("takes no other shortcut's place in the unclaimed pass", () => {
+    expect(matchUnclaimedShortcut(chord("t", { metaKey: true }), "mac", "app")).toBeNull();
+  });
+
+  it("can be rebound, and another action rebound onto F2 reports it", () => {
+    const proposed = { code: "F2", key: "F2", mods: [] } as const;
+    expect(editShortcut("mac", {}, "newTab", proposed)).toEqual({ conflicts: ["renameTab"] });
+    const rebound = editShortcut("other", {}, "renameTab", { code: "KeyR", key: "R", mods: ["ctrl", "shift"] });
+    if (!("overrides" in rebound)) throw new Error("unexpected conflict");
+    const resolved = resolveShortcuts("other", rebound.overrides);
+    expect(matchUnclaimedShortcut(chord("R", { ctrlKey: true, shiftKey: true }), resolved, "app")).toEqual(rename);
+    // Still only outside a Terminal.
+    expect(matchUnclaimedShortcut(chord("R", { ctrlKey: true, shiftKey: true }), resolved, "terminal")).toBeNull();
+    expect(matchUnclaimedShortcut(f2, resolved, "app")).toBeNull();
   });
 });

@@ -19,6 +19,7 @@ import { updatesStore } from "@/features/updates/updatesStore";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import { emptyTabs, newPane, tabsReducer, type TabsAction, type TabsState } from "@/features/workspace/tabs";
 import { restoreWorkspaceLayout, serializeWorkspaceLayout, workspaceLayoutSetting } from "@/features/workspace/workspace-layout";
+import { savedScreens } from "@/features/terminal/screen-history";
 import i18n, { startI18n } from "@/i18n";
 import type { ConnectPrompt } from "@/lib/ipc/connect";
 import type { Listing } from "@/lib/ipc/files";
@@ -32,6 +33,7 @@ import { ThemeProvider } from "@/theme/ThemeProvider";
 import { statusClearDelay } from "@/features/workspace/tab-activity";
 import { OUTPUT_MERGE_MS } from "@/features/terminal/output-merge";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
+import { terminalSizes } from "@/features/terminal/terminal-sizes";
 import { App } from "./App";
 
 vi.hoisted(() => {
@@ -459,6 +461,38 @@ it("connects startup Hosts after restoring connections and continues after an or
   await act(async () => hostsStore.getState().saveHost({ ...manual, openOnStartup: true }, manual.id));
   expect(tabIds()).toHaveLength(3);
   expect(remoteOpenHostIds()).toEqual([restored.id, broken.id, optedIn.id]);
+});
+
+it("connects a restored tab when it is switched to, every pane of its split, and leaves the others alone", async () => {
+  settingsFile = { workspacePreferences: { restoreTabs: "connectOnSwitch" } };
+  await startSettings(settingsBackend);
+  const away = { ...host, name: "Away Host", id: "away" };
+  savedHosts = [host, away];
+  await hostsStore.getState().load();
+  const saved = serializeWorkspaceLayout(workspace(
+    { type: "open", tabId: "away-tab", pane: newPane({ kind: "remote-terminal", host: away }, "away-a") },
+    { type: "split", orientation: "horizontal", pane: newPane({ kind: "remote-terminal", host: away }, "away-b") },
+    { type: "open", tabId: "shown-tab", pane: remote("shown") },
+  ));
+  const restored = restoreWorkspaceLayout(saved, savedHosts, "connectOnSwitch");
+  savedScreens.expect(["away-a", "away-b", "shown"]);
+  await render(restored, true);
+
+  expect(remoteOpenHostIds()).toEqual([host.id]);
+  const screenLoads = () => vi.mocked(invoke).mock.calls
+    .filter(([command]) => command === "screen_snapshot_load").map(([, args]) => (args as { paneId: string }).paneId);
+  // The tab not shown yet keeps its saved screens for when it is.
+  await vi.waitFor(() => expect(screenLoads()).toEqual(["shown"]));
+  const connectedSegment = (name: string) => document.querySelector(`[title="Connected to ${name}"]`);
+  expect(connectedSegment(host.name)).not.toBeNull();
+  expect(connectedSegment(away.name)).toBeNull();
+  expect(document.getElementById("pane-away-a")?.textContent).not.toContain("Connect");
+
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="tab"]#tab-away-tab')!.click());
+  expect(remoteOpenHostIds()).toEqual([host.id, away.id, away.id]);
+  expect(connectedSegment(away.name)).not.toBeNull();
+  expect(screenLoads()).toEqual(["shown", "away-a", "away-b"]);
+  expect(screenDeletes()).toEqual([]);
 });
 
 async function sendTerminalMessage(message: TerminalMessage, openCommand = "remote_terminal_open", index = 0) {
@@ -1267,6 +1301,27 @@ async function reopenClosedTabShortcut() {
   })));
 }
 
+it("enters and leaves Focus mode from a focused Terminal with its shortcut, keeping it with the Window's layout", async () => {
+  await render(workspace({ type: "open", tabId: "work", pane: local("shell") }));
+  const modifiers = currentPlatform() === "mac"
+    ? { metaKey: true, shiftKey: true }
+    : { ctrlKey: true, altKey: true, shiftKey: true };
+  const press = () => act(async () => (container!.querySelector(".xterm-helper-textarea") ?? document.body).dispatchEvent(
+    new KeyboardEvent("keydown", { key: "F", code: "KeyF", bubbles: true, cancelable: true, ...modifiers }),
+  ));
+  const chrome = () => [container!.querySelector("nav"), container!.querySelector("footer")].map((element) => element !== null);
+  expect(chrome()).toEqual([true, true]);
+
+  await press();
+  expect(chrome()).toEqual([false, false]);
+  expect(container!.querySelector('[role="tablist"]')).not.toBeNull();
+  await vi.waitFor(() => expect(settingsFile.layout).toMatchObject({ focusMode: true }));
+
+  await press();
+  expect(chrome()).toEqual([true, true]);
+  await vi.waitFor(() => expect(settingsFile.layout).toMatchObject({ focusMode: false }));
+});
+
 it("deletes the saved screen of a pane closed out of a split tab at once, and keeps the other panes' screens", async () => {
   await render(workspace(
     { type: "open", tabId: "work", pane: local("left") },
@@ -1310,6 +1365,56 @@ it("reopens closed tabs from the palette, newest first, and offers it only when 
   expect(tabIds()).toEqual(["tab-one"]);
   await reopenClosedTabShortcut();
   expect(tabIds()).toEqual(["tab-one", "tab-two"]);
+});
+
+it("renames a tab in place with F2 from outside a Terminal, and leaves F2 to the shell inside one", async () => {
+  renderTerminalMenu = true;
+  await render(workspace({ type: "open", tabId: "one", pane: local("a") }, { type: "open", tabId: "two", pane: local("b") }));
+  const titleField = () => document.querySelector<HTMLInputElement>('input[aria-label="Tab title"]');
+  const pressF2 = (target: Element) => act(async () => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", code: "F2", bubbles: true, cancelable: true }));
+  });
+  const terminal = document.querySelector("#pane-b .xterm-helper-textarea")!;
+  await pressF2(terminal);
+  expect(titleField()).toBeNull();
+
+  // The tab with focus, not only the active one.
+  const tabOne = document.getElementById("tab-one")!;
+  act(() => tabOne.focus());
+  await pressF2(tabOne);
+  const field = titleField()!;
+  expect(field.closest('[data-tab="one"]')).not.toBeNull();
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Build");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+  expect(titleField()).toBeNull();
+  expect(tabOne.getAttribute("aria-label")).toBe("Build");
+});
+
+it("shows the focused Terminal's columns and rows in the status bar, and nothing on a page without one", async () => {
+  await render(workspace(
+    { type: "open", tabId: "one", pane: local("a") },
+    { type: "open", tabId: "two", pane: local("b") },
+    { type: "open", tabId: "settings", pane: newPane({ kind: "settings" }, "settings-pane") },
+  ));
+  const readout = () => document.querySelector("footer [data-terminal-size]")?.textContent ?? null;
+  act(() => {
+    terminalSizes.set("a", { cols: 80, rows: 24 });
+    terminalSizes.set("b", { cols: 132, rows: 43 });
+  });
+  expect(readout()).toBeNull();
+
+  await act(async () => document.getElementById("tab-two")!.click());
+  expect(readout()).toBe("132 × 43");
+  act(() => terminalSizes.set("b", { cols: 100, rows: 30 }));
+  expect(readout()).toBe("100 × 30");
+  await act(async () => document.getElementById("tab-one")!.click());
+  expect(readout()).toBe("80 × 24");
+  expect(document.querySelector("footer [data-terminal-size]")!.getAttribute("title")).toBe("80 columns, 24 rows");
+  await act(async () => document.getElementById("tab-settings")!.click());
+  expect(readout()).toBeNull();
 });
 
 it("forgets closed tabs and deletes their saved screens when privacy mode turns on", async () => {

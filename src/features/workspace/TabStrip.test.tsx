@@ -1,0 +1,146 @@
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { startI18n } from "@/i18n";
+import { TabStrip } from "./TabStrip";
+import { WorkspaceDragContext } from "./WorkspaceDragContext";
+import { createTabActivity } from "./tab-activity";
+import { emptyTabs, newPane, tabsReducer, type TabMenuAction, type TabsState } from "./tabs";
+
+let root: Root | null = null;
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  startI18n();
+});
+
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+});
+
+const activity = createTabActivity();
+
+/** A tab strip with the App's part: the tab state and which tab is being renamed. */
+function render(initial: TabsState, renaming: string | null = null) {
+  const actions: TabMenuAction[] = [];
+  let startRenaming: (id: string | null) => void = () => undefined;
+  function Strip() {
+    const [state, setState] = useState(initial);
+    const [renamingId, setRenamingId] = useState(renaming);
+    startRenaming = setRenamingId;
+    return (
+      <TooltipProvider>
+        <WorkspaceDragContext>
+          <TabStrip
+            activity={activity}
+            tabs={state.tabs}
+            hosts={[]}
+            activeId={state.activeId}
+            platform="mac"
+            titleSource="shell"
+            renamingId={renamingId}
+            onRenamingChange={setRenamingId}
+            onActivate={() => {}}
+            onTabAction={(action) => {
+              actions.push(action);
+              setState((current) => tabsReducer(current, action));
+            }}
+            onMove={() => {}}
+            onNewLocalTerminal={() => {}}
+            onNewLocalShell={() => {}}
+            onSplit={() => {}}
+          />
+        </WorkspaceDragContext>
+      </TooltipProvider>
+    );
+  }
+  const container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+  act(() => root!.render(<Strip />));
+  const field = () => container.querySelector<HTMLInputElement>('input[aria-label="Tab title"]');
+  const tab = (id: string) => document.getElementById(`tab-${id}`)!;
+  const type = (text: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), text);
+    field()!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const press = (key: string) => act(() => {
+    field()!.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }));
+  });
+  return { actions, field, tab, type, press, rename: (id: string | null) => act(() => startRenaming(id)) };
+}
+
+const twoTabs = tabsReducer(
+  tabsReducer(emptyTabs, { type: "open", tabId: "one", pane: newPane({ kind: "local-terminal" }, "pane-one") }),
+  { type: "open", tabId: "two", pane: newPane({ kind: "settings" }, "pane-two") },
+);
+
+describe("TabStrip: renaming in place", () => {
+  it("edits the title on the tab, selected, and saves it with Enter", () => {
+    const { actions, field, tab, type, press, rename } = render(twoTabs);
+    expect(field()).toBeNull();
+    rename("one");
+    const input = field()!;
+    expect(input.closest('[data-tab="one"]')).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("Local terminal");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, "Local terminal".length]);
+
+    type("Build");
+    press("Enter");
+    expect(actions).toEqual([{ type: "renameTab", id: "one", title: "Build" }]);
+    expect(field()).toBeNull();
+    expect(tab("one").getAttribute("aria-label")).toBe("Build");
+    expect(document.activeElement).toBe(tab("one"));
+  });
+
+  it("keeps the title with Esc", () => {
+    const { actions, field, tab, type, press, rename } = render(twoTabs);
+    rename("two");
+    type("Something else");
+    press("Escape");
+    expect(actions).toEqual([]);
+    expect(field()).toBeNull();
+    expect(tab("two").getAttribute("aria-label")).toBe("Settings");
+    expect(document.activeElement).toBe(tab("two"));
+  });
+
+  it("saves when focus leaves the field, and changes nothing when the title stays as shown", () => {
+    const { actions, field, type, rename } = render(twoTabs);
+    rename("one");
+    act(() => field()!.blur());
+    expect(actions).toEqual([]);
+    expect(field()).toBeNull();
+
+    rename("one");
+    type("Logs");
+    act(() => field()!.blur());
+    expect(actions).toEqual([{ type: "renameTab", id: "one", title: "Logs" }]);
+  });
+
+  it("goes back to the automatic name when the title is cleared", () => {
+    const named = tabsReducer(twoTabs, { type: "renameTab", id: "one", title: "Build" });
+    const { actions, tab, type, press, rename } = render(named);
+    rename("one");
+    type("  ");
+    press("Enter");
+    expect(actions).toEqual([{ type: "renameTab", id: "one", title: "  " }]);
+    expect(tab("one").getAttribute("aria-label")).toBe("Local terminal");
+  });
+
+  it("starts from the tab menu, with no dialog", async () => {
+    const { field, rename } = render(twoTabs);
+    rename(null);
+    const tab = document.getElementById("tab-two")!;
+    await act(async () => tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === "Rename tab")!;
+    await act(async () => item.click());
+    // The menu lets focus go on the next task.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(field()?.closest('[data-tab="two"]')).not.toBeNull();
+    expect(document.activeElement).toBe(field());
+  });
+});

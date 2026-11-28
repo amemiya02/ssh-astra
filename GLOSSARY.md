@@ -45,6 +45,10 @@ _Avoid_: Trusted host, fingerprint cache
 **Window**:
 An application window with its own tabs, sidebar, and focus. Hosts, settings, Connections, transfers, and Port forwards are shared across Windows.
 
+**Focus mode**:
+A state of one Window that hides the nav rail, the sidebar, the File panel and the status bar, leaving only the tabs and Terminals; leaving it brings each part back as it was. The Window keeps it with its layout. Broadcast, browse mode and Agent access stay in view while it is on.
+_Avoid_: Zen mode, distraction-free mode, full screen
+
 **Terminal**:
 One interactive shell running over a Connection, shown as a tab or a split pane.
 _Avoid_: Session, console, shell tab

@@ -53,7 +53,9 @@ export function canMoveToWindow(tab: Tab, live: ReadonlyMap<string, unknown>): b
   return tabPanes(tab).every((pane) => {
     if (pane.kind === "local-terminal") return live.has(pane.id);
     if (pane.kind === "remote-terminal") {
-      return (pane.status === "connected" && live.has(pane.id)) || pane.restoreConnection === "manual";
+      // A restored pane that has not started connecting has nothing running to move.
+      return (pane.status === "connected" && live.has(pane.id))
+        || pane.restoreConnection === "manual" || pane.restoreConnection === "whenShown";
     }
     return true;
   });

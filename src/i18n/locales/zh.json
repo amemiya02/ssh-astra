@@ -66,7 +66,12 @@
     "navigation": "导航",
     "sidebar": "侧边栏",
     "showHosts": "显示 Host 列表",
-    "showForwards": "显示端口转发"
+    "showForwards": "显示端口转发",
+    "focusMode": {
+      "enter": "进入专注模式",
+      "leave": "退出专注模式",
+      "keywords": "focus 专注 免打扰 禅 隐藏 侧栏 状态栏"
+    }
   },
   "snippets": {
     "title": "命令片段",
@@ -572,9 +577,8 @@
     "moveToNewWindow": "移到新窗口",
     "moveToNewWindowFailed": "无法将标签移到新窗口。",
     "rename": "重命名标签",
-    "renameHint": "清空标题即可恢复自动命名。",
+    "renameHint": "回车保存，Esc 取消。清空标题即可恢复自动命名。",
     "title": "标签标题",
-    "save": "保存",
     "cancel": "取消",
     "lock": "锁定标签",
     "notifyOnFinish": "命令结束时通知",
@@ -1730,6 +1734,7 @@
         "splitRight": "向右拆分",
         "splitDown": "向下拆分",
         "toggleMaximizePane": "切换窗格最大化",
+        "toggleFocusMode": "切换专注模式",
         "focusPaneLeft": "聚焦左侧窗格",
         "focusPaneRight": "聚焦右侧窗格",
         "focusPaneUp": "聚焦上方窗格",
@@ -1756,6 +1761,7 @@
         "previousPane": "上一个窗格",
         "moveTabRight": "将标签页后移",
         "moveTabLeft": "将标签页前移",
+        "renameTab": "重命名标签",
         "tab1": "转到第 1 个标签页",
         "tab2": "转到第 2 个标签页",
         "tab3": "转到第 3 个标签页",
@@ -1833,10 +1839,11 @@
     },
     "restoreTabs": {
       "label": "恢复标签",
-      "description": "选择下次启动 SSH Astra 时如何恢复标签和分屏。",
+      "description": "选择下次启动 SSH Astra 时如何恢复标签和分屏。“恢复布局”等你点击“连接”；“切到标签时连接”在你第一次切到某个标签时连接它；“恢复并连接”在启动时连接所有标签。",
       "options": {
         "none": "从主页开始",
         "layout": "恢复布局",
+        "connectOnSwitch": "切到标签时连接",
         "connect": "恢复并连接"
       }
     },

@@ -104,6 +104,7 @@ function renderWorkspace(initialPane: Pane = local("a"), titleTemplate?: string)
           onNewLocalTerminal={() => {}}
           onNewLocalShell={() => {}}
           onSplit={() => {}}
+          onRenamingChange={() => {}}
         />
         <TabPanels
           activity={activity}

@@ -17,12 +17,16 @@ export type WorkspaceCommand =
   | { type: "cycleTab"; step: 1 | -1 }
   | { type: "cyclePane"; step: 1 | -1 }
   | { type: "toggleMaximizePane" }
+  /** Hide the Window's chrome but tabs and Terminals, or bring it back (Focus mode). */
+  | { type: "toggleFocusMode" }
   | { type: "focusPaneInDirection"; direction: PaneDirection }
   /** 0-based, in layout order (`layoutPanes`). */
   | { type: "focusPaneNumber"; index: number }
   | { type: "swapPane"; direction: PaneDirection }
   | { type: "resizePane"; direction: PaneDirection }
   | { type: "moveTab"; step: 1 | -1 }
+  /** Edit the active tab's title in place. */
+  | { type: "renameTab" }
   /** 0-based; -1 is the last tab. */
   | { type: "goToTab"; index: number }
   | { type: "toggleBroadcast"; scope: BroadcastScope }
@@ -84,12 +88,12 @@ const numberedTabShortcuts = [
 ] as const;
 
 export const shortcutNames = [
-  "newTab", "newWindow", "closePane", "reopenClosedTab", "splitRight", "splitDown", "toggleMaximizePane",
+  "newTab", "newWindow", "closePane", "reopenClosedTab", "splitRight", "splitDown", "toggleMaximizePane", "toggleFocusMode",
   ...paneFocusShortcuts.map(({ name }) => name),
   ...paneSwapShortcuts.map(({ name }) => name),
   ...paneResizeShortcuts.map(({ name }) => name),
   ...numberedPaneShortcuts,
-  "nextTab", "previousTab", "nextPane", "previousPane", "moveTabRight", "moveTabLeft",
+  "nextTab", "previousTab", "nextPane", "previousPane", "moveTabRight", "moveTabLeft", "renameTab",
   ...numberedTabShortcuts,
   "broadcastTab", "broadcastWindow", "commandPalette", "settings", "terminalZoomIn", "terminalZoomOut",
   "find", "commandHistory", "completionList", "pasteSelection", "screenSelect", "browseMode", ...commandMarkShortcuts, "fileBack", "fileForward", "fileCopy", "fileCut", "filePaste",
@@ -125,6 +129,11 @@ type Binding = NamedBinding & {
   command: WorkspaceCommand;
   /** Only when focus is outside a Terminal: the chord means something to the shell. */
   appOnly?: true;
+  /**
+   * Only once the focused element left the key unhandled (`matchUnclaimedShortcut`): F2 also
+   * renames the selection in the File panel and the Host list.
+   */
+  unclaimed?: true;
 };
 
 const split = (orientation: SplitOrientation): WorkspaceCommand => ({ type: "split", orientation });
@@ -169,6 +178,8 @@ const shared: Binding[] = [
   { name: "previousTab", code: "Tab", mods: ["ctrl", "shift"], command: { type: "cycleTab", step: -1 } },
   { name: "moveTabRight", code: "PageDown", mods: ["ctrl", "shift"], command: { type: "moveTab", step: 1 } },
   { name: "moveTabLeft", code: "PageUp", mods: ["ctrl", "shift"], command: { type: "moveTab", step: -1 } },
+  // mc, htop and byobu use F2 in a Terminal.
+  { name: "renameTab", code: "F2", mods: [], command: { type: "renameTab" }, appOnly: true, unclaimed: true },
 ];
 
 const bindings: Record<Platform, Binding[]> = {
@@ -180,6 +191,8 @@ const bindings: Record<Platform, Binding[]> = {
     { name: "splitRight", code: "KeyD", mods: ["meta"], command: split("horizontal") },
     { name: "splitDown", code: "KeyD", mods: ["meta", "shift"], command: split("vertical") },
     { name: "toggleMaximizePane", code: "Enter", mods: ["meta", "shift"], command: { type: "toggleMaximizePane" } },
+    // Ctrl+Cmd+F is the system's Enter Full Screen.
+    { name: "toggleFocusMode", code: "KeyF", mods: ["meta", "shift"], command: { type: "toggleFocusMode" } },
     // Cmd+arrows edit the line, Ctrl+arrows switch Spaces, Option+arrows move by word.
     ...paneFocusBindings(["ctrl", "meta"]),
     ...paneNumberBindings(["ctrl", "meta"]),
@@ -207,6 +220,8 @@ const bindings: Record<Platform, Binding[]> = {
     { name: "splitRight", code: "KeyE", mods: ["ctrl", "shift"], command: split("horizontal") },
     { name: "splitDown", code: "KeyO", mods: ["ctrl", "shift"], command: split("vertical") },
     { name: "toggleMaximizePane", code: "Enter", mods: ["ctrl", "shift"], command: { type: "toggleMaximizePane" } },
+    // Ctrl+Shift+F is Find in Terminal here.
+    { name: "toggleFocusMode", code: "KeyF", mods: ["ctrl", "alt", "shift"], command: { type: "toggleFocusMode" } },
     // Ctrl+arrows move by word or between commands, and Ctrl+Alt+arrows switch desktop workspaces.
     ...paneFocusBindings(["alt", "shift"]),
     ...paneNumberBindings(["alt", "shift"]),
@@ -434,8 +449,17 @@ function table(source: ShortcutSource): readonly ResolvedBinding[] {
  * While a Terminal has focus only the reserved chords match; everything else goes to the remote program.
  */
 export function matchShortcut(chord: KeyChord, source: ShortcutSource, focus: KeyFocus = "terminal"): WorkspaceCommand | null {
+  return matchWindow(chord, source, focus, false);
+}
+
+/** The command of a binding marked `unclaimed`, for a key press the focused element did not handle. */
+export function matchUnclaimedShortcut(chord: KeyChord, source: ShortcutSource, focus: KeyFocus): WorkspaceCommand | null {
+  return matchWindow(chord, source, focus, true);
+}
+
+function matchWindow(chord: KeyChord, source: ShortcutSource, focus: KeyFocus, unclaimed: boolean) {
   const binding = table(source).find((b) =>
-    b.scope === "window" && (focus === "app" || !b.appOnly) && matches(chord, b));
+    b.scope === "window" && (b.unclaimed ?? false) === unclaimed && (focus === "app" || !b.appOnly) && matches(chord, b));
   return binding?.scope === "window" ? binding.command : null;
 }
 

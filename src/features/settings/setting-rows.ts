@@ -45,7 +45,7 @@ export const settingRows = {
     { en: "workspace layout vertical sidebar collapse", zh: "工作区 布局 纵向 侧栏 折叠", "zh-Hant": "工作區 配置 垂直 側邊欄 收合" }, "settings.groupTabsByHost.description",
   ),
   restoreTabs: row("appearance", "settings.restoreTabs.label",
-    { en: "workspace startup reopen reconnect recovery", zh: "工作区 启动 重开 重连 恢复", "zh-Hant": "工作區 啟動 重開 重新連線 還原" }, "settings.restoreTabs.description",
+    { en: "workspace startup reopen reconnect recovery lazy switch", zh: "工作区 启动 重开 重连 恢复 切换 延迟", "zh-Hant": "工作區 啟動 重開 重新連線 還原 切換 延遲" }, "settings.restoreTabs.description",
   ),
   restoreScreens: row("appearance", "settings.restoreScreens.label",
     { en: "workspace startup scrollback screen history restore output", zh: "工作区 启动 回滚 屏幕 历史 恢复 输出", "zh-Hant": "工作區 啟動 回捲 螢幕 歷史 還原 輸出" }, "settings.restoreScreens.description",
