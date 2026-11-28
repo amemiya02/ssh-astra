@@ -1,5 +1,5 @@
 import type { Terminal as XTerm } from "@xterm/xterm";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { dismissAgentReview, invalidateAgentReview, openAgentReview } from "@/features/agent/agent-review";
 import { notifySystem } from "@/features/notifications/system-notifications";
@@ -23,8 +23,12 @@ import {
 } from "@/lib/ipc/terminal";
 import type { TransferHost } from "@/lib/ipc/transfers";
 import { getSetting, watchSetting } from "@/lib/storage";
+import { useTheme } from "@/theme/theme-context";
+import { commandMarkColors } from "@/theme/terminal-themes";
 import { readAgentScreen } from "./agent-screen";
-import { attachCommandMarks, type CommandMarks } from "./command-marks";
+import { attachCommandDecorations, type CommandDecorations } from "./command-decorations";
+import { attachCommandMarks, type CommandMark, type CommandMarks } from "./command-marks";
+import { CommandMarkTooltip } from "./CommandMarkTooltip";
 import { quoteDroppedPaths } from "./dropped-paths";
 import { terminalPasteInput } from "./terminal-input";
 import { XtermView } from "./XtermView";
@@ -118,6 +122,12 @@ export function TerminalSurface({
   const suggestionsRef = useRef<ReturnType<typeof attachHistorySuggestions> | null>(null);
   const completionRef = useRef<ReturnType<typeof trackTerminalCompletion> | null>(null);
   const marksRef = useRef<CommandMarks | null>(null);
+  const { theme } = useTheme();
+  const markColors = useMemo(() => commandMarkColors(theme), [theme]);
+  const markColorsRef = useRef(markColors);
+  const decorationsRef = useRef<CommandDecorations | null>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const [hoveredMark, setHoveredMark] = useState<{ mark: CommandMark; left: number; top: number }>();
   const [completionView, setCompletionView] = useState<{ view: CompletionView; textarea: HTMLTextAreaElement | undefined }>();
   const tRef = useRef(t);
 
@@ -135,6 +145,11 @@ export function TerminalSurface({
     completionRef.current?.refresh();
     invalidateAgentReview(paneId);
   });
+
+  useEffect(() => {
+    markColorsRef.current = markColors;
+    decorationsRef.current?.update({ colors: markColors, enabled: getSetting(terminalSetting).commandDecorations });
+  }, [markColors]);
 
   const attach = useCallback((xterm: XTerm) => {
     let id: TerminalId | undefined;
@@ -164,6 +179,21 @@ export function TerminalSurface({
     const promptInput = trackShellPromptInput(xterm);
     const marks = attachCommandMarks(xterm);
     marksRef.current = marks;
+    const decorations = attachCommandDecorations(xterm, marks, {
+      colors: markColorsRef.current,
+      enabled: getSetting(terminalSetting).commandDecorations,
+      onHover: (mark, element) => {
+        const surface = surfaceRef.current;
+        if (!mark || !element || !surface) {
+          setHoveredMark(undefined);
+          return;
+        }
+        const at = element.getBoundingClientRect();
+        const base = surface.getBoundingClientRect();
+        setHoveredMark({ mark, left: at.right - base.left + 6, top: at.top - base.top });
+      },
+    });
+    decorationsRef.current = decorations;
     const historyHost = () => {
       const prefs = getSetting(terminalSetting);
       if (id !== undefined && connected && !exited && !lifetime.signal.aborted && activeRef.current &&
@@ -199,6 +229,7 @@ export function TerminalSurface({
     });
     completionRef.current = completion;
     const stopSuggestionSettings = watchSetting(terminalSetting, () => {
+      decorations.update({ colors: markColorsRef.current, enabled: getSetting(terminalSetting).commandDecorations });
       suggestions.refresh();
       completion.refresh();
     });
@@ -428,6 +459,8 @@ export function TerminalSurface({
       suggestionsRef.current = null;
       completionRef.current = null;
       marksRef.current = null;
+      decorationsRef.current = null;
+      decorations.dispose();
       marks.dispose();
       completion.dispose();
       stopSuggestionSettings();
@@ -451,7 +484,7 @@ export function TerminalSurface({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="relative min-h-0 flex-1">
+      <div ref={surfaceRef} className="relative min-h-0 flex-1">
         <XtermView label={label} active={active} colorScheme={colorScheme} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach}
           historyHostId={historyHostId} canPasteHistory={() => shellIntegration.canPasteAtPrompt(paneId)}
           onTerminalKey={(event, shortcut) => {
@@ -462,6 +495,7 @@ export function TerminalSurface({
           }} />
         {completionView && active && <TerminalCompletionList {...completionView}
           accept={(candidate) => { completionRef.current?.accept(candidate); }} />}
+        {hoveredMark && active && <CommandMarkTooltip {...hoveredMark} />}
       </div>
       {unavailable && (
         <p className="border-border text-muted-foreground shrink-0 border-t px-3 py-1 text-xs" role="status">
