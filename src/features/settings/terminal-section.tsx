@@ -7,6 +7,7 @@ import {
   normalizeCommandNames,
   terminalBellModes,
   terminalExitBehaviors,
+  terminalClipboardWriteModes,
   terminalLinkOpenModes,
   terminalNumberFields,
   terminalTitleSources,
@@ -173,6 +174,14 @@ export function TerminalSection() {
         />
       </SettingRow>
       {toggle("copyOnSelect")}
+      <SettingRow setting={settingRows.clipboardWrites}>
+        <SegmentedControl
+          label={t(settingRows.clipboardWrites.title)}
+          value={prefs.clipboardWrites}
+          options={terminalClipboardWriteModes.map((value) => ({ value, label: t(`settings.terminal.clipboardWrites.options.${value}`) }))}
+          onChange={(clipboardWrites) => updatePrefs({ clipboardWrites })}
+        />
+      </SettingRow>
       <SettingRow setting={settingRows.rightClickPaste}>
         <SegmentedControl
           label={t(settingRows.rightClickPaste.title)}
