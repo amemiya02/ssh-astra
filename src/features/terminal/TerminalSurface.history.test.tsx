@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { beforeAll, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
 import { listCommandHistory, watchCommandHistory } from "@/lib/ipc/command-history";
@@ -383,4 +383,85 @@ it("shows a command's exit code and duration on its mark, and hides the marks wh
     now.mockRestore();
     close();
   }
+});
+
+describe("the Command mark menu", () => {
+  type Mounted = Awaited<ReturnType<typeof mount>>;
+  const run = async ({ emit, prompt, receive }: Mounted, line: string, output: string, code: number) => {
+    await prompt(true, "/srv");
+    await act(async () => {
+      emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07${output}\r\n\x1b]6973;end;${code}\x07`) });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+      emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: code } });
+    });
+    await prompt();
+    await receive("");
+  };
+  const openMenu = async (container: HTMLElement, index = 0) => {
+    const mark = await vi.waitFor(() => {
+      const element = container.querySelectorAll<HTMLElement>(".terminal-command-mark")[index];
+      expect(element).toBeDefined();
+      return element!;
+    });
+    await act(async () => { mark.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  };
+  const item = (items: HTMLElement[], label: string) => items.find((entry) => entry.textContent === label)!;
+  const choose = async (container: HTMLElement, label: string, index = 0) => {
+    const entry = item(await openMenu(container, index), label);
+    await act(async () => {
+      entry.click();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+  };
+  const writes = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "terminal_write").map(([, args]) => args);
+
+  it("copies a command, its output, or both, and runs it again at an empty prompt", async () => {
+    const mounted = await mount();
+    const { container, close } = mounted;
+    vi.mocked(writeClipboardText).mockResolvedValue(undefined);
+    try {
+      await run(mounted, "ls -a", "one\r\ntwo", 0);
+      await run(mounted, "make", "built", 2);
+
+      await choose(container, "Copy command", 0);
+      expect(writeClipboardText).toHaveBeenLastCalledWith("ls -a");
+      await choose(container, "Copy output", 0);
+      expect(writeClipboardText).toHaveBeenLastCalledWith("one\ntwo");
+      await choose(container, "Copy command and output", 0);
+      expect(writeClipboardText).toHaveBeenLastCalledWith("ls -a\none\ntwo");
+      await choose(container, "Copy output", 1);
+      expect(writeClipboardText).toHaveBeenLastCalledWith("built");
+      expect(writes()).toEqual([]);
+
+      await choose(container, "Run again", 0);
+      expect(writes()).toEqual([{ id: 42, data: "\x1b[200~ls -a\x1b[201~\r", generation: 0 }]);
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+    } finally { close(); }
+  });
+
+  it("offers Run again only while the Terminal shows an empty prompt", async () => {
+    const mounted = await mount();
+    const { container, emit, key, receive, close } = mounted;
+    try {
+      await run(mounted, "make", "built", 0);
+      key("x", 88);
+      await receive("x");
+      let items = await openMenu(container);
+      expect(item(items, "Run again").getAttribute("aria-disabled")).toBe("true");
+      expect(item(items, "Copy command").getAttribute("aria-disabled")).toBeNull();
+      await act(async () => item(items, "Run again").click());
+      expect(writes()).toEqual([{ id: 42, data: "x" }]);
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+
+      await receive("\r\n");
+      await act(async () => {
+        emit({ type: "output", data: new TextEncoder().encode("\x1b]6973;start;1;sleep 9\x07") });
+        emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "sleep 9" } });
+      });
+      await receive("");
+      items = await openMenu(container, 1);
+      expect(item(items, "Run again").getAttribute("aria-disabled")).toBe("true");
+    } finally { close(); }
+  });
 });
