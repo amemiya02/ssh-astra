@@ -1039,6 +1039,11 @@
       "label": "Unix 時間",
       "value": "{{local}}（UTC {{utc}}）"
     },
+    "scrollToBottom": {
+      "label": "回到底部",
+      "newOutput": "有新輸出",
+      "newOutputLabel": "有新輸出，回到底部"
+    },
     "commandFix": {
       "label": "修正建議",
       "use": "採用",

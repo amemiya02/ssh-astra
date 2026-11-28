@@ -702,6 +702,42 @@ it("shows the date and time of a selected Unix timestamp", async () => {
   }
 });
 
+it("offers Back to bottom once the user scrolls up, says when output arrives, and follows the output again from it", async () => {
+  const { container, terminal, cleanup } = mountTerminal();
+  const button = () => [...container.querySelectorAll("button")].find((element) => /back to bottom/i.test(element.getAttribute("aria-label") ?? ""));
+  const buffer = () => terminal.buffer.active;
+  const write = (text: string) => act(async () => new Promise<void>((resolve) => terminal.write(text, resolve)));
+  const lines = (count: number, from: number) => Array.from({ length: count }, (_, i) => `${from + i}\r\n`).join("");
+  try {
+    await write(lines(60, 1));
+    expect(button()).toBeUndefined();
+
+    const scrollable = terminal.element!.querySelector(".xterm-scrollable-element")!;
+    act(() => {
+      for (let notch = 0; notch < 5; notch++) {
+        scrollable.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, bubbles: true, cancelable: true }));
+      }
+    });
+    const top = buffer().viewportY;
+    expect(top).toBeLessThan(buffer().baseY);
+    expect(button()?.getAttribute("aria-label")).toBe("Back to bottom");
+
+    await write(lines(10, 61));
+    expect(buffer().viewportY).toBe(top);
+    expect(button()?.getAttribute("aria-label")).toBe("New output, back to bottom");
+    expect(button()?.textContent).toContain("New output");
+
+    act(() => button()!.click());
+    expect(buffer().viewportY).toBe(buffer().baseY);
+    expect(button()).toBeUndefined();
+    expect(document.activeElement).toBe(terminal.textarea);
+    await write(lines(10, 71));
+    expect(buffer().viewportY).toBe(buffer().baseY);
+  } finally {
+    cleanup();
+  }
+});
+
 it("applies appearance settings to an open Terminal without losing its output", async () => {
   const original = getSetting(terminalSetting);
   const { container, terminal, cleanup } = mountTerminal();

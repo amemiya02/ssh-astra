@@ -1,5 +1,7 @@
-import { Activity, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed } from "lucide-react";
+import { Activity, ArrowDown, ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Highlighter, Link, Plug, RemoveFormatting, Rows2, Search, SquareDashed } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { FitAddon } from "@xterm/addon-fit";
 import { LigaturesAddon } from "@xterm/addon-ligatures";
@@ -43,6 +45,7 @@ import { attachClipboardWrites } from "./xterm-clipboard";
 import { attachTerminalHighlighting } from "./xterm-highlighting";
 import { attachTerminalImages } from "./xterm-images";
 import { attachManualHighlights, highlightableSelection } from "./xterm-manual-highlights";
+import { attachScrollPin, type ScrollPin, type ScrollPinView } from "./scroll-pin";
 import { attachWordHighlights } from "./xterm-word-highlights";
 
 type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
@@ -109,6 +112,9 @@ export function XtermView({
   const rendererRef = useRef<Renderer | null>(null);
   const imagesRef = useRef<ReturnType<typeof attachTerminalImages> | null>(null);
   const manualHighlightsRef = useRef<ReturnType<typeof attachManualHighlights> | null>(null);
+  const scrollPinRef = useRef<ScrollPin | null>(null);
+  /** Whether the view is off the bottom (so the Back to bottom button shows), and output arrived meanwhile. */
+  const [scrollView, setScrollView] = useState<ScrollPinView>({ away: false, newOutput: false });
   const prefsRef = useRef(prefs);
   const palette = resolveTerminalTheme(prefs.colorScheme, colorScheme, theme, prefs.importedSchemes);
   // The scrollbar's overview ruler (Command marks, search matches) draws no edge of its own.
@@ -259,6 +265,10 @@ export function XtermView({
     rendererRef.current = renderer;
     const images = attachTerminalImages(xterm, initial.inlineImages);
     imagesRef.current = images;
+    // Before anything else scrolls it, so those scrolls never count as the user's.
+    const scrollPin = attachScrollPin(xterm);
+    scrollPinRef.current = scrollPin;
+    const onScrollView = scrollPin.onChange(() => setScrollView(scrollPin.view()));
 
     fitIfVisible();
 
@@ -381,6 +391,10 @@ export function XtermView({
       container.removeEventListener("contextmenu", onContextMenu);
       container.removeEventListener("wheel", onZoomWheel, true);
       onResults.dispose();
+      onScrollView.dispose();
+      scrollPin.dispose();
+      scrollPinRef.current = null;
+      setScrollView({ away: false, newOutput: false });
       onSelection.dispose();
       onTitle.dispose();
       clipboardWrites.dispose();
@@ -640,6 +654,28 @@ export function XtermView({
           <span className="text-muted-foreground">{t("terminal.timestamp.label")} · </span>
           {t("terminal.timestamp.value", timestampTexts(selectedTime, i18n.language))}
         </div>
+      )}
+      {scrollView.away && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="outline"
+              size="xs"
+              aria-label={t(scrollView.newOutput ? "terminal.scrollToBottom.newOutputLabel" : "terminal.scrollToBottom.label")}
+              className="bg-popover text-popover-foreground shadow-overlay absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full"
+              // Keep focus in the Terminal.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                scrollPinRef.current?.toBottom();
+                xtermRef.current?.focus();
+              }}
+            >
+              <ArrowDown />
+              {scrollView.newOutput && t("terminal.scrollToBottom.newOutput")}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={4}>{t("terminal.scrollToBottom.label")}</TooltipContent>
+        </Tooltip>
       )}
       {searching && (
         <TerminalSearchBar inputRef={searchInputRef} query={query} onQueryChange={setQuery} options={prefs}
