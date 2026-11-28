@@ -1450,6 +1450,9 @@
       "back": "返回",
       "sendAnyway": "仍然发送"
     },
+    "inTerminalTransfer": {
+      "downloadTitle": "下载的文件保存到"
+    },
     "saveScreen": {
       "action": "将内容另存为文本…",
       "title": "保存终端内容",
@@ -2224,6 +2227,14 @@
       "skipIdentical": {
         "label": "跳过未改动的文件",
         "description": "目标已有大小和修改时间都相同的文件时，直接跳过，不再询问。保留时间时效果最好。"
+      },
+      "inTerminalDownloadDirectory": {
+        "label": "终端内下载的保存位置",
+        "description": "在终端里用 tsz 发来的文件保存到这里。未设置时，每次下载都选择文件夹。",
+        "ask": "每次询问",
+        "choose": "选择文件夹",
+        "reset": "改为每次询问",
+        "failed": "无法选择下载文件夹。{{message}}"
       }
     },
     "notifications": {

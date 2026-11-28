@@ -1450,6 +1450,9 @@
       "back": "Back",
       "sendAnyway": "Send anyway"
     },
+    "inTerminalTransfer": {
+      "downloadTitle": "Save downloaded files in"
+    },
     "saveScreen": {
       "action": "Save content as text…",
       "title": "Save Terminal content",
@@ -2224,6 +2227,14 @@
       "skipIdentical": {
         "label": "Skip unchanged files",
         "description": "A file already at the destination with the same size and modification time is skipped without asking. Works best with times kept."
+      },
+      "inTerminalDownloadDirectory": {
+        "label": "In-terminal download folder",
+        "description": "Where files sent from a Terminal with tsz are saved. When none is set, you choose a folder for each download.",
+        "ask": "Ask each time",
+        "choose": "Choose folder",
+        "reset": "Ask each time",
+        "failed": "Could not choose a download folder. {{message}}"
       }
     },
     "notifications": {

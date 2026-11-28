@@ -2,7 +2,8 @@ import { defineSection } from "@/lib/storage";
 
 /**
  * The `transfers` section of the settings file. The backend applies `concurrency`,
- * `preventSleep`, `packFolders`, `keepMetadata` and `skipIdentical` as soon as they are saved.
+ * `preventSleep`, `packFolders`, `keepMetadata` and `skipIdentical` as soon as they are saved, and
+ * reads `inTerminalDownloadDirectory` when an In-terminal transfer starts.
  * `panelCollapsed` is the transfer panel's UI state.
  */
 export interface TransferSettings {
@@ -15,6 +16,8 @@ export interface TransferSettings {
   keepMetadata: boolean;
   /** A destination file with the source's size and modification time is skipped without asking. */
   skipIdentical: boolean;
+  /** Where In-terminal downloads (`tsz`) are saved; `null` asks for a folder each time. */
+  inTerminalDownloadDirectory: string | null;
   panelCollapsed: boolean;
 }
 
@@ -26,6 +29,7 @@ export const defaultTransferSettings: TransferSettings = {
   packFolders: true,
   keepMetadata: true,
   skipIdentical: true,
+  inTerminalDownloadDirectory: null,
   panelCollapsed: false,
 };
 
@@ -44,6 +48,10 @@ export const transferSetting = defineSection<TransferSettings>("transfers", defa
     packFolders: value.packFolders !== false,
     keepMetadata: value.keepMetadata !== false,
     skipIdentical: value.skipIdentical !== false,
+    inTerminalDownloadDirectory:
+      typeof value.inTerminalDownloadDirectory === "string" && value.inTerminalDownloadDirectory !== ""
+        ? value.inTerminalDownloadDirectory
+        : null,
     panelCollapsed: value.panelCollapsed === true,
   };
 });

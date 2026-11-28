@@ -1450,6 +1450,9 @@
       "back": "返回",
       "sendAnyway": "仍要傳送"
     },
+    "inTerminalTransfer": {
+      "downloadTitle": "下載的檔案儲存到"
+    },
     "saveScreen": {
       "action": "將內容另存為文字…",
       "title": "儲存終端機內容",
@@ -2224,6 +2227,14 @@
       "skipIdentical": {
         "label": "略過未變更的檔案",
         "description": "目標已有大小和修改時間都相同的檔案時，直接略過，不再詢問。保留時間時效果最好。"
+      },
+      "inTerminalDownloadDirectory": {
+        "label": "終端機內下載的儲存位置",
+        "description": "在終端機裡用 tsz 傳來的檔案儲存到這裡。未設定時，每次下載都選擇資料夾。",
+        "ask": "每次詢問",
+        "choose": "選擇資料夾",
+        "reset": "改為每次詢問",
+        "failed": "無法選擇下載資料夾。{{message}}"
       }
     },
     "notifications": {

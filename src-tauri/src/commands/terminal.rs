@@ -17,6 +17,9 @@
 //!   `{ "shellIntegration": { "type": "promptStart", "promptId": 1 } }` (or the matching event),
 //! - Terminal log status is JSON `{ "terminalLog": { "state": "active" } }`,
 //! - Recording status is JSON `{ "recording": { "state": "active" } }`,
+//! - an In-terminal transfer asking for a download folder is JSON
+//!   `{ "inTerminalTransfer": { "requestId": 1, "question": "downloadDirectory" } }`,
+//!   answered with `terminal_transfer_answer` (`commands::in_terminal_transfer`),
 //! - the final message is JSON `{ "exitCode": number | null }`.
 //!
 //! The renderer acknowledges output bytes once xterm has written them
@@ -34,9 +37,9 @@ use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::durable::DurableId;
 use sshastra_core::ssh::{ConnectError, QuickConnectTarget, RemoteTerminal, RemoteTerminalOptions};
 use sshastra_core::terminal::{
-    local_shell_command, local_shells, local_wsl_paths, ConnectionState, LocalPty, LocalShell,
-    OutputBuffer, OutputKind, OutputStatus, SavedTerminalMetadata, ShellCommand,
-    ShellIntegrationEvent, TerminalError, TerminalEvent, TerminalId, TerminalOutput,
+    local_shell_command, local_shells, local_wsl_paths, ConnectionState, InTerminalTransfer,
+    LocalPty, LocalShell, OutputBuffer, OutputKind, OutputStatus, SavedTerminalMetadata,
+    ShellCommand, ShellIntegrationEvent, TerminalError, TerminalEvent, TerminalId, TerminalOutput,
     TerminalRegistry, TerminalSettings, TerminalSize, REPORT_CWD,
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -45,6 +48,7 @@ use tauri::{Manager, State, Webview, WebviewWindow};
 use super::agent::PendingScreens;
 use super::command_history;
 use super::connections::{detect_os_on_current_connection, HostRoute};
+use super::in_terminal_transfer::TerminalTransferEnd;
 use super::settings::SettingsState;
 use crate::commands::durable::DurableSupportState;
 use crate::error::CommandResult;
@@ -386,6 +390,10 @@ pub async fn remote_terminal_open(
     let mut options = RemoteTerminalOptions::for_host(&host, settings.shell_integration);
     options.initial_cwd = cwd;
     options.flow = output.flow();
+    options.in_terminal_transfer = InTerminalTransfer::new(Arc::new(TerminalTransferEnd {
+        app: app.clone(),
+        route: channel_route.clone(),
+    }));
     // Temporary Hosts never place files on the server.
     if saved_host && host.durable_terminal {
         match durable {

@@ -9,6 +9,24 @@ RUN apt-get update \
  && mkdir -p /run/sshd \
  && rm -f /etc/ssh/ssh_host_*
 
+# The server programs of In-terminal transfer (`trz` / `tsz`), a pinned
+# release checked against its SHA-256.
+ARG TRZSZ_VERSION=1.2.0
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && case "$(dpkg --print-architecture)" in \
+      amd64) name=x86_64; sum=70e3e0847177d4c7b681a8ec19fa00092e422a6c628ef9d8a5db6dfbf4612add ;; \
+      arm64) name=aarch64; sum=9a73c237b6b12af267e878591ff22a01c97ca9d1cd8125f9ff4ffd6df4fea97c ;; \
+      *) echo "no trzsz build for this architecture" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/trzsz.tar.gz \
+      "https://github.com/trzsz/trzsz-go/releases/download/v${TRZSZ_VERSION}/trzsz_${TRZSZ_VERSION}_linux_${name}.tar.gz" \
+ && echo "${sum}  /tmp/trzsz.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/trzsz.tar.gz -C /usr/local/bin --strip-components=1 \
+ && rm /tmp/trzsz.tar.gz \
+ && apt-get purge -y curl && apt-get autoremove -y \
+ && rm -rf /var/lib/apt/lists/*
+
 # Password login: tester / testpass.
 RUN useradd -m -s /bin/bash tester && echo 'tester:testpass' | chpasswd \
  && groupadd sftp-test && usermod -aG sftp-test tester

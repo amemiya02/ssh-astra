@@ -1,5 +1,6 @@
 import { Terminal } from "@xterm/xterm";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -38,6 +39,7 @@ vi.mock("@/theme/theme-context", async (original) => ({
   ...await original<typeof import("@/theme/theme-context")>(),
   useTheme: () => ({ theme: appThemes.light }),
 }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => "/Users/me/Downloads") }));
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class<T> {
     constructor(public onmessage: (message: T) => void) {}
@@ -92,6 +94,35 @@ it("returns the rendered viewport and recent scrollback through its own Terminal
       requestId: 32, snapshot: { screen: "recent\nvisible", scrollback: "older", truncated: false },
     });
     expect(ipc.mock.calls.filter(([command]) => command === "terminal_write")).toEqual([]);
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+  }
+});
+
+it("asks for a download folder with the system picker and answers through its own Terminal", async () => {
+  const root = createRoot(document.createElement("div"));
+  const terminal = new Terminal({ allowProposedApi: true });
+  const ipc = vi.mocked(invoke);
+  act(() => root.render(
+    <RemoteTerminalView paneId="transfer-pane" host={host} onEditHost={() => {}} onClose={() => {}} />,
+  ));
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing); });
+    const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
+      onEvent: { onmessage: (message: TerminalMessage) => void };
+    };
+    await act(async () => onEvent.onmessage({ inTerminalTransfer: { requestId: 4, question: "downloadDirectory" } }));
+    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false, title: "Save downloaded files in" });
+    expect(ipc).toHaveBeenCalledWith("terminal_transfer_answer", { requestId: 4, path: "/Users/me/Downloads" });
+
+    vi.mocked(open).mockResolvedValueOnce(null);
+    await act(async () => onEvent.onmessage({ inTerminalTransfer: { requestId: 5, question: "downloadDirectory" } }));
+    expect(ipc).toHaveBeenCalledWith("terminal_transfer_answer", { requestId: 5, path: null });
   } finally {
     act(() => {
       detach?.();

@@ -10,7 +10,15 @@ describe("transfers settings section", () => {
       packFolders: true,
       keepMetadata: true,
       skipIdentical: true,
+      inTerminalDownloadDirectory: null,
     });
+  });
+
+  it("asks for an In-terminal download folder unless one is set", () => {
+    expect(transferSetting.parse({ inTerminalDownloadDirectory: "/Users/me/Downloads" }).inTerminalDownloadDirectory)
+      .toBe("/Users/me/Downloads");
+    expect(transferSetting.parse({ inTerminalDownloadDirectory: "" }).inTerminalDownloadDirectory).toBeNull();
+    expect(transferSetting.parse({ inTerminalDownloadDirectory: 7 }).inTerminalDownloadDirectory).toBeNull();
   });
 
   it("keeps times and skips the same files with older settings, and keeps an explicit opt-out", () => {
