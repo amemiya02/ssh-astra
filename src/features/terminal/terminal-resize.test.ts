@@ -106,6 +106,30 @@ describe("createScreenResizer", () => {
     xterm.dispose();
   });
 
+  it("reports each new size of a shown screen as measured, but not one first measured or shown again", async () => {
+    const xterm = await longTerminal();
+    let target: TerminalSize | undefined = { cols: 80, rows: 24 };
+    const sizes: TerminalSize[] = [];
+    const resizer = createScreenResizer(xterm, () => target, (size) => sizes.push(size));
+    resizer.fit();
+    resizer.fit();
+    expect(sizes).toEqual([]);
+    target = { cols: 100, rows: 30 };
+    resizer.fit();
+    // The columns still wait for the width to settle; the size shown is where the drag is.
+    expect(sizes).toEqual([{ cols: 100, rows: 30 }]);
+    vi.advanceTimersByTime(COLUMN_SETTLE_MS);
+    resizer.fit();
+    expect(sizes).toHaveLength(1);
+    target = undefined;
+    resizer.fit();
+    target = { cols: 90, rows: 20 };
+    resizer.fit();
+    expect(sizes).toHaveLength(1);
+    resizer.dispose();
+    xterm.dispose();
+  });
+
   it("does nothing after dispose", async () => {
     const xterm = await longTerminal();
     const resizer = shownResizer(xterm, () => ({ cols: 100, rows: 24 }));

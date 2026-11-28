@@ -14,12 +14,16 @@ const sameSize = (a: TerminalSize, b: TerminalSize) => a.cols === b.cols && a.ro
  * Fits the screen to `measure()` (`undefined` while hidden: nothing is computed then). Rows
  * apply at once; a new column count reflows the history, so it waits until the width settles,
  * unless the history is short or the screen was hidden until now. Calls `xterm.resize` at the
- * moment, so its wrappers (Command mark folds) run.
+ * moment, so its wrappers (Command mark folds) run. `onSize` hears each new size of a screen
+ * already shown (the size overlay), as measured, before the columns settle.
  */
-export function createScreenResizer(xterm: Terminal, measure: () => TerminalSize | undefined) {
+export function createScreenResizer(
+  xterm: Terminal, measure: () => TerminalSize | undefined, onSize?: (size: TerminalSize) => void,
+) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** Measured last time: a screen just shown (or measured first) is not being dragged, so it fits at once. */
   let shown = false;
+  let measured: TerminalSize | undefined;
   const cancel = () => {
     clearTimeout(timer);
     timer = undefined;
@@ -33,6 +37,9 @@ export function createScreenResizer(xterm: Terminal, measure: () => TerminalSize
       const wasShown = shown;
       shown = size !== undefined;
       if (!size) return;
+      const previous = measured;
+      measured = size;
+      if (wasShown && previous && !sameSize(previous, size)) onSize?.(size);
       if (!wasShown || size.cols === xterm.cols || xterm.buffer.normal.length < SHORT_HISTORY_ROWS) {
         cancel();
         apply(size);

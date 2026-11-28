@@ -418,6 +418,14 @@ Cmd+Shift+Space (macOS) or Ctrl+Shift+Space labels the text worth copying in a T
 
 Cmd+Shift+M (macOS) or Ctrl+Shift+M holds a Terminal's view still while its output keeps arriving, to read, select and copy by keyboard; nothing typed reaches the shell. A cursor of its own, one cell ringed 2px in `primary` over a `primary/24%` wash, starts on the shell's cursor (or the last visible row) and moves with a fixed set of keys: arrows or H J K L, Page Up/Down, Home/End, G / Shift+G; V starts a selection there, Y or Enter copies it (or the cursor's row), / opens find and N / Shift+N repeat it, Esc or Q leaves. The view scrolls only to keep the cursor on it. A popover-surface bar with `shadow-overlay`, centred 12px above the bottom edge (in place of Back to bottom), names the main keys, and the status bar shows a Browse mode segment (a `primary` scroll icon) that leaves it when clicked. Leaving shows the newest output. Paste, Paste selection and Ping are disabled in the Terminal menu meanwhile; anything else that would type (a paste shortcut, a dropped path, a Snippet, Run again, a fix) shows a status toast saying browse mode is on. It starts only on the normal screen.
 
+### Size overlay
+
+While a shown Terminal changes size (a window or split resize, a font change or zoom) its new columns and rows, `120 × 40` in tabular figures, sit centred over it in a `popover`-surface box with `shadow-overlay`, and leave 1 s after the last change. A Terminal first measured or shown again shows none. Settings → Terminal → Show size while resizing turns it off.
+
+### Pointer while typing
+
+Typing in a Terminal hides the mouse pointer over it until the mouse moves; a modifier alone or a Cmd chord does not. Settings → Terminal → Hide pointer while typing turns it off. A trackpad pinch over a Terminal zooms its font like Ctrl/Cmd+wheel, one size per about 10 % of pinch rather than one per event.
+
 ### Find in Terminal
 
 The find bar floats at the Terminal's top right on the popover surface: the mono query field, Match case, Match whole word and Use regular expression as `IconButton` toggles (on shows the `accent` fill), the match count, then Previous, Next and Close. The toggles are remembered in Terminal settings (also on Settings → Terminal). A regular expression that does not compile shows "Invalid regular expression" in `destructive` in place of the count and searches nothing. Opening find with a one-line selection fills the field with it. Every match ticks the centre of the scrollbar's overview ruler, beside the Command marks on its left.

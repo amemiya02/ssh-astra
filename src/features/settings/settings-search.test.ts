@@ -52,6 +52,18 @@ describe("settings search", () => {
     expect(filterSettingsRows(rows, query)).toEqual(expect.arrayContaining([settingRows.screenSelectKinds, settingRows.screenSelectPattern]));
   });
 
+  it.each(["columns rows resize", "列数 行数", "欄數 列數"])("finds the size overlay in any language (%s)", (query) => {
+    expect(filterSettingsRows(rows, query)).toEqual([settingRows.sizeOverlay]);
+  });
+
+  it.each(["hide pointer typing", "隐藏 指针", "隱藏 指標"])("finds hiding the pointer while typing in any language (%s)", (query) => {
+    expect(filterSettingsRows(rows, query)).toEqual([settingRows.hidePointerWhileTyping]);
+  });
+
+  it.each(["pinch trackpad", "捏合 触控板", "捏合 觸控板"])("finds the font size by its pinch zoom in any language (%s)", (query) => {
+    expect(filterSettingsRows(rows, query)).toEqual([settingRows.fontSize]);
+  });
+
   it.each(["browse mode", "只读浏览", "唯讀瀏覽"])("finds Browse mode and its keys in any language (%s)", (query) => {
     expect(filterSettingsRows(rows, query)).toEqual([settingRows.browseMode]);
   });

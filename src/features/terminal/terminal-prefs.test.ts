@@ -87,6 +87,15 @@ describe("terminal preferences", () => {
     expect((await openSettings(memoryBackend({ terminal: { ctrlCCopies: 1 } }))).get(terminalSetting).ctrlCCopies).toBe(false);
   });
 
+  it("shows the size while resizing and hides the pointer while typing until turned off", async () => {
+    const fresh = (await openSettings(memoryBackend())).get(terminalSetting);
+    expect([fresh.sizeOverlay, fresh.hidePointerWhileTyping]).toEqual([true, true]);
+    const off = (await openSettings(memoryBackend({ terminal: { sizeOverlay: false, hidePointerWhileTyping: false } }))).get(terminalSetting);
+    expect([off.sizeOverlay, off.hidePointerWhileTyping]).toEqual([false, false]);
+    const damaged = (await openSettings(memoryBackend({ terminal: { sizeOverlay: "no", hidePointerWhileTyping: 0 } }))).get(terminalSetting);
+    expect([damaged.sizeOverlay, damaged.hidePointerWhileTyping]).toEqual([true, true]);
+  });
+
   it("looks for URLs, paths, IP addresses, hashes and UUIDs on the screen until told otherwise", async () => {
     const fresh = (await openSettings(memoryBackend())).get(terminalSetting);
     expect(fresh.screenSelectKinds).toEqual(["url", "path", "ip", "hash", "uuid"]);
@@ -155,6 +164,8 @@ describe("terminal preferences", () => {
       searchRegex: true,
       screenSelectKinds: ["url", "number"] as const,
       screenSelectPattern: "JIRA-\\d+",
+      sizeOverlay: false,
+      hidePointerWhileTyping: false,
     };
     (await openSettings(backend)).set(terminalSetting, changed);
     expect(backend.file.terminal).toEqual(changed);

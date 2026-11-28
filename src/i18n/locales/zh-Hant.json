@@ -1160,6 +1160,10 @@
       "hint": "輸入標籤即複製，按住 Shift 輸入還會貼上。Esc 取消。",
       "nothing": "螢幕上沒有可選取的內容。"
     },
+    "size": {
+      "overlay": "{{cols}} × {{rows}}",
+      "label": "{{cols}} 欄，{{rows}} 列"
+    },
     "browse": {
       "hint": "唯讀瀏覽：方向鍵或 H J K L 移動，V 選取，Y 複製，/ 尋找，Esc 離開。",
       "inputBlocked": "正處於唯讀瀏覽模式，不會向此 Terminal 輸入任何內容。按 Esc 離開。",
@@ -1560,7 +1564,7 @@
       },
       "fontSize": {
         "label": "字型大小",
-        "description": "單位為像素，範圍 {{min}} 到 {{max}}。"
+        "description": "單位為像素，範圍 {{min}} 到 {{max}}。按住 Ctrl 或 Cmd 捲動滾輪、在觸控板上捏合也能調整。"
       },
       "fontWeight": {
         "label": "字重",
@@ -1697,6 +1701,14 @@
       "ctrlCCopies": {
         "label": "Ctrl+C 複製選取內容",
         "description": "有選取的文字時，Ctrl+C 會複製並取消選取；沒有選取內容時，Ctrl+C 仍會中斷正在執行的程式。"
+      },
+      "sizeOverlay": {
+        "label": "調整大小時顯示尺寸",
+        "description": "終端機尺寸變化時短暫顯示目前的欄數和列數。"
+      },
+      "hidePointerWhileTyping": {
+        "label": "打字時隱藏指標",
+        "description": "在終端機中打字後隱藏滑鼠指標，移動滑鼠後恢復。"
       },
       "copyOnSelect": {
         "label": "選取時複製",
