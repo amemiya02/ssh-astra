@@ -1223,12 +1223,12 @@ async fn tmux_view_goes_on_after_a_dropped_connection_with_the_same_shell() {
             .count()
     };
     let before = added(&shell);
-    let _ = shell.terminal.tmux_command("new-window").unwrap();
+    drop(shell.terminal.tmux_command("new-window").unwrap());
     shell
         .until("a new window", |shell| added(shell) > before)
         .await;
 
-    let _ = shell.terminal.tmux_command("kill-session").unwrap();
+    drop(shell.terminal.tmux_command("kill-session").unwrap());
     shell
         .until("leaving tmux view", |shell| !in_tmux_view(shell))
         .await;

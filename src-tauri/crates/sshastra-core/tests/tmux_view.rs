@@ -208,7 +208,7 @@ impl Shell {
     }
 
     fn tmux_command(&self, command: &str) {
-        let _ = self.registry.tmux_command(self.id, command).unwrap();
+        drop(self.registry.tmux_command(self.id, command).unwrap());
     }
 
     /// Sends a tmux command and takes events until its reply comes.
