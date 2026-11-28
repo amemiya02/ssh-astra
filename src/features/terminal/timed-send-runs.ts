@@ -4,8 +4,11 @@ import { createStore } from "zustand/vanilla";
 import { showToast } from "@/features/toasts/toastStore";
 import type { Broadcast } from "@/features/workspace/broadcast";
 import { movingSourcePane } from "@/features/workspace/tab-window-move";
+import type { AskAnswer, SnippetStep } from "@/lib/ipc/snippets";
 import { defineSection } from "@/lib/storage";
 import { browseModes as windowBrowseModes } from "./browse-mode";
+import { commandOutlines } from "./command-outline";
+import { startStepRun, type StepRunResult, type StepTerminal } from "./step-run";
 import { terminalPasteInput } from "./terminal-input";
 import {
   startTimedSend, timedSendLines, TIMED_SEND_MAX_INTERVAL_MS, TIMED_SEND_MIN_INTERVAL_MS,
@@ -15,9 +18,16 @@ import {
 export interface TimedSendRun {
   id: number;
   paneIds: readonly string[];
+  /** Lines sent, or for a Snippet the steps done. */
   sent: number;
   total: number;
   cancel(): void;
+  /** A multi-step Snippet's run: the step running and the question waiting for an answer. */
+  snippet?: {
+    name: string;
+    step: SnippetStep;
+    question?: { text: string; answer: AskAnswer; reply(answer: string | null): void };
+  };
 }
 
 export interface TimedSendHandle {
@@ -85,6 +95,53 @@ export function createTimedSends({ browseModes, moving }: {
       });
       return { cancel: send.cancel, done };
     },
+    /**
+     * Starts a multi-step Snippet in `paneId`'s own shell (never through Broadcast), with the same
+     * rules for when it stops. Returns null when the pane takes no input or there is no step. The
+     * caller has already asked about dangerous commands in every step.
+     */
+    startSteps({ broadcast, paneId, name, steps }: {
+      broadcast: Broadcast;
+      paneId: string;
+      name: string;
+      steps: readonly SnippetStep[];
+    }): { cancel(): void; done: Promise<StepRunResult> } | null {
+      const takesInput = () => !browseModes.isOn(paneId) && !moving(paneId);
+      const shell = takesInput() ? broadcast.inputTarget(paneId) : undefined;
+      if (!shell || steps.length === 0) return null;
+      const outline = commandOutlines.get(paneId);
+      const terminal: StepTerminal = {
+        live: () => shell.live() && takesInput(),
+        bracketedPaste: shell.bracketedPaste,
+        write: shell.write,
+        watchOutput: shell.details.watchOutput,
+        commands: outline && { read: () => outline.marks.commands(), subscribe: (changed) => outline.marks.subscribe(changed) },
+      };
+      const id = nextId++;
+      const snippet = (index: number, question?: NonNullable<TimedSendRun["snippet"]>["question"]) =>
+        update(id, (run) => ({ ...run, sent: index, snippet: { name, step: steps[index]!, ...(question ? { question } : {}) } }));
+      const run = startStepRun({
+        steps,
+        terminal,
+        onStep: (index) => snippet(index),
+        ask: (step, index, signal) => new Promise((resolve) => {
+          const reply = (answer: string | null) => {
+            snippet(index);
+            resolve(answer);
+          };
+          snippet(index, { text: step.question, answer: step.answer, reply });
+          signal.addEventListener("abort", () => resolve(null), { once: true });
+        }),
+      });
+      store.setState(({ runs }) => ({
+        runs: [...runs, { id, paneIds: [paneId], sent: 0, total: steps.length, cancel: run.cancel, snippet: { name, step: steps[0]! } }],
+      }));
+      const done = run.done.then((result) => {
+        update(id, () => null);
+        return result;
+      });
+      return { cancel: run.cancel, done };
+    },
   };
 }
 
@@ -96,6 +153,29 @@ export function startTimedSendRun(options: Parameters<typeof timedSends.start>[0
   const run = timedSends.start(options);
   void run?.done.then(({ end, sent, total }) => {
     if (end === "targetsClosed") showToast((t) => t("terminal.timedSend.stopped", { sent, total }), "error");
+  });
+  return run;
+}
+
+/** Starts a multi-step Snippet in this Window and tells the user why it stopped before its end. */
+export function startSnippetStepRun(options: Parameters<typeof timedSends.startSteps>[0]) {
+  const run = timedSends.startSteps(options);
+  const { name, steps } = options;
+  void run?.done.then((result) => {
+    if (result.end === "finished" || result.end === "cancelled") return;
+    const step = result.step + 1;
+    const stopped = steps[result.step];
+    showToast((t) => {
+      switch (result.end) {
+        case "closed": return t("snippets.steps.stopped.closed", { name, step });
+        case "failed": return t("snippets.steps.stopped.failed", { name, step, code: result.exitCode });
+        case "timedOut": return t("snippets.steps.stopped.timedOut", {
+          name, step, seconds: stopped && "timeoutSeconds" in stopped ? stopped.timeoutSeconds : 0,
+        });
+        case "unavailable": return t(stopped?.type === "waitCommand"
+          ? "snippets.steps.stopped.noCommands" : "snippets.steps.stopped.noOutput", { name, step });
+      }
+    }, "error");
   });
   return run;
 }

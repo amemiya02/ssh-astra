@@ -12,6 +12,8 @@ export interface WriterDetails {
   cwd?(): string | undefined;
   /** The Terminal's selected text. */
   selection?(): string;
+  /** Hears this shell's output from now on (text with escape sequences), for a Snippet step that waits for it. */
+  watchOutput?(listener: (text: string) => void): () => void;
 }
 
 type Writer = {
@@ -126,6 +128,7 @@ export function createBroadcast() {
         live: () => openPanes.has(paneId) && store.getState().writers.get(paneId) === writer,
         bracketedPaste: () => writer.bracketedPaste(),
         write: (data: string) => Promise.resolve(writer.write(data)),
+        details: writer.details,
       };
     },
     /** Capture the focused shell and Broadcast audience before a Snippet can prompt for variables. */

@@ -128,6 +128,65 @@
       "exported": "Snippet library exported.",
       "importFailed": "Could not import Snippets ({{message}})",
       "exportFailed": "Could not export Snippets ({{message}})"
+    },
+    "steps": {
+      "title": "Steps",
+      "add": "Add step",
+      "oneTerminal": "A Snippet with several steps runs only in the Terminal you start it from: Broadcast does not pass it on, and it cannot be sent to several Hosts.",
+      "timeout": "Timeout (seconds)",
+      "waitTextPlaceholder": "Text to wait for, such as password:",
+      "waitCommandHelp": "Waits until the command the previous step typed finishes. If it fails, the Snippet stops. Needs Shell integration.",
+      "questionPlaceholder": "Question to ask",
+      "types": {
+        "text": "Send text",
+        "key": "Press a key",
+        "waitOutput": "Wait for output",
+        "waitCommand": "Wait for the command to finish",
+        "ask": "Ask me"
+      },
+      "keys": {
+        "enter": "Enter",
+        "tab": "Tab",
+        "escape": "Esc",
+        "backspace": "Backspace",
+        "space": "Space",
+        "up": "Up arrow",
+        "down": "Down arrow",
+        "left": "Left arrow",
+        "right": "Right arrow",
+        "ctrlC": "Ctrl+C (interrupt)",
+        "ctrlD": "Ctrl+D (end of input)",
+        "ctrlZ": "Ctrl+Z (suspend)",
+        "ctrlL": "Ctrl+L (clear the screen)"
+      },
+      "answers": {
+        "none": "Continue or stop",
+        "text": "Type an answer, then Enter",
+        "secret": "Type a secret answer without echo, then Enter"
+      },
+      "fields": {
+        "type": "Step {{step}} type",
+        "moveUp": "Move step {{step}} up",
+        "moveDown": "Move step {{step}} down",
+        "remove": "Remove step {{step}}",
+        "text": "Step {{step}} text",
+        "key": "Step {{step}} key",
+        "waitText": "Step {{step}} text to wait for",
+        "timeout": "Step {{step}} timeout in seconds",
+        "question": "Step {{step}} question",
+        "answer": "Step {{step}} answer"
+      },
+      "progress": "{{name}}: step {{step}} of {{total}}",
+      "waitingOutput": "waiting for “{{text}}”",
+      "waitingCommand": "waiting for the command to finish",
+      "continue": "Continue",
+      "stopped": {
+        "closed": "{{name}} stopped at step {{step}}: the Terminal closed, lost its Connection or stopped taking input.",
+        "failed": "{{name}} stopped at step {{step}}: the command failed with exit code {{code}}.",
+        "timedOut": "{{name}} stopped at step {{step}}: nothing came within {{seconds}} s.",
+        "noCommands": "{{name}} stopped at step {{step}}: this Terminal does not report when commands finish (Shell integration is off or unavailable).",
+        "noOutput": "{{name}} stopped at step {{step}}: this Terminal does not report its output."
+      }
     }
   },
   "hosts": {
