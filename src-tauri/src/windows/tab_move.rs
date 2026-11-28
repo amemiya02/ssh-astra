@@ -25,7 +25,8 @@ pub(super) struct TabMove {
     terminals: HashMap<TerminalId, Arc<TerminalRoute>>,
     temporary_hosts: HashSet<HostId>,
     payload: Option<Value>,
-    staged: HashMap<TerminalId, TerminalDelivery>,
+    /// Each moved Terminal's new renderer, and the output offset its screen shows.
+    staged: HashMap<TerminalId, (TerminalDelivery, u64)>,
     result: MoveResult,
 }
 
@@ -163,6 +164,7 @@ pub(crate) fn window_stage_moved_terminal(
     id: TerminalId,
     events: Channel<InvokeResponseBody>,
     on_prompt: Option<JavaScriptChannelId>,
+    offset: u64,
 ) -> Result<(), String> {
     let endpoint = match on_prompt {
         Some(channel) => Some(PromptEndpoint {
@@ -180,11 +182,14 @@ pub(crate) fn window_stage_moved_terminal(
         .ok_or(MOVE_FAILED)?;
     pending.staged.insert(
         id,
-        TerminalDelivery {
-            webview: webview.label().into(),
-            events,
-            prompts: endpoint,
-        },
+        (
+            TerminalDelivery {
+                webview: webview.label().into(),
+                events,
+                prompts: endpoint,
+            },
+            offset,
+        ),
     );
     Ok(())
 }
@@ -220,7 +225,11 @@ pub(crate) fn window_complete_tab_move(window: WebviewWindow) -> Result<(), Stri
         .iter()
         .map(|(id, route)| (id, route.lock()))
         .collect();
-    if pending.result.borrow().is_some() || routes.iter().any(|(_, route)| !route.prepared(token)) {
+    if pending.result.borrow().is_some()
+        || routes.iter().any(|(id, route)| {
+            !route.prepared(token) || !route.can_resume_from(pending.staged[*id].1)
+        })
+    {
         return Err(MOVE_FAILED.into());
     }
     let source = resources
@@ -246,7 +255,8 @@ pub(crate) fn window_complete_tab_move(window: WebviewWindow) -> Result<(), Stri
         .extend(pending.temporary_hosts.iter().cloned());
     let registry = window.state::<TerminalRegistry>();
     for (id, route) in &mut routes {
-        let outstanding = route.adopt(pending.staged[*id].clone());
+        let (delivery, offset) = pending.staged[*id].clone();
+        let outstanding = route.adopt(delivery, offset);
         // The source Window stops acknowledging output it was sent.
         let _ = registry.restart_output_flow(**id, outstanding);
     }

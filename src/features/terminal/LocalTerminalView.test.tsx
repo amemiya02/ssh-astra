@@ -1,8 +1,11 @@
 import { Terminal } from "@xterm/xterm";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { BroadcastPaneContext, createBroadcast } from "@/features/workspace/broadcast";
+import { incomingTabMove, moveTabToNewWindow } from "@/features/workspace/tab-window-move";
+import type { Tab } from "@/features/workspace/tabs";
+import { openTabMove, prepareTabMove, readIncomingTabMove, stageMovedTerminal } from "@/lib/ipc/windows";
 import { acknowledgeTerminalOutput, openLocalTerminal, saveClipboardImage, writeTerminal } from "@/lib/ipc/terminal";
 import { LocalTerminalView } from "./LocalTerminalView";
 import { XtermView } from "./XtermView";
@@ -12,6 +15,11 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock("@/lib/ipc/terminal", () => ({
   openLocalTerminal: vi.fn(), writeTerminal: vi.fn(), resizeTerminal: vi.fn(), closeTerminal: vi.fn(), resolveWslPaths: vi.fn(),
   saveClipboardImage: vi.fn(), acknowledgeTerminalOutput: vi.fn(() => Promise.resolve()),
+  drainTerminalWrites: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("@/lib/ipc/windows", () => ({
+  prepareTabMove: vi.fn(), openTabMove: vi.fn(), cancelTabMove: vi.fn(() => Promise.resolve()),
+  readIncomingTabMove: vi.fn(), completeTabMove: vi.fn(() => Promise.resolve()), stageMovedTerminal: vi.fn(() => Promise.resolve()),
 }));
 
 it("forwards the early ConPTY cursor reply and typed input when the local terminal opens", async () => {
@@ -176,5 +184,55 @@ it("writes the first output after a quiet spell at once, merges what follows and
     detach?.();
     terminal.dispose();
     act(() => root.unmount());
+  }
+});
+
+it("moves to a new Window with the output offset its screen shows, and the new Window resumes from it", async () => {
+  vi.mocked(openLocalTerminal).mockClear().mockResolvedValue({ id: 9, shellProgram: "bash", wslDistribution: null });
+  const pane = { id: "moving", kind: "local-terminal" } as const;
+  const tab = { id: "tab", layout: { type: "pane", pane }, activePaneId: pane.id } satisfies Tab;
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const source = createRoot(document.createElement("div"));
+  const target = createRoot(document.createElement("div"));
+  const sourceTerminal = new Terminal({ allowProposedApi: true });
+  const targetTerminal = new Terminal({ allowProposedApi: true });
+  const inPane = (node: ReactNode) => (
+    <BroadcastPaneContext.Provider value={{ broadcast: createBroadcast(), tabId: tab.id, paneId: pane.id }}>
+      {node}
+    </BroadcastPaneContext.Provider>
+  );
+  act(() => source.render(inPane(<LocalTerminalView />)));
+  const detachSource = vi.mocked(XtermView).mock.lastCall![0].attach(sourceTerminal);
+  let detachTarget: (() => void) | undefined;
+  try {
+    await act(async () => { await vi.mocked(openLocalTerminal).mock.results[0]!.value; });
+    const [, receive] = vi.mocked(openLocalTerminal).mock.lastCall!;
+    receive({ type: "output", data: encode("one ") });
+    receive({ type: "output", data: encode("twö") });
+    vi.mocked(prepareTabMove).mockImplementation(async (token) => {
+      receive({ type: "moveFence", token });
+    });
+    let payload: { panes: Record<string, { offset: number; screen: string }> } | undefined;
+    vi.mocked(openTabMove).mockImplementation(async (_token, sent) => {
+      payload = sent as typeof payload;
+    });
+    await moveTabToNewWindow(tab);
+    // "one " is 4 bytes and "twö" 4 more: ö takes two in UTF-8.
+    expect(payload!.panes[pane.id]!.offset).toBe(8);
+    expect(payload!.panes[pane.id]!.screen).toContain("one twö");
+
+    vi.mocked(readIncomingTabMove).mockResolvedValue({ tab, panes: payload!.panes });
+    await incomingTabMove();
+    act(() => target.render(inPane(<LocalTerminalView />)));
+    detachTarget = vi.mocked(XtermView).mock.lastCall![0].attach(targetTerminal);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(vi.mocked(stageMovedTerminal).mock.lastCall?.slice(0, 2)).toEqual([9, 8]);
+  } finally {
+    detachTarget?.();
+    detachSource();
+    sourceTerminal.dispose();
+    targetTerminal.dispose();
+    act(() => target.unmount());
+    act(() => source.unmount());
   }
 });

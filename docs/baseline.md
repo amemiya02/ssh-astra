@@ -85,6 +85,17 @@ Output backpressure (the renderer acknowledges written output and the core pause
 
 All runs showed the final eight lines intact. On loopback the debug build's renderer kept up with the server (xterm never had more than about 0.6 MiB waiting in any run), so neither build built up a backlog and the differences are within the noise. The bound matters when the renderer falls behind for longer, for example a faster link than Docker's loopback or a busy Window; then the core holds at most 512 KiB of unacknowledged output instead of queuing everything the server sends.
 
+### Terminal output buffer
+
+Each Terminal keeps its last 1 MiB of output in the core (`terminal::OutputBuffer`, numbered by output offset), which grows with output and never allocates past 1 MiB. It was measured on debug E2E builds (`pnpm e2e:build`) of `33dfc77` (after) and the same revision with the buffer recording turned off (control), on the Apple M2 with 24 GiB RAM, macOS 27.3. One fresh app process per build opened Local terminals under a throwaway `HOME`, settled for 5 s, and sampled the app process. **App footprint** is `footprint <pid>` (dirty memory, including compressed pages), which is where the buffer lives; macOS compression makes the app's RSS too noisy for a difference this size, so RSS is listed for reference only. The last state printed 2 MiB of text in each of the 20 Terminals, then went idle.
+
+| Date | Build | 1 Local terminal idle, app footprint / app RSS | 20 Local terminals idle | 20 Local terminals idle after 2 MiB output each | Total RSS after output (app + WebKit) |
+| --- | --- | --- | --- | --- | --- |
+| 2026-11-28 | control | 31 / 117.9 MiB | 33 / 119.7 MiB | 39 / 114.5 MiB | 624.8 MiB |
+| 2026-11-28 | after | 31 / 115.6 MiB | 33 / 117.8 MiB | 57 / 129.5 MiB | 673.0 MiB |
+
+An idle Terminal that has printed only its prompt holds a few hundred bytes, so idle memory does not change measurably. A full buffer costs about 0.9 MiB per Terminal (18 MiB for 20). The worst case is 1 MiB per open Terminal.
+
 ### Linux Window memory
 
 The debug E2E build opened one and then two idle Home Windows in the same app process in an isolated D-Bus session under Xvfb. Each state settled for 3 seconds before three samples were taken 500 ms apart. The median sums RSS for the app and its descendants, including WebKitGTK. Shared pages can contribute to more than one process. [Runner log](https://github.com/amemiya02/ssh-astra/actions/runs/46051755400/job/140684538043)

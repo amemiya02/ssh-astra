@@ -85,11 +85,16 @@ export function completeTabMove(): Promise<void> {
   return invoke("window_complete_tab_move");
 }
 
+/**
+ * Receives a moved Terminal's events in this Window once the move completes,
+ * starting with its output from `offset`: the output offset the moved screen shows.
+ */
 export function stageMovedTerminal(
   id: TerminalId,
+  offset: number,
   onEvent: (event: TerminalEvent) => void,
   onPrompt?: ReturnType<typeof connectPromptChannel>,
 ): Promise<void> {
   const events = new Channel<TerminalMessage>((message) => onEvent(decodeTerminalMessage(message)));
-  return invoke("window_stage_moved_terminal", { id, events, onPrompt });
+  return invoke("window_stage_moved_terminal", { id, offset, events, onPrompt });
 }

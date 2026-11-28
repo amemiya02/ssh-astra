@@ -28,9 +28,9 @@ use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::{ConnectError, QuickConnectTarget, RemoteTerminal, RemoteTerminalOptions};
 use sshastra_core::terminal::{
     local_shell_command, local_shells, local_wsl_paths, ConnectionState, LocalPty, LocalShell,
-    OutputKind, OutputStatus, SavedTerminalMetadata, ShellCommand, ShellIntegrationEvent,
-    TerminalError, TerminalEvent, TerminalId, TerminalOutput, TerminalRegistry, TerminalSettings,
-    TerminalSize, REPORT_CWD,
+    OutputBuffer, OutputKind, OutputStatus, SavedTerminalMetadata, ShellCommand,
+    ShellIntegrationEvent, TerminalError, TerminalEvent, TerminalId, TerminalOutput,
+    TerminalRegistry, TerminalSettings, TerminalSize, REPORT_CWD,
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{Manager, State, Webview, WebviewWindow};
@@ -91,24 +91,26 @@ enum OutputMessage {
     Recording(OutputStatus),
 }
 
+/// The route to the Terminal's Window and the output sideband, sharing one
+/// [`OutputBuffer`] so a tab move can replay output by offset.
 fn terminal_output(
     host: &str,
     size: TerminalSize,
     auto_log_directory: Option<PathBuf>,
-    route: Arc<TerminalRoute>,
-) -> Arc<TerminalOutput> {
-    Arc::new(TerminalOutput::new(
-        host,
-        size,
-        auto_log_directory,
-        move |kind, status| {
-            let message = match kind {
-                OutputKind::Log => OutputMessage::TerminalLog(status),
-                OutputKind::Recording => OutputMessage::Recording(status),
-            };
-            send_routed_json(&route, &message);
-        },
-    ))
+    delivery: TerminalDelivery,
+) -> (Arc<TerminalRoute>, Arc<TerminalOutput>) {
+    let buffer = OutputBuffer::new();
+    let route = TerminalRoute::new(delivery, buffer.clone());
+    let notify = route.clone();
+    let output = TerminalOutput::new(host, size, auto_log_directory, move |kind, status| {
+        let message = match kind {
+            OutputKind::Log => OutputMessage::TerminalLog(status),
+            OutputKind::Recording => OutputMessage::Recording(status),
+        };
+        send_routed_json(&notify, &message);
+    })
+    .with_buffer(buffer);
+    (route, Arc::new(output))
 }
 
 #[derive(Serialize)]
@@ -202,19 +204,18 @@ pub async fn local_terminal_open(
     };
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = cwd;
-    let route = TerminalRoute::new(TerminalDelivery {
-        webview: window.label().into(),
-        events: on_event,
-        prompts: None,
-    });
     let settings = terminal_settings(&settings);
-    let output = terminal_output(
+    let (route, output) = terminal_output(
         "Local",
         size,
         settings
             .auto_log
             .then(|| output_directory.resolve(&settings)),
-        route.clone(),
+        TerminalDelivery {
+            webview: window.label().into(),
+            events: on_event,
+            prompts: None,
+        },
     );
     let pty = LocalPty::spawn_with_flow(
         command,
@@ -293,14 +294,20 @@ pub async fn remote_terminal_open(
     }
     let expected_target = expected_target.map(Arc::new);
     let saved_host = matches!(route.as_ref(), HostRoute::Saved(_));
-    let channel_route = TerminalRoute::new(TerminalDelivery {
-        webview: webview.label().into(),
-        events: on_event,
-        prompts: Some(PromptEndpoint {
-            pending: windows::prompts(&window)?,
-            channel: on_prompt,
-        }),
-    });
+    let settings = terminal_settings(&settings);
+    let (channel_route, output) = terminal_output(
+        &host.name,
+        size,
+        (saved_host && settings.auto_log).then(|| output_directory.resolve(&settings)),
+        TerminalDelivery {
+            webview: webview.label().into(),
+            events: on_event,
+            prompts: Some(PromptEndpoint {
+                pending: windows::prompts(&window)?,
+                channel: on_prompt,
+            }),
+        },
+    );
     let metadata = saved_host.then(|| {
         let channel_route = channel_route.clone();
         let pending_screens = pending_screens.inner().clone();
@@ -327,13 +334,6 @@ pub async fn remote_terminal_open(
                 .await
         }
     };
-    let settings = terminal_settings(&settings);
-    let output = terminal_output(
-        &host.name,
-        size,
-        (saved_host && settings.auto_log).then(|| output_directory.resolve(&settings)),
-        channel_route.clone(),
-    );
     let mut options = RemoteTerminalOptions::for_host(&host, settings.shell_integration);
     options.initial_cwd = cwd;
     options.flow = output.flow();
