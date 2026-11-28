@@ -186,6 +186,13 @@ export const settingRows = {
   confirmMultilinePaste: row("terminal", "settings.terminal.confirmMultilinePaste.label",
     { en: "clipboard warning multiple lines", zh: "剪贴板 警告 多行", "zh-Hant": "剪貼簿 警告 多行" }, "settings.terminal.confirmMultilinePaste.description",
   ),
+  confirmDangerousCommands: row("terminal", "settings.terminal.confirmDangerousCommands.label",
+    {
+      en: "danger warning delete remove rm format shutdown reboot power off Snippet timed send Broadcast",
+      zh: "危险 警告 删除 格式化 关机 重启 Snippet 定时发送 广播",
+      "zh-Hant": "危險 警告 刪除 格式化 關機 重新啟動 Snippet 定時傳送 廣播",
+    }, "settings.terminal.confirmDangerousCommands.description",
+  ),
   pasteImages: row("terminal", "settings.terminal.pasteImages.label",
     { en: "clipboard paste image screenshot PNG upload path", zh: "剪贴板 粘贴 图片 截图 PNG 上传 路径", "zh-Hant": "剪貼簿 貼上 圖片 截圖 PNG 上傳 路徑" }, "settings.terminal.pasteImages.description",
   ),

@@ -119,6 +119,8 @@ export function createBroadcast() {
       const route = captureRoute(paneId);
       if (!route) return;
       return {
+        /** The Terminals `send` would type into now: the focused one and its live Broadcast peers. */
+        recipients: () => 1 + route.livePeers().length,
         async send(text: string, enter: boolean) {
           if (!route.stillFocused()) return false;
           await Promise.all([route.source, ...route.livePeers()].map(async (writer) => {

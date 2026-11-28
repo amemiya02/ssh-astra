@@ -6,7 +6,9 @@ import { Input } from "@/components/ui/input";
 import { isBroadcastRecipient, type Broadcast } from "@/features/workspace/broadcast";
 import { getSetting, setSetting } from "@/lib/storage";
 import { browseModes } from "./browse-mode";
-import { findDangerousCommands, type DangerousCommand } from "./dangerous-commands";
+import { dangersToConfirm, type DangerousCommand } from "./dangerous-commands";
+import { DangerousCommandsQuestion } from "./DangerousCommands";
+import { terminalSetting } from "./terminal-prefs";
 import { TIMED_SEND_MAX_INTERVAL_MS, TIMED_SEND_MIN_INTERVAL_MS, timedSendLines } from "./timed-send";
 import { startTimedSendRun, timedSendSetting, type TimedSendRequest } from "./timed-send-runs";
 
@@ -84,35 +86,8 @@ function TimedSendForm({ broadcast, request, candidates, onClose }: Props & { re
   };
 
   if (dangers) {
-    const textLines = text.split(/\r\n|\r|\n/);
-    return (
-      <div className="grid gap-4">
-        <DialogHeader>
-          <DialogTitle>{t("terminal.timedSend.dangerTitle")}</DialogTitle>
-          <DialogDescription>{t("terminal.timedSend.dangerBody", { count: dangers.length })}</DialogDescription>
-        </DialogHeader>
-        <ul className="bg-surface grid max-h-[35vh] gap-1.5 overflow-auto rounded-md border p-3 text-sm">
-          {dangers.map((danger) => {
-            const lineText = textLines[danger.line - 1] ?? "";
-            const from = danger.column - 1;
-            return (
-              <li key={`${danger.line}:${danger.column}`} className="grid gap-0.5">
-                <span className="text-muted-foreground text-xs">{t("terminal.timedSend.dangerLine", { line: danger.line })}</span>
-                <code dir="ltr" className="font-mono text-xs wrap-anywhere whitespace-pre-wrap">
-                  {lineText.slice(0, from)}
-                  <mark className="bg-destructive/15 text-foreground rounded px-0.5 font-semibold">{danger.text}</mark>
-                  {lineText.slice(from + danger.text.length)}
-                </code>
-              </li>
-            );
-          })}
-        </ul>
-        <DialogFooter>
-          <Button autoFocus variant="outline" size="sm" onClick={() => setDangers(null)}>{t("terminal.timedSend.back")}</Button>
-          <Button variant="destructive" size="sm" onClick={send}>{t("terminal.timedSend.sendAnyway")}</Button>
-        </DialogFooter>
-      </div>
-    );
+    return <DangerousCommandsQuestion text={text} dangers={dangers} recipients={targets.length}
+      onBack={() => setDangers(null)} onSend={send} />;
   }
 
   return (
@@ -120,7 +95,7 @@ function TimedSendForm({ broadcast, request, candidates, onClose }: Props & { re
       event.preventDefault();
       if (!ready) return;
       setError(null);
-      const found = findDangerousCommands(text);
+      const found = dangersToConfirm(text, { recipients: targets.length, confirm: getSetting(terminalSetting).confirmDangerousCommands });
       if (found.length > 0) setDangers(found);
       else send();
     }}>

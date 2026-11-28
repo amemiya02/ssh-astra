@@ -1,11 +1,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { browseModes } from "@/features/terminal/browse-mode";
+import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import { createBroadcast } from "@/features/workspace/broadcast";
 import { toastStore } from "@/features/toasts/toastStore";
 import i18n, { startI18n } from "@/i18n";
+import { getSetting, setSetting } from "@/lib/storage";
 import { exportSnippets, importSnippets, listSnippets, saveSnippet, type Snippet } from "@/lib/ipc/snippets";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
 import { SnippetsSidebar } from "./SnippetsSidebar";
@@ -136,4 +138,72 @@ it("uses native pickers for Snippet transfer, reports duplicate names, and only 
   expect(write).not.toHaveBeenCalled();
   act(() => button("Close")!.click());
   expect(mount.textContent).toContain("Check uptime");
+});
+
+describe("dangerous commands", () => {
+  const dangerous: Snippet[] = [
+    { id: "reboot", name: "Restart", command: "sudo reboot", group: null, hostIds: [], sendEnter: true },
+    { id: "clean", name: "Clean", command: "cd ${dir} && rm -rf build", group: null, hostIds: [], sendEnter: true },
+  ];
+  const question = () => document.querySelector("[role=dialog]");
+
+  beforeEach(() => {
+    vi.mocked(listSnippets).mockResolvedValue(dangerous);
+  });
+  afterEach(() => {
+    setSetting(terminalSetting, { ...getSetting(terminalSetting), confirmDangerousCommands: true });
+  });
+
+  it("asks before sending, showing the part that matched, and sends nothing on Back", async () => {
+    const { render, write } = fixture();
+    await render();
+    act(() => button("Run Restart")!.click());
+    expect(question()?.textContent).toContain("Send dangerous commands?");
+    expect([...question()!.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["reboot"]);
+    expect(question()?.textContent).toContain("sudo reboot");
+    act(() => button("Back")!.click());
+    expect(question()).toBeNull();
+    expect(write).not.toHaveBeenCalled();
+
+    act(() => button("Run Restart")!.click());
+    await act(async () => button("Send anyway")!.click());
+    expect(write).toHaveBeenCalledExactlyOnceWith("sudo reboot\r");
+    expect(question()).toBeNull();
+  });
+
+  it("checks the text with its variables filled in", async () => {
+    const { render, write } = fixture();
+    await render();
+    act(() => button("Run Clean")!.click());
+    const input = document.querySelector<HTMLInputElement>("[role=dialog] input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "/srv/app");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => button("Run")!.click());
+    expect(write).not.toHaveBeenCalled();
+    expect(question()?.textContent).toContain("cd /srv/app && rm -rf build");
+    await act(async () => button("Send anyway")!.click());
+    expect(write).toHaveBeenCalledExactlyOnceWith("cd /srv/app && rm -rf build\r");
+  });
+
+  it("sends at once to one Terminal when the question is off, but still asks before a Broadcast", async () => {
+    setSetting(terminalSetting, { ...getSetting(terminalSetting), confirmDangerousCommands: false });
+    const { broadcast, render, write } = fixture();
+    await render();
+    await act(async () => button("Run Restart")!.click());
+    expect(write).toHaveBeenCalledExactlyOnceWith("sudo reboot\r");
+
+    const peer = vi.fn();
+    broadcast.updateWorkspace("pane", ["tab"], ["pane", "peer"]);
+    broadcast.register("tab", "peer", peer);
+    act(() => broadcast.toggle("tab", "tab"));
+    act(() => button("Run Restart")!.click());
+    expect(question()?.textContent).toContain("Send dangerous commands?");
+    expect(question()?.textContent).toContain("2 Terminals");
+    expect(peer).not.toHaveBeenCalled();
+    await act(async () => button("Send anyway")!.click());
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(peer).toHaveBeenCalledExactlyOnceWith("sudo reboot\r");
+  });
 });

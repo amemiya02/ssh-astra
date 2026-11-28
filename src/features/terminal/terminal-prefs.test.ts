@@ -40,6 +40,7 @@ describe("terminal preferences", () => {
     expect(prefs.showLatency).toBe(false);
     expect(prefs.logDirectory).toBeNull();
     expect(prefs.confirmMultilinePaste).toBe(true);
+    expect(prefs.confirmDangerousCommands).toBe(true);
     expect(prefs.commandDecorations).toBe(true);
     expect(prefs.stickyCommand).toBe(true);
     expect(prefs.commandRange).toBe(true);
@@ -160,6 +161,7 @@ describe("terminal preferences", () => {
       showLatency: true,
       logDirectory: "/tmp/my Terminal logs",
       confirmMultilinePaste: false,
+      confirmDangerousCommands: false,
       commandDecorations: false,
       stickyCommand: false,
       commandRange: false,

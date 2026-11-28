@@ -1202,9 +1202,6 @@
       "text": "Text to paste",
       "joined": "Join into one line",
       "lineByLine": "Send line by line",
-      "dangerBody_one": "This command deletes, formats or powers off something:",
-      "dangerBody_other": "These {{count}} commands delete, format or power off something:",
-      "dangerLine": "Line {{line}}",
       "confirm": "Paste",
       "cancel": "Cancel"
     },
@@ -1272,16 +1269,19 @@
       "noTargets": "No Terminal in this window takes input now.",
       "cancel": "Cancel",
       "send": "Send",
-      "dangerTitle": "Send dangerous commands?",
-      "dangerBody_one": "This command deletes, formats or powers off something:",
-      "dangerBody_other": "These {{count}} commands delete, format or power off something:",
-      "dangerLine": "Line {{line}}",
-      "back": "Back",
-      "sendAnyway": "Send anyway",
       "unavailable": "None of the chosen Terminals takes input now.",
       "progress": "Sent {{sent}} of {{total}} lines",
       "stop": "Stop",
       "stopped": "The Terminals closed or lost their Connection after {{sent}} of {{total}} lines. The rest was not sent."
+    },
+    "dangerous": {
+      "title": "Send dangerous commands?",
+      "body_one": "This command deletes, formats or powers off something:",
+      "body_other": "These {{count}} commands delete, format or power off something:",
+      "line": "Line {{line}}",
+      "recipients": "This goes to {{count}} Terminals, so the question is asked even when it is turned off in Settings.",
+      "back": "Back",
+      "sendAnyway": "Send anyway"
     }
   },
   "proxy": {
@@ -1847,6 +1847,10 @@
       "confirmMultilinePaste": {
         "label": "Confirm multi-line paste",
         "description": "Ask before pasting more than one line, since the shell runs each line as it arrives."
+      },
+      "confirmDangerousCommands": {
+        "label": "Confirm dangerous commands",
+        "description": "Ask before a Snippet or a timed send types a command that deletes, formats or powers off something. A text going to more than one Terminal is always checked."
       },
       "commandHistory": {
         "label": "Command history",

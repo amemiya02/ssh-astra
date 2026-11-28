@@ -1,17 +1,23 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Dialog } from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { browseModes } from "@/features/terminal/browse-mode";
+import { dangersToConfirm, type DangerousCommand } from "@/features/terminal/dangerous-commands";
+import { DangerousCommandsQuestion } from "@/features/terminal/DangerousCommands";
+import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import type { Broadcast } from "@/features/workspace/broadcast";
 import { readCommandError } from "@/lib/ipc/connect";
 import type { HostId } from "@/lib/ipc/hosts";
 import type { Snippet } from "@/lib/ipc/snippets";
+import { getSetting } from "@/lib/storage";
 import { SnippetPrompt } from "./SnippetDialogs";
 import { visibleOnHost } from "./snippet-library";
 import { parseSnippet } from "./snippet-template";
 
 type InputTarget = NonNullable<ReturnType<Broadcast["captureInput"]>>;
-type Prompt = { snippet: Snippet; template: ReturnType<typeof parseSnippet>; target: InputTarget };
+type Prompt =
+  | { snippet: Snippet; target: InputTarget; template: ReturnType<typeof parseSnippet> }
+  | { snippet: Snippet; target: InputTarget; text: string; dangers: DangerousCommand[] };
 
 export function useSnippetRunner({ broadcast, paneId, hostId, reportError, onCloseAutoFocus }: {
   broadcast?: Broadcast;
@@ -38,7 +44,21 @@ export function useSnippetRunner({ broadcast, paneId, hostId, reportError, onClo
     }
   }, [hostId, paneId, reportError, t]);
 
-  /** Returns whether a variable dialog will take focus. */
+  /** Sends the expanded text, or asks first when it holds a dangerous command; returns whether it asks. */
+  const review = useCallback((snippet: Snippet, target: InputTarget, text: string): boolean => {
+    const dangers = dangersToConfirm(text, {
+      recipients: target.recipients(),
+      confirm: getSetting(terminalSetting).confirmDangerousCommands,
+    });
+    if (dangers.length === 0) {
+      void send(snippet, target, text);
+      return false;
+    }
+    setPrompt({ snippet, target, text, dangers });
+    return true;
+  }, [send]);
+
+  /** Returns whether a variable or dangerous-command dialog will take focus. */
   const run = useCallback((snippet: Snippet): boolean => {
     reportError(null);
     if (paneId !== undefined && browseModes.isOn(paneId)) {
@@ -56,25 +76,34 @@ export function useSnippetRunner({ broadcast, paneId, hostId, reportError, onClo
       return true;
     }
     const expanded = template.expand(new Map());
-    if ("text" in expanded) void send(snippet, target, expanded.text);
-    return false;
-  }, [broadcast, hostId, paneId, reportError, send, t]);
+    return "text" in expanded && review(snippet, target, expanded.text);
+  }, [broadcast, hostId, paneId, reportError, review, t]);
 
   const close = () => setPrompt(null);
   return {
     run,
     dialog: (
       <Dialog open={prompt !== null} onOpenChange={(open) => !open && close()}>
-        {prompt && <SnippetPrompt
+        {prompt && "template" in prompt && <SnippetPrompt
           snippet={prompt.snippet}
           template={prompt.template}
           onCloseAutoFocus={onCloseAutoFocus}
           onCancel={close}
           onRun={(text) => {
-            close();
-            void send(prompt.snippet, prompt.target, text);
+            if (!review(prompt.snippet, prompt.target, text)) close();
           }}
         />}
+        {prompt && "dangers" in prompt && (
+          <DialogContent onCloseAutoFocus={onCloseAutoFocus} showCloseButton={false}
+            className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-120">
+            <DangerousCommandsQuestion text={prompt.text} dangers={prompt.dangers} recipients={prompt.target.recipients()}
+              onBack={close}
+              onSend={() => {
+                close();
+                void send(prompt.snippet, prompt.target, prompt.text);
+              }} />
+          </DialogContent>
+        )}
       </Dialog>
     ),
   };

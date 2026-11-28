@@ -1202,9 +1202,6 @@
       "text": "要貼上的文字",
       "joined": "合併成一行",
       "lineByLine": "逐行傳送",
-      "dangerBody_one": "以下命令會刪除、格式化或關機：",
-      "dangerBody_other": "以下 {{count}} 處命令會刪除、格式化或關機：",
-      "dangerLine": "第 {{line}} 行",
       "confirm": "貼上",
       "cancel": "取消"
     },
@@ -1272,16 +1269,19 @@
       "noTargets": "此視窗中沒有可以接收輸入的 Terminal。",
       "cancel": "取消",
       "send": "傳送",
-      "dangerTitle": "傳送危險命令？",
-      "dangerBody_one": "以下命令會刪除、格式化或關機：",
-      "dangerBody_other": "以下 {{count}} 處命令會刪除、格式化或關機：",
-      "dangerLine": "第 {{line}} 行",
-      "back": "返回",
-      "sendAnyway": "仍要傳送",
       "unavailable": "選取的 Terminal 目前都無法接收輸入。",
       "progress": "已傳送 {{sent}} / {{total}} 行",
       "stop": "停止",
       "stopped": "Terminal 已關閉或連線已中斷，共 {{total}} 行，只傳送了 {{sent}} 行，其餘未傳送。"
+    },
+    "dangerous": {
+      "title": "傳送危險命令？",
+      "body_one": "以下命令會刪除、格式化或關機：",
+      "body_other": "以下 {{count}} 處命令會刪除、格式化或關機：",
+      "line": "第 {{line}} 行",
+      "recipients": "這段文字會傳送給 {{count}} 個 Terminal，因此即使在設定中關閉了確認，也會詢問。",
+      "back": "返回",
+      "sendAnyway": "仍要傳送"
     }
   },
   "proxy": {
@@ -1847,6 +1847,10 @@
       "confirmMultilinePaste": {
         "label": "多行貼上前確認",
         "description": "貼上多於一行的內容前先詢問，因為 shell 會逐行立即執行。"
+      },
+      "confirmDangerousCommands": {
+        "label": "確認危險命令",
+        "description": "Snippet 或定時傳送要輸入刪除、格式化或關機一類命令時，先詢問。傳送給多個 Terminal 的文字一律會檢查。"
       },
       "commandHistory": {
         "label": "命令歷史",
