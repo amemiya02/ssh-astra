@@ -166,6 +166,23 @@ function closer(
   return candidate.overlap > best.overlap + tolerance;
 }
 
+/**
+ * Which of a pane's five drop zones `point` is in: the middle half on both axes is `center`
+ * (only when `center` is allowed), anywhere else the nearest edge as a share of the pane's size.
+ * Ties go left, right, up, down in that order.
+ */
+export function paneDropZone(
+  rect: { left: number; top: number; width: number; height: number },
+  point: { x: number; y: number },
+  center = true,
+): PaneDirection | "center" {
+  const x = rect.width > 0 ? (point.x - rect.left) / rect.width : 0.5;
+  const y = rect.height > 0 ? (point.y - rect.top) / rect.height : 0.5;
+  if (center && Math.abs(x - 0.5) < 0.25 && Math.abs(y - 0.5) < 0.25) return "center";
+  const distances: [PaneDirection, number][] = [["left", x], ["right", 1 - x], ["up", y], ["down", 1 - y]];
+  return distances.reduce((best, next) => next[1] < best[1] ? next : best)[0];
+}
+
 /** The pane next to `paneId` on each side (`paneInDirection`), for swaps and the palette. */
 export function paneNeighbors(layout: PaneLayout, paneId: string): Partial<Record<PaneDirection, Pane>> {
   const neighbors: Partial<Record<PaneDirection, Pane>> = {};

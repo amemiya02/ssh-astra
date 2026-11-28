@@ -149,6 +149,10 @@ export type TabsAction =
   | { type: "focusPaneNumber"; index: number }
   | { type: "toggleMaximizePane" }
   | { type: "swapPane"; direction: PaneDirection }
+  /** A pane dragged onto another pane of its tab: beside it on that side, or swapped with it in the middle. */
+  | { type: "movePane"; paneId: string; targetPaneId: string; zone: PaneDropZone }
+  /** A tab dragged onto a pane's edge: its panes join the target's tab on that side and the tab closes. */
+  | { type: "moveTabToPane"; tabId: string; targetPaneId: string; side: PaneDirection }
   | { type: "closePane"; paneId: string }
   | { type: "connectRestoredPane"; paneId: string }
   | { type: "retitle"; paneId: string; title: string }
@@ -159,6 +163,8 @@ export type TabsAction =
   | { type: "status"; paneId: string; status: ConnectionStatus; reconnecting?: ReconnectProgress }
   /** Closes the pane when `behavior` says so; sent before the pane's status leaves `connected`. */
   | { type: "terminalEnded"; paneId: string; end: TerminalEnd; behavior: TerminalExitBehavior };
+
+export type PaneDropAction = Extract<TabsAction, { type: "movePane" | "moveTabToPane" }>;
 
 export type CloseAction = Extract<TabsAction, { type: "close" | "closeOthers" | "closeRight" | "closePane" }>;
 
@@ -173,8 +179,31 @@ export function startupTabs(): TabsState {
 export function canSplit(tab: Tab, paneId = tab.activePaneId): boolean {
   const panes = tabPanes(tab);
   const pane = panes.find((candidate) => candidate.id === paneId);
-  return panes.length < maxPanesPerTab && pane !== undefined &&
-    pane.kind !== "sftp" && pane.kind !== "home" && pane.kind !== "transfers";
+  return panes.length < maxPanesPerTab && pane !== undefined && sharesTab(pane);
+}
+
+/** Kinds that may sit in a split tab. */
+function sharesTab(pane: Pane): boolean {
+  return pane.kind !== "sftp" && pane.kind !== "home" && pane.kind !== "transfers";
+}
+
+/** Where a dragged pane or tab lands on a pane: beside it on one side, or in its middle (a swap, panes only). */
+export type PaneDropZone = PaneDirection | "center";
+
+/** What is being dragged onto a pane. */
+export type PaneDragSource = { type: "pane"; paneId: string } | { type: "tab"; tabId: string };
+
+/** The action dropping `source` on `targetPaneId`'s `zone` dispatches, or `undefined` when the drop is refused. */
+export function paneDropAction(
+  state: TabsState,
+  source: PaneDragSource,
+  targetPaneId: string,
+  zone: PaneDropZone,
+): PaneDropAction | undefined {
+  const action: PaneDropAction | undefined = source.type === "pane"
+    ? { type: "movePane", paneId: source.paneId, targetPaneId, zone }
+    : zone === "center" ? undefined : { type: "moveTabToPane", tabId: source.tabId, targetPaneId, side: zone };
+  return action && reduceTabs(state, action) !== state ? action : undefined;
 }
 
 /** DOM ids linking a tab to its panel (aria-controls / aria-labelledby). */
@@ -479,6 +508,31 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
       })!;
       return replaceTab(state, { ...tab, layout });
     }
+    case "movePane": {
+      const tab = tabOfPane(state, action.paneId);
+      const panes = tab ? tabPanes(tab) : [];
+      const moved = panes.find((pane) => pane.id === action.paneId);
+      const target = panes.find((pane) => pane.id === action.targetPaneId);
+      if (!tab || !moved || !target || moved === target) return state;
+      const layout = action.zone === "center"
+        ? mapLeaves(tab.layout, (leaf) => {
+          if (leaf.pane.id === moved.id) return { type: "pane", pane: target };
+          if (leaf.pane.id === target.id) return { type: "pane", pane: moved };
+          return leaf;
+        })!
+        : insertBeside(replaceLeaf(tab.layout, moved.id, () => undefined)!, target.id, { type: "pane", pane: moved }, action.zone);
+      return replaceTab(state, { ...tab, layout, activePaneId: moved.id, paneMaximized: undefined });
+    }
+    case "moveTabToPane": {
+      const source = state.tabs.find((tab) => tab.id === action.tabId);
+      const tab = tabOfPane(state, action.targetPaneId);
+      if (!source || !tab || source === tab || source.locked) return state;
+      const panes = [...tabPanes(tab), ...tabPanes(source)];
+      if (panes.length > maxPanesPerTab || !panes.every(sharesTab)) return state;
+      const layout = insertBeside(tab.layout, action.targetPaneId, source.layout, action.side);
+      const merged = replaceTab(state, { ...tab, layout, activePaneId: source.activePaneId, paneMaximized: undefined });
+      return { ...closeTabs(merged, source.id, "close", undefined, true), activeId: tab.id };
+    }
     case "closePane": {
       const tab = tabOfPane(state, action.paneId);
       if (!tab) return state;
@@ -732,6 +786,34 @@ function updatePane(state: TabsState, paneId: string, update: (pane: Pane) => Pa
 
 function replaceLeaf(layout: PaneLayout, paneId: string, replace: (pane: Pane) => PaneLayout | undefined): PaneLayout | undefined {
   return mapLeaves(layout, (leaf) => leaf.pane.id === paneId ? replace(leaf.pane) : leaf);
+}
+
+/**
+ * Puts `node` on `side` of the pane `targetId`. Beside a pane already in a row (or column) running
+ * that way, it joins the row and takes half the target's share; otherwise the target splits in two.
+ */
+function insertBeside(layout: PaneLayout, targetId: string, node: PaneLayout, side: PaneDirection): PaneLayout {
+  const orientation: SplitOrientation = side === "left" || side === "right" ? "horizontal" : "vertical";
+  const first = side === "left" || side === "up";
+  const isTarget = (child: PaneLayout) => child.type === "pane" && child.pane.id === targetId;
+  if (layout.type === "pane") {
+    if (!isTarget(layout)) return layout;
+    const children = [{ ratio: 0.5, layout: node }, { ratio: 0.5, layout }];
+    return { type: "split", orientation, children: first ? children : children.reverse() };
+  }
+  const at = layout.children.findIndex((child) => isTarget(child.layout));
+  if (at !== -1 && layout.orientation === orientation) {
+    const target = layout.children[at]!;
+    const halves = [{ ratio: target.ratio / 2, layout: node }, { ...target, ratio: target.ratio / 2 }];
+    const children = [...layout.children];
+    children.splice(at, 1, ...(first ? halves : halves.reverse()));
+    return { ...layout, children };
+  }
+  const children = layout.children.map((child) => {
+    const next = insertBeside(child.layout, targetId, node, side);
+    return next === child.layout ? child : { ...child, layout: next };
+  });
+  return children.every((child, index) => child === layout.children[index]) ? layout : { ...layout, children };
 }
 
 /** A moved tab receives fresh renderer attachments and dock choices in its destination Window. */
