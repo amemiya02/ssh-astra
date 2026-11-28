@@ -648,11 +648,17 @@
     "description": "Open a Host, switch tabs or run an action.",
     "placeholder": "Search Hosts, tabs and actions",
     "empty": "Nothing matches",
+    "open": "Open",
+    "openHint": "Switches to its open Terminal. Hold {{key}} to open another.",
+    "hint": "Type > for actions only, @ for the commands of the focused Terminal. {{key}}+Enter opens an open Host again.",
+    "commandFolded": "Folded",
+    "commandsNeedTerminal": "@ lists the commands of the focused remote Terminal. Focus one first.",
     "groups": {
       "recent": "Recent Hosts",
       "hosts": "Hosts",
       "tabs": "Tabs",
-      "actions": "Actions"
+      "actions": "Actions",
+      "commands": "Commands"
     },
     "actions": {
       "openSettings": "Open Settings",
