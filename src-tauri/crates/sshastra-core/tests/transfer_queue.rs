@@ -102,6 +102,15 @@ struct MemoryFs {
     stage_close_gate: Mutex<Option<Arc<Semaphore>>>,
     stage_close_started: Arc<Notify>,
     pause_after_first: Mutex<Option<Arc<Notify>>>,
+    /// The `limits@openssh.com` handle limit this server reports and enforces.
+    handle_limit: Mutex<Option<usize>>,
+    /// Files open for reading or writing.
+    handles: Arc<AtomicUsize>,
+    max_handles: Arc<AtomicUsize>,
+    /// Remote requests by name.
+    calls: Mutex<HashMap<&'static str, usize>>,
+    /// Reads that found the end of a file.
+    eof_reads: Arc<AtomicUsize>,
 }
 
 /// How a read stops partway through a file.
@@ -176,6 +185,29 @@ impl MemoryFs {
         self.fail_next_read.lock().unwrap().insert(path.to_owned());
     }
 
+    fn count(&self, call: &'static str) {
+        *self.calls.lock().unwrap().entry(call).or_default() += 1;
+    }
+
+    fn calls(&self, call: &str) -> usize {
+        self.calls.lock().unwrap().get(call).copied().unwrap_or(0)
+    }
+
+    fn open_handle(&self) -> FsResult<Handle> {
+        let open = self.handles.fetch_add(1, Ordering::SeqCst) + 1;
+        let handle = Handle(Arc::clone(&self.handles));
+        if self
+            .handle_limit
+            .lock()
+            .unwrap()
+            .is_some_and(|limit| open > limit)
+        {
+            return Err(FsError::Protocol("handle limit reached".into()));
+        }
+        self.max_handles.fetch_max(open, Ordering::SeqCst);
+        Ok(handle)
+    }
+
     fn stat_path(&self, path: &str) -> FsResult<FileStat> {
         let nodes = self.nodes.lock().unwrap();
         let node = nodes
@@ -227,6 +259,7 @@ impl MemoryFs {
             Some(Node::Dir) => return Err(FsError::Protocol("is a directory".into())),
             None => return Err(FsError::NotFound(path.to_owned())),
         };
+        let handle = self.open_handle()?;
         let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
         self.max_reading.fetch_max(now, Ordering::SeqCst);
         let guard = Reading(Arc::clone(&self.reading));
@@ -246,11 +279,14 @@ impl MemoryFs {
                 .unwrap()
                 .as_ref()
                 .map(|gate| Box::pin(gate.clone().notified_owned())),
+            eof_reads: self.eof_reads.clone(),
             _guard: guard,
+            _handle: handle,
         }))
     }
 
     fn create_write_path(&self, path: &str, exclusive: bool) -> FsResult<FileWriter> {
+        let handle = self.open_handle()?;
         let mut nodes = self.nodes.lock().unwrap();
         let parent = path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
         let parent = if parent.is_empty() { "/" } else { parent };
@@ -268,18 +304,19 @@ impl MemoryFs {
             _ => 0o644,
         };
         nodes.insert(path.to_owned(), Node::File(Vec::new(), mode));
-        Ok(self.writer(path, 0))
+        Ok(self.writer(path, 0, handle))
     }
 
     fn open_write_path(&self, path: &str, offset: u64) -> FsResult<FileWriter> {
+        let handle = self.open_handle()?;
         let nodes = self.nodes.lock().unwrap();
         if !matches!(nodes.get(path), Some(Node::File(..))) {
             return Err(FsError::NotFound(path.into()));
         }
-        Ok(self.writer(path, offset as usize))
+        Ok(self.writer(path, offset as usize, handle))
     }
 
-    fn writer(&self, path: &str, offset: usize) -> FileWriter {
+    fn writer(&self, path: &str, offset: usize, handle: Handle) -> FileWriter {
         let closing = self.stage_close_gate.lock().unwrap().clone().map(|gate| {
             let started = self.stage_close_started.clone();
             Box::pin(async move {
@@ -294,6 +331,7 @@ impl MemoryFs {
             bytes: self.written_bytes.clone(),
             limit: *self.fail_write_after.lock().unwrap(),
             closing,
+            _handle: handle,
         })
     }
 
@@ -388,13 +426,24 @@ impl Drop for Reading {
     }
 }
 
+/// An open file, counted while it lives.
+struct Handle(Arc<AtomicUsize>);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 struct MemoryReader {
     data: io::Cursor<Vec<u8>>,
     start: u64,
     bytes: Arc<AtomicUsize>,
     stop: Option<Break>,
     pause: Option<Pin<Box<OwnedNotified>>>,
+    eof_reads: Arc<AtomicUsize>,
     _guard: Reading,
+    _handle: Handle,
 }
 
 impl AsyncRead for MemoryReader {
@@ -424,6 +473,9 @@ impl AsyncRead for MemoryReader {
         // A small chunk at a time, like a network read.
         let mut chunk = [0u8; 4096];
         let n = std::io::Read::read(&mut self.data, &mut chunk[..buf.remaining().min(4096)])?;
+        if n == 0 && buf.remaining() > 0 {
+            self.eof_reads.fetch_add(1, Ordering::SeqCst);
+        }
         self.bytes.fetch_add(n, Ordering::SeqCst);
         buf.put_slice(&chunk[..n]);
         Poll::Ready(Ok(()))
@@ -433,6 +485,7 @@ impl AsyncRead for MemoryReader {
 struct MemoryWriter {
     limit: Option<usize>,
     closing: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
+    _handle: Handle,
     nodes: Arc<Mutex<BTreeMap<String, Node>>>,
     path: String,
     offset: usize,
@@ -537,6 +590,9 @@ impl LocalFs for MemoryFs {
 }
 
 impl RemoteFs for MemoryFs {
+    fn open_handle_limit(&self) -> BoxFuture<'_, Option<usize>> {
+        Box::pin(async { *self.handle_limit.lock().unwrap() })
+    }
     fn home(&self) -> BoxFuture<'_, FsResult<String>> {
         Box::pin(async { Ok("/".to_owned()) })
     }
@@ -547,6 +603,7 @@ impl RemoteFs for MemoryFs {
         Box::pin(async move { self.list_path(path) })
     }
     fn stat<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<FileStat>> {
+        self.count("stat");
         Box::pin(async move { self.stat_path(path) })
     }
     fn open_read_at<'a>(
@@ -567,6 +624,7 @@ impl RemoteFs for MemoryFs {
         Box::pin(async move { self.create_write_path(path, false) })
     }
     fn lstat<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<FileStat>> {
+        self.count("lstat");
         Box::pin(async move { self.stat_path(path) })
     }
     fn create_new<'a>(&'a self, path: &'a str, _: bool) -> BoxFuture<'a, FsResult<FileWriter>> {
@@ -1093,6 +1151,176 @@ async fn at_most_the_concurrency_limit_runs_at_once_and_the_rest_wait() {
 }
 
 #[tokio::test]
+async fn a_folders_files_copy_up_to_the_concurrency_limit_at_once() {
+    for direction in [TransferDirection::Upload, TransferDirection::Download] {
+        let (gated, gate) = MemoryFs::gated();
+        let h = match direction {
+            TransferDirection::Upload => Harness::with(gated, MemoryFs::new()),
+            _ => Harness::with(MemoryFs::new(), gated),
+        };
+        let (source, target) = match direction {
+            TransferDirection::Upload => (&h.local, &h.remote),
+            _ => (&h.remote, &h.local),
+        };
+        h.queue.set_concurrency(4);
+        source.dir("/up");
+        source.dir("/up/sub");
+        let files: Vec<_> = (0..10)
+            .map(|i| {
+                let dir = if i % 2 == 0 { "/up" } else { "/up/sub" };
+                (format!("{dir}/f{i}"), vec![i as u8; 1000 + i])
+            })
+            .collect();
+        for (path, data) in &files {
+            source.file(path, data.clone());
+        }
+
+        let id = match direction {
+            TransferDirection::Upload => h.upload("/up", "/"),
+            _ => h.download("/up", "/"),
+        };
+        h.until("four files to start", |_| {
+            source.reading.load(Ordering::SeqCst) == 4
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(source.reading.load(Ordering::SeqCst), 4);
+
+        gate.add_permits(100);
+        h.until_state(id, TransferState::Done).await;
+        assert_eq!(source.max_reading.load(Ordering::SeqCst), 4);
+        for (path, data) in &files {
+            assert_eq!(target.read(path).as_ref(), Some(data), "{path}");
+        }
+        let t = h.transfer(id);
+        let total: u64 = files.iter().map(|(_, data)| data.len() as u64).sum();
+        assert_eq!((t.files_done, t.files_total), (10, 10));
+        assert_eq!((t.bytes_done, t.bytes_total), (total, total));
+        let bytes: Vec<_> = h.events_for(id).iter().map(|t| t.bytes_done).collect();
+        assert!(bytes.windows(2).all(|w| w[0] <= w[1]), "{bytes:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_folders_files_need_no_request_each_to_find_their_destination() {
+    let h = Harness::new();
+    h.local.dir("/new");
+    h.remote.dir("/merge");
+    h.remote.file("/merge/kept", "old");
+    h.local.dir("/merge");
+    for i in 0..5 {
+        h.local.file(&format!("/new/f{i}"), format!("new{i}"));
+        h.local.file(&format!("/merge/f{i}"), format!("merge{i}"));
+    }
+
+    let new = h.upload("/new", "/");
+    h.until_state(new, TransferState::Done).await;
+    let merged = h.upload("/merge", "/");
+    h.until_state(merged, TransferState::Done).await;
+
+    // One `stat` each to find whether the folder exists.
+    assert_eq!((h.remote.calls("stat"), h.remote.calls("lstat")), (2, 0));
+    for i in 0..5 {
+        let read = |path: String| String::from_utf8(h.remote.read(&path).unwrap()).unwrap();
+        assert_eq!(read(format!("/new/f{i}")), format!("new{i}"));
+        assert_eq!(read(format!("/merge/f{i}")), format!("merge{i}"));
+    }
+    assert_eq!(h.remote.read("/merge/kept").unwrap(), b"old");
+
+    h.local.dir("/down");
+    let down = h.download("/new", "/down");
+    h.until_state(down, TransferState::Done).await;
+    assert_eq!(h.remote.eof_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(h.local.read("/down/new/f4").unwrap(), b"new4");
+}
+
+#[tokio::test]
+async fn two_folders_copied_into_one_destination_at_once_ask_instead_of_failing() {
+    let (local, gate) = MemoryFs::gated();
+    let h = Harness::with(local, MemoryFs::new());
+    for (folder, byte) in [("/one/up", 1u8), ("/two/up", 2)] {
+        h.local.dir(folder);
+        for i in 0..6 {
+            h.local.file(&format!("{folder}/f{i}"), vec![byte; 100]);
+        }
+    }
+    let first = h.upload("/one/up", "/");
+    h.until("the first folder to start copying", |_| {
+        h.local.reading.load(Ordering::SeqCst) == 3
+    })
+    .await;
+    let second = h.upload("/two/up", "/");
+    h.until("the second folder to wait for the same files", |all| {
+        all.iter().all(|t| t.state == TransferState::Running)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    gate.add_permits(1000);
+
+    h.until("both to finish, answering every question", |all| {
+        for t in all {
+            if conflict_path(t).is_some() {
+                h.queue.answer(t.id, ConflictAnswer::OverwriteAll);
+            }
+        }
+        all.iter().all(|t| t.state.clone() == TransferState::Done)
+    })
+    .await;
+    for id in [first, second] {
+        assert_eq!(h.transfer(id).files_done, 6);
+    }
+    for i in 0..6 {
+        let data = h.remote.read(&format!("/up/f{i}")).unwrap();
+        assert!(
+            data == vec![1; 100] || data == vec![2; 100],
+            "f{i}: {data:?}"
+        );
+    }
+    assert_eq!(h.remote.tree("/up").len(), 6);
+}
+
+#[tokio::test]
+async fn folder_copies_keep_within_the_servers_handle_limit() {
+    let h = Harness::new();
+    // Three folders of four files at once would open nine handles.
+    *h.remote.handle_limit.lock().unwrap() = Some(8);
+    let gate = Arc::new(Semaphore::new(0));
+    *h.remote.stage_close_gate.lock().unwrap() = Some(gate.clone());
+    let folders = ["/a", "/b", "/c"];
+    for folder in folders {
+        h.local.dir(folder);
+        for i in 0..4 {
+            h.local
+                .file(&format!("{folder}/f{i}"), format!("{folder}{i}"));
+        }
+    }
+
+    let ids: Vec<_> = folders.iter().map(|folder| h.upload(folder, "/")).collect();
+    h.until("every transfer to hold a file open", |_| {
+        h.remote.handles.load(Ordering::SeqCst) == 3
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    *h.remote.stage_close_gate.lock().unwrap() = None;
+    gate.add_permits(100);
+    h.until_settled().await;
+
+    assert!(h.remote.max_handles.load(Ordering::SeqCst) <= 8);
+    for id in ids {
+        assert_eq!(h.transfer(id).state, TransferState::Done);
+    }
+    for folder in folders {
+        for i in 0..4 {
+            let path = format!("{folder}/f{i}");
+            assert_eq!(
+                h.remote.read(&path),
+                Some(format!("{folder}{i}").into_bytes())
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn raising_the_concurrency_starts_waiting_transfers() {
     let (local, gate) = MemoryFs::gated();
     let h = Harness::with(local, MemoryFs::new());
@@ -1261,8 +1489,11 @@ async fn cancelling_overwrite_all_keeps_the_in_progress_original_and_finished_re
     let id = h.upload("/up", "/");
     next_conflict(&h, id).await;
     h.queue.answer(id, ConflictAnswer::OverwriteAll);
-    h.until("b to be partly written", |all| all[0].bytes_done > 3)
-        .await;
+    // `c` copies alongside the stalled `b`.
+    h.until("b to be partly written and c replaced", |all| {
+        all[0].files_done == 2 && all[0].bytes_done > 6
+    })
+    .await;
 
     h.queue.cancel(id);
     h.until_state(id, TransferState::Cancelled).await;
@@ -1272,7 +1503,7 @@ async fn cancelling_overwrite_all_keeps_the_in_progress_original_and_finished_re
         [
             ("a".into(), Node::File(b"new".to_vec(), 0o750)),
             ("b".into(), Node::File(b"old".to_vec(), 0o644)),
-            ("c".into(), Node::File(b"old".to_vec(), 0o644)),
+            ("c".into(), Node::File(b"new".to_vec(), 0o644)),
         ]
     );
 }
@@ -1794,6 +2025,95 @@ async fn a_new_queue_can_adopt_or_replace_an_abandoned_stage() {
         let written = h.remote.written_bytes.load(Ordering::SeqCst) - 4096;
         assert_eq!(written, if source_changed { size } else { size - 4096 });
     }
+}
+
+#[tokio::test]
+async fn a_folder_paused_or_cancelled_with_files_in_flight_resumes_or_retries_them() {
+    let prefix = 128 * 1024;
+    let file = |i: u8| -> Vec<u8> { (0..300_000u32).map(|b| (b % 251) as u8 ^ i).collect() };
+    for cancel in [false, true] {
+        let h = Harness::new();
+        h.local.dir("/up");
+        for i in 0..3 {
+            h.local.file(&format!("/up/f{i}"), file(i));
+            h.local
+                .break_reads(&format!("/up/f{i}"), Break::StallAfter(prefix as u64));
+        }
+        let id = h.upload("/up", "/");
+        h.until("three staged prefixes", |_| {
+            h.remote.written_bytes.load(Ordering::SeqCst) == 3 * prefix
+        })
+        .await;
+        assert_eq!(h.transfer(id).bytes_done, 3 * prefix as u64);
+
+        if cancel {
+            h.queue.cancel(id);
+            h.until_state(id, TransferState::Cancelled).await;
+            h.until("the stages to be discarded", |_| {
+                h.remote.tree("/up").is_empty()
+            })
+            .await;
+        } else {
+            h.queue.pause(id);
+            h.until_state(id, TransferState::Paused).await;
+            assert_eq!(h.local.reading.load(Ordering::SeqCst), 0);
+            let stages = h.remote.tree("/up");
+            assert_eq!(stages.len(), 3);
+            assert!(stages.iter().all(|(name, _)| name.starts_with('.')));
+        }
+
+        h.local.break_reads.lock().unwrap().clear();
+        let written_before = h.remote.written_bytes.load(Ordering::SeqCst);
+        if cancel {
+            h.queue.retry(id);
+        } else {
+            h.queue.resume(id);
+        }
+        h.until_state(id, TransferState::Done).await;
+        let rest = if cancel {
+            3 * 300_000
+        } else {
+            3 * (300_000 - prefix)
+        };
+        assert_eq!(
+            h.remote.written_bytes.load(Ordering::SeqCst) - written_before,
+            rest
+        );
+        for i in 0..3 {
+            assert_eq!(h.remote.read(&format!("/up/f{i}")), Some(file(i)));
+        }
+        assert_eq!(h.remote.tree("/up").len(), 3);
+        let t = h.transfer(id);
+        assert_eq!((t.files_done, t.bytes_done), (3, 900_000));
+    }
+}
+
+#[tokio::test]
+async fn a_folder_upload_adopts_an_abandoned_stage_of_one_of_its_files() {
+    let old = Harness::new();
+    let size = 10_000;
+    old.remote.dir("/up");
+    old.local.file("/old/b", vec![1; size]);
+    old.local.break_reads("/old/b", Break::Fail);
+    let id = old.upload("/old/b", "/up");
+    old.until_settled().await;
+    assert!(matches!(
+        old.transfer(id).state,
+        TransferState::Failed { .. }
+    ));
+    let h = Harness::with(old.local.clone(), old.remote.clone());
+    drop(old);
+    h.local.dir("/up");
+    h.local.file("/up/b", vec![1; size]);
+    h.local.file("/up/c", "c");
+
+    let id = h.upload("/up", "/");
+    h.until_state(id, TransferState::Done).await;
+    assert_eq!(h.remote.read("/up/b"), Some(vec![1; size]));
+    assert_eq!(h.remote.read("/up/c"), Some(b"c".to_vec()));
+    assert_eq!(h.remote.tree("/up").len(), 2);
+    let written = h.remote.written_bytes.load(Ordering::SeqCst) - 4096;
+    assert_eq!(written, size - 4096 + 1);
 }
 
 #[tokio::test]

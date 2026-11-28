@@ -266,6 +266,12 @@ pub trait RemoteFs: Send + Sync {
         false
     }
 
+    /// How many files the server lets this session hold open at once, when
+    /// it says (`None`: no known limit).
+    fn open_handle_limit(&self) -> BoxFuture<'_, Option<usize>> {
+        Box::pin(async { None })
+    }
+
     /// The directory a new File panel opens in: the user's home directory.
     fn home(&self) -> BoxFuture<'_, FsResult<String>>;
     /// `path` made absolute (relative to the home directory), with `.`, `..`

@@ -39,6 +39,10 @@ impl RemoteFs for LiveHostFs {
         FsCapabilities::ALL
     }
 
+    fn open_handle_limit(&self) -> BoxFuture<'_, Option<usize>> {
+        Box::pin(async move { self.fs().await.ok()?.open_handle_limit().await })
+    }
+
     fn home(&self) -> BoxFuture<'_, FsResult<String>> {
         Box::pin(async move { self.fs().await?.home().await })
     }
