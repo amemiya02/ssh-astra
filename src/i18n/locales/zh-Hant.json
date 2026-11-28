@@ -1001,6 +1001,9 @@
       "copyCommandAndOutput": "複製命令和輸出",
       "rerun": "重新執行"
     },
+    "stickyCommand": {
+      "goTo": "回到這條命令"
+    },
     "commandOutline": {
       "title": "命令大綱",
       "tab": "命令",
@@ -1587,6 +1590,14 @@
       "commandDecorations": {
         "label": "命令標記",
         "description": "在每條命令的提示字元行首和捲軸上標出它成功、失敗還是仍在執行。滑鼠停在標記上可查看開始時間、耗時和結束代碼。需要 Shell 整合。"
+      },
+      "stickyCommand": {
+        "label": "捲動時固定命令",
+        "description": "翻看長輸出時，產生它的命令列固定在 Terminal 頂端。點按可回到這條命令。需要 Shell 整合。"
+      },
+      "stickyCommandExclude": {
+        "label": "不固定的命令",
+        "description": "程式名稱，以空格分隔。這些程式的輸出不會固定它們的命令列。"
       },
       "confirmMultilinePaste": {
         "label": "多行貼上前確認",

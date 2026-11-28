@@ -36,6 +36,7 @@ import { quoteDroppedPaths } from "./dropped-paths";
 import { terminalPasteInput } from "./terminal-input";
 import { XtermView } from "./XtermView";
 import { shellIntegration, useShellIntegration } from "./shellIntegration";
+import { attachStickyCommand } from "./sticky-command";
 import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
@@ -218,6 +219,18 @@ export function TerminalSurface({
       },
     });
     decorationsRef.current = decorations;
+    const stickyOptions = () => {
+      const prefs = getSetting(terminalSetting);
+      return { enabled: prefs.stickyCommand, excluded: prefs.stickyCommandExclude };
+    };
+    const sticky = attachStickyCommand(xterm, marks, {
+      ...stickyOptions(),
+      label: tRef.current("terminal.stickyCommand.goTo"),
+      onClick: (mark) => {
+        decorations.reveal(mark);
+        xterm.focus();
+      },
+    });
     const historyHost = () => {
       const prefs = getSetting(terminalSetting);
       if (id !== undefined && connected && !exited && !lifetime.signal.aborted && activeRef.current &&
@@ -272,6 +285,7 @@ export function TerminalSurface({
     completionRef.current = completion;
     const stopSuggestionSettings = watchSetting(terminalSetting, () => {
       decorations.update({ colors: markColorsRef.current, enabled: getSetting(terminalSetting).commandDecorations });
+      sticky.update(stickyOptions());
       suggestions.refresh();
       completion.refresh();
     });
@@ -523,6 +537,7 @@ export function TerminalSurface({
       decorationsRef.current = null;
       unregisterOutline();
       setMarkMenu(undefined);
+      sticky.dispose();
       decorations.dispose();
       marks.dispose();
       completion.dispose();

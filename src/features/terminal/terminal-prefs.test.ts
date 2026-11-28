@@ -39,6 +39,8 @@ describe("terminal preferences", () => {
     expect(prefs.logDirectory).toBeNull();
     expect(prefs.confirmMultilinePaste).toBe(true);
     expect(prefs.commandDecorations).toBe(true);
+    expect(prefs.stickyCommand).toBe(true);
+    expect(prefs.stickyCommandExclude).toEqual(expect.arrayContaining(["clear", "less", "man", "vim"]));
   });
 
   it.each([false, true])("preserves an explicit right-click paste preference of %s", async (rightClickPaste) => {
@@ -81,6 +83,8 @@ describe("terminal preferences", () => {
       logDirectory: "/tmp/my Terminal logs",
       confirmMultilinePaste: false,
       commandDecorations: false,
+      stickyCommand: false,
+      stickyCommandExclude: ["tail", "journalctl"],
     };
     (await openSettings(backend)).set(terminalSetting, changed);
     expect(backend.file.terminal).toEqual(changed);
@@ -134,6 +138,14 @@ describe("terminal preferences", () => {
       copyOnSelect: false,
       inlineImages: true,
     });
+  });
+
+  it("keeps the command names to leave unpinned as single words, once each", () => {
+    expect(normalizeTerminalPrefs({ stickyCommandExclude: [" tail ", "tail", "", "two words", 7, "x\u0007"] }).stickyCommandExclude)
+      .toEqual(["tail"]);
+    expect(normalizeTerminalPrefs({ stickyCommandExclude: [] }).stickyCommandExclude).toEqual([]);
+    expect(normalizeTerminalPrefs({ stickyCommandExclude: "less" }).stickyCommandExclude)
+      .toEqual(defaultTerminalPrefs.stickyCommandExclude);
   });
 
   it("ignores a saved value that is not an object", async () => {
