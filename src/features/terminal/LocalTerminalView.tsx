@@ -25,6 +25,7 @@ import { quoteDroppedPaths } from "./dropped-paths";
 import { XtermView } from "./XtermView";
 import { PathLinkTooltip } from "./PathLinkTooltip";
 import { createPathProbe } from "./path-probe";
+import type { TerminalLinks } from "./link-click";
 import { attachPathLinks, type PathLinkTarget } from "./xterm-path-links";
 import { terminalPasteInput } from "./terminal-input";
 import { watchTerminalProgress } from "./terminal-progress";
@@ -79,7 +80,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     onExitRef.current = onExit;
   });
 
-  const attach = useCallback((xterm: XTerm) => {
+  const attach = useCallback((xterm: XTerm, links: TerminalLinks) => {
     let id: TerminalId | undefined;
     let disposed = false;
     const lifetime = new AbortController();
@@ -95,16 +96,18 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     /** No shell attached: the next Enter starts one. */
     let waitingForRestart = false;
     const size = () => ({ cols: xterm.cols, rows: xterm.rows });
-    // A click shows the path in the file manager; Cmd/Ctrl-click opens it.
+    // A click shows the path in the file manager; the alternate click opens it.
     const pathLinks = attachPathLinks(xterm, {
       reportedDirectory: () => lastCwd,
       probe: createPathProbe(probeLocalPaths),
-      activate: (target, modified) => {
+      activate: (target, alternate) => {
         setPathLink(undefined);
-        void (modified ? openLocalPath(target.path) : revealLocalPath(target.path))
+        void (alternate ? openLocalPath(target.path) : revealLocalPath(target.path))
           .catch(() => showToast((t) => t("terminal.pathLink.failed"), "error"));
       },
       hover: setPathLink,
+      links,
+      linkOpen: () => getSetting(terminalSetting).linkOpen,
       mac: currentPlatform() === "mac",
     });
 

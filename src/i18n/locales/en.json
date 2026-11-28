@@ -1014,11 +1014,18 @@
       "goTo": "Go to command"
     },
     "pathLink": {
-      "show": "Click to show in the File panel",
-      "edit": "{{modifier}}-click to edit",
-      "reveal": "Click to show in the file manager",
-      "open": "{{modifier}}-click to open",
+      "show": "{{click}} to show in the File panel",
+      "edit": "{{click}} to edit",
+      "reveal": "{{click}} to show in the file manager",
+      "open": "{{click}} to open",
       "failed": "Could not open this path."
+    },
+    "link": {
+      "click": "Click",
+      "modifierClick": "{{modifier}}-click",
+      "open": "{{click}} to open",
+      "openLink": "Open link",
+      "copyAddress": "Copy link address"
     },
     "commandFix": {
       "label": "Suggested fix",
@@ -1627,6 +1634,14 @@
         "choose": "Choose folder",
         "reset": "Use default",
         "failed": "Could not choose a Terminal output folder. {{message}}"
+      },
+      "linkOpen": {
+        "label": "Open links with",
+        "description": "Choose whether a click opens a link in a Terminal, or only a click with {{modifier}} held, so a stray click opens nothing. With {{modifier}} held, Shift picks a path's other action.",
+        "options": {
+          "click": "Click",
+          "modifierClick": "{{modifier}}-click"
+        }
       },
       "rightClickPaste": {
         "label": "Right-click action",

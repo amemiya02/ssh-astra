@@ -1014,11 +1014,18 @@
       "goTo": "回到这条命令"
     },
     "pathLink": {
-      "show": "点击在 File panel 中显示",
-      "edit": "{{modifier}}+点击以编辑",
-      "reveal": "点击在文件管理器中显示",
-      "open": "{{modifier}}+点击以打开",
+      "show": "{{click}}在 File panel 中显示",
+      "edit": "{{click}}以编辑",
+      "reveal": "{{click}}在文件管理器中显示",
+      "open": "{{click}}以打开",
       "failed": "无法打开这个路径。"
+    },
+    "link": {
+      "click": "点击",
+      "modifierClick": "{{modifier}}+点击",
+      "open": "{{click}}以打开",
+      "openLink": "打开链接",
+      "copyAddress": "复制链接地址"
     },
     "commandFix": {
       "label": "修正建议",
@@ -1627,6 +1634,14 @@
         "choose": "选择文件夹",
         "reset": "使用默认位置",
         "failed": "无法选择终端输出文件夹。{{message}}"
+      },
+      "linkOpen": {
+        "label": "打开链接的方式",
+        "description": "选择单击即可打开 Terminal 里的链接，还是必须按住 {{modifier}} 再点击，这样误点不会打开任何东西。按住 {{modifier}} 时再加 Shift，执行路径的另一个动作。",
+        "options": {
+          "click": "单击",
+          "modifierClick": "{{modifier}}+点击"
+        }
       },
       "rightClickPaste": {
         "label": "右键操作",

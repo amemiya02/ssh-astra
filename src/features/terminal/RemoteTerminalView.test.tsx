@@ -64,7 +64,7 @@ it("returns the rendered viewport and recent scrollback through its own Terminal
   ));
   let detach: (() => void) | undefined;
   try {
-    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal); });
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }); });
     const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
       onEvent: { onmessage: (message: TerminalMessage) => void };
     };
@@ -109,7 +109,7 @@ it("reviews the exact pending command with a separate clipboard choice", async (
   </>));
   let detach: (() => void) | undefined;
   try {
-    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal); });
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }); });
     const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
       onEvent: { onmessage: (message: TerminalMessage) => void };
     };
@@ -186,7 +186,7 @@ it("shows the exact remote path and byte count and requires approval for each wr
   act(() => root.render(<><AgentReviewDialog />{pane}</>));
   let detach: (() => void) | undefined;
   try {
-    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal); });
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }); });
     const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
       onEvent: { onmessage: (message: TerminalMessage) => void };
     };
@@ -251,7 +251,7 @@ it("pastes an uploaded image only into the initiating Host and exact shell", asy
   const view = vi.mocked(XtermView).mock.lastCall![0];
   let detach: (() => void) | undefined;
   try {
-    await act(async () => { detach = view.attach(terminal); });
+    await act(async () => { detach = view.attach(terminal, { hover() {} }); });
     const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
       onEvent: { onmessage: (message: TerminalMessage) => void };
     };
@@ -313,7 +313,7 @@ it("follows the File panel only on its own ready Terminal, even with Broadcast e
           onCwd={(path) => terminalCwds.report(paneId, path)} />
       </BroadcastPaneContext.Provider>,
     ));
-    await act(async () => { detach = vi.mocked(XtermView).mock.calls[0]![0].attach(terminal); });
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls[0]![0].attach(terminal, { hover() {} }); });
     const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
       onEvent: { onmessage: (message: TerminalMessage) => void };
     };
@@ -379,7 +379,7 @@ it("shows progress for each hop and keeps the failed attempt visible until Recon
   act(() => root.render(<RemoteTerminalView paneId="pane" host={host} onEditHost={() => {}} onClose={() => {}} />));
   let detach: (() => void) | undefined;
   try {
-    await act(async () => { detach = vi.mocked(XtermView).mock.calls[0]![0].attach(terminal); });
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls[0]![0].attach(terminal, { hover() {} }); });
     const [, args] = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")!;
     const { onEvent, onPrompt } = args as {
       onEvent: { onmessage: (message: TerminalMessage) => void };
@@ -452,7 +452,7 @@ it("reports a long-running shell command only after that shell reports its exit 
   let detach: (() => void) | undefined;
 
   try {
-    await act(async () => { detach = vi.mocked(XtermView).mock.calls[0]![0].attach(terminal); });
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls[0]![0].attach(terminal, { hover() {} }); });
     const [, args] = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")!;
     const { onEvent } = args as { onEvent: { onmessage: (message: TerminalMessage) => void } };
     const emit = (message: TerminalMessage) => act(() => onEvent.onmessage(message));
@@ -522,7 +522,7 @@ it("acknowledges the output it has written to its remote Terminal", async () => 
   ));
   let detach: (() => void) | undefined;
   try {
-    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal); });
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }); });
     const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
       onEvent: { onmessage: (message: TerminalMessage) => void };
     };
@@ -557,7 +557,7 @@ async function openWithScreen(paneId: string) {
   ipc.mockImplementation(async (command) => command === "remote_terminal_open" ? { id: 7, savedHost: true } : undefined);
   act(() => root.render(<RemoteTerminalView paneId={paneId} host={host} onEditHost={() => {}} onClose={() => {}} />));
   let detach: (() => void) | undefined;
-  await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal); });
+  await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }); });
   const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
     onEvent: { onmessage: (message: TerminalMessage) => void };
   };
@@ -648,7 +648,7 @@ it("tells its tab while a sign-in question waits for an answer", async () => {
   let detach: (() => void) | undefined;
   act(() => root.render(<RemoteTerminalView paneId="asking" host={host} active={false} onEditHost={() => {}} onClose={() => {}} />));
   try {
-    await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal); });
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal, { hover() {} }); });
     const [, args] = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")!;
     const { onPrompt } = args as { onPrompt: { onmessage: (message: unknown) => void } };
     expect(paneSignals.get("asking")?.needsInput).toBeFalsy();
@@ -681,7 +681,7 @@ it("notifies for its tab's own settings and points the notification at the tab",
   ));
   let detach: (() => void) | undefined;
   try {
-    await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal); });
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal, { hover() {} }); });
     const [, args] = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")!;
     const { onEvent } = args as { onEvent: { onmessage: (message: TerminalMessage) => void } };
     const emit = (message: TerminalMessage) => act(() => onEvent.onmessage(message));

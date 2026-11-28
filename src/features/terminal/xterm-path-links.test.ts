@@ -10,6 +10,8 @@ import { openPathInFilePanel } from "@/features/files/terminalPathLinks";
 import type { ShellIntegrationEvent } from "@/lib/ipc/terminal";
 import { attachCommandMarks, type CommandMarks } from "./command-marks";
 import { createPathProbe, type ProbedPath } from "./path-probe";
+import type { HoveredLink } from "./link-click";
+import type { TerminalLinkOpen } from "./terminal-prefs";
 import { attachPathLinks } from "./xterm-path-links";
 
 const terminals: Terminal[] = [];
@@ -60,7 +62,9 @@ function hostFiles(files: string[]) {
 }
 
 /** A remote Terminal pane with its File panel, linking paths the fake Host has. */
-function remoteScreen(files: string[], { cols = 60, integrated = true, reported }: { cols?: number; integrated?: boolean; reported?: string } = {}) {
+function remoteScreen(files: string[], { cols = 60, integrated = true, reported, linkOpen = "click" }: {
+  cols?: number; integrated?: boolean; reported?: string; linkOpen?: TerminalLinkOpen;
+} = {}) {
   const xterm = new Terminal({ cols, rows: 8, allowProposedApi: true });
   terminals.push(xterm);
   let provider!: ILinkProvider;
@@ -73,17 +77,20 @@ function remoteScreen(files: string[], { cols = 60, integrated = true, reported 
   const browsers = createFileBrowsers(host.api);
   const showPanel = vi.fn();
   const marks = attachCommandMarks(xterm, { integrated: () => integrated });
+  const hovered: (HoveredLink | undefined)[] = [];
   attachPathLinks(xterm, {
+    links: { hover: (link) => hovered.push(link) },
     marks,
     reportedDirectory: () => reported,
     probe: createPathProbe(host.check),
-    activate: (target, modified) => void openPathInFilePanel(browsers, { paneId: "pane-1", hostId: "web" }, target, modified, showPanel),
+    activate: (target, alternate) => void openPathInFilePanel(browsers, { paneId: "pane-1", hostId: "web" }, target, alternate, showPanel),
+    linkOpen: () => linkOpen,
     mac: true,
   });
   /** The links on buffer row `row` (0-based). */
   const linksOn = (row: number) => new Promise<ILink[]>((resolve) => provider.provideLinks(row + 1, (links) => resolve(links ?? [])));
   const click = (link: ILink, init: MouseEventInit = {}) => link.activate(new MouseEvent("click", init), link.text);
-  return { xterm, marks, host, browsers, showPanel, linksOn, click };
+  return { xterm, marks, host, browsers, showPanel, linksOn, click, hovered };
 }
 
 const write = (xterm: Terminal, text: string) => new Promise<void>((resolve) => xterm.write(text, resolve));
@@ -133,6 +140,48 @@ it("starts a Remote edit when the path is clicked with Cmd held", async () => {
 
   await vi.waitFor(() => expect(host.api.openRemoteEdit).toHaveBeenCalledWith("web", "/srv/app/server.js", expect.any(Function), { allowBinary: false }));
   expect(showPanel).not.toHaveBeenCalled();
+});
+
+it("opens nothing on a plain or right-button click when links need Cmd, which shows the path and with Shift edits it", async () => {
+  const { xterm, marks, host, showPanel, linksOn, click } = remoteScreen(["/srv/app/server.js"], { linkOpen: "modifierClick" });
+  await run(xterm, marks, "node server.js", "    at main (/srv/app/server.js:10:15)\r\n", "/srv/app");
+  const [link] = await linksOn(1);
+
+  click(link!);
+  click(link!, { metaKey: true, button: 2 });
+  expect(showPanel).not.toHaveBeenCalled();
+
+  click(link!, { metaKey: true });
+  expect(showPanel).toHaveBeenCalledTimes(1);
+  expect(host.api.openRemoteEdit).not.toHaveBeenCalled();
+
+  click(link!, { metaKey: true, shiftKey: true });
+  await vi.waitFor(() => expect(host.api.openRemoteEdit).toHaveBeenCalledWith("web", "/srv/app/server.js", expect.any(Function), { allowBinary: false }));
+  expect(showPanel).toHaveBeenCalledTimes(1);
+});
+
+it("never opens a path on a right-button click", async () => {
+  const { xterm, marks, showPanel, linksOn, click } = remoteScreen(["/srv/app/server.js"]);
+  await run(xterm, marks, "node server.js", "    at main (/srv/app/server.js:10:15)\r\n", "/srv/app");
+
+  click((await linksOn(1))[0]!, { button: 2 });
+  expect(showPanel).not.toHaveBeenCalled();
+});
+
+it("offers the path under the pointer to the Terminal menu, whose Open link shows it in the File panel", async () => {
+  const { xterm, marks, host, showPanel, linksOn, hovered } = remoteScreen(["/srv/app/server.js"], { linkOpen: "modifierClick" });
+  await run(xterm, marks, "node server.js", "    at main (/srv/app/server.js:10:15)\r\n", "/srv/app");
+  const [link] = await linksOn(1);
+
+  link!.hover!(new MouseEvent("mousemove"), link!.text);
+  expect(hovered).toEqual([{ address: "/srv/app/server.js", open: expect.any(Function) }]);
+  hovered[0]!.open();
+  expect(showPanel).toHaveBeenCalledTimes(1);
+  expect(host.api.openRemoteEdit).not.toHaveBeenCalled();
+
+  link!.leave!(new MouseEvent("mouseleave"), link!.text);
+  expect(hovered).toHaveLength(2);
+  expect(hovered[1]).toBeUndefined();
 });
 
 it("links only paths that exist", async () => {

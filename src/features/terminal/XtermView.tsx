@@ -1,4 +1,4 @@
-import { ClipboardPaste, Columns2, Copy, Eraser, Rows2, Search, SquareDashed } from "lucide-react";
+import { ClipboardPaste, Columns2, Copy, Eraser, ExternalLink, Link, Rows2, Search, SquareDashed } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { FitAddon } from "@xterm/addon-fit";
@@ -28,6 +28,7 @@ import { BroadcastPaneContext, type Broadcast } from "@/features/workspace/broad
 import { movingSourcePane } from "@/features/workspace/tab-window-move";
 import { getResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { currentPlatform, matchTerminalShortcut, type TerminalCommand } from "@/features/workspace/shortcuts";
+import { linkClick, linkModifier, type HoveredLink, type TerminalLinks } from "./link-click";
 import { planPaste, type PendingPaste } from "./terminal-input";
 import { TerminalPaneMenuContext } from "./terminal-pane-menu";
 import { selectAllEvent } from "./terminal-selection";
@@ -56,8 +57,9 @@ interface XtermViewProps {
   /**
    * Wires the Terminal to its backend. Called once, after it opens; returns the
    * teardown. Read later-changing values through refs: it is never called again.
+   * Link providers it adds report the link under the pointer to `links`, for the menu.
    */
-  attach(xterm: XTerm): () => void;
+  attach(xterm: XTerm, links: TerminalLinks): () => void;
 }
 
 function appearanceOptions(
@@ -69,7 +71,8 @@ function appearanceOptions(
 /**
  * xterm.js with everything a Terminal tab shares, whatever it is attached to:
  * the user's font, size, ligatures and colour scheme (live), find in scrollback,
- * clickable links, copy on select, right-click paste and paste confirmation.
+ * clickable links (opened by a click or Cmd/Ctrl-click, `linkOpen`; the menu opens
+ * or copies the one under the pointer), copy on select, right-click paste and paste confirmation.
  */
 export function XtermView({ label, active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, onTitleChange, imagePasteRef, attach }: XtermViewProps) {
   const { t } = useTranslation();
@@ -100,6 +103,11 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
   const [results, setResults] = useState<SearchResults | null>(null);
   const [pendingPaste, setPendingPaste] = useState<{ preview: PendingPaste; recipients: BroadcastRecipients } | null>(null);
   const [linkDestination, setLinkDestination] = useState<string | null>(null);
+  /** The link under the pointer, and the one the open menu acts on. */
+  const hoveredLinkRef = useRef<HoveredLink | undefined>(undefined);
+  const [linkHovered, setLinkHovered] = useState(false);
+  const [menuLink, setMenuLink] = useState<HoveredLink>();
+  const keyboardMenu = useRef(false);
   const [historyHost, setHistoryHost] = useState<HostId>();
   if (historyHost !== undefined && (!active || historyHost !== historyHostId)) setHistoryHost(undefined);
 
@@ -174,11 +182,28 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     const container = containerRef.current;
     if (!container) return;
     const initial = prefsRef.current;
+    const mac = currentPlatform() === "mac";
+    const links: TerminalLinks = {
+      hover: (link) => {
+        hoveredLinkRef.current = link;
+        setLinkHovered(link !== undefined);
+      },
+    };
+    const openDestination = (destination: string) => void openExternalUrl(destination).catch(() => undefined);
     const activateLink = (event: MouseEvent, uri: string) => {
       const destination = externalLinkDestination(uri);
-      if (!destination) return;
+      if (!destination || !linkClick(event, prefsRef.current.linkOpen, mac)) return;
       event.preventDefault();
-      void openExternalUrl(destination).catch(() => undefined);
+      openDestination(destination);
+    };
+    const hoverLink = (_event: MouseEvent, uri: string) => {
+      const destination = externalLinkDestination(uri);
+      setLinkDestination(destination);
+      links.hover(destination === null ? undefined : { address: destination, open: () => openDestination(destination) });
+    };
+    const leaveLink = () => {
+      setLinkDestination(null);
+      links.hover(undefined);
     };
 
     const xterm = new XTerm({
@@ -188,8 +213,8 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
         // xterm's default permits only HTTP(S). Both callbacks enforce our allowlist.
         allowNonHttpProtocols: true,
         activate: activateLink,
-        hover: (_event, uri) => setLinkDestination(externalLinkDestination(uri)),
-        leave: () => setLinkDestination(null),
+        hover: hoverLink,
+        leave: leaveLink,
       },
       scrollback: scrollbackLines,
       theme: themeRef.current,
@@ -198,7 +223,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     const search = new SearchAddon();
     xterm.loadAddon(fit);
     xterm.loadAddon(search);
-    xterm.loadAddon(new WebLinksAddon(activateLink));
+    xterm.loadAddon(new WebLinksAddon(activateLink, { hover: hoverLink, leave: leaveLink }));
     xterm.open(container);
     xtermRef.current = xterm;
     fitRef.current = fit;
@@ -233,6 +258,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
         (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey));
       if (!menuKey || prefsRef.current.rightClickPaste) return true;
       event.preventDefault();
+      keyboardMenu.current = true;
       const { left, top } = container.getBoundingClientRect();
       container.dispatchEvent(new MouseEvent("contextmenu", {
         bubbles: true, cancelable: true, clientX: left + 8, clientY: top + 8,
@@ -281,7 +307,8 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
       }
     };
     const onContextMenu = (event: MouseEvent) => {
-      if (!prefsRef.current.rightClickPaste) return;
+      // Right-clicking a link opens its menu even when right-click pastes.
+      if (!prefsRef.current.rightClickPaste || hoveredLinkRef.current) return;
       event.preventDefault();
       pasteFromClipboard();
     };
@@ -300,7 +327,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
     container.addEventListener("contextmenu", onContextMenu);
     container.addEventListener("wheel", onZoomWheel, { capture: true, passive: false });
 
-    const detach = attachRef.current(xterm);
+    const detach = attachRef.current(xterm, links);
     const stopBroadcastInput = broadcast && observeBroadcastKeys(container, xterm, captureRecipients, () => applyingPaste.current);
     const unexpose = exposeTerminal(xterm);
     const observer = new ResizeObserver(fitIfVisible);
@@ -323,6 +350,7 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
       detach();
       images.disposeTerminal();
       xtermRef.current = null;
+      hoveredLinkRef.current = undefined;
       fitRef.current = null;
       searchRef.current = null;
       rendererRef.current = null;
@@ -387,71 +415,88 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
       <ContextMenu onOpenChange={(open) => {
         if (open) {
           menuFocus.current = "terminal";
+          setMenuLink(keyboardMenu.current ? undefined : hoveredLinkRef.current);
+          keyboardMenu.current = false;
           setCanCopy(xtermRef.current?.hasSelection() ?? false);
           xtermRef.current?.focus();
         }
       }}>
-        <ContextMenuTrigger asChild disabled={prefs.rightClickPaste}>
+        <ContextMenuTrigger asChild disabled={prefs.rightClickPaste && !linkHovered}>
           <div
             ref={containerRef}
             className={cn("h-full w-full py-2 pr-1 pl-3", !prefs.inlineImages && "[&_.xterm-image-layer]:hidden")}
             aria-label={label}
           />
         </ContextMenuTrigger>
-        {!prefs.rightClickPaste && (
+        {(!prefs.rightClickPaste || menuLink) && (
           <ContextMenuContent aria-label={t("terminal.menu.label")} onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (!active || pendingPaste) return;
             if (menuFocus.current === "search") searchInputRef.current?.focus();
             if (menuFocus.current === "terminal") xtermRef.current?.focus();
           }}>
-            <ContextMenuItem disabled={!canCopy} onSelect={() => {
-              const text = xtermRef.current?.getSelection();
-              if (text) void copyTextWithToast(text).catch(() => undefined);
-            }}>
-              <Copy />{t("macosMenu.copy")}
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={pasteFromClipboard}>
-              <ClipboardPaste />{t("macosMenu.paste")}
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={() => xtermRef.current?.selectAll()}>
-              <SquareDashed />{t("macosMenu.selectAll")}
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem onSelect={() => {
-              menuFocus.current = "search";
-              setSearching(true);
-            }}>
-              <Search />{t("terminal.search.placeholder")}
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={() => xtermRef.current?.clear()}>
-              <Eraser />{t("terminal.menu.clear")}
-            </ContextMenuItem>
-            {paneId !== undefined && <CommandFoldMenuItems paneId={paneId} />}
-            {paneMenu && (
+            {menuLink && (
               <>
-                <ContextMenuSeparator />
-                <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
-                  menuFocus.current = "managed";
-                  paneMenu.split?.("horizontal");
-                }}>
-                  <Columns2 />{t("tabs.splitRight")}
+                <ContextMenuItem onSelect={menuLink.open}>
+                  <ExternalLink />{t("terminal.link.openLink")}
                 </ContextMenuItem>
-                <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
-                  menuFocus.current = "managed";
-                  paneMenu.split?.("vertical");
-                }}>
-                  <Rows2 />{t("tabs.splitDown")}
+                <ContextMenuItem onSelect={() => void copyTextWithToast(menuLink.address).catch(() => undefined)}>
+                  <Link />{t("terminal.link.copyAddress")}
                 </ContextMenuItem>
               </>
             )}
-            {paneId !== undefined && (
+            {menuLink && !prefs.rightClickPaste && <ContextMenuSeparator />}
+            {!prefs.rightClickPaste && (
               <>
+                <ContextMenuItem disabled={!canCopy} onSelect={() => {
+                  const text = xtermRef.current?.getSelection();
+                  if (text) void copyTextWithToast(text).catch(() => undefined);
+                }}>
+                  <Copy />{t("macosMenu.copy")}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={pasteFromClipboard}>
+                  <ClipboardPaste />{t("macosMenu.paste")}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => xtermRef.current?.selectAll()}>
+                  <SquareDashed />{t("macosMenu.selectAll")}
+                </ContextMenuItem>
                 <ContextMenuSeparator />
-                {broadcast && <SnippetMenu broadcast={broadcast} paneId={paneId} hostId={paneMenu?.hostId} onRun={(snippet) => {
-                  if (snippetRunner.run(snippet)) menuFocus.current = "managed";
-                }} />}
-                <TerminalOutputMenuItems paneId={paneId} />
+                <ContextMenuItem onSelect={() => {
+                  menuFocus.current = "search";
+                  setSearching(true);
+                }}>
+                  <Search />{t("terminal.search.placeholder")}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => xtermRef.current?.clear()}>
+                  <Eraser />{t("terminal.menu.clear")}
+                </ContextMenuItem>
+                {paneId !== undefined && <CommandFoldMenuItems paneId={paneId} />}
+                {paneMenu && (
+                  <>
+                    <ContextMenuSeparator />
+                    <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
+                      menuFocus.current = "managed";
+                      paneMenu.split?.("horizontal");
+                    }}>
+                      <Columns2 />{t("tabs.splitRight")}
+                    </ContextMenuItem>
+                    <ContextMenuItem disabled={!paneMenu.split} onSelect={() => {
+                      menuFocus.current = "managed";
+                      paneMenu.split?.("vertical");
+                    }}>
+                      <Rows2 />{t("tabs.splitDown")}
+                    </ContextMenuItem>
+                  </>
+                )}
+                {paneId !== undefined && (
+                  <>
+                    <ContextMenuSeparator />
+                    {broadcast && <SnippetMenu broadcast={broadcast} paneId={paneId} hostId={paneMenu?.hostId} onRun={(snippet) => {
+                      if (snippetRunner.run(snippet)) menuFocus.current = "managed";
+                    }} />}
+                    <TerminalOutputMenuItems paneId={paneId} />
+                  </>
+                )}
               </>
             )}
           </ContextMenuContent>
@@ -464,6 +509,13 @@ export function XtermView({ label, active, colorScheme, historyHostId, canPasteH
           className="pointer-events-none absolute inset-x-3 bottom-2 z-10 w-fit max-w-full wrap-anywhere rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
         >
           {linkDestination}
+          {prefs.linkOpen === "modifierClick" && (
+            <span className="text-muted-foreground">
+              {" · "}{t("terminal.link.open", {
+                click: t("terminal.link.modifierClick", { modifier: linkModifier(currentPlatform() === "mac") }),
+              })}
+            </span>
+          )}
         </div>
       )}
       {searching && <TerminalSearchBar inputRef={searchInputRef} results={results} onFind={find} onClose={closeSearch} />}

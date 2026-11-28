@@ -1,7 +1,9 @@
 import type { IBufferCellPosition, ILink, Terminal } from "@xterm/xterm";
 import type { CommandMarks } from "./command-marks";
+import { linkClick, type TerminalLinks } from "./link-click";
 import { findPathLinks, resolveLinkPath } from "./path-links";
 import type { PathProbe, ProbedPath } from "./path-probe";
+import type { TerminalLinkOpen } from "./terminal-prefs";
 
 /** A path link the user clicked: the existing file or folder, and the line and column the output named. */
 export interface PathLinkTarget extends ProbedPath {
@@ -15,10 +17,14 @@ export interface PathLinkOptions {
   /** The directory the shell reported last: for lines no command with a directory owns. */
   reportedDirectory(): string | undefined;
   probe: PathProbe;
-  /** A click; `modified` is Cmd (macOS) or Ctrl (elsewhere) held. */
-  activate(target: PathLinkTarget, modified: boolean): void;
+  /** A click that opens the link (`linkClick`); `alternate` asks for the link's other action. */
+  activate(target: PathLinkTarget, alternate: boolean): void;
+  /** The `linkOpen` setting, read on every click. */
+  linkOpen(): TerminalLinkOpen;
   /** The pointer moved onto a link (`target`) or off it (`undefined`). */
   hover?(target: PathLinkTarget | undefined, event: MouseEvent): void;
+  /** Told the link under the pointer, for the Terminal menu: its path, and the main action. */
+  links?: TerminalLinks;
   mac: boolean;
 }
 
@@ -93,9 +99,18 @@ export function attachPathLinks(xterm: Terminal, options: PathLinkOptions): { di
             range: { start, end },
             text: line.text.slice(link.start, link.end),
             decorations: { pointerCursor: true, underline: true },
-            activate: (event) => options.activate(target, options.mac ? event.metaKey : event.ctrlKey),
-            hover: (event) => options.hover?.(target, event),
-            leave: (event) => options.hover?.(undefined, event),
+            activate: (event) => {
+              const action = linkClick(event, options.linkOpen(), options.mac);
+              if (action) options.activate(target, action === "alternate");
+            },
+            hover: (event) => {
+              options.hover?.(target, event);
+              options.links?.hover({ address: target.path, open: () => options.activate(target, false) });
+            },
+            leave: (event) => {
+              options.hover?.(undefined, event);
+              options.links?.hover(undefined);
+            },
           }];
         });
         callback(links.length > 0 ? links : undefined);
