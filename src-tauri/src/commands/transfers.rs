@@ -66,6 +66,10 @@ impl TransfersState {
         }
     }
 
+    pub(crate) fn system_locale(&self) -> NotificationLocale {
+        *self.system_locale.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     pub(crate) fn unwatch(&self, label: &str) {
         self.watcher.unsubscribe(label);
     }
@@ -99,25 +103,18 @@ fn notify_batch(app: &AppHandle, summary: Summary) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let system_locale = *app.state::<TransfersState>().system_locale.lock().unwrap();
-        let locale = app
+        let enabled = app
             .state::<SettingsState>()
             .with(|store| {
-                let enabled = store
+                Ok(store
                     .sections()
                     .get("notifications")
                     .and_then(|value| value["transfers"].as_bool())
-                    .unwrap_or(true);
-                let locale = store
-                    .sections()
-                    .get("general")
-                    .and_then(|value| value["language"].as_str())
-                    .and_then(NotificationLocale::named)
-                    .unwrap_or(system_locale);
-                Ok(enabled.then_some(locale))
+                    .unwrap_or(true))
             })
-            .unwrap_or(Some(system_locale));
-        if let Some(locale) = locale {
+            .unwrap_or(true);
+        if enabled {
+            let locale = NotificationLocale::current(&app);
             let (title, body) =
                 locale.transfer_batch(summary.completed, summary.failed, summary.cancelled);
             if let Some(window) = crate::windows::active(&app) {

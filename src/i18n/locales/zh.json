@@ -1268,7 +1268,11 @@
       "actionBody": "将拖入的文件上传到 {{host}}，或将它们在本机上的路径输入到 shell。",
       "upload": "上传",
       "typePaths": "输入路径",
-      "remember": "记住我的选择"
+      "remember": "记住我的选择",
+      "inTerminal": "在终端内上传",
+      "inTerminalNotAtPrompt": "在终端内上传需要 shell 停在空提示符处。",
+      "inTerminalFailed": "无法在这个终端里开始上传。",
+      "actionBodyInTerminal": "把拖入的文件上传到 {{host}}，或在这个终端里用 trz 上传到 shell 的当前文件夹，或把它们在本机上的路径输入到 shell。"
     },
     "commandHistory": {
       "title": "命令历史",
@@ -1451,7 +1455,33 @@
       "sendAnyway": "仍然发送"
     },
     "inTerminalTransfer": {
-      "downloadTitle": "下载的文件保存到"
+      "downloadTitle": "下载的文件保存到",
+      "uploadFilesTitle": "选择要上传的文件",
+      "uploadFoldersTitle": "选择要上传的文件夹",
+      "progress": "{{name}}  {{percent}}%  {{done}} / {{total}}  {{speed}}/s",
+      "saved_one": "已保存 {{count}} 个文件到 {{folder}}",
+      "saved_other": "已保存 {{count}} 个文件到 {{folder}}",
+      "sent_one": "已发送 {{count}} 项",
+      "sent_other": "已发送 {{count}} 项",
+      "stopped": "已停止",
+      "interrupted": "已中断：连接断开",
+      "duringBroadcast": "未传输：广播正在向这个终端输入",
+      "failed": "传输失败：{{reason}}",
+      "failures": {
+        "notFound": "{{path}} 不存在",
+        "permissionDenied": "没有权限使用 {{path}}",
+        "notAFolder": "{{path}} 不是文件夹",
+        "notAFile": "无法发送 {{path}}",
+        "alreadyExists": "{{path}} 已存在",
+        "notAbsolute": "{{path}} 不是完整路径",
+        "changed": "{{path}} 在发送过程中被改动",
+        "noFreeName": "找不到 {{name}} 可用的名称",
+        "checksum": "数据与校验和不一致",
+        "timeout": "主机上的程序不再响应",
+        "protocol": "主机上的程序发来了无法识别的内容",
+        "unsupported": "主机上的程序要求 SSH Astra 不支持的模式",
+        "io": "{{message}}"
+      }
     },
     "saveScreen": {
       "action": "将内容另存为文本…",
@@ -2085,11 +2115,12 @@
       },
       "remoteFileDrop": {
         "label": "拖到远程终端上的文件",
-        "description": "将文件上传到终端的当前目录，或将它们在本机上的路径输入到 shell。选择“询问”则每次拖放时选择。",
+        "description": "将文件上传到终端的当前目录，在终端内用 trz 上传（主机上装有 trz 时），或将它们在本机上的路径输入到 shell。选择“询问”则每次拖放时选择。",
         "options": {
           "ask": "询问",
           "upload": "上传",
-          "path": "输入路径"
+          "path": "输入路径",
+          "inTerminal": "在终端内上传（trz）"
         }
       },
       "shellIntegration": {

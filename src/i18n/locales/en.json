@@ -1268,7 +1268,11 @@
       "actionBody": "Upload the dropped files to {{host}}, or type their paths on this computer into the shell.",
       "upload": "Upload",
       "typePaths": "Type paths",
-      "remember": "Remember my choice"
+      "remember": "Remember my choice",
+      "inTerminal": "Upload in Terminal",
+      "inTerminalNotAtPrompt": "Upload in Terminal needs the shell waiting at an empty prompt.",
+      "inTerminalFailed": "Could not start the upload in this Terminal.",
+      "actionBodyInTerminal": "Upload the dropped files to {{host}}, upload them in this Terminal with trz into the shell’s current folder, or type their paths on this computer into the shell."
     },
     "commandHistory": {
       "title": "Command history",
@@ -1451,7 +1455,33 @@
       "sendAnyway": "Send anyway"
     },
     "inTerminalTransfer": {
-      "downloadTitle": "Save downloaded files in"
+      "downloadTitle": "Save downloaded files in",
+      "uploadFilesTitle": "Choose files to upload",
+      "uploadFoldersTitle": "Choose folders to upload",
+      "progress": "{{name}}  {{percent}}%  {{done}} / {{total}}  {{speed}}/s",
+      "saved_one": "Saved {{count}} file to {{folder}}",
+      "saved_other": "Saved {{count}} files to {{folder}}",
+      "sent_one": "Sent {{count}} item",
+      "sent_other": "Sent {{count}} items",
+      "stopped": "Stopped",
+      "interrupted": "Interrupted: the Connection dropped",
+      "duringBroadcast": "Not transferred: Broadcast is typing into this Terminal",
+      "failed": "Transfer failed: {{reason}}",
+      "failures": {
+        "notFound": "{{path}} does not exist",
+        "permissionDenied": "no permission to use {{path}}",
+        "notAFolder": "{{path}} is not a folder",
+        "notAFile": "{{path}} cannot be sent",
+        "alreadyExists": "{{path}} already exists",
+        "notAbsolute": "{{path}} is not a full path",
+        "changed": "{{path}} changed while it was sent",
+        "noFreeName": "no free name for {{name}}",
+        "checksum": "the data does not match its checksum",
+        "timeout": "the program on the Host stopped answering",
+        "protocol": "the program on the Host sent something unexpected",
+        "unsupported": "the program on the Host asked for a mode SSH Astra does not support",
+        "io": "{{message}}"
+      }
     },
     "saveScreen": {
       "action": "Save content as text…",
@@ -2085,11 +2115,12 @@
       },
       "remoteFileDrop": {
         "label": "Files dropped on a remote Terminal",
-        "description": "Upload the files into the Terminal’s current folder, or type their paths on this computer into the shell. Ask lets you choose on each drop.",
+        "description": "Upload the files into the Terminal’s current folder, upload them inside the Terminal with trz (when the Host has it), or type their paths on this computer into the shell. Ask lets you choose on each drop.",
         "options": {
           "ask": "Ask",
           "upload": "Upload",
-          "path": "Type paths"
+          "path": "Type paths",
+          "inTerminal": "Upload in Terminal (trz)"
         }
       },
       "shellIntegration": {
