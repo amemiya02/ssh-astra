@@ -21,6 +21,9 @@ enum Command {
 #[derive(Debug)]
 pub(crate) enum ShellEvent {
     Output(Vec<u8>),
+    /// A Durable Terminal's output skipped this many bytes, overwritten on
+    /// the Host before they were received.
+    Missing(u64),
     /// The shell ended (or was closed).
     Exit {
         code: Option<u32>,

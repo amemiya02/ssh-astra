@@ -80,7 +80,9 @@ impl SavedTerminalMetadata {
             TerminalEvent::Connection(connection) => {
                 let mut state = self.lock();
                 state.status = Some(match connection {
-                    ConnectionState::Connected => TerminalStatus::Connected,
+                    ConnectionState::Connected | ConnectionState::Resumed => {
+                        TerminalStatus::Connected
+                    }
                     ConnectionState::Reconnecting { .. } => TerminalStatus::Reconnecting,
                     ConnectionState::Disconnected { .. } => TerminalStatus::Disconnected,
                 });

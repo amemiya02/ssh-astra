@@ -1137,6 +1137,7 @@ impl Output {
                 Ok(TerminalEvent::Exit { code }) => {
                     panic!("exited ({code:?}) before {needle:?}: {}", self.text)
                 }
+                Ok(other) => panic!("an ordinary Terminal sent {other:?}"),
                 Err(_) => panic!("timed out waiting for {needle:?}; got: {}", self.text),
             }
         }
@@ -1154,6 +1155,7 @@ impl Output {
                     | TerminalEvent::ShellIntegration(_),
                 ) => {}
                 Ok(TerminalEvent::Exit { code }) => break code,
+                Ok(other) => panic!("an ordinary Terminal sent {other:?}"),
                 Err(_) => panic!("timed out waiting for exit"),
             }
         }

@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub(crate) use install::{prepare, ConnectionDurable, Installed};
-pub(crate) use shell::DurableShell;
+pub(crate) use shell::{AttachError, DurableShell};
 
 mod embedded {
     include!(concat!(env!("OUT_DIR"), "/terminal_helpers.rs"));

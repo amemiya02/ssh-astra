@@ -89,6 +89,8 @@ pub struct ShellOutput {
     prompt_id: u64,
     /// Output held back since [`Self::hide_until_ready`]; `None` when shown.
     held: Option<Vec<u8>>,
+    /// Waiting for the ready marker without hiding ([`Self::expect_ready`]).
+    expecting: bool,
 }
 
 /// What to show of a chunk of output, and the shell events it reported.
@@ -96,6 +98,9 @@ pub struct ShellOutput {
 pub struct Shown {
     pub output: Vec<u8>,
     pub events: Vec<TerminalEvent>,
+    /// Where in the chunk fed the ready (or unsupported) marker that ended
+    /// the wait began: negative when it began in an earlier chunk.
+    pub ready_at: Option<isize>,
 }
 
 impl ShellOutput {
@@ -118,6 +123,14 @@ impl ShellOutput {
         self.held.is_some()
     }
 
+    /// Takes the next ready (or unsupported) marker as the hook's, showing
+    /// everything: for output replayed from the marker on, in a shell whose
+    /// hook was typed in before (a Durable Terminal the app attaches to
+    /// again after restarting).
+    pub fn expect_ready(&mut self) {
+        self.expecting = true;
+    }
+
     /// Stops hiding without the marker (the shell never printed it) and
     /// returns what was held back.
     pub fn reveal(&mut self) -> Vec<u8> {
@@ -127,8 +140,9 @@ impl ShellOutput {
     pub fn feed(&mut self, bytes: &[u8]) -> Shown {
         let mut events = Vec::new();
         let mut ready_at = None;
-        let awaiting_ready = self.held.is_some();
-        self.parser.scan(bytes, |end, payload| {
+        let mut ready_start = None;
+        let awaiting_ready = self.held.is_some() || self.expecting;
+        self.parser.scan(bytes, |end, len, payload| {
             if awaiting_ready && ready_at.is_none() {
                 let status = match payload {
                     READY => ShellIntegrationStatus::Available,
@@ -136,6 +150,8 @@ impl ShellOutput {
                     _ => return,
                 };
                 ready_at = Some(end);
+                ready_start = Some(end as isize - len as isize);
+                self.expecting = false;
                 self.integrated = status == ShellIntegrationStatus::Available;
                 events.push(TerminalEvent::ShellIntegration(
                     ShellIntegrationEvent::Availability { status },
@@ -160,7 +176,11 @@ impl ShellOutput {
                 Vec::new()
             }
         };
-        Shown { output, events }
+        Shown {
+            output,
+            events,
+            ready_at: ready_start,
+        }
     }
 }
 
@@ -188,6 +208,8 @@ pub struct CwdParser {
     state: State,
     payload: Vec<u8>,
     overflow: bool,
+    /// The length of the sequence being read, from its ESC.
+    len: usize,
 }
 
 impl CwdParser {
@@ -195,14 +217,20 @@ impl CwdParser {
     /// it, in order.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<String> {
         let mut found = Vec::new();
-        self.scan(bytes, |_, payload| found.extend(cwd_from_osc(payload)));
+        self.scan(bytes, |_, _, payload| found.extend(cwd_from_osc(payload)));
         found
     }
 
-    /// Calls `on_osc(end, payload)` for every OSC sequence that ends in
-    /// `bytes`, `end` being the index just past it.
-    fn scan(&mut self, bytes: &[u8], mut on_osc: impl FnMut(usize, &[u8])) {
+    /// Calls `on_osc(end, len, payload)` for every OSC sequence that ends in
+    /// `bytes`, `end` being the index just past it and `len` its length
+    /// (which may reach back into earlier chunks).
+    fn scan(&mut self, bytes: &[u8], mut on_osc: impl FnMut(usize, usize, &[u8])) {
         for (i, &b) in bytes.iter().enumerate() {
+            self.len = match (self.state, b) {
+                (State::Ground | State::Esc | State::OscEsc, ESC) => 1,
+                (State::Esc | State::OscEsc, b']') => 2,
+                _ => self.len.saturating_add(1),
+            };
             self.state = match (self.state, b) {
                 (State::Ground, ESC) => State::Esc,
                 (State::Ground, _) => State::Ground,
@@ -215,7 +243,7 @@ impl CwdParser {
                 (State::Esc | State::OscEsc, ESC) => State::Esc,
                 (State::Osc, BEL) | (State::OscEsc, b'\\') => {
                     if !self.overflow {
-                        on_osc(i + 1, &self.payload);
+                        on_osc(i + 1, self.len, &self.payload);
                     }
                     self.payload.clear();
                     State::Ground
