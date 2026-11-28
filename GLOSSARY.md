@@ -89,6 +89,10 @@ _Avoid_: Hint mode, quick select
 A read-only state of one Terminal: its output keeps arriving but the view holds still, a keyboard cursor moves, selects and copies, and nothing typed or sent by the app reaches the shell until the user leaves it, which shows the newest output.
 _Avoid_: Copy mode, scroll lock, read-only mode
 
+**Local echo**:
+Characters typed at a remote shell prompt, shown faded before the Host echoes them back, turning normal when the echo matches and disappearing when it does not. It only shows what the user typed; what reaches the shell is unchanged.
+_Avoid_: Typeahead, predictive echo
+
 **Command outline**:
 The Commands tab beside a remote Terminal: a list of that Terminal's Command marks, newest first, to filter by command line, jump to, copy from or run again.
 _Avoid_: Command history, which is saved per Host; command list, blocks panel
