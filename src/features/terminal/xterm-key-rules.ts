@@ -1,5 +1,7 @@
 import type { Terminal } from "@xterm/xterm";
-import { terminalKeyRule, type KeyRuleAction, type KeyRulePlatform } from "./terminal-key-rules";
+import {
+  keyRuleSequence, terminalKeyRule, type KeyRuleAction, type KeyRuleContext, type KeyRulePlatform,
+} from "./terminal-key-rules";
 
 /**
  * Carries out `terminalKeyRules` on one xterm. `keydown` is called from the
@@ -12,6 +14,11 @@ import { terminalKeyRule, type KeyRuleAction, type KeyRulePlatform } from "./ter
 export interface XtermKeyRules {
   /** The rule for a keydown, applied; `undefined` when no rule matches. */
   keydown(event: KeyboardEvent): KeyRuleAction | undefined;
+  /**
+   * Types what a line editing or Meta action sends, as the user's input. False for other actions.
+   * The caller does this only once no shortcut took the key.
+   */
+  type(event: KeyboardEvent, action: KeyRuleAction): boolean;
   dispose(): void;
 }
 
@@ -19,7 +26,9 @@ interface Core {
   _keyDownSeen: boolean;
 }
 
-export function attachKeyRules(xterm: Terminal, platform: KeyRulePlatform): XtermKeyRules {
+export function attachKeyRules(
+  xterm: Terminal, platform: KeyRulePlatform, options: { optionAsMeta(): boolean },
+): XtermKeyRules {
   const core = (xterm as unknown as { _core: Core })._core;
   const element = xterm.element;
   const textarea = xterm.textarea;
@@ -50,12 +59,24 @@ export function attachKeyRules(xterm: Terminal, platform: KeyRulePlatform): Xter
   textarea?.addEventListener("compositionstart", stopAwaiting);
   textarea?.addEventListener("input", afterInput, true);
 
+  const context = (): KeyRuleContext => ({
+    optionAsMeta: options.optionAsMeta(),
+    alternateScreen: xterm.buffer.active.type === "alternate",
+    applicationCursorKeys: xterm.modes.applicationCursorKeysMode,
+  });
+
   return {
     keydown(event) {
-      const action = terminalKeyRule(event, platform);
+      const action = terminalKeyRule(event, platform, context());
       if (action === "inputModeSwitch") core._keyDownSeen = seenBefore;
       awaitingText = action === "inputMethodText";
       return action;
+    },
+    type(event, action) {
+      const sequence = keyRuleSequence(action, event, context());
+      if (sequence === undefined) return false;
+      xterm.input(sequence, true);
+      return true;
     },
     dispose() {
       onData.dispose();

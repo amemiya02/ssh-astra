@@ -45,12 +45,18 @@ describe("terminal preferences", () => {
     expect(prefs.commandRange).toBe(true);
     expect(prefs.commandFixes).toBe(true);
     expect(prefs.exitBehavior).toBe("keep");
+    expect(prefs.optionAsMeta).toBe(false);
     expect(prefs.stickyCommandExclude).toEqual(expect.arrayContaining(["clear", "less", "man", "vim"]));
   });
 
   it.each([false, true])("preserves an explicit right-click paste preference of %s", async (rightClickPaste) => {
     const backend = memoryBackend({ terminal: { rightClickPaste } });
     expect((await openSettings(backend)).get(terminalSetting).rightClickPaste).toBe(rightClickPaste);
+  });
+
+  it("keeps Option as Meta when it was turned on and repairs a damaged value", async () => {
+    expect((await openSettings(memoryBackend({ terminal: { optionAsMeta: true } }))).get(terminalSetting).optionAsMeta).toBe(true);
+    expect((await openSettings(memoryBackend({ terminal: { optionAsMeta: "yes" } }))).get(terminalSetting).optionAsMeta).toBe(false);
   });
 
   it("survives a restart", async () => {
@@ -80,6 +86,7 @@ describe("terminal preferences", () => {
         rules: [{ id: "job", pattern: "job \\d+", kind: "regex" as const, hue: "magenta" as const, enabled: true }],
       },
       copyOnSelect: false,
+      optionAsMeta: true,
       rightClickPaste: false,
       linkOpen: "modifierClick" as const,
       clipboardWrites: "always" as const,

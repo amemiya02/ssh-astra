@@ -277,7 +277,7 @@ export function XtermView({
     fitIfVisible();
 
     const platform = currentPlatform();
-    const keyRules = attachKeyRules(xterm, operatingSystem());
+    const keyRules = attachKeyRules(xterm, operatingSystem(), { optionAsMeta: () => prefsRef.current.optionAsMeta });
     xterm.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown") return true;
       // Input method keys belong to xterm's composition handling, never to a shortcut or feature.
@@ -298,6 +298,11 @@ export function XtermView({
       if (shortcut === "commandHistory" && historyHostRef.current !== undefined) {
         event.preventDefault();
         setHistoryHost(historyHostRef.current);
+        return false;
+      }
+      // Window shortcuts never get here; a Terminal shortcut on the same chord wins too.
+      if (rule && shortcut === null && keyRules.type(event, rule)) {
+        event.preventDefault();
         return false;
       }
       const menuKey = !event.altKey && !event.ctrlKey && !event.metaKey &&

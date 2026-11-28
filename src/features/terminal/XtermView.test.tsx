@@ -971,6 +971,98 @@ describe("input method key fixes", () => {
   });
 });
 
+describe("line editing keys and Option as Meta", () => {
+  const userAgents = {
+    mac: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    linux: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+  };
+  const onPlatform = (platform: keyof typeof userAgents) =>
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgents[platform]);
+  const press = (terminal: Terminal, init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    act(() => { terminal.textarea!.dispatchEvent(event); });
+    return event;
+  };
+  const left = { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 };
+  const write = (terminal: Terminal, data: string) =>
+    act(async () => new Promise<void>((resolve) => terminal.write(data, resolve)));
+
+  it("moves by word and to the line's ends on macOS, and relays the keys to Broadcast", () => {
+    onPlatform("mac");
+    const { terminal, input, inTab, cleanup } = broadcastFixture();
+    try {
+      expect(press(terminal, { ...left, altKey: true }).defaultPrevented).toBe(true);
+      press(terminal, { key: "ArrowRight", code: "ArrowRight", keyCode: 39, altKey: true });
+      press(terminal, { key: "Backspace", code: "Backspace", keyCode: 8, altKey: true });
+      expect(press(terminal, { ...left, metaKey: true }).defaultPrevented).toBe(true);
+      press(terminal, { key: "ArrowRight", code: "ArrowRight", keyCode: 39, metaKey: true });
+      expect(input).toEqual(["\x1bb", "\x1bf", "\x1b\x7f", "\x01", "\x05"]);
+      expect(inTab.mock.calls).toEqual([["\x1bb"], ["\x1bf"], ["\x1b\x7f"], ["\x01"], ["\x05"]]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("sends Home for Cmd+Left to a full-screen program", async () => {
+    onPlatform("mac");
+    const { terminal, input, cleanup } = mountTerminal();
+    try {
+      await write(terminal, "\x1b[?1049h\x1b[?1h");
+      press(terminal, { ...left, metaKey: true });
+      expect(input).toEqual(["\x1bOH"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("moves by word with Ctrl+Left at a Linux shell and leaves it to a full-screen program", async () => {
+    onPlatform("linux");
+    const { terminal, input, cleanup } = mountTerminal();
+    try {
+      press(terminal, { ...left, ctrlKey: true });
+      await write(terminal, "\x1b[?1049h");
+      press(terminal, { ...left, ctrlKey: true });
+      expect(input).toEqual(["\x1bb", "\x1b[1;5D"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("types Meta for Option with a letter once Option as Meta is on", () => {
+    onPlatform("mac");
+    const previous = getSetting(terminalSetting);
+    const { terminal, input, cleanup } = mountTerminal();
+    try {
+      act(() => setSetting(terminalSetting, { ...previous, optionAsMeta: true }));
+      expect(press(terminal, { key: "∫", code: "KeyB", keyCode: 66, altKey: true }).defaultPrevented).toBe(true);
+      expect(input).toEqual(["\x1bb"]);
+    } finally {
+      setSetting(terminalSetting, previous);
+      cleanup();
+    }
+  });
+
+  it("lets a Terminal shortcut on an Option chord win over Option as Meta", () => {
+    onPlatform("mac");
+    const previousPrefs = getSetting(terminalSetting);
+    const previousShortcuts = getSetting(shortcutSetting);
+    const { container, terminal, input, cleanup } = mountTerminal();
+    try {
+      act(() => {
+        setSetting(terminalSetting, { ...previousPrefs, optionAsMeta: true });
+        setSetting(shortcutSetting, { find: { code: "KeyF", key: "ƒ", mods: ["alt"] } });
+      });
+      press(terminal, { key: "ƒ", code: "KeyF", keyCode: 70, altKey: true });
+      expect(container.querySelector('[aria-label="Find in Terminal"]')).not.toBeNull();
+      expect(input).toEqual([]);
+    } finally {
+      setSetting(shortcutSetting, previousShortcuts);
+      setSetting(terminalSetting, previousPrefs);
+      cleanup();
+    }
+  });
+});
+
 const pasteDialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 
 function pasteText(terminal: Terminal, text: string, types: string[] = ["text/plain"]) {

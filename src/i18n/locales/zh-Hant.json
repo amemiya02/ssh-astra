@@ -1666,6 +1666,10 @@
         "add": "新增規則",
         "invalidRegex": "請輸入有效的規則運算式。"
       },
+      "optionAsMeta": {
+        "label": "將 Option 用作 Meta 鍵",
+        "description": "按 Option 加某個鍵時傳送 Esc 和該鍵，用於 Option+B 等 shell 和 Emacs 快速鍵。開啟後在終端機中無法再用 Option 輸入 ∫、é 等字元。"
+      },
       "copyOnSelect": {
         "label": "選取時複製",
         "description": "在終端機中選取文字時自動複製到剪貼簿。"
