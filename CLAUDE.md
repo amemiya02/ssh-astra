@@ -4,6 +4,8 @@ The app is shown to users as **SSH Astra**: window title, `productName`, the HTM
 
 The app icon is a three-star constellation forming `>` followed by an underscore, giving `>_` ("Astra" means stars). Its 1024 px master is `src-tauri/icons/icon-source.png`. To regenerate every icon from it, run `pnpm tauri icon src-tauri/icons/icon-source.png -o <tmp>` and copy back only the files already in `src-tauri/icons/`; this is a desktop-only app, so leave out the android/ios output.
 
+Third-party code: copy code or data from another project only under an MIT-compatible licence, keep its copyright header, and add an entry to `THIRD-PARTY-NOTICES.md` in the same commit (rules and format are in that file).
+
 ## Agent skills
 
 ### Issue tracker
