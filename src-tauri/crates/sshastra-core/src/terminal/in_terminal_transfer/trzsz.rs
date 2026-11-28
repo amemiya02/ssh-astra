@@ -160,8 +160,12 @@ impl Session {
         let mut staged = None;
         let outcome = match (trigger.mode, plan) {
             // The program prints the message, or "Cancelled".
-            (_, Plan::Decline(Some(text))) => Ok(Some(line("fail", &encode(end.text(&text).as_bytes())))),
-            (_, Plan::Decline(None)) | (Mode::ReceiveNamed, _) => Ok(Some(action_line(false, false))),
+            (_, Plan::Decline(Some(text))) => {
+                Ok(Some(line("fail", &encode(end.text(&text).as_bytes()))))
+            }
+            (_, Plan::Decline(None)) | (Mode::ReceiveNamed, _) => {
+                Ok(Some(action_line(false, false)))
+            }
             (Mode::Send, _) => self.download(end.as_ref(), fs.as_ref(), &mut staged).await,
             (Mode::Receive | Mode::ReceiveDirectory, plan) => {
                 let folders = trigger.mode == Mode::ReceiveDirectory;
@@ -345,7 +349,8 @@ impl Session {
                 source.names.last().cloned().unwrap_or_default()
             };
             self.send(line("NAME", &encode(name.as_bytes())))?;
-            let remote = String::from_utf8_lossy(&self.recv_decoded("SUCC", false).await?).into_owned();
+            let remote =
+                String::from_utf8_lossy(&self.recv_decoded("SUCC", false).await?).into_owned();
             if !sent.contains(&remote) {
                 sent.push(remote);
             }
@@ -689,7 +694,9 @@ async fn free_name(fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<Strin
             Err(error) => return Err(error.into()),
         }
     }
-    Err(Failure::Local(TransferFailure::NoFreeName { name: name.into() }))
+    Err(Failure::Local(TransferFailure::NoFreeName {
+        name: name.into(),
+    }))
 }
 
 fn numbered(name: &str, n: u32) -> String {
@@ -739,7 +746,9 @@ impl Staged {
             }
         }
         let _ = fs.remove_file(&self.path).await;
-        Err(Failure::Local(TransferFailure::NoFreeName { name: name.into() }))
+        Err(Failure::Local(TransferFailure::NoFreeName {
+            name: name.into(),
+        }))
     }
 
     async fn discard(mut self, fs: &dyn LocalFs) {
@@ -800,7 +809,9 @@ async fn sources(fs: &dyn LocalFs, picked: &[PathBuf], folders: bool) -> Outcome
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .ok_or(Failure::Local(TransferFailure::NotAFile { path: shown.clone() }))?;
+            .ok_or(Failure::Local(TransferFailure::NotAFile {
+                path: shown.clone(),
+            }))?;
         let stat = fs.stat(path).await?;
         match stat.kind {
             FileKind::File => sources.push(Source {

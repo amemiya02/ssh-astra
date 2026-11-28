@@ -226,7 +226,11 @@ impl TransferFilter {
     /// next few seconds uploads them without asking. Returns the command to
     /// type for them (`trz`, or `trz -d` when there are folders), or `None`
     /// while a transfer runs or Broadcast is on.
-    pub(crate) fn queue_upload(&mut self, paths: Vec<PathBuf>, folders: bool) -> Option<&'static [u8]> {
+    pub(crate) fn queue_upload(
+        &mut self,
+        paths: Vec<PathBuf>,
+        folders: bool,
+    ) -> Option<&'static [u8]> {
         if self.active.is_some() || self.broadcasting || paths.is_empty() {
             return None;
         }
@@ -366,7 +370,10 @@ impl TransferFilter {
     }
 
     fn plan(&mut self, mode: Mode) -> Plan {
-        let queued = self.queued.take().filter(|queued| Instant::now() < queued.until);
+        let queued = self
+            .queued
+            .take()
+            .filter(|queued| Instant::now() < queued.until);
         if self.broadcasting {
             return Plan::Decline(Some(TransferText::DuringBroadcast));
         }

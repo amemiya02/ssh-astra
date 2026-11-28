@@ -35,17 +35,33 @@ pub enum TransferText {
 /// Why a transfer failed on this side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransferFailure {
-    NotFound { path: String },
-    PermissionDenied { path: String },
-    NotAFolder { path: String },
+    NotFound {
+        path: String,
+    },
+    PermissionDenied {
+        path: String,
+    },
+    NotAFolder {
+        path: String,
+    },
     /// Not a file, folder or link to a file (a socket, a device), or a
     /// folder where only files are taken.
-    NotAFile { path: String },
-    AlreadyExists { path: String },
-    NotAbsolute { path: String },
+    NotAFile {
+        path: String,
+    },
+    AlreadyExists {
+        path: String,
+    },
+    NotAbsolute {
+        path: String,
+    },
     /// A file changed size while it was sent.
-    Changed { path: String },
-    NoFreeName { name: String },
+    Changed {
+        path: String,
+    },
+    NoFreeName {
+        name: String,
+    },
     /// The data did not match its checksum.
     Checksum,
     /// The program sent nothing for too long.
@@ -55,7 +71,9 @@ pub enum TransferFailure {
     /// The program asked for a mode this client does not support.
     Unsupported,
     /// Any other local error, worded by the system.
-    Io { message: String },
+    Io {
+        message: String,
+    },
 }
 
 impl From<FsError> for TransferFailure {
@@ -97,7 +115,9 @@ impl TransferText {
             Self::Sent { count } => format!("Sent {count} items"),
             Self::Stopped => "Stopped".into(),
             Self::Interrupted => "Interrupted: the Connection dropped".into(),
-            Self::DuringBroadcast => "Not transferred: Broadcast is typing into this Terminal".into(),
+            Self::DuringBroadcast => {
+                "Not transferred: Broadcast is typing into this Terminal".into()
+            }
             Self::Failed(failure) => format!("Transfer failed: {}", failure.english()),
         }
     }
@@ -117,7 +137,9 @@ impl TransferFailure {
             Self::Checksum => "the data does not match its checksum".into(),
             Self::Timeout => "the program on the Host stopped answering".into(),
             Self::Protocol => "the program on the Host sent something unexpected".into(),
-            Self::Unsupported => "the program on the Host asked for a mode SSH Astra does not support".into(),
+            Self::Unsupported => {
+                "the program on the Host asked for a mode SSH Astra does not support".into()
+            }
             Self::Io { message } => message.clone(),
         }
     }

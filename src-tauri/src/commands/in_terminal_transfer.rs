@@ -162,7 +162,11 @@ impl LocalEnd for TerminalTransferEnd {
     }
 
     fn upload_paths(&self, folders: bool) -> BoxFuture<'static, Option<Vec<PathBuf>>> {
-        self.ask(if folders { "uploadFolders" } else { "uploadFiles" })
+        self.ask(if folders {
+            "uploadFolders"
+        } else {
+            "uploadFiles"
+        })
     }
 
     fn text(&self, text: &TransferText) -> String {
@@ -398,7 +402,9 @@ mod tests {
             TransferText::Failed(TransferFailure::AlreadyExists { path: path.clone() }),
             TransferText::Failed(TransferFailure::NotAbsolute { path: path.clone() }),
             TransferText::Failed(TransferFailure::Changed { path }),
-            TransferText::Failed(TransferFailure::NoFreeName { name: "a.txt".into() }),
+            TransferText::Failed(TransferFailure::NoFreeName {
+                name: "a.txt".into(),
+            }),
             TransferText::Failed(TransferFailure::Checksum),
             TransferText::Failed(TransferFailure::Timeout),
             TransferText::Failed(TransferFailure::Protocol),
@@ -426,7 +432,13 @@ mod tests {
             let messages = locale.messages();
             for text in samples() {
                 let rendered = render(messages, &text);
-                for placeholder in ["{{count}}", "{{folder}}", "{{reason}}", "{{done}}", "{{message}}"] {
+                for placeholder in [
+                    "{{count}}",
+                    "{{folder}}",
+                    "{{reason}}",
+                    "{{done}}",
+                    "{{message}}",
+                ] {
                     assert!(!rendered.contains(placeholder), "{rendered}");
                 }
                 if !matches!(text, TransferText::Progress { .. }) {

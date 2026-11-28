@@ -21,8 +21,8 @@ use sshastra_core::ssh::{
     RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{
-    InTerminalTransfer, LocalEnd, ShellIntegrationEvent, ShellIntegrationStatus, TerminalEvent, TerminalId, TerminalOutput,
-    TerminalRegistry, TerminalSize,
+    InTerminalTransfer, LocalEnd, ShellIntegrationEvent, ShellIntegrationStatus, TerminalEvent,
+    TerminalId, TerminalOutput, TerminalRegistry, TerminalSize,
 };
 use support::{Service, Sshd};
 use tokio::sync::mpsc;
@@ -217,9 +217,9 @@ impl Shell {
                 Ok(Some(TerminalEvent::ShellIntegration(ShellIntegrationEvent::PromptStart {
                     prompt_id,
                 }))) => self.prompt = Some(prompt_id),
-                Ok(Some(TerminalEvent::ShellIntegration(ShellIntegrationEvent::Availability {
-                    status,
-                }))) => self.available = status == ShellIntegrationStatus::Available,
+                Ok(Some(TerminalEvent::ShellIntegration(
+                    ShellIntegrationEvent::Availability { status },
+                ))) => self.available = status == ShellIntegrationStatus::Available,
                 Ok(Some(TerminalEvent::Exit { .. }) | None) => {
                     panic!("the Terminal ended; screen:\n{}", self.text())
                 }
@@ -246,9 +246,9 @@ impl Shell {
                 TerminalEvent::ShellIntegration(ShellIntegrationEvent::PromptStart {
                     prompt_id,
                 }) => self.prompt = Some(prompt_id),
-                TerminalEvent::ShellIntegration(ShellIntegrationEvent::Availability {
-                    status,
-                }) => self.available = status == ShellIntegrationStatus::Available,
+                TerminalEvent::ShellIntegration(ShellIntegrationEvent::Availability { status }) => {
+                    self.available = status == ShellIntegrationStatus::Available
+                }
                 _ => {}
             }
         }
@@ -566,7 +566,10 @@ async fn dropped_paths_upload_into_the_shells_folder_without_asking() {
         .upload_at_prompt(
             shell.id,
             prompt,
-            vec![local.path().join("numbers.txt"), local.path().join("folder")],
+            vec![
+                local.path().join("numbers.txt"),
+                local.path().join("folder"),
+            ],
         )
         .unwrap();
     shell.wait_for(|text| text.contains("Saved 2 files")).await;

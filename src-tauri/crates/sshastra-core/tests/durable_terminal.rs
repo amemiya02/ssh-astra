@@ -1136,17 +1136,12 @@ async fn replayed_output_never_starts_a_transfer() {
 
     let folder = tempfile::tempdir().unwrap();
     let end = SaveTo::new(folder.path());
-    let mut second = Durable::open_configured(
-        &sshd,
-        None,
-        OutputFlow::unlimited(),
-        id,
-        |options| {
+    let mut second =
+        Durable::open_configured(&sshd, None, OutputFlow::unlimited(), id, |options| {
             options.resume_from = Some(from);
             options.in_terminal_transfer = InTerminalTransfer::new(end.clone());
-        },
-    )
-    .await;
+        })
+        .await;
     second
         .until("the replay", |shell| shell.replaying == [true, false])
         .await;
