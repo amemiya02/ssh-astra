@@ -111,7 +111,10 @@ impl Activity {
         if running.stopped {
             return;
         }
-        let changed = if matches!(state, TransferState::Running) {
+        let changed = if matches!(
+            state,
+            TransferState::Calculating { .. } | TransferState::Running | TransferState::Stalled
+        ) {
             running.bytes.insert(id, bytes) != Some(bytes)
         } else {
             running.bytes.remove(&id).is_some()
