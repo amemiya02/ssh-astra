@@ -613,6 +613,8 @@ Rows pair a status icon and explicit status text with the current authentication
 
 If the Connection drops, a scrollable overlay covers the Terminal and shows the attempt count and the same progress list for the current attempt. After the final failure, the overlay keeps that attempt's steps and the error text with the Reconnect button.
 
+Both the Connection view and the overlay offer a ghost Connection details button. It opens a dialog with the Connection details as selectable mono text in a `muted` block and a Copy button; the text follows steps still coming in. In privacy mode it leaves out the target line and shows `[address hidden]` for every address.
+
 ### Security surfaces
 - **Fingerprint block:** `muted` fill, 1px border, 10px radius, 12px by 14px padding; a `text-xs` muted label above the fingerprint in mono, breaking anywhere, selectable.
 - **Unknown host key.** The confirmation shows the fingerprint and offers Reject, Trust for this run, and Save and trust. A changed or revoked key displays an error.
