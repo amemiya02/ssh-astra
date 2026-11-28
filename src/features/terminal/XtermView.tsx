@@ -101,8 +101,10 @@ interface XtermViewProps {
    * teardown. Read later-changing values through refs: it is never called again.
    * Link providers it adds report the link under the pointer to `links`, for the menu.
    * While `browse.active`, nothing the backend types for the app (Triggers, Broadcast, dropped paths) may reach the shell.
+   * `paste` types text into this Terminal alone as a user paste would (`planPaste`, its confirmation
+   * included), never relayed to Broadcast peers.
    */
-  attach(xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse): () => void;
+  attach(xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse, paste: (text: string) => void): () => void;
   /** The backend's overlays, placed over the screen (above the Snippet bar). */
   children?: ReactNode;
   /** The grid size the backend sets (a tmux pane's), instead of what fits the pane. */
@@ -569,7 +571,7 @@ export function XtermView({
     container.addEventListener("gesturechange", onGestureChange);
     container.addEventListener("gestureend", onGestureEnd);
 
-    const detach = attachRef.current(xterm, links, browse);
+    const detach = attachRef.current(xterm, links, browse, (text) => requestPaste(text, undefined));
     // After the backend's providers, so a path containing an address stays a path link.
     const addressLinks = attachAddressLinks(xterm, links);
     const wordHighlights = attachWordHighlights(xterm, { suspended: () => findingRef.current });

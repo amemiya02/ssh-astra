@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { quoteDroppedPaths } from "./dropped-paths";
+import { quoteDroppedPaths, quoteRemotePaths } from "./dropped-paths";
 
 it.each([
   ["bash", ["/tmp/a b", "/tmp/it's $HOME; &"], "'/tmp/a b' '/tmp/it'\\''s $HOME; &'"],
@@ -21,4 +21,18 @@ it.each([
   ["unrecognized", "/tmp/a b"],
 ])("withholds a drop %s cannot paste literally", (shell, path) => {
   expect(quoteDroppedPaths(shell, [path])).toBeNull();
+});
+
+it.each([
+  [["/srv/plain/file.txt"], "/srv/plain/file.txt"],
+  [["/tmp/my file", "/tmp/it's $HOME"], "'/tmp/my file' '/tmp/it'\\''s $HOME'"],
+  [["/tmp/back\\slash"], "'/tmp/back'\\\\'slash'"],
+  [["-rf"], "./-rf"],
+  [["~/x"], "'~/x'"],
+])("quotes remote paths so bash, zsh and fish read them literally", (paths, expected) => {
+  expect(quoteRemotePaths(paths)).toBe(expected);
+});
+
+it.each([[["/tmp/a\nb"]], [["/tmp/\u001b[31m"]], [[""]], [[]]])("withholds remote paths it cannot type literally", (paths) => {
+  expect(quoteRemotePaths(paths)).toBeNull();
 });

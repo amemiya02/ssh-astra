@@ -753,6 +753,14 @@
       "save": "Save",
       "saveFailed": "Could not save the Bookmark change."
     },
+    "terminal": {
+      "insertPath": "Insert path into Terminal",
+      "cd": "Go to this folder in Terminal",
+      "cdFolder": "Go to folder in Terminal",
+      "cdNotRun": "The Terminal is not at an empty prompt, so the cd command was typed but not run. Press Enter in the Terminal to run it.",
+      "refused": "Nothing was typed: the Terminal is not connected, shows tmux view or runs a full-screen program.",
+      "unquotable": "Nothing was typed: this name has a line break or control character the shell cannot read back."
+    },
     "recentDirectories": {
       "menu": "Recent directories",
       "empty": "No recent directories for this Host"
@@ -1846,7 +1854,9 @@
         "fileForward": "Go forward in File panel",
         "fileCopy": "Copy in File panel",
         "fileCut": "Cut in File panel",
-        "filePaste": "Paste in File panel"
+        "filePaste": "Paste in File panel",
+        "fileInsertPath": "Insert path into Terminal from File panel",
+        "fileTerminalCd": "Go to File panel folder in Terminal"
       }
     },
     "confirmClose": {

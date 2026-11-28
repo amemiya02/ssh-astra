@@ -51,6 +51,7 @@ export interface KeyChord {
 export type Modifier = "meta" | "ctrl" | "alt" | "shift";
 type FileHistoryShortcut = "fileBack" | "fileForward";
 type FileClipboardShortcut = "fileCopy" | "fileCut" | "filePaste";
+type FileTerminalShortcut = "fileInsertPath" | "fileTerminalCd";
 
 export const paneSwapShortcuts = [
   { name: "swapPaneLeft", code: "ArrowLeft", direction: "left" },
@@ -97,6 +98,7 @@ export const shortcutNames = [
   ...numberedTabShortcuts,
   "broadcastTab", "broadcastWindow", "commandPalette", "settings", "terminalZoomIn", "terminalZoomOut",
   "find", "commandHistory", "completionList", "pasteSelection", "screenSelect", "browseMode", ...commandMarkShortcuts, "fileBack", "fileForward", "fileCopy", "fileCut", "filePaste",
+  "fileInsertPath", "fileTerminalCd",
 ] as const;
 
 export type ShortcutName = (typeof shortcutNames)[number];
@@ -334,11 +336,21 @@ function fileClipboardBindings(platform: Platform): { code: string; mods: Modifi
   ];
 }
 
+/** The File panel types into its own Terminal: the selection's paths, or `cd` to the folder shown. */
+function fileTerminalBindings(platform: Platform): { code: string; mods: Modifier[]; name: FileTerminalShortcut }[] {
+  const mod = platform === "mac" ? "meta" : "ctrl";
+  return [
+    { name: "fileInsertPath", code: "Enter", mods: [mod] },
+    { name: "fileTerminalCd", code: "Enter", mods: [mod, "alt"] },
+  ];
+}
+
 type ResolvedBinding =
   | (Binding & { scope: "window" })
   | (NamedBinding & { scope: "terminal"; command: TerminalCommand })
   | (NamedBinding & { scope: "history"; name: FileHistoryShortcut })
-  | (NamedBinding & { scope: "clipboard"; name: FileClipboardShortcut });
+  | (NamedBinding & { scope: "clipboard"; name: FileClipboardShortcut })
+  | (NamedBinding & { scope: "fileTerminal"; name: FileTerminalShortcut });
 
 export interface ResolvedShortcuts {
   platform: Platform;
@@ -351,6 +363,7 @@ function defaultBindings(platform: Platform): ResolvedBinding[] {
     ...terminalBindings[platform].map((b) => ({ ...b, scope: "terminal" as const })),
     ...fileHistoryBindings.map((b) => ({ ...b, scope: "history" as const })),
     ...fileClipboardBindings(platform).map((b) => ({ ...b, scope: "clipboard" as const })),
+    ...fileTerminalBindings(platform).map((b) => ({ ...b, scope: "fileTerminal" as const })),
   ];
 }
 
@@ -687,6 +700,12 @@ export function matchFileHistoryShortcut(chord: KeyChord, source: ShortcutSource
 export function matchFileClipboardShortcut(chord: KeyChord, source: ShortcutSource) {
   const binding = table(source).find((b) => b.scope === "clipboard" && matches(chord, b));
   return binding?.scope === "clipboard" ? binding.name : null;
+}
+
+/** The File panel's shortcuts that type into its Terminal. */
+export function matchFileTerminalShortcut(chord: KeyChord, source: ShortcutSource) {
+  const binding = table(source).find((b) => b.scope === "fileTerminal" && matches(chord, b));
+  return binding?.scope === "fileTerminal" ? binding.name : null;
 }
 
 const macSymbols: Record<Modifier, string> = { ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" };

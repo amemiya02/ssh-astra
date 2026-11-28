@@ -29,6 +29,8 @@ import {
   LoaderCircle,
   Pencil,
   Scissors,
+  SquareTerminal,
+  TextCursorInput,
   Trash2,
   Upload,
   Search,
@@ -56,7 +58,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { getResolvedShortcuts, useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
-import { matchFileHistoryShortcut, matchFileClipboardShortcut, shortcutAriaLabel, shortcutLabel, type ResolvedShortcuts } from "@/features/workspace/shortcuts";
+import { matchFileHistoryShortcut, matchFileClipboardShortcut, matchFileTerminalShortcut, shortcutAriaLabel, shortcutLabel, type ResolvedShortcuts } from "@/features/workspace/shortcuts";
 import type { CommandError } from "@/lib/ipc/connect";
 import type { FileEntry, FilePromise, FsCapabilities } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
@@ -73,6 +75,7 @@ import { FileBookmarks } from "./FileBookmarks";
 import { FileNameSearch } from "./FileNameSearch";
 import { filesSetting } from "./file-prefs";
 import { recentDirectories, recentDirectoriesSetting } from "./recent-directories";
+import type { FileTerminal } from "./terminalPaths";
 import { useNativeFileDrag } from "./useNativeFileDrag";
 import {
   archiveFolderName,
@@ -132,6 +135,7 @@ export interface FilePanelDropTarget {
 /**
  * The path bar and the file table of one File panel. `onDownload` downloads the named
  * entries of the current folder (the row's context menu offers it for the selection).
+ * `terminal` is the File panel's own Terminal, which it types paths and `cd` into.
  */
 export function FileBrowser({
   store,
@@ -141,6 +145,7 @@ export function FileBrowser({
   enableMove = false,
   remoteClipboard,
   bookmarkHostId,
+  terminal,
 }: {
   store: FileBrowserStore;
   hostName: string;
@@ -149,6 +154,7 @@ export function FileBrowser({
   enableMove?: boolean;
   remoteClipboard?: RemoteClipboard;
   bookmarkHostId?: HostId;
+  terminal?: FileTerminal;
 }) {
   const { t, i18n } = useTranslation();
   const path = useStore(store, (s) => s.path);
@@ -185,6 +191,13 @@ export function FileBrowser({
       return;
     }
     const shortcuts = getResolvedShortcuts();
+    const { path: shown } = store.getState();
+    if (terminal && shown !== null && matchFileTerminalShortcut(event, shortcuts) === "fileTerminalCd") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) terminal.cd(shown);
+      return;
+    }
     if (paste && matchFileClipboardShortcut(event, shortcuts) === "filePaste") {
       event.preventDefault();
       event.stopPropagation();
@@ -230,7 +243,7 @@ export function FileBrowser({
       ) : (
         <FileTable key={`table:${path}`} store={store} path={path}
           onOperation={setOperation} onDownload={onDownload} exchange={exchange}
-          enableMove={enableMove} onPaste={paste} remoteClipboard={remoteClipboard} capabilities={capabilities} />
+          enableMove={enableMove} onPaste={paste} remoteClipboard={remoteClipboard} capabilities={capabilities} terminal={terminal} />
       ))}
       {operation && (
         <FileOperationDialog
@@ -457,6 +470,7 @@ function FileTable({
   onPaste,
   remoteClipboard,
   capabilities,
+  terminal,
 }: {
   store: FileBrowserStore;
   path: string;
@@ -467,6 +481,7 @@ function FileTable({
   onPaste?: () => void;
   remoteClipboard?: RemoteClipboard;
   capabilities: FsCapabilities;
+  terminal?: FileTerminal;
 }) {
   const { t, i18n } = useTranslation();
   const shortcuts = useResolvedShortcuts();
@@ -611,6 +626,10 @@ function FileTable({
   const hiddenSelected = selection.size - selected.length;
   const filteredSelected = selected.filter((name) => !order.includes(name)).length;
   const cutNames = useMemo(() => new Set(cut?.directory === path ? cut.names : []), [cut, path]);
+  /** The selection's paths, typed into the Terminal: the selection, not what the filter shows. */
+  const insertPaths = terminal && ((names: string[]) => {
+    if (names.length > 0) terminal.insertPaths(names.map((name) => childPath(path, name)));
+  });
   const askDelete = () => {
     const names = selected;
     if (names.length > 0) onOperation({ kind: "delete", names });
@@ -647,6 +666,11 @@ function FileTable({
       event.preventDefault();
       event.stopPropagation();
       changeFilter(event.key === "Escape" ? "" : [...filter].slice(0, -1).join(""));
+      return;
+    }
+    if (insertPaths && matchFileTerminalShortcut(event, getResolvedShortcuts()) === "fileInsertPath") {
+      event.preventDefault();
+      if (!event.repeat) insertPaths(selected);
       return;
     }
     const shortcut = matchFileClipboardShortcut(event, getResolvedShortcuts());
@@ -737,7 +761,7 @@ function FileTable({
         </div>
       )}
       <ContextMenu>
-        <ContextMenuTrigger asChild disabled={!onPaste}>
+        <ContextMenuTrigger asChild disabled={!onPaste && !terminal}>
           <div
             ref={grid}
             role="grid"
@@ -791,6 +815,8 @@ function FileTable({
                             onClipboardCopy={copyEntries && (() => copyEntries(names))}
                             onPaste={onPaste}
                             onCopy={paths && (() => exchange?.copy?.(paths))}
+                            onInsertPath={insertPaths && (() => insertPaths(names))}
+                            onTerminalCd={terminal && isDirLike(entry) ? () => terminal.cd(childPath(path, entry.name)) : undefined}
                             selected={selection.has(entry.name)}
                             focused={index === focusIndex}
                             nameEditor={rename?.name === entry.name ? (
@@ -852,7 +878,18 @@ function FileTable({
             </div>
           </div>
         </ContextMenuTrigger>
-        {onPaste && <ContextMenuContent><PasteItem onPaste={onPaste} /></ContextMenuContent>}
+        {(onPaste || terminal) && (
+          <ContextMenuContent>
+            {onPaste && <PasteItem onPaste={onPaste} />}
+            {terminal && (
+              <ContextMenuItem onSelect={() => terminal.cd(path)}>
+                <SquareTerminal />
+                {t("files.terminal.cd")}
+                <ContextMenuShortcut>{shortcutLabel("fileTerminalCd", shortcuts)}</ContextMenuShortcut>
+              </ContextMenuItem>
+            )}
+          </ContextMenuContent>
+        )}
       </ContextMenu>
       {renameError && (
         <p id={renameErrorId} role="alert" className="text-destructive shrink-0 px-3 pb-1 text-xs">
@@ -940,6 +977,8 @@ function FileRow({
   onClipboardCopy,
   onCut,
   onPaste,
+  onInsertPath,
+  onTerminalCd,
   folderSize,
 }: {
   id: string;
@@ -969,6 +1008,8 @@ function FileRow({
   onClipboardCopy?: () => void;
   onCut?: () => void;
   onPaste?: () => void;
+  onInsertPath?: () => void;
+  onTerminalCd?: () => void;
   folderSize?: { current?: FolderSize; calculate(): void; cancel(): void };
 }) {
   const { t } = useTranslation();
@@ -1098,6 +1139,19 @@ function FileRow({
           <Copy />
           {t("files.copyPath")}
         </ContextMenuItem>
+        {onInsertPath && (
+          <ContextMenuItem onSelect={onInsertPath}>
+            <TextCursorInput />
+            {t("files.terminal.insertPath")}
+            <ContextMenuShortcut>{shortcutLabel("fileInsertPath", shortcuts)}</ContextMenuShortcut>
+          </ContextMenuItem>
+        )}
+        {onTerminalCd && (
+          <ContextMenuItem onSelect={onTerminalCd}>
+            <SquareTerminal />
+            {t("files.terminal.cdFolder")}
+          </ContextMenuItem>
+        )}
         {onClipboardCopy && (
           <ContextMenuItem onSelect={onClipboardCopy}>
             <Copy />
