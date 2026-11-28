@@ -61,6 +61,13 @@ impl OutputBuffer {
         let keep = &bytes[bytes.len().saturating_sub(ring.capacity)..];
         let overflow = (ring.bytes.len() + keep.len()).saturating_sub(ring.capacity);
         ring.bytes.drain(..overflow);
+        // Grow by doubling, but never allocate past the capacity.
+        let needed = ring.bytes.len() + keep.len();
+        if needed > ring.bytes.capacity() {
+            let target = needed.max(ring.bytes.capacity() * 2).min(ring.capacity);
+            let additional = target - ring.bytes.len();
+            ring.bytes.reserve_exact(additional);
+        }
         ring.bytes.extend(keep);
     }
 
