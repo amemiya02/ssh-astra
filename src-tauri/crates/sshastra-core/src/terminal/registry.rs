@@ -271,6 +271,11 @@ impl TerminalRegistry {
         self.with(id, |terminal| terminal.set_broadcasting(on))
     }
 
+    /// Sends a tmux command to a Terminal in tmux view ([`Terminal::tmux_command`]).
+    pub fn tmux_command(&self, id: TerminalId, command: &str) -> Result<()> {
+        self.with(id, |terminal| terminal.tmux_command(command))
+    }
+
     pub fn upload_at_prompt(
         &self,
         id: TerminalId,

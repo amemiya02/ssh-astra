@@ -2,6 +2,7 @@ import type { Terminal as XTerm } from "@xterm/xterm";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { dismissAgentReview, invalidateAgentReview, openAgentReview } from "@/features/agent/agent-review";
+import { Button } from "@/components/ui/button";
 import { notifySystem } from "@/features/notifications/system-notifications";
 import { copyTextWithToast } from "@/features/toasts/copyFeedback";
 import { BroadcastPaneContext, broadcastTypesInto, isBroadcastRecipient } from "@/features/workspace/broadcast";
@@ -37,6 +38,7 @@ import {
   resizeTerminal,
   saveClipboardImage,
   setTerminalBroadcasting,
+  tmuxCommand,
   uploadAtPrompt,
   writeTerminal,
   type DurableTerminalAttach,
@@ -229,6 +231,9 @@ export function TerminalSurface({
   const [pathLink, setPathLink] = useState<PathLinkTarget>();
   /** An In-terminal download waiting to be accepted, by request id. */
   const [downloadQuestion, setDownloadQuestion] = useState<number | null>(null);
+  /** tmux control mode runs in this Terminal: its screen gets no output and typing does not reach the shell. */
+  const [tmuxView, setTmuxView] = useState(false);
+  const tmuxDetachRef = useRef<(() => void) | null>(null);
   const [completionView, setCompletionView] = useState<{
     view: CompletionView; textarea: HTMLTextAreaElement | undefined; cursor: CellRect | undefined;
   }>();
@@ -649,6 +654,14 @@ export function TerminalSurface({
       return openRef.current(size(), onEvent, lifetime.signal);
     }
 
+    tmuxDetachRef.current = () => {
+      if (browse.active) {
+        refuseBrowseInput();
+        return;
+      }
+      if (id !== undefined) void tmuxCommand(id, "detach-client").catch(() => undefined);
+    };
+
     /** The pane closed with End: its Durable Terminal ends instead of detaching. */
     let endedOnClose = false;
     void openSurface((event) => {
@@ -700,6 +713,10 @@ export function TerminalSurface({
       }
       if (event.type === "durable") {
         durable = true;
+        return;
+      }
+      if (event.type === "tmux") {
+        setTmuxView(event.change.type === "entered");
         return;
       }
       if (event.type === "replaying") {
@@ -813,6 +830,7 @@ export function TerminalSurface({
       if (event.type !== "exit") return;
       exited = true;
       setDownloadQuestion(null);
+      setTmuxView(false);
       resetSuggestions();
       marks.interrupt();
       invalidateAgentReview(paneId, true);
@@ -976,6 +994,7 @@ export function TerminalSurface({
       onBufferChange.dispose();
       stopBell();
       shellIntegration.close(paneId);
+      tmuxDetachRef.current = null;
       endedOnClose = durableClose.take(paneId);
       if (id !== undefined) void closeTerminal(id, !endedOnClose);
     };
@@ -1030,6 +1049,14 @@ export function TerminalSurface({
             void answerDownloadQuestion(downloadQuestion, accept, remember).catch(() => undefined);
           }} />
       </div>
+      {tmuxView && (
+        <div className="border-border text-muted-foreground flex shrink-0 items-center gap-2 border-t px-3 py-1 text-xs" role="status">
+          <span className="min-w-0 flex-1">{t("terminal.tmuxView.active")}</span>
+          <Button type="button" size="xs" variant="outline" onClick={() => tmuxDetachRef.current?.()}>
+            {t("terminal.tmuxView.detach")}
+          </Button>
+        </div>
+      )}
       {unavailable && (
         <p className="border-border text-muted-foreground shrink-0 border-t px-3 py-1 text-xs" role="status">
           {t(`terminal.shellIntegration.${status}`)}

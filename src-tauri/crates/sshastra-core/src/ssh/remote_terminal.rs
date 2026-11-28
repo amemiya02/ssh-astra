@@ -45,6 +45,7 @@ use super::{
     shell_quote, BoxFuture, ConnectError, ConnectStage, Connection, Prompter, RemoteShell,
 };
 use crate::hosts::Host;
+use crate::terminal::tmux::{Piece, TmuxEvent, TmuxView};
 use crate::terminal::{
     ConnectionState, IdlePrompt, InTerminalTransfer, OutputBuffer, OutputDecoder, OutputFlow,
     Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, Terminal,
@@ -141,6 +142,8 @@ enum Command {
     },
     /// Broadcast types into this Terminal, or stopped.
     Broadcasting(bool),
+    /// A tmux command line for tmux view, with its newline.
+    Tmux(Vec<u8>),
     UploadAtPrompt {
         prompt_id: u64,
         paths: Vec<std::path::PathBuf>,
@@ -330,6 +333,7 @@ impl RemoteTerminal {
             announce: None,
             replay_until: None,
             transfer,
+            tmux: TmuxView::new(),
         };
         match shell {
             Some(shell) => {
@@ -508,6 +512,15 @@ impl Terminal for RemoteTerminal {
 
     fn set_broadcasting(&mut self, on: bool) -> Result<()> {
         self.send(Command::Broadcasting(on))
+    }
+
+    fn tmux_command(&mut self, command: &str) -> Result<()> {
+        if command.contains(['\n', '\r']) {
+            return Err(TerminalError::Io("a tmux command is one line".into()));
+        }
+        let mut line = self.charset.encode_input(command.as_bytes());
+        line.push(b'\n');
+        self.send(Command::Tmux(line))
     }
 
     fn upload_at_prompt(&mut self, prompt_id: u64, paths: Vec<std::path::PathBuf>) -> Result<()> {
@@ -875,6 +888,9 @@ struct Runner {
     /// The In-terminal transfer stage between Shell integration and the
     /// screen ([`RemoteTerminalOptions::in_terminal_transfer`]).
     transfer: Option<TransferFilter>,
+    /// The tmux view stage, before the In-terminal transfer stage: in tmux
+    /// view, output goes to tmux events instead of the screen.
+    tmux: TmuxView,
 }
 
 impl Runner {
@@ -1114,7 +1130,10 @@ impl Runner {
                         self.end_replay_at_offset(output, decoder);
                         // Raw bytes a transfer took have no place on the
                         // screen: no point maps into them.
-                        if matches!(startup, Startup::Ready) && !self.transferring() {
+                        if matches!(startup, Startup::Ready)
+                            && !self.transferring()
+                            && !self.tmux.is_active()
+                        {
                             self.record_offset(output);
                         }
                     }
@@ -1143,6 +1162,9 @@ impl Runner {
                         }
                         if let Some(transfer) = &mut self.transfer {
                             transfer.connection_lost(same_shell);
+                        }
+                        if let Some(left) = self.tmux.connection_lost(same_shell) {
+                            (self.sink)(TerminalEvent::Tmux(left));
                         }
                         return Ok(cwd);
                     }
@@ -1194,6 +1216,18 @@ impl Runner {
                     | Command::FollowDirectory { .. }
                     | Command::UploadAtPrompt { .. }
                         if self.transferring() => {}
+                    // In tmux view the shell is the tmux client reading
+                    // commands: only tmux commands go to it.
+                    Command::Data(_)
+                    | Command::ConnectionData { .. }
+                    | Command::FollowDirectory { .. }
+                    | Command::UploadAtPrompt { .. }
+                        if self.tmux.is_active() => {}
+                    Command::Tmux(line) => {
+                        if self.tmux.is_active() {
+                            let _ = shell.write(&line);
+                        }
+                    }
                     Command::Data(bytes) => {
                         follow_prompt.input(&bytes);
                         self.report_idle_prompt(follow_prompt.idle);
@@ -1291,12 +1325,27 @@ impl Runner {
         }
     }
 
-    /// Passes screen output through the In-terminal transfer stage to the
-    /// sink.
+    /// Passes output through the tmux view stage, then screen output
+    /// through the In-terminal transfer stage, to the sink.
     fn show(&mut self, output: Vec<u8>) {
         if output.is_empty() {
             return;
         }
+        for piece in self.tmux.feed(output) {
+            match piece {
+                Piece::Screen(bytes) => self.show_screen(bytes),
+                Piece::Tmux(event) => {
+                    if event == TmuxEvent::Entered {
+                        // A line held as a possible trigger ended there.
+                        self.show_transfer_held();
+                    }
+                    (self.sink)(TerminalEvent::Tmux(event));
+                }
+            }
+        }
+    }
+
+    fn show_screen(&mut self, output: Vec<u8>) {
         let replaying = self.replay_until.is_some();
         let output = match &mut self.transfer {
             Some(transfer) => transfer.output(output, replaying),
@@ -1307,9 +1356,17 @@ impl Runner {
         }
     }
 
-    /// The shell's output stopped: show what the transfer stage held back
-    /// as a possible trigger line.
+    /// The shell's output stopped: show what the stages held back as a
+    /// possible start of tmux control mode or trigger line.
     fn show_held(&mut self) {
+        let held = self.tmux.take_held();
+        if !held.is_empty() {
+            self.show_screen(held);
+        }
+        self.show_transfer_held();
+    }
+
+    fn show_transfer_held(&mut self) {
         if let Some(held) = self.transfer.as_mut().map(TransferFilter::take_held) {
             if !held.is_empty() {
                 (self.sink)(TerminalEvent::Output(held));
@@ -1406,6 +1463,7 @@ impl Runner {
                 Ok(false)
             }
             Command::Data(_)
+            | Command::Tmux(_)
             | Command::ConnectionData { .. }
             | Command::FollowDirectory { .. }
             | Command::UploadAtPrompt { .. }
