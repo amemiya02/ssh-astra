@@ -11,7 +11,7 @@ import { terminalCwds } from "@/features/files/terminalCwds";
 import { TerminalPaneMenuContext } from "@/features/terminal/terminal-pane-menu";
 import { RemoteTerminalView } from "@/features/terminal/RemoteTerminalView";
 import type { Host, QuickConnectTarget } from "@/lib/ipc/hosts";
-import type { TerminalId } from "@/lib/ipc/terminal";
+import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
 import { cn } from "@/lib/utils";
 import { BroadcastPaneContext, isBroadcastRecipient, type Broadcast } from "./broadcast";
 import { PaneDivider } from "./PaneDivider";
@@ -37,6 +37,8 @@ interface TabPanelsProps {
   /** A program in the pane set its title (empty string clears it). */
   onTitleChange(paneId: string, title: string): void;
   onRemoteTerminal?(paneId: string, id: TerminalId | null, savedHost: boolean): void;
+  /** A remote pane's shell is this Durable Terminal (`undefined`: it ended). */
+  onDurableTerminal?(paneId: string, durable: DurableTerminalRef | undefined): void;
   onLocalCwd(paneId: string, cwd: string): void;
   onStatusChange(paneId: string, status: ConnectionStatus, reconnecting?: ReconnectProgress): void;
   /** A Terminal's shell exited or its Connection was lost for good; the pane may close (`terminalEnded`). */
@@ -171,6 +173,7 @@ function PaneContent({
   onStatusChange,
   onTerminalEnded,
   onRemoteTerminal,
+  onDurableTerminal,
   onClosePane,
   onEditHost,
   renderHome,
@@ -204,6 +207,7 @@ function PaneContent({
           host={pane.host}
           initialCwd={pane.initialCwd}
           expectedTarget={pane.expectedTarget}
+          durable={pane.durable}
           savedHostTerminal={pane.savedHostTerminal}
           onClose={() => onClosePane(pane.id)}
           onEditHost={() => onEditHost(pane.host)}
@@ -213,6 +217,7 @@ function PaneContent({
           onTitleChange={(title) => onTitleChange(pane.id, title)}
           onStatusChange={(status, reconnecting) => onStatusChange(pane.id, status, reconnecting)}
           onEnded={(end) => onTerminalEnded?.(pane.id, end)}
+          onDurable={(durable) => onDurableTerminal?.(pane.id, durable)}
           onCwd={(path) => terminalCwds.report(pane.id, path)}
           onTerminal={(id, savedHost) => {
             terminalCwds.attach(pane.id, id);

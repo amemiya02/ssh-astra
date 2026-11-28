@@ -293,6 +293,17 @@ impl TerminalRegistry {
         terminal.input.close()
     }
 
+    /// Lets go of a Terminal without closing it, as when the app quits: a
+    /// Durable Terminal keeps running on its Host, any other one ends.
+    pub fn detach(&self, id: TerminalId) -> Result<()> {
+        let terminal = self.lock().remove(&id).ok_or(TerminalError::NotFound(id))?;
+        if let Some(output) = &terminal.output {
+            output.flow().close();
+        }
+        drop(terminal);
+        Ok(())
+    }
+
     fn with<T>(&self, id: TerminalId, f: impl FnOnce(&mut dyn Terminal) -> Result<T>) -> Result<T> {
         let mut terminals = self.lock();
         let terminal = terminals.get_mut(&id).ok_or(TerminalError::NotFound(id))?;

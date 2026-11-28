@@ -1137,6 +1137,7 @@
     "starting": "正在啟動 shell…",
     "exited": "程序已結束，結束代碼 {{code}}",
     "exitedUnknown": "程序已結束",
+    "outputMissing": "此處缺少部分輸出：SSH Astra 未接入期間，主機只保留了最近的輸出",
     "failedToStart": "shell 無法啟動。",
     "failureDetail": "詳情：{{message}}",
     "log": {

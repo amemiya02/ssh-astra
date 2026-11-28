@@ -949,3 +949,125 @@ describe("a Trigger that types text", () => {
     }
   });
 });
+
+describe("a Durable Terminal", () => {
+  const saved = { id: "0123456789abcdef", from: 512 };
+
+  /** Renders a remote Terminal and hands back its event channel and its screen. */
+  async function open(props: Partial<Parameters<typeof RemoteTerminalView>[0]> = {}) {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const terminal = new Terminal({ allowProposedApi: true });
+    act(() => root.render(
+      <RemoteTerminalView paneId="durable-pane" host={host} onEditHost={() => {}} onClose={() => {}} {...props} />,
+    ));
+    let detach: (() => void) | undefined;
+    await act(async () => { detach = vi.mocked(XtermView).mock.calls.at(-1)![0].attach(terminal, { hover() {} }, notBrowsing); });
+    const [, args] = vi.mocked(invoke).mock.calls.find(([command]) => command === "remote_terminal_open")!;
+    const { onEvent, onPrompt } = args as {
+      onEvent: { onmessage: (message: TerminalMessage) => void };
+      onPrompt: { onmessage: (message: unknown) => void };
+    };
+    const emit = (message: TerminalMessage) => act(() => onEvent.onmessage(message));
+    const connection = (state: ConnectionState) => act(() => {
+      onEvent.onmessage({ connection: state });
+      onPrompt.onmessage({ type: "reconnect", state });
+    });
+    const output = async (text: string) => {
+      emit(Array.from(new TextEncoder().encode(text)));
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, OUTPUT_MERGE_MS * 2)));
+      await act(() => new Promise<void>((resolve) => terminal.write("", resolve)));
+    };
+    const screen = () => Array.from({ length: terminal.buffer.active.length },
+      (_, row) => terminal.buffer.active.getLine(row)?.translateToString(true) ?? "").join("\n");
+    const close = () => act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+    return { args, container, terminal, emit, connection, output, screen, close };
+  }
+
+  it("attaches to the pane's saved Durable Terminal, and the pane keeps the one its shell reports until it ends", async () => {
+    const onDurable = vi.fn();
+    const view = await open({ durable: saved, onDurable });
+    try {
+      expect(view.args).toMatchObject({ durable: saved });
+      view.emit({ durable: { id: "fedcba9876543210", from: 7 } });
+      expect(onDurable).toHaveBeenLastCalledWith({ id: "fedcba9876543210", from: 7 });
+      view.emit({ exitCode: 3 });
+      expect(onDurable).toHaveBeenLastCalledWith(undefined);
+    } finally {
+      view.close();
+    }
+  });
+
+  it("comes back to the same shell: its modes, its running command and Shell integration carry on", async () => {
+    await startSettings({
+      load: async () => ({ notifications: { longCommandThresholdSeconds: 2 } }),
+      save: async () => undefined,
+    });
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const view = await open();
+    const notifications = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "notification_show");
+    try {
+      view.emit({ durable: saved });
+      view.emit({ shellIntegration: { type: "availability", status: "available" } });
+      await view.output("\x1b[?2004h$ ");
+      view.emit({ shellIntegration: { type: "commandStart", commandLine: "make" } });
+      view.connection({ state: "reconnecting", attempt: 1, attempts: 3 });
+      expect(view.container.textContent).toContain("Reconnecting… try 1 of 3");
+      view.connection({ state: "resumed" });
+      expect(view.container.textContent).not.toContain("Reconnecting");
+      await view.output("");
+      // No reset written for a new shell: bracketed paste is still on.
+      expect(view.terminal.modes.bracketedPasteMode).toBe(true);
+      clock.mockReturnValue(9_000);
+      view.emit({ shellIntegration: { type: "commandEnd", exitCode: 0 } });
+      expect(notifications()).toEqual([["notification_show", {
+        title: "Command finished on Production",
+        body: "make · Exit code 0",
+      }]]);
+    } finally {
+      focus.mockRestore();
+      clock.mockRestore();
+      view.close();
+    }
+  });
+
+  it("shows the output a restarted app replays without notifying again, and marks output that is missing", async () => {
+    await startSettings({
+      load: async () => ({ notifications: { longCommandThresholdSeconds: 2 } }),
+      save: async () => undefined,
+    });
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(1_000);
+    const view = await open({ durable: saved });
+    const notifications = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "notification_show");
+    try {
+      view.emit({ durable: saved });
+      view.emit({ replaying: true });
+      view.emit({ outputGap: 4096 });
+      view.emit({ shellIntegration: { type: "availability", status: "available" } });
+      view.emit({ shellIntegration: { type: "commandStart", commandLine: "make" } });
+      await view.output("built while away\r\n");
+      clock.mockReturnValue(9_000);
+      view.emit({ shellIntegration: { type: "commandEnd", exitCode: 0 } });
+      view.emit({ replaying: false });
+      await view.output("$ ");
+      expect(notifications()).toEqual([]);
+      expect(view.screen()).toContain("Some output is missing here");
+      expect(view.screen()).toContain("built while away");
+
+      view.emit({ shellIntegration: { type: "commandStart", commandLine: "make" } });
+      clock.mockReturnValue(15_000);
+      view.emit({ shellIntegration: { type: "commandEnd", exitCode: 0 } });
+      expect(notifications()).toHaveLength(1);
+    } finally {
+      focus.mockRestore();
+      clock.mockRestore();
+      view.close();
+    }
+  });
+});
