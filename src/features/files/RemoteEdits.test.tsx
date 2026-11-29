@@ -130,7 +130,7 @@ describe("RemoteEdits", () => {
 
     review();
     await choose("Open remote version");
-    expect(api.openRemoteEditConflictCopy).toHaveBeenCalledWith(3, 1, expect.any(Function));
+    expect(api.openRemoteEditConflictCopy).toHaveBeenCalledWith(3, 1, expect.any(Function), null);
     expect(store.getState().edits.map(({ id }) => id)).toEqual([3, 4]);
     act(() => copyEvents({ state: "uploaded" }));
     expect(container.textContent).toContain("Saved to web-1");

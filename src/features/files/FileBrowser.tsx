@@ -71,6 +71,7 @@ import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import type { FileBrowserStore } from "./fileBrowsers";
 import { FilePreviewPane } from "./FilePreviewPane";
+import { OpenWithMenu } from "./OpenWithMenu";
 import { fileCompare, sameFile, type CompareFile, type ComparePlace } from "./file-compare";
 import type { FileMove, FolderSize, SelectMode } from "./fileBrowserStore";
 import { errorText, operationErrorText } from "./fileErrors";
@@ -921,6 +922,8 @@ function FileTable({
                             showPermissions={prefs.showPermissions}
                             onClick={(event) => select(entry.name, clickMode(event))}
                             onOpen={() => void store.getState().open(entry)}
+                            onOpenWith={exchange?.side !== "local" && isFileLike(entry)
+                              ? (application) => void store.getState().openWith(entry, application) : undefined}
                             onContextMenu={() => {
                               if (!selection.has(entry.name)) select(entry.name, "only");
                             }}
@@ -1044,6 +1047,7 @@ function FileRow({
   showPermissions,
   onClick,
   onOpen,
+  onOpenWith,
   onContextMenu,
   onOperation,
   capabilities,
@@ -1076,6 +1080,8 @@ function FileRow({
   showPermissions: boolean;
   onClick(event: MouseEvent): void;
   onOpen(): void;
+  /** Remote files: opens it in a chosen application ("Open with"). */
+  onOpenWith?: (application: string | null) => void;
   onContextMenu(): void;
   onOperation(kind: FileOperation["kind"] | "rename"): void;
   capabilities: FsCapabilities;
@@ -1207,6 +1213,7 @@ function FileRow({
             {t(exchange?.side === "local" ? "files.open" : "files.openInEditor")}
           </ContextMenuItem>
         )}
+        {onOpenWith && <OpenWithMenu name={entry.name} onOpen={onOpenWith} />}
         {onCopy && (
           <ContextMenuItem onSelect={onCopy}>
             {exchange?.side === "local" ? <Upload /> : <Download />}

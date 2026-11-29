@@ -874,6 +874,15 @@
     "disconnected": "The Connection to {{host}} was lost.",
     "retry": "Try again",
     "openInEditor": "Open in editor",
+    "openWith": {
+      "label": "Open with",
+      "systemDefault": "System default",
+      "choose": "Choose application…",
+      "pickTitle": "Choose an application to open {{name}}",
+      "always": "Always open .{{type}} files with it",
+      "useDefault": "Open .{{type}} files with the default application",
+      "saveFailed": "Could not save the application for .{{type}} files."
+    },
     "edit": {
       "title": "Open in editor",
       "opening": "Downloading…",
@@ -2364,6 +2373,21 @@
         "filter": "Applications",
         "reset": "Use system default",
         "changeFailed": "Could not update the Remote edit application."
+      },
+      "typeApplications": {
+        "label": "Applications by file type",
+        "description": "Remote edit opens these file types in their own application instead of the one above. A file’s Open with menu adds more.",
+        "empty": "No file type has its own application.",
+        "systemDefault": "System default",
+        "typeLabel": "File type",
+        "typePlaceholder": "Extension, such as md",
+        "invalidType": "Enter a file name extension without spaces, dots or slashes.",
+        "add": "Choose application…",
+        "change": "Change…",
+        "changeLabel": "Change the application for .{{type}} files",
+        "remove": "Remove .{{type}}",
+        "pickTitle": "Choose an application for .{{type}} files",
+        "changeFailed": "Could not update the applications by file type."
       }
     },
     "connection": {
