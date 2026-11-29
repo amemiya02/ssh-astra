@@ -25,6 +25,7 @@ import { EditQuestionDialog } from "./EditQuestionDialog";
 import { FileBrowser, type FileExchange } from "./FileBrowser";
 import { useNativeFileDrag } from "./useNativeFileDrag";
 import { createFileBrowserStore } from "./fileBrowserStore";
+import type { ComparePlace } from "./file-compare";
 import type { FileBrowserStore } from "./fileBrowsers";
 import { filesSetting } from "./file-prefs";
 import { errorText } from "./fileErrors";
@@ -189,14 +190,15 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, linked =
         <div className="relative min-h-0 flex-1">
           <ResizablePanelGroup orientation="horizontal">
             <ResizablePanel id="local" minSize="32%" onResize={(size) => setLocalWidth(size.inPixels)}>
-              <WorkspaceColumn store={local} side="local" name={t("sftp.local")} copy={copyLocal} dragSide={dragSide} />
+              <WorkspaceColumn store={local} side="local" name={t("sftp.local")} copy={copyLocal} dragSide={dragSide}
+                comparePlace={{ kind: "local" }} />
             </ResizablePanel>
             <ResizableHandle />
             <ResizablePanel id="remote" minSize="32%">
               <div ref={remoteDrop} className="h-full">
                 <WorkspaceColumn store={remote} side="remote" name={hostName} copy={copyRemote}
                   dragSide={dragSide} osOver={osDrop.over && remoteReady} reconnect={reconnect} bookmarkHostId={host.id}
-                  connectionError={connectionError} />
+                  connectionError={connectionError} comparePlace={{ kind: "host", host }} />
               </div>
             </ResizablePanel>
           </ResizablePanelGroup>
@@ -238,7 +240,7 @@ function pauseText(t: TFunction, pause: LinkPause, names: Record<LinkPause["side
   }
 }
 
-function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect, connectionError, bookmarkHostId }: {
+function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect, connectionError, bookmarkHostId, comparePlace }: {
   store: FileBrowserStore;
   side: Side;
   name: string;
@@ -248,6 +250,7 @@ function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect,
   reconnect?(): void;
   connectionError?: boolean;
   bookmarkHostId?: HostId;
+  comparePlace: ComparePlace;
 }) {
   const { t } = useTranslation();
   const phase = useStore(store, (s) => s.phase);
@@ -269,7 +272,7 @@ function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect,
 
   let body: ReactNode;
   if (ready) {
-    body = <FileBrowser store={store} hostName={name} exchange={{ side, copy }} bookmarkHostId={bookmarkHostId} />;
+    body = <FileBrowser store={store} hostName={name} exchange={{ side, copy }} bookmarkHostId={bookmarkHostId} comparePlace={comparePlace} />;
   } else if (error && (phase !== "opening" || connectionError)) {
     body = (
       <div className="flex flex-col items-center">

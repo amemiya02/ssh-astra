@@ -5,16 +5,19 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
 import type { FileEntry } from "@/lib/ipc/files";
 import type { Host } from "@/lib/ipc/hosts";
+import { fileCompare } from "./file-compare";
 import { SftpWorkspace } from "./SftpWorkspace";
 
-const folders = (names: string[]): FileEntry[] =>
-  names.map((name) => ({ name, kind: "dir", size: 0, modified: null, permissions: null, linkTarget: null }));
+/** Folders, and files for names with a `.`. */
+const folders = (names: string[]): FileEntry[] => names.map((name) => name.includes(".")
+  ? { name, kind: "file", size: 4, modified: null, permissions: 0o644, linkTarget: null }
+  : { name, kind: "dir", size: 0, modified: null, permissions: null, linkTarget: null });
 
 // Local files are session 1 (home `/Users/me`), the Host's are session 2 (home `/home/me`).
 vi.mock("@/lib/ipc/files", () => {
   const trees: Record<number, Record<string, string[]>> = {
-    1: { "/Users/me": ["src", "docs"], "/Users/me/src": [], "/Users/me/docs": [] },
-    2: { "/home/me": ["src"], "/home/me/src": [] },
+    1: { "/Users/me": ["src", "docs", "app.conf"], "/Users/me/src": [], "/Users/me/docs": [] },
+    2: { "/home/me": ["src", "app.conf"], "/home/me/src": [] },
   };
   const homes: Record<number, string> = { 1: "/Users/me", 2: "/home/me" };
   return {
@@ -28,6 +31,7 @@ vi.mock("@/lib/ipc/files", () => {
         : Promise.reject({ kind: "notFound", message: resolved, details: { path: resolved } });
     }),
     closeFiles: vi.fn(() => Promise.resolve()),
+    readFile: vi.fn((id: number, path: string) => Promise.resolve(new TextEncoder().encode(`${id}:${path}`))),
     openLocalPath: vi.fn(() => Promise.resolve()),
     deleteLocalFiles: vi.fn(),
     deleteFiles: vi.fn(),
@@ -126,5 +130,29 @@ describe("the SFTP tab's linked browsing", () => {
     const notices = [...container.querySelectorAll("[role='status']")].map((status) => status.textContent);
     expect(notices).toContain("No folder “docs” in web. Linked browsing is paused.");
     expect(linkToggle().getAttribute("aria-label")).toBe("Resume linking folders");
+  });
+});
+
+describe("comparing files in the SFTP tab", () => {
+  it("compares a local file with a remote one", async () => {
+    await render(false, () => {});
+    const row = (section: HTMLElement) => [...section.querySelectorAll<HTMLElement>("[role='row']")]
+      .find((r) => r.textContent?.includes("app.conf"))!;
+    const choose = async (section: HTMLElement, label: string) => {
+      await act(async () => row(section).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 })));
+      const item = [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find((i) => i.textContent?.startsWith(label))!;
+      await act(async () => item.click());
+    };
+    try {
+      await choose(local(), "Select for compare");
+      await choose(remote(), "Compare with “app.conf”");
+      const { left, right } = fileCompare.getState().shown!;
+      expect([left.place, left.path]).toEqual([{ kind: "local" }, "/Users/me/app.conf"]);
+      expect([right.place, right.path]).toEqual([{ kind: "host", host }, "/home/me/app.conf"]);
+      await expect(left.read()).resolves.toEqual(new TextEncoder().encode("1:/Users/me/app.conf"));
+      await expect(right.read()).resolves.toEqual(new TextEncoder().encode("2:/home/me/app.conf"));
+    } finally {
+      fileCompare.setState({ marked: null, shown: null });
+    }
   });
 });

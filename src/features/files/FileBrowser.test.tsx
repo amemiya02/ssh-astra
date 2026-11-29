@@ -12,6 +12,7 @@ import { localStorageBackend, openSettings, setSetting, startSettings } from "@/
 import { FileBrowser, type FileExchange } from "./FileBrowser";
 import { PermissionsDialog } from "./FileOperationDialogs";
 import { createFileBrowserStore, type FilesApi } from "./fileBrowserStore";
+import { fileCompare, type ComparePlace } from "./file-compare";
 import { filesSetting } from "./file-prefs";
 import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import { recentDirectoriesSetting } from "./recent-directories";
@@ -105,8 +106,9 @@ afterEach(() => {
   container.remove();
 });
 
-async function render({ showSettings, exchange, startPath, enableMove, bookmarkHostId, onNavigate, terminal, files = api }: {
+async function render({ showSettings, exchange, startPath, enableMove, bookmarkHostId, onNavigate, terminal, files = api, comparePlace }: {
   files?: FilesApi;
+  comparePlace?: ComparePlace;
   terminal?: FileTerminal;
   showSettings?: boolean;
   exchange?: FileExchange;
@@ -124,7 +126,8 @@ async function render({ showSettings, exchange, startPath, enableMove, bookmarkH
   await act(async () =>
     root!.render(
       <TooltipProvider>
-        <FileBrowser store={store} hostName="web-1" exchange={exchange} enableMove={enableMove} bookmarkHostId={bookmarkHostId} terminal={terminal} />
+        <FileBrowser store={store} hostName="web-1" exchange={exchange} enableMove={enableMove} bookmarkHostId={bookmarkHostId} terminal={terminal}
+          comparePlace={comparePlace} />
         {showSettings && FilesSection && <FilesSection />}
       </TooltipProvider>,
     ),
@@ -1092,5 +1095,67 @@ describe("FileBrowser preview", () => {
     container.remove();
     await render({ startPath: "/archive" });
     expect(pathButton("Preview")).toBeNull();
+  });
+});
+
+describe("FileBrowser comparison", () => {
+  const place: ComparePlace = { kind: "host", host: { name: "web-1" } };
+  const files: FilesApi = {
+    ...api,
+    readFile: vi.fn((_id: number, path: string) => Promise.resolve(new TextEncoder().encode(`contents of ${path}`))),
+  };
+  const openMenu = (target: Element) => act(async () => {
+    target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+  });
+  const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((item) => item.textContent?.startsWith(label));
+  afterEach(() => fileCompare.setState({ marked: null, shown: null }));
+
+  it("compares the two selected files, in list order", async () => {
+    const { rows } = await render({ startPath: "/counts", files, comparePlace: place });
+    await act(async () => {
+      rows()[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      rows()[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    });
+    await openMenu(rows()[1]!);
+    await act(async () => menuItem("Compare selected files")!.click());
+
+    const shown = fileCompare.getState().shown!;
+    expect([shown.left.path, shown.right.path]).toEqual(["/counts/a.txt", "/counts/b.txt"]);
+    expect(shown.left).toMatchObject({ name: "a.txt", size: 2048, place });
+    await expect(shown.right.read()).resolves.toEqual(new TextEncoder().encode("contents of /counts/b.txt"));
+  });
+
+  it("compares a file with one selected for compare before, in another panel too", async () => {
+    const { rows } = await render({ startPath: "/counts", files, comparePlace: place });
+    await openMenu(rows()[0]!);
+    expect(menuItem("Compare with")).toBeUndefined();
+    await act(async () => menuItem("Select for compare")!.click());
+    await openMenu(rows()[0]!);
+    expect(menuItem("Compare with")).toBeUndefined();
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+    act(() => root?.unmount());
+    container.remove();
+    const local: ComparePlace = { kind: "local" };
+    const other = await render({ startPath: "/archive", files, comparePlace: local });
+    await openMenu(other.rows()[0]!);
+    await act(async () => menuItem("Compare with “a.txt”")!.click());
+    const shown = fileCompare.getState().shown!;
+    expect([shown.left.path, shown.right.path]).toEqual(["/counts/a.txt", "/archive/a.txt"]);
+    expect(shown.right.place).toEqual(local);
+  });
+
+  it("offers no comparison on folders or without a way to read files", async () => {
+    const { rows } = await render({ startPath: "/move", files, comparePlace: place });
+    await openMenu(rows()[0]!);
+    expect(menuItem("Select for compare")).toBeUndefined();
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+    act(() => root?.unmount());
+    container.remove();
+    const unreadable = await render({ startPath: "/counts", comparePlace: place });
+    await openMenu(unreadable.rows()[0]!);
+    expect(menuItem("Select for compare")).toBeUndefined();
   });
 });

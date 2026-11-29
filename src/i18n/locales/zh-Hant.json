@@ -742,6 +742,36 @@
     "networkValue": "接收 {{receive}} · 傳送 {{send}}"
   },
   "files": {
+    "compare": {
+      "selected": "比較所選檔案",
+      "mark": "選擇以比較",
+      "withMarked": "與「{{name}}」比較",
+      "title": "比較檔案",
+      "description": "只在第一個檔案中的行標為 −，只在第二個檔案中的行標為 +。",
+      "first": "第一個檔案",
+      "second": "第二個檔案",
+      "local": "本機",
+      "loading": "正在讀取兩個檔案…",
+      "identical": "兩個檔案完全相同。",
+      "summary": "增加 {{added, number}} 行 · 刪除 {{removed, number}} 行",
+      "tooLarge": "「{{name}}」超過 {{size}}，太大，無法比較。",
+      "binary": "「{{name}}」不是文字檔案，無法比較。",
+      "failed": "無法讀取「{{name}}」：{{error}}",
+      "lineEndings": "換行字元不同（{{left}} 與 {{right}}）；比較時不計換行字元。",
+      "lineEndingNames": {
+        "lf": "LF",
+        "crlf": "CRLF",
+        "mixed": "LF 與 CRLF 混用",
+        "none": "無"
+      },
+      "finalNewline": "「{{name}}」結尾沒有換行字元。",
+      "approximate": "兩個檔案差異太多，無法找出最接近的比較結果；部分改動顯示為整塊刪除和整塊增加。",
+      "gap_one": "顯示 {{count, number}} 行未改動的內容",
+      "gap_other": "顯示 {{count, number}} 行未改動的內容",
+      "swap": "交換兩側",
+      "close": "關閉",
+      "lines": "差異"
+    },
     "preview": {
       "toggle": "預覽",
       "region": "檔案預覽",
