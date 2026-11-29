@@ -3,9 +3,10 @@ import { useStore } from "zustand";
 import { Button } from "@/components/ui/button";
 import { backupFlow } from "@/features/backup/backup-flow";
 import { SettingRow } from "./SettingRow";
+import { SyncSettings } from "./sync-section";
 import { settingRows } from "./setting-rows";
 
-/** Settings → Backup: export everything to an encrypted file, or restore one. */
+/** Settings → Backup & sync: export everything to an encrypted file or restore one, and the Sync target. */
 export function BackupSection() {
   const { t } = useTranslation();
   const busy = useStore(backupFlow, (state) => state.step.type !== "idle");
@@ -21,6 +22,7 @@ export function BackupSection() {
           {t("backup.restore.action")}
         </Button>
       </SettingRow>
+      <SyncSettings />
     </>
   );
 }

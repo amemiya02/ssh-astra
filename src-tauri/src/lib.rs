@@ -197,7 +197,8 @@ pub fn run() {
             let home = app.path().home_dir().ok();
             #[cfg(feature = "e2e")]
             let home = std::env::var_os("SSHASTRA_E2E_HOME").map(std::path::PathBuf::from);
-            let settings = SettingsState::new(settings);
+            let sync_touch = commands::sync::SyncTouch::default();
+            let settings = SettingsState::new(settings, sync_touch.clone());
             let open_ssh = OpenSshSync::new(
                 home,
                 open_ssh_settings,
@@ -208,7 +209,7 @@ pub fn run() {
             if !hosts_available {
                 open_ssh.unavailable_hosts();
             }
-            let hosts = HostsState::new(hosts, open_ssh);
+            let hosts = HostsState::new(hosts, open_ssh).with_sync(sync_touch.clone());
             if hosts_available {
                 OpenSshSync::sync_at_startup(hosts.clone());
             }
@@ -236,6 +237,7 @@ pub fn run() {
             app.manage(hosts);
             app.manage(SnippetsState::new(
                 SnippetStore::open(config_dir.join("snippets.json")).map_err(Into::into),
+                sync_touch.clone(),
             ));
             app.manage(settings);
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -250,6 +252,11 @@ pub fn run() {
                     }),
             );
             app.manage(Vault(vault));
+            app.manage(commands::sync::SyncService::start(
+                app.handle(),
+                config_dir.clone(),
+                sync_touch,
+            ));
             // Each primary instance owns one scratch directory for remote edits.
             app.manage(remote_editor());
             #[cfg(desktop)]
@@ -308,6 +315,7 @@ pub fn run() {
             quit::quit_live_connection_count,
             commands::home::home_first_paint,
             commands::snippets::snippets_list,
+            commands::snippets::snippets_watch,
             commands::snippets::snippet_save,
             commands::snippets::snippet_delete,
             commands::snippets::snippets_export,
@@ -316,6 +324,13 @@ pub fn run() {
             commands::backup::backup_open,
             commands::backup::backup_restore,
             commands::backup::backup_discard,
+            commands::sync::sync_watch,
+            commands::sync::sync_now,
+            commands::sync::sync_preview,
+            commands::sync::sync_enable,
+            commands::sync::sync_disable,
+            commands::sync::sync_unlock,
+            commands::sync::sync_resolve,
             commands::hosts::hosts_list,
             commands::hosts::host_save,
             commands::hosts::host_delete,

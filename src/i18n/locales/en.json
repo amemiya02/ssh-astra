@@ -1789,7 +1789,7 @@
       "updates": "Updates",
       "agentAccess": "Agent access",
       "diagnostics": "Diagnostics",
-      "backup": "Backup"
+      "backup": "Backup & sync"
     },
     "globalHotkey": {
       "label": "Global hotkey",
@@ -2547,6 +2547,15 @@
         "label": "Restore a Backup",
         "description": "Opens a Backup from this or another computer and shows what changes before anything does."
       }
+    },
+    "sync": {
+      "target": {
+        "label": "Sync target",
+        "description": "A folder this computer and your other computers share, for example through a file sync service. Hosts, Groups, Snippets, Triggers and portable settings stay the same on each of them. Passwords and key passphrases never leave this computer."
+      },
+      "now": {
+        "label": "Sync status"
+      }
     }
   },
   "backup": {
@@ -2726,5 +2735,77 @@
     "ungrouped": "Ungrouped",
     "emptyTitle": "No Hosts yet",
     "emptyBody": "Enter an SSH address above to connect, or add or import Hosts to open them again later."
+  },
+  "sync": {
+    "cancel": "Cancel",
+    "now": "Sync now",
+    "keywords": "sync synchronize share computers",
+    "turnOff": "Turn off sync",
+    "lastSync": "Last synced {{date}}.",
+    "never": "Not synced yet.",
+    "notice": "Sync failed: {{reason}}",
+    "target": {
+      "folder": "Folder: {{path}}"
+    },
+    "status": {
+      "off": "Sync is off.",
+      "idle": "Up to date.",
+      "syncing": "Syncing…",
+      "conflicts_one": "{{count}} item changed on this and another computer. Choose which version to keep.",
+      "conflicts_other": "{{count}} items changed on this and another computer. Choose which versions to keep.",
+      "locked": "Waiting for the Sync passphrase.",
+      "needsUpdate": "The Sync target was written by a newer SSH Astra. Update SSH Astra on this computer.",
+      "failed": "Sync failed: {{reason}}"
+    },
+    "setup": {
+      "action": "Set Up Sync…",
+      "title": "Set Up Sync",
+      "pickFolder": "Choose the Sync target folder",
+      "joinDescription": "This folder already holds synced data. Type the passphrase it was set up with.",
+      "createDescription": "This folder holds no synced data yet. Create a passphrase; your other computers need it to join.",
+      "confirmDescription": "Joining merges the synced data with this computer’s. Nothing is deleted.",
+      "passphrase": "Sync passphrase",
+      "confirm": "Type the passphrase again",
+      "hint": "At least 8 characters. SSH Astra can’t recover it. It is kept in this computer’s keychain.",
+      "open": "Continue",
+      "turnOn": "Turn On Sync",
+      "added": "New on this computer: {{count}}",
+      "conflicts": "Different on both sides, to choose for: {{count}}",
+      "settings": "Portable settings that change: {{count}}",
+      "joinHint": "Where a setting differs, the synced one is used. Local paths, Agent access and settings that belong to this computer stay as they are."
+    },
+    "unlock": {
+      "action": "Enter Passphrase…",
+      "title": "Sync Passphrase",
+      "description": "Type the passphrase of the Sync target. It may have changed on another computer.",
+      "submit": "Sync"
+    },
+    "conflict": {
+      "title": "Changed on both sides",
+      "description": "Until you choose, this computer keeps its own version.",
+      "changedHere": "Changed here",
+      "deletedHere": "Deleted here",
+      "changedThere": "changed on {{device}}, {{date}}",
+      "deletedThere": "deleted on another computer",
+      "keepLocal": "Keep This Computer’s",
+      "keepRemote": "Keep the Other’s"
+    },
+    "errors": {
+      "conflict": "Another computer wrote at the same time. Try again.",
+      "unauthorized": "The Sync target refused the sign-in.",
+      "certificate": "The Sync target’s certificate isn’t trusted.",
+      "notFound": "The Sync target folder doesn’t exist or can’t be reached.",
+      "unavailable": "This Sync target can’t be used on this computer.",
+      "unreachable": "The Sync target can’t be reached.",
+      "io": "The Sync target couldn’t be read or written.",
+      "wrongPassphrase": "Wrong passphrase or damaged sync file.",
+      "damaged": "The sync file isn’t an SSH Astra sync file or is damaged.",
+      "passphraseTooShort": "The passphrase needs at least 8 characters.",
+      "tooShort": "The passphrase needs at least 8 characters.",
+      "mismatch": "The two passphrases don’t match.",
+      "local": "The synced data couldn’t be saved on this computer.",
+      "busy": "The data kept changing during the sync. It will be tried again.",
+      "unknown": "Something went wrong."
+    }
   }
 }

@@ -24,6 +24,7 @@ mod session_folder;
 pub mod settings;
 pub mod snippets;
 pub mod ssh_config_export;
+pub mod sync;
 pub mod terminal;
 pub mod text_file;
 pub mod transfers;

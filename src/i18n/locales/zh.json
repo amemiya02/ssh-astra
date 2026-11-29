@@ -1789,7 +1789,7 @@
       "updates": "更新",
       "agentAccess": "代理访问",
       "diagnostics": "诊断",
-      "backup": "备份"
+      "backup": "备份与同步"
     },
     "globalHotkey": {
       "label": "全局热键",
@@ -2547,6 +2547,15 @@
         "label": "恢复 Backup",
         "description": "打开本机或另一台电脑导出的 Backup，在改动任何内容之前先显示将要改动什么。"
       }
+    },
+    "sync": {
+      "target": {
+        "label": "Sync target",
+        "description": "本机与你的其他电脑共用的一个文件夹，例如由网盘同步。Host、Group、Snippet、Trigger 和可移植的设置在每台电脑上保持一致。密码和密钥口令不会离开本机。"
+      },
+      "now": {
+        "label": "同步状态"
+      }
     }
   },
   "backup": {
@@ -2726,5 +2735,77 @@
     "ungrouped": "未分组",
     "emptyTitle": "还没有 Host",
     "emptyBody": "在上方输入 SSH 地址即可连接。也可以添加或导入 Host，以便下次打开。"
+  },
+  "sync": {
+    "cancel": "取消",
+    "now": "立即同步",
+    "keywords": "同步 共享 多台电脑",
+    "turnOff": "关闭同步",
+    "lastSync": "上次同步：{{date}}。",
+    "never": "尚未同步。",
+    "notice": "同步失败：{{reason}}",
+    "target": {
+      "folder": "文件夹：{{path}}"
+    },
+    "status": {
+      "off": "同步已关闭。",
+      "idle": "已是最新。",
+      "syncing": "正在同步…",
+      "conflicts_one": "{{count}} 个条目在本机和另一台电脑上都改过，请选择保留哪个版本。",
+      "conflicts_other": "{{count}} 个条目在本机和另一台电脑上都改过，请选择保留哪个版本。",
+      "locked": "正在等待同步口令。",
+      "needsUpdate": "Sync target 由更新版本的 SSH Astra 写入。请在本机更新 SSH Astra。",
+      "failed": "同步失败：{{reason}}"
+    },
+    "setup": {
+      "action": "设置同步…",
+      "title": "设置同步",
+      "pickFolder": "选择 Sync target 文件夹",
+      "joinDescription": "这个文件夹里已有同步的数据。请输入设置时使用的口令。",
+      "createDescription": "这个文件夹里还没有同步的数据。请设置一个口令，其他电脑加入时需要它。",
+      "confirmDescription": "加入后，同步的数据与本机的数据合并，不会删除任何内容。",
+      "passphrase": "同步口令",
+      "confirm": "再次输入口令",
+      "hint": "至少 8 个字符。SSH Astra 无法找回口令。口令保存在本机的钥匙串里。",
+      "open": "继续",
+      "turnOn": "开启同步",
+      "added": "本机新增：{{count}}",
+      "conflicts": "两边不同、需要选择：{{count}}",
+      "settings": "将改变的可移植设置：{{count}}",
+      "joinHint": "设置不同时使用同步的值。本机路径、Agent access 以及只属于本机的设置保持不变。"
+    },
+    "unlock": {
+      "action": "输入口令…",
+      "title": "同步口令",
+      "description": "请输入 Sync target 的口令。它可能已在另一台电脑上更改。",
+      "submit": "同步"
+    },
+    "conflict": {
+      "title": "两边都改过",
+      "description": "在你选择之前，本机保留自己的版本。",
+      "changedHere": "本机改过",
+      "deletedHere": "本机已删除",
+      "changedThere": "{{device}} 于 {{date}} 改过",
+      "deletedThere": "另一台电脑已删除",
+      "keepLocal": "保留本机的",
+      "keepRemote": "保留另一台的"
+    },
+    "errors": {
+      "conflict": "另一台电脑同时写入了。请重试。",
+      "unauthorized": "Sync target 拒绝了登录。",
+      "certificate": "Sync target 的证书不受信任。",
+      "notFound": "Sync target 文件夹不存在或无法访问。",
+      "unavailable": "这个 Sync target 无法在本机使用。",
+      "unreachable": "无法连接 Sync target。",
+      "io": "无法读取或写入 Sync target。",
+      "wrongPassphrase": "口令错误或同步文件已损坏。",
+      "damaged": "同步文件不是 SSH Astra 的同步文件，或已损坏。",
+      "passphraseTooShort": "口令至少需要 8 个字符。",
+      "tooShort": "口令至少需要 8 个字符。",
+      "mismatch": "两次输入的口令不一致。",
+      "local": "无法在本机保存同步的数据。",
+      "busy": "同步期间数据一直在变化，稍后会再试。",
+      "unknown": "出了点问题。"
+    }
   }
 }

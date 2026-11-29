@@ -1,7 +1,8 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readCommandError } from "@/lib/ipc/connect";
 import type { HostId } from "@/lib/ipc/hosts";
-import { listSnippets, type Snippet } from "@/lib/ipc/snippets";
+import { listSnippets, watchSnippets, type Snippet } from "@/lib/ipc/snippets";
 
 type Library = { status: "loading" } | { status: "ready"; snippets: Snippet[] } | { status: "error"; message: string };
 
@@ -11,6 +12,19 @@ export function visibleOnHost(snippet: Snippet, hostId?: HostId): boolean {
 
 /** Every mounted library: a list one of them saves (the sidebar's edits) shows in the others (the Snippet bars). */
 const mounted = new Set<(library: Library) => void>();
+
+let following = false;
+
+/** Once per Window: lists saved elsewhere (another Window, a sync, a Backup restore) reach every library. */
+function followSavedLists() {
+  if (following || !isTauri()) return;
+  following = true;
+  watchSnippets((snippets) => {
+    for (const adopt of [...mounted]) adopt({ status: "ready", snippets });
+  }).catch(() => {
+    following = false;
+  });
+}
 
 export function useSnippetLibrary() {
   const [library, setOwn] = useState<Library>({ status: "loading" });
@@ -26,6 +40,7 @@ export function useSnippetLibrary() {
       receive(next);
     };
     mounted.add(adopt);
+    followSavedLists();
     void listSnippets().then(
       (snippets) => { if (loading) receive({ status: "ready", snippets }); },
       (error: unknown) => { if (loading) receive({ status: "error", message: readCommandError(error).message }); },
@@ -45,12 +60,4 @@ export function useSnippetLibrary() {
     for (const adopt of [...mounted]) adopt(next);
   }, [receive]);
   return [library, setLibrary] as const;
-}
-
-/** Loads the saved list again into every mounted library (after a Backup restore replaced it). */
-export function refreshSnippetLibraries(): void {
-  void listSnippets().then(
-    (snippets) => { for (const adopt of [...mounted]) adopt({ status: "ready", snippets }); },
-    () => {},
-  );
 }
