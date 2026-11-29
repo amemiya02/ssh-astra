@@ -5,10 +5,14 @@ import { insertValue, quotingAfter, type Quoting, type SnippetShell } from "./sn
  * Snippet syntax, beside shell text that stays literal:
  * - `${name}`, `${name:default}`: a text variable;
  * - `${name|first|second}`: a choice, the first option chosen by default;
- * - `${*name}`: a secret, typed without echo, never shown in the app or kept in Command history;
+ * - `${=name}` (with `:default` or `|options` too): the same variable, inserted as typed instead of
+ *   quoted, so the shell splits and expands it (several options, a glob);
+ * - `${*name}`: a secret: masked in the app's questions and kept out of Command history (each of
+ *   its commands starts with a space), but typed like any text, so the screen shows it unless the
+ *   program reading it turns echo off, and logs, Recordings and saved screens can hold it;
  * - `${@address}` and the other {@link contextVariables}: filled in from the Terminal, optionally
  *   with `:default` for when it has no value, and asked for when it has neither.
- * A backslash before `$` keeps a placeholder literal. Every value is escaped for the target shell.
+ * A backslash before `$` keeps a placeholder literal. Every other value is escaped for the target shell.
  */
 export const contextVariables = ["address", "user", "cwd", "selection", "clipboard", "date", "time"] as const;
 export type ContextVariable = (typeof contextVariables)[number];
@@ -36,7 +40,7 @@ interface ExpandOptions {
   context: SnippetContext;
 }
 
-type Part = string | { variable: string } | { context: ContextVariable };
+type Part = string | { variable: string; asTyped?: true } | { context: ContextVariable };
 
 const isContext = (name: string): name is ContextVariable => (contextVariables as readonly string[]).includes(name);
 const unescape = (text: string) => text.replace(/\\([}\\])/g, "$1");
@@ -56,7 +60,7 @@ function splitOptions(text: string): string[] {
 }
 
 // A backslash can escape a placeholder, or a closing brace (and `|` in options) inside it.
-const placeholder = new RegExp((String.raw`(\\*)\$\{(?:\*(?<secret>NAME)|(?<sigil>@?)(?<name>NAME)` +
+const placeholder = new RegExp((String.raw`(\\*)\$\{(?:\*(?<secret>NAME)|(?<sigil>[@=]?)(?<name>NAME)` +
   String.raw`(?::(?<fallback>(?:\\[}\\]|[^\\}]|\\(?![}\\]))*)|\|(?<options>(?:\\[}\\|]|[^\\}]|\\(?![}\\|]))*))?)\}`)
   .replaceAll("NAME", String.raw`[\p{L}_][\p{L}\p{M}\p{N}_]*`), "gu");
 
@@ -112,7 +116,7 @@ export function parseSnippet(command: string, shared: readonly SnippetVariable[]
           declared.set(name, undefined);
         }
       }
-      parts.push({ variable: name });
+      parts.push(groups.sigil === "=" ? { variable: name, asTyped: true } : { variable: name });
     }
   }
   parts.push(command.slice(end));
@@ -181,7 +185,9 @@ export function parseSnippet(command: string, shared: readonly SnippetVariable[]
           }
           continue;
         }
-        const inserted = insertValue(valueOf(part)!, shell, quoting);
+        const asTyped = "variable" in part && part.asTyped === true;
+        const inserted = asTyped ? typedValue(valueOf(part)!) : insertValue(valueOf(part)!, shell, quoting);
+        if (asTyped && inserted !== null) quoting = quotingAfter(inserted, shell, quoting);
         if (inserted === null) {
           unsafe.add(label(part));
           continue;
@@ -193,6 +199,12 @@ export function parseSnippet(command: string, shared: readonly SnippetVariable[]
       return secrets.length > 0 ? hideFromHistory(text, secrets, commandStarts.offsets) : { text, secrets };
     },
   };
+}
+
+/** A `${=name}` value as typed; `null` with a control character other than a line break or tab. */
+function typedValue(value: string): string | null {
+  const text = value.replace(/\r\n?/g, "\n");
+  return /[^\P{Cc}\n\t]/u.test(text) ? null : text;
 }
 
 /** Where commands start in an expanded text: line starts outside quotes, continuations and here-documents. */

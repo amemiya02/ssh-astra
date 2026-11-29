@@ -8,6 +8,7 @@ import type { AskAnswer, SnippetStep } from "@/lib/ipc/snippets";
 import { defineSection } from "@/lib/storage";
 import { browseModes as windowBrowseModes } from "./browse-mode";
 import { commandOutlines } from "./command-outline";
+import { snippetShell } from "@/features/snippets/snippet-escape";
 import { startStepRun, type StepRunResult, type StepTerminal } from "./step-run";
 import { terminalPasteInput } from "./terminal-input";
 import {
@@ -113,6 +114,7 @@ export function createTimedSends({ browseModes, moving }: {
       const terminal: StepTerminal = {
         live: () => shell.live() && takesInput(),
         bracketedPaste: shell.bracketedPaste,
+        shell: snippetShell(shell.details.shell),
         write: shell.write,
         watchOutput: shell.details.watchOutput,
         commands: outline && { read: () => outline.marks.commands(), subscribe: (changed) => outline.marks.subscribe(changed) },

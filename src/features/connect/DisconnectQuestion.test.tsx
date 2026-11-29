@@ -2,7 +2,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { startI18n } from "@/i18n";
-import { DisconnectQuestion, disconnectDropsMore } from "./DisconnectQuestion";
+import { disconnectDropsMore } from "./disconnect-impact";
+import { DisconnectQuestion } from "./DisconnectQuestion";
 
 let root: Root | null = null;
 

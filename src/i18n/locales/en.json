@@ -112,9 +112,10 @@
       "title": "Variables",
       "text": "Asks for a value when the Snippet runs, with an optional default.",
       "choice": "Asks to pick one of the options; the first is chosen by default.",
-      "secret": "Asks for a secret, typed without echo. It is never shown in the app, and the command starts with a space so it stays out of Command history.",
+      "asTyped": "The same variable inserted as typed, not quoted, so the shell splits and expands it (several options, a wildcard). Use it only for values you type yourself.",
+      "secret": "Asks for a secret. The app masks it and starts the command with a space so it stays out of Command history, but it is typed like any text: the screen shows it unless the program reading it hides input, and logs and Recordings keep it.",
       "context": "These are filled in from the Terminal. Add a default, as in {{fallback}}, for when there is none; with neither, the Snippet asks.",
-      "escaping": "Every value is quoted for the Terminal's shell, so it arrives as typed. {{escape}} stays literal."
+      "escaping": "Every other value is quoted for the Terminal's shell, so it arrives as typed. {{escape}} stays literal."
     },
     "context": {
       "address": "Host address",
@@ -189,8 +190,8 @@
       },
       "answers": {
         "none": "Continue or stop",
-        "text": "Type an answer, then Enter",
-        "secret": "Type a secret answer without echo, then Enter"
+        "text": "Type an answer, then Enter (quoted for the shell, like a variable)",
+        "secret": "Type a secret answer, then Enter (typed as it is, for a password prompt)"
       },
       "fields": {
         "type": "Step {{step}} type",

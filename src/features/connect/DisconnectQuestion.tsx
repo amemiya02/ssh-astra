@@ -4,11 +4,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { DisconnectImpact } from "@/lib/ipc/terminal";
 
-/** Whether ending the Connection drops anything besides the Terminal that asks. */
-export function disconnectDropsMore(impact: DisconnectImpact): boolean {
-  return impact.otherTerminals > 0 || impact.forwards > 0 || impact.held;
-}
-
 /**
  * Asks before the health banner's Disconnect ends a Connection other things use: it names the
  * other Terminals, running Port forwards and Connect only that drop with it.

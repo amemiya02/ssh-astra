@@ -49,6 +49,21 @@ function fakeTerminal({ bracketed = false, output = true, commands = true } = {}
 
 const noQuestions = () => Promise.resolve(null);
 
+it("quotes a text answer like a Snippet variable, and types a secret answer as it is", async () => {
+  const fake = fakeTerminal();
+  const run = startStepRun({
+    steps: [
+      { type: "ask", question: "Folder?", answer: "text" },
+      { type: "ask", question: "Plain?", answer: "text" },
+      { type: "ask", question: "Password?", answer: "secret" },
+    ],
+    terminal: { ...fake.terminal, shell: "posix" },
+    ask: vi.fn().mockResolvedValueOnce("my dir").mockResolvedValueOnce("yes").mockResolvedValueOnce("p'w d"),
+  });
+  await expect(run.done).resolves.toEqual({ end: "finished" });
+  expect(fake.written).toEqual(["'my dir'\r", "yes\r", "p'w d\r"]);
+});
+
 it("types text with or without Enter in the Terminal's paste mode, and presses keys", async () => {
   const fake = fakeTerminal({ bracketed: true });
   const steps: SnippetStep[] = [
