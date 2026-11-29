@@ -54,6 +54,15 @@ impl CommandError {
         Self::new(kind, err)
     }
 
+    /// Auto-upload asked for a File panel opened with sudo (ADR 0005):
+    /// changes are never written as root without a question for each.
+    pub fn auto_upload_elevated() -> Self {
+        Self::new(
+            "autoUploadElevated",
+            "auto-upload is not available in a File panel opened with sudo",
+        )
+    }
+
     pub fn message(&self) -> &str {
         &self.message
     }

@@ -8,6 +8,7 @@
 //! server sees them.
 
 mod archive;
+mod auto_upload;
 mod compare;
 mod environment;
 mod exclude;
@@ -25,6 +26,11 @@ mod sudo_save;
 mod tar;
 mod transfer;
 
+pub use auto_upload::{
+    run_auto_upload, watch_events, AutoUpload, AutoUploadReport, AutoUploadStop, AutoUploadTarget,
+    DiskKinds, LocalKinds, Plan as AutoUploadPlan, Planner as AutoUploadPlanner, QueueTarget,
+    WatchEvent, AUTO_UPLOAD_DEBOUNCE,
+};
 pub use compare::{compare, Comparison};
 pub use environment::is_variable_name;
 pub use exclude::{ExcludeRules, DEFAULT_UPLOAD_EXCLUDE};

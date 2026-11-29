@@ -526,6 +526,8 @@ pub(crate) fn destroyed(app: &AppHandle, label: &str) {
     app.state::<ConnectionsState>().unwatch(label);
     app.state::<ForwardsState>().unwatch(label);
     app.state::<TransfersState>().unwatch(label);
+    app.state::<crate::commands::auto_upload::AutoUploads>()
+        .unwatch(label);
     let resources = {
         let mut all = windows.resources.lock().unwrap();
         let resources = all.remove(label);
