@@ -584,6 +584,7 @@ The panel groups CPU usage and core count, 1-, 5-, and 15-minute load, memory, s
 ### Transfer row
 
 - Queued and running rows offer Pause beside Cancel. Paused rows keep their progress bar, show Paused in the detail line, and offer Resume beside Cancel. Transfers waiting on a destination conflict can be paused from the conflict dialog.
+- The conflict dialog names the destination (Host, then the path in a `muted` monospace box) and below it, in two columns, the file being copied and the one already there: size (`formatSize`) and modification time in the locale's medium date and short time, "Unknown time" when the server gives none, and a `foreground` "Newer" beside the later one. A checkbox, cleared for every question, makes the answer hold for the rest of the batch (the files of one upload, download or copy request). The footer buttons are Skip, Keep both, Replace if newer (outline) and Replace (primary, focused); closing the dialog skips. Settings → Transfers → When a file already exists (Ask, Replace, Skip, Keep both, Replace if newer; Ask by default) settles conflicts without the dialog.
 - A paused transfer frees its queue slot after the current write closes. Resume takes the next available slot in queue order and verifies any staged bytes before continuing. An overwrite that writes directly to the destination finishes its current file before pausing.
 
 ### Global Transfers pane

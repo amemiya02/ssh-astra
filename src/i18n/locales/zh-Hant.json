@@ -1026,11 +1026,16 @@
     "failed": "無法開始傳輸：{{message}}",
     "conflict": {
       "title": "檔案已存在",
-      "body": "目的地已有同名檔案。要取代這個檔案嗎？",
+      "body": "目標位置已有同名檔案。",
+      "incoming": "正在傳輸",
+      "existing": "現有檔案",
+      "unknownTime": "時間不明",
+      "newer": "較新",
+      "forAll": "本批次其餘衝突都這樣處理",
       "overwrite": "取代",
       "skip": "略過",
-      "overwriteAll": "全部取代",
-      "skipAll": "全部略過"
+      "keepBoth": "保留兩份",
+      "overwriteIfNewer": "較新時取代"
     }
   },
   "forwards": {
@@ -2371,6 +2376,17 @@
       "skipIdentical": {
         "label": "略過未變更的檔案",
         "description": "目標已有大小和修改時間都相同的檔案時，直接略過，不再詢問。保留時間時效果最好。"
+      },
+      "conflictAnswer": {
+        "label": "檔案已存在時",
+        "description": "傳輸遇到目標位置的同名檔案時如何處理。保留兩份會把檔案以「名稱 (1)」另存在旁邊；較新時取代只取代比傳來的檔案更舊的檔案。",
+        "options": {
+          "ask": "詢問",
+          "overwrite": "取代",
+          "skip": "略過",
+          "keepBoth": "保留兩份",
+          "overwriteIfNewer": "較新時取代"
+        }
       },
       "inTerminalDownloadDirectory": {
         "label": "終端機內下載的儲存位置",

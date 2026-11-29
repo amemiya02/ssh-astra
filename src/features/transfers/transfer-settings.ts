@@ -1,8 +1,14 @@
+import { conflictActions, type ConflictAction } from "@/lib/ipc/transfers";
 import { defineSection } from "@/lib/storage";
+
+/** `transfers.conflictAnswer`: ask, or settle every conflict with one action. Mirrors `ConflictDefault`. */
+export type ConflictDefault = "ask" | ConflictAction;
+
+export const conflictDefaults: readonly ConflictDefault[] = ["ask", ...conflictActions];
 
 /**
  * The `transfers` section of the settings file. The backend applies `concurrency`,
- * `preventSleep`, `packFolders`, `keepMetadata` and `skipIdentical` as soon as they are saved, and
+ * `preventSleep`, `packFolders`, `keepMetadata`, `skipIdentical` and `conflictAnswer` as soon as they are saved, and
  * reads `inTerminalDownloadDirectory` when an In-terminal transfer starts.
  * `panelCollapsed` is the transfer panel's UI state.
  */
@@ -16,6 +22,8 @@ export interface TransferSettings {
   keepMetadata: boolean;
   /** A destination file with the source's size and modification time is skipped without asking. */
   skipIdentical: boolean;
+  /** What to do with a file already at the destination without asking; `ask` asks each time. */
+  conflictAnswer: ConflictDefault;
   /** Where In-terminal downloads (`tsz`) are saved; `null` asks for a folder each time. */
   inTerminalDownloadDirectory: string | null;
   panelCollapsed: boolean;
@@ -29,6 +37,7 @@ export const defaultTransferSettings: TransferSettings = {
   packFolders: true,
   keepMetadata: true,
   skipIdentical: true,
+  conflictAnswer: "ask",
   inTerminalDownloadDirectory: null,
   panelCollapsed: false,
 };
@@ -48,6 +57,7 @@ export const transferSetting = defineSection<TransferSettings>("transfers", defa
     packFolders: value.packFolders !== false,
     keepMetadata: value.keepMetadata !== false,
     skipIdentical: value.skipIdentical !== false,
+    conflictAnswer: conflictDefaults.find((answer) => answer === value.conflictAnswer) ?? "ask",
     inTerminalDownloadDirectory:
       typeof value.inTerminalDownloadDirectory === "string" && value.inTerminalDownloadDirectory !== ""
         ? value.inTerminalDownloadDirectory
