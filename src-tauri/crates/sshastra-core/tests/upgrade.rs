@@ -20,7 +20,7 @@ use sshastra_core::ssh::ConnectionSettings;
 use sshastra_core::terminal::{CommandHistory, LoginCommand, TerminalDelete, TerminalSettings};
 
 /// The Host file version this build writes.
-const CURRENT: u32 = 31;
+const CURRENT: u32 = 32;
 
 /// A config dir holding the files `version` wrote.
 fn config_dir_from(version: &str) -> tempfile::TempDir {
@@ -1224,6 +1224,7 @@ fn a_hosts_terminal_options_are_saved_and_read_back() {
         }],
         terminal_delete: Some(TerminalDelete::Del),
         alt_key: Some(AltKey::Characters),
+        idle_keepalive_seconds: Some(120),
     };
     store.upsert(Some(id("h-web")), draft.clone()).unwrap();
 
@@ -1234,6 +1235,59 @@ fn a_hosts_terminal_options_are_saved_and_read_back() {
     );
     assert_eq!(saved["hosts"][1]["terminalDelete"], "del");
     assert_eq!(saved["hosts"][1]["altKey"], "characters");
+    assert_eq!(saved["hosts"][1]["idleKeepaliveSeconds"], 120);
     let reopened = HostStore::open(&path).unwrap();
     assert_eq!(reopened.list()[1].terminal, draft.terminal);
+}
+
+/// The v30 fixture as version 31 wrote it, with `web`'s Terminal options set.
+fn version_31_file() -> serde_json::Value {
+    let mut file: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/hosts-v30/hosts.json")).unwrap();
+    file["version"] = json!(31);
+    let web = file["hosts"][1].as_object_mut().unwrap();
+    web.insert("terminalType".into(), json!("vt100"));
+    web.insert("altKey".into(), json!("meta"));
+    file
+}
+
+#[test]
+fn a_version_31_file_keeps_its_terminal_options_and_has_idle_keepalive_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    let mut expected = version_31_file();
+    fs::write(&path, expected.to_string()).unwrap();
+
+    let mut store = HostStore::open(&path).unwrap();
+    let web = &store.list()[1].terminal;
+    assert_eq!(web.terminal_type.as_deref(), Some("vt100"));
+    assert_eq!(web.alt_key, Some(AltKey::Meta));
+    for host in store.list() {
+        assert_eq!(host.terminal.idle_keepalive_seconds, None);
+    }
+    let draft = serde_json::from_value(expected["hosts"][1].clone()).unwrap();
+    store.upsert(Some(id("h-web")), draft).unwrap();
+
+    expected["version"] = json!(CURRENT);
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved, expected);
+}
+
+#[test]
+fn idle_keepalive_in_a_file_older_than_version_32_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    let mut file = version_31_file();
+    file["hosts"][1]
+        .as_object_mut()
+        .unwrap()
+        .insert("idleKeepaliveSeconds".into(), json!(60));
+    fs::write(&path, file.to_string()).unwrap();
+
+    let store = HostStore::open(&path).unwrap();
+    assert_eq!(store.list()[1].terminal.idle_keepalive_seconds, None);
+    assert_eq!(
+        store.list()[1].terminal.terminal_type.as_deref(),
+        Some("vt100")
+    );
 }

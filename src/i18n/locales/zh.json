@@ -335,7 +335,8 @@
       "terminalType": "TERM",
       "environment": "环境变量",
       "terminalDelete": "Delete 键发送",
-      "altKey": "Option 键"
+      "altKey": "Option 键",
+      "idleKeepalive": "空闲保活"
     },
     "noJumpHost": "无（直接连接）",
     "icons": {
@@ -412,7 +413,8 @@
       "loginDelay": "请输入 0 到 60 秒之间的延迟",
       "terminalDirectory": "请输入以 /、~ 或 ~/ 开头的路径",
       "terminalType": "只能使用字母、数字和 . _ + -",
-      "environment": "名称由字母、数字和 _ 组成，不能以数字开头，且不能重复"
+      "environment": "名称由字母、数字和 _ 组成，不能以数字开头，且不能重复",
+      "idleKeepaliveSeconds": "请输入 10 到 3600 之间的整数秒"
     },
     "save": "保存",
     "connectionTest": {
@@ -736,6 +738,12 @@
       "setting": "与设置相同",
       "meta": "作为 Meta 键",
       "characters": "输入特殊字符"
+    },
+    "idleKeepaliveHint": "Terminal 在空提示符处等待这么久时，悄悄发送一个空行，免得 shell 的空闲超时（TMOUT）把你登出。输入了内容、全屏程序或密码提问显示时，以及在 tmux 里都不发送。{{min}} 到 {{max}} 秒；需要 Shell 集成。",
+    "idleKeepalive": {
+      "after": "空闲",
+      "seconds": "秒后",
+      "shellIntegrationOff": "空闲保活需要 Shell 集成，而它在 Terminal 设置里已关闭。"
     }
   },
   "sftp": {
@@ -1924,7 +1932,8 @@
       "restricted": "受限 shell 中无法使用 Shell 集成，因此没有向它输入任何内容。",
       "multiplexer": "在 tmux、screen 或其他全屏程序中无法使用 Shell 集成，因此没有向 shell 输入任何内容。",
       "noPrompt": "Shell 没有及时显示提示符，Shell 集成不可用，因此没有向它输入任何内容。",
-      "timedOut": "Shell 未响应，集成功能不可用。"
+      "timedOut": "Shell 未响应，集成功能不可用。",
+      "idleKeepaliveOff": "此 Terminal 中空闲保活不生效。"
     },
     "starting": "正在启动 shell…",
     "exited": "进程已退出，退出码 {{code}}",

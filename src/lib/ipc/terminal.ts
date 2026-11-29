@@ -471,6 +471,11 @@ export function setTerminalBroadcasting(id: TerminalId, on: boolean): Promise<vo
   return invoke("terminal_set_broadcasting", { id, on });
 }
 
+/** Browse mode is on in this remote Terminal's view (`on`) or off: no idle keepalive is typed while it is on. */
+export function setTerminalBrowsing(id: TerminalId, on: boolean): Promise<void> {
+  return invoke("terminal_set_browsing", { id, on });
+}
+
 /** Uploads dropped `paths` with an In-terminal transfer, typing `trz` only while the shell is still at `promptId`. */
 export function uploadAtPrompt(id: TerminalId, promptId: number, paths: string[]): Promise<void> {
   return invoke("terminal_upload_at_prompt", { id, promptId, paths });
