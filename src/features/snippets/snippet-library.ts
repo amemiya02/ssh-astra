@@ -46,3 +46,11 @@ export function useSnippetLibrary() {
   }, [receive]);
   return [library, setLibrary] as const;
 }
+
+/** Loads the saved list again into every mounted library (after a Backup restore replaced it). */
+export function refreshSnippetLibraries(): void {
+  void listSnippets().then(
+    (snippets) => { for (const adopt of [...mounted]) adopt({ status: "ready", snippets }); },
+    () => {},
+  );
+}

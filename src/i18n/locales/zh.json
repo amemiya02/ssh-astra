@@ -1755,7 +1755,8 @@
       "notifications": "通知",
       "updates": "更新",
       "agentAccess": "代理访问",
-      "diagnostics": "诊断"
+      "diagnostics": "诊断",
+      "backup": "备份"
     },
     "globalHotkey": {
       "label": "全局热键",
@@ -2491,6 +2492,82 @@
       },
       "save": "保存",
       "cancel": "取消"
+    },
+    "backup": {
+      "export": {
+        "label": "导出 Backup",
+        "description": "把 Host、Group、Tag、Bookmark、Port forward、Snippet、Trigger 和可移植的设置保存为一个用口令加密的文件。不含任何密码和密钥口令。"
+      },
+      "restore": {
+        "label": "恢复 Backup",
+        "description": "打开本机或另一台电脑导出的 Backup，在改动任何内容之前先显示将要改动什么。"
+      }
+    }
+  },
+  "backup": {
+    "fileType": "SSH Astra Backup",
+    "cancel": "取消",
+    "export": {
+      "title": "导出 Backup",
+      "action": "导出 Backup…",
+      "description": "Host、Group、Tag、Bookmark、Port forward、Snippet、Trigger 和可移植的设置，用口令加密。不含任何密码和密钥口令。",
+      "passphrase": "口令",
+      "confirm": "再输入一次口令",
+      "hint": "至少 8 个字符。没有口令就打不开这个 Backup，SSH Astra 也无法找回。",
+      "submit": "选择文件并导出",
+      "done": "Backup 已保存。",
+      "tooShort": "口令至少需要 8 个字符。",
+      "mismatch": "两次输入的口令不一致。"
+    },
+    "restore": {
+      "title": "恢复 Backup",
+      "action": "恢复 Backup…",
+      "unlockDescription": "输入导出这个 Backup 时设置的口令。",
+      "unlock": "打开",
+      "made": "导出自 {{device}}，{{date}}。",
+      "mode": "恢复方式",
+      "merge": "合并",
+      "replace": "替换",
+      "mergeDescription": "添加新的内容，保留本机已有的一切。两边不同的条目由你逐个选择。",
+      "replaceDescription": "让 Host、Group、Snippet、Trigger 和可移植的设置与 Backup 完全一致。Backup 里没有的条目会被删除。",
+      "added": "新增：{{count}}",
+      "changed": "用 Backup 的版本替换：{{count}}",
+      "removed": "删除：{{count}}",
+      "conflicts": "与本机不同：{{count}}",
+      "conflictsHint": "勾选的条目使用 Backup 的版本，其余保留本机的版本。",
+      "useBackup": "{{kind}} {{name}}：使用 Backup 的版本",
+      "clashes": "Backup 中有 Host 与本机的 Host 重名：{{names}}",
+      "clash": "重名的 Host",
+      "skip": "跳过",
+      "rename": "两个都保留",
+      "settings": "将改变的可移植设置：{{count}}",
+      "notices": "修复",
+      "nothing": "没有任何改动。",
+      "local": "Agent access、启动时连接、本机路径以及只属于本机的设置保持不变。",
+      "submit": "恢复",
+      "done": "Backup 已恢复。"
+    },
+    "kinds": {
+      "group": "Group",
+      "host": "Host",
+      "snippet": "Snippet",
+      "trigger": "Trigger"
+    },
+    "notices": {
+      "movedToTop": "{{name}} 移到顶层：它所在的 Group 不存在。",
+      "jumpHostCleared": "{{name}} 改为直接连接：它的 Jump host 不存在。",
+      "snippetHostRemoved": "{{name}} 不再关联一个已不存在的 Host。",
+      "loopBroken": "{{name}} 去掉了形成循环的 Group 或 Jump host。"
+    },
+    "errors": {
+      "backupWrongPassphrase": "口令错误或文件已损坏。",
+      "backupNotABackup": "这不是 SSH Astra 的 Backup 文件。",
+      "backupNewerVersion": "这个 Backup 由更新版本的 SSH Astra 制作。请先更新 SSH Astra 再恢复。",
+      "backupUnsupported": "这个 Backup 使用了当前版本的 SSH Astra 不接受的参数。",
+      "backupTooLarge": "文件超过 16 MiB。",
+      "backupPassphraseTooShort": "口令至少需要 8 个字符。",
+      "backupNotOpen": "这个 Backup 已不再打开，请重新打开。",
+      "unknown": "无法读取或写入 Backup。"
     }
   },
   "updates": {

@@ -13,7 +13,7 @@ A Backup and the Sync target carry the same data:
 - **Triggers** (theme 16): the `rules` of the `triggers` settings section, each carried as a `trigger` item by its stable `id`, not as a `setting` item. They have no local fields. Any later store joins the same way: stable ids, one item kind, a list of local fields.
 - The **portable fields of portable settings sections** (table below).
 
-Three Host fields are local. They stay on the device and are never written or overwritten: `agentAccess` (ADR 0002: authorization belongs to this computer), `openSshSource` (a link into this computer's `~/.ssh/config`) and `openOnStartup` (automatic connections can run a ProxyCommand, so this computer must opt in). A Host that arrives from elsewhere starts with their defaults (Off, none, off). Every other Host and Group field is portable, including `identityFile` paths, which may need fixing on the other computer. A core test serializes a fully populated Host and Group and fails on any key missing from `PORTABLE_HOST_FIELDS` / `LOCAL_HOST_FIELDS`. A new field therefore has to be classified when it is added.
+Four Host fields are local. They stay on the device and are never written or overwritten: `agentAccess` (ADR 0002: authorization belongs to this computer), `openSshSource` (a link into this computer's `~/.ssh/config`), `openOnStartup` (automatic connections can run a ProxyCommand, so this computer must opt in) and `inTerminalDownloads` (accepting files a Host sends is this computer's consent, like Agent access). A Host that arrives from elsewhere starts with their defaults (Off, none, off, ask). Every other Host and Group field is portable, including `identityFile` paths, which may need fixing on the other computer. A core test serializes a fully populated Host and Group and fails on any key missing from `PORTABLE_HOST_FIELDS` / `LOCAL_HOST_FIELDS`. A new field therefore has to be classified when it is added.
 
 Neither carries passwords, key passphrases, proxy passwords, the Backup passphrase, WebDAV passwords, Known hosts (the OpenSSH file belongs to the system and its trust is per computer), Command history, Terminal logs, Recordings, saved screens (screen history restore: they can show secrets and stay on the computer that showed them), Agent access activity, transfers or Remote edits.
 
@@ -62,7 +62,7 @@ The payload is UTF-8 JSON, the **sync document**:
 ```
 
 - `group` and `host` values use the HostStore schema at `hostsVersion`, minus the local Host fields. `snippet` values use the Snippet file schema at `snippetsVersion`. A reader loads them through the existing `migrate` functions by wrapping them in a store document of that version. A reader refuses `version`, `hostsVersion` or `snippetsVersion` newer than its own, with the message "made by a newer SSH Astra".
-- `order` items hold sibling order, which the stores keep as list position: `groups:<parent id|root>`, `hosts:<group id|root>` and `snippets`. Moving a Host therefore changes one `host` item and at most two `order` items, and never its siblings' items.
+- `order` items hold sibling order, which the stores keep as list position: `groups:<parent id|root>`, `hosts:<group id|root>`, `snippets` and `triggers`. Moving a Host therefore changes one `host` item and at most two `order` items, and never its siblings' items.
 - `setting` items are one per top-level field of a portable object section (`terminal.fontSize`), or one per section whose value is not an object (`homeLayout`). Local fields are left out.
 - `modifiedAt` / `modifiedBy` (milliseconds, device name) are stamped by the device that writes a changed item. They serve display ("changed on Laptop, 3 Dec") and tombstone expiry only. Merging never compares clocks.
 - An exported Backup has the same shape with no tombstones. A user can restore the Sync target's file as a Backup.
@@ -149,7 +149,7 @@ Portability is declared in one table, `src-tauri/crates/sshastra-core/src/settin
 | `general` | portable | | Language |
 | `terminal` | portable | `localShell`, `logDirectory` | Local shell ids and paths |
 | `files` | portable | `remoteEditApplication` | Local application path |
-| `transfers` | portable | `panelCollapsed` | UI state |
+| `transfers` | portable | `panelCollapsed`, `inTerminalDownloadDirectory` | UI state; a local folder |
 | `connection` | portable | `agentPath`, `proxy` | Local agent socket, this network's proxy (its password is in this computer's keychain) |
 | `notifications` | portable | | |
 | `resources` | portable | | |
@@ -159,10 +159,13 @@ Portability is declared in one table, `src-tauri/crates/sshastra-core/src/settin
 | `triggers` | portable | | Its `rules` travel as `trigger` items by id, not as one setting |
 | `layout` | local | | Panel sizes, sidebar state and the Snippet bar |
 | `workspace` | local | | Open tabs |
+| `windowSession` | local | | Other Windows' layouts |
 | `recentHosts` | local | | Recent use |
 | `recentDirectories` | local | | Recent use; paths on this computer's Hosts |
 | `hostList` | local | | Collapsed Groups |
 | `shortcuts` | local | | Bindings are captured per platform |
+| `globalHotkey` | local | | One chord per machine |
+| `timedSend` | local | | The last interval typed |
 | `loginLaunch`, `loginLaunchPreferences` | local | | OS registration |
 | `agentAccess` | local | | ADR 0002 |
 | `openSshSync` | local | | Writes this computer's `~/.ssh/config` |

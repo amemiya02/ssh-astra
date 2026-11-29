@@ -1755,7 +1755,8 @@
       "notifications": "Notifications",
       "updates": "Updates",
       "agentAccess": "Agent access",
-      "diagnostics": "Diagnostics"
+      "diagnostics": "Diagnostics",
+      "backup": "Backup"
     },
     "globalHotkey": {
       "label": "Global hotkey",
@@ -2491,6 +2492,82 @@
       },
       "save": "Save",
       "cancel": "Cancel"
+    },
+    "backup": {
+      "export": {
+        "label": "Export a Backup",
+        "description": "Saves Hosts, Groups, Tags, Bookmarks, Port forwards, Snippets, Triggers and portable settings to one file encrypted with a passphrase. Passwords and key passphrases are never included."
+      },
+      "restore": {
+        "label": "Restore a Backup",
+        "description": "Opens a Backup from this or another computer and shows what changes before anything does."
+      }
+    }
+  },
+  "backup": {
+    "fileType": "SSH Astra Backup",
+    "cancel": "Cancel",
+    "export": {
+      "title": "Export Backup",
+      "action": "Export Backup…",
+      "description": "Hosts, Groups, Tags, Bookmarks, Port forwards, Snippets, Triggers and portable settings, encrypted with a passphrase. Passwords and key passphrases are never included.",
+      "passphrase": "Passphrase",
+      "confirm": "Type the passphrase again",
+      "hint": "At least 8 characters. The Backup can’t be opened without it, and SSH Astra can’t recover it.",
+      "submit": "Choose File and Export",
+      "done": "Backup saved.",
+      "tooShort": "The passphrase needs at least 8 characters.",
+      "mismatch": "The two passphrases don’t match."
+    },
+    "restore": {
+      "title": "Restore Backup",
+      "action": "Restore Backup…",
+      "unlockDescription": "Type the passphrase the Backup was exported with.",
+      "unlock": "Open",
+      "made": "Exported on {{device}}, {{date}}.",
+      "mode": "How to restore",
+      "merge": "Merge",
+      "replace": "Replace",
+      "mergeDescription": "Adds what is new and keeps everything on this computer. You choose for each item that differs.",
+      "replaceDescription": "Makes Hosts, Groups, Snippets, Triggers and portable settings the same as in the Backup. Items the Backup doesn’t have are removed.",
+      "added": "New: {{count}}",
+      "changed": "Replaced by the Backup’s version: {{count}}",
+      "removed": "Removed: {{count}}",
+      "conflicts": "Different on this computer: {{count}}",
+      "conflictsHint": "Checked items take the Backup’s version. The others keep this computer’s.",
+      "useBackup": "{{kind}} {{name}}: use the Backup’s version",
+      "clashes": "The Backup has Hosts whose names are already used here: {{names}}",
+      "clash": "Hosts with a name already used",
+      "skip": "Skip",
+      "rename": "Keep both",
+      "settings": "Portable settings that change: {{count}}",
+      "notices": "Repairs",
+      "nothing": "Nothing changes.",
+      "local": "Agent access, startup connections, local paths and settings that belong to this computer stay as they are.",
+      "submit": "Restore",
+      "done": "Backup restored."
+    },
+    "kinds": {
+      "group": "Group",
+      "host": "Host",
+      "snippet": "Snippet",
+      "trigger": "Trigger"
+    },
+    "notices": {
+      "movedToTop": "{{name}} moves to the top level: its Group is missing.",
+      "jumpHostCleared": "{{name}} connects directly: its Jump host is missing.",
+      "snippetHostRemoved": "{{name}} no longer names a Host that is missing.",
+      "loopBroken": "{{name}} loses a Group or Jump host that formed a loop."
+    },
+    "errors": {
+      "backupWrongPassphrase": "Wrong passphrase or damaged file.",
+      "backupNotABackup": "This file isn’t an SSH Astra Backup.",
+      "backupNewerVersion": "This Backup was made by a newer SSH Astra. Update SSH Astra to restore it.",
+      "backupUnsupported": "This Backup uses settings this version of SSH Astra doesn’t accept.",
+      "backupTooLarge": "The file is larger than 16 MiB.",
+      "backupPassphraseTooShort": "The passphrase needs at least 8 characters.",
+      "backupNotOpen": "The Backup is no longer open. Open it again.",
+      "unknown": "The Backup could not be read or written."
     }
   },
   "updates": {
