@@ -331,7 +331,8 @@ async fn reports_command_markers(user: &str) {
         shell.integration,
         [
             ShellIntegrationEvent::CommandStart {
-                command_line: Some(command.into())
+                command_line: Some(command.into()),
+                trusted: true,
             },
             ShellIntegrationEvent::CommandEnd { exit_code: 0 },
             ShellIntegrationEvent::PromptStart {
@@ -357,7 +358,8 @@ async fn reports_command_markers(user: &str) {
         shell.integration,
         [
             ShellIntegrationEvent::CommandStart {
-                command_line: Some("false".into())
+                command_line: Some("false".into()),
+                trusted: true,
             },
             ShellIntegrationEvent::CommandEnd { exit_code: 1 },
             ShellIntegrationEvent::PromptStart {
@@ -414,6 +416,72 @@ async fn bash_reports_command_markers_without_changing_the_screen() {
 #[tokio::test(flavor = "multi_thread")]
 async fn zsh_reports_command_markers_without_changing_the_screen() {
     reports_command_markers(support::ZSH_USER).await;
+}
+
+/// Output that imitates the hook's markers: a prompt, a command start
+/// without a check value, one with a wrong one, and a command end.
+const FORGED_MARKERS: &str = r"printf '\033]6973;prompt\007\033]6973;start;1;forged\007\033]6973;start;1;ffff;forged\007\033]6973;end;0\007'";
+
+/// The hook's markers carry this Terminal's check value, which the screen
+/// never sees; a command line in markers the shell's output imitates is
+/// untrusted, and imitated prompt and end markers count for nothing.
+async fn checks_its_markers(user: &str) {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = Shell::open(&sshd, user, true).await;
+    shell.next_cwd().await;
+    shell.settle().await;
+    let prompt = shell.last_prompt_id();
+    shell.integration.clear();
+
+    shell.type_line(FORGED_MARKERS);
+    shell.settle().await;
+    let forged = ShellIntegrationEvent::CommandStart {
+        command_line: Some("forged".into()),
+        trusted: false,
+    };
+    assert_eq!(
+        shell.integration,
+        [
+            ShellIntegrationEvent::CommandStart {
+                command_line: Some(FORGED_MARKERS.into()),
+                trusted: true,
+            },
+            forged.clone(),
+            forged,
+            ShellIntegrationEvent::CommandEnd { exit_code: 0 },
+            ShellIntegrationEvent::PromptStart {
+                prompt_id: prompt + 1
+            },
+        ]
+    );
+
+    // Every marker the screen got is in its plain form, without a check value.
+    let text = shell.text();
+    for marker in text.split("\x1b]6973;").skip(1) {
+        let payload = marker.split('\x07').next().unwrap();
+        let plain = matches!(payload, "prompt" | "input")
+            || payload
+                .strip_prefix("start;1;")
+                .is_some_and(|command| !command.contains(';'))
+            || payload
+                .strip_prefix("end;")
+                .is_some_and(|code| code.parse::<u8>().is_ok());
+        assert!(plain, "{payload:?}");
+    }
+    let hex = regex::Regex::new("[0-9a-f]{32}").unwrap();
+    assert!(!hex.is_match(&text), "no check value in the output: {text:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bash_markers_carry_the_terminals_check_value() {
+    checks_its_markers(support::USER).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zsh_markers_carry_the_terminals_check_value() {
+    checks_its_markers(support::ZSH_USER).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -517,6 +585,7 @@ async fn runs_post_login_command_with_shell_integration(user: &str) {
             .integration
             .contains(&ShellIntegrationEvent::CommandStart {
                 command_line: Some(POST_LOGIN_COMMAND.into()),
+                trusted: true,
             }),
         "the installed hook should report the post-login command: {:?}",
         shell.integration,
@@ -819,7 +888,7 @@ async fn gbk_terminal_shows_split_output_and_sends_gbk_input_and_ctrl_h() {
     assert!(shell.rows().iter().any(|row| row == "input: d6 d0 ce c4"));
     assert!(shell.integration.iter().any(|event| matches!(
         event,
-        ShellIntegrationEvent::CommandStart { command_line: Some(line) }
+        ShellIntegrationEvent::CommandStart { command_line: Some(line), trusted: true }
         if line == "printf '%s\\n' 登录 | od -An -tx1"
     )));
 }

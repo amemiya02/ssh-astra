@@ -30,7 +30,7 @@ use sshastra_core::ssh::{
 };
 use sshastra_core::terminal::tmux::{ControlEvent, Notification, TmuxEvent, TmuxLeft};
 use sshastra_core::terminal::{
-    ConnectionState, DownloadAnswer, InTerminalTransfer, LocalEnd, OutputFlow,
+    ConnectionState, DownloadAnswer, InTerminalTransfer, LocalEnd, MarkerCheck, OutputFlow,
     ShellIntegrationEvent, ShellIntegrationStatus, Terminal, TerminalEvent, TerminalOutput,
     TerminalSize,
 };
@@ -120,8 +120,9 @@ struct Durable {
     integration: Vec<ShellIntegrationEvent>,
     connections: Vec<ConnectionState>,
     gaps: Vec<u64>,
-    /// The latest `TerminalEvent::Durable`'s offset.
+    /// The latest `TerminalEvent::Durable`'s offset and check value.
     from: Option<u64>,
+    check: Option<MarkerCheck>,
     replaying: Vec<bool>,
     tmux: Vec<TmuxEvent>,
     exit: Option<Option<u32>>,
@@ -193,6 +194,7 @@ impl Durable {
             connections: Vec::new(),
             gaps: Vec::new(),
             from: None,
+            check: None,
             replaying: Vec::new(),
             tmux: Vec::new(),
             exit: None,
@@ -215,9 +217,10 @@ impl Durable {
                 Ok(Some(TerminalEvent::Exit { code })) => self.exit = Some(code),
                 Ok(Some(TerminalEvent::Connection(state))) => self.connections.push(state),
                 Ok(Some(TerminalEvent::OutputGap { missing })) => self.gaps.push(missing),
-                Ok(Some(TerminalEvent::Durable { id, from })) => {
+                Ok(Some(TerminalEvent::Durable { id, from, check })) => {
                     assert_eq!(id, self.id);
                     self.from = Some(from);
+                    self.check = check;
                 }
                 Ok(Some(TerminalEvent::Replaying(replaying))) => self.replaying.push(replaying),
                 Ok(Some(TerminalEvent::Tmux(event))) => self.tmux.push(event),
@@ -606,12 +609,18 @@ async fn a_dropped_connection_resumes_the_same_shell_with_the_output_it_missed()
     // The same shell, nothing typed into it again, Shell integration still on.
     assert_eq!(shell_pid(&mut shell).await, pid);
     assert!(!shell.screen.screen().contents().contains("__sshastra"));
+    shell.integration.clear();
     shell.type_line("cd /srv/files/docs");
     shell
         .until("directory report", |shell| {
             shell.cwds.last().map(String::as_str) == Some("/srv/files/docs")
         })
         .await;
+    // Its hook's markers still carry the check value the Terminal knows.
+    assert!(shell.integration.contains(&ShellIntegrationEvent::CommandStart {
+        command_line: Some("cd /srv/files/docs".into()),
+        trusted: true,
+    }));
 
     // A shell that ends while the Connection is away ends the Terminal with
     // its code; no new shell takes its place.
@@ -699,6 +708,8 @@ async fn a_restarted_app_goes_on_right_after_a_saved_screen() {
     first.type_line("sleep 2; echo after-save-$((6*7))");
     first.until_output("after-save-$((6*7))").await;
     let id = first.id.clone();
+    let check = first.check.clone();
+    assert!(check.is_some(), "the hook's check value is announced");
     drop(first);
     tokio::time::sleep(Duration::from_secs(3)).await;
 
@@ -706,6 +717,7 @@ async fn a_restarted_app_goes_on_right_after_a_saved_screen() {
         Durable::open_configured(&sshd, None, OutputFlow::unlimited(), id, |options| {
             options.resume_from = Some(resume.from);
             options.resume_integrated = Some(resume.integrated);
+            options.resume_check = check.clone();
         })
         .await;
     second.assert_durable();
@@ -720,11 +732,12 @@ async fn a_restarted_app_goes_on_right_after_a_saved_screen() {
     );
     assert!(replayed.contains("after-save-42"), "{replayed}");
     assert!(!replayed.contains("pid-"), "{replayed}");
-    // Its markers are read at once: the replayed command and prompt are reported.
+    // Its markers are read at once, with the check value kept from before:
+    // the replayed command and prompt are reported.
     assert!(
         second.integration.iter().any(|event| matches!(
             event,
-            ShellIntegrationEvent::CommandStart { command_line: Some(line) } if line.starts_with("sleep 2")
+            ShellIntegrationEvent::CommandStart { command_line: Some(line), trusted: true } if line.starts_with("sleep 2")
         )),
         "{:?}",
         second.integration

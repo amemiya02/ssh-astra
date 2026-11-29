@@ -1,7 +1,7 @@
 //! Shell integration: lets a remote Terminal tell the app its shell's current
 //! directory, so the File panel can follow `cd`.
 //!
-//! - [`INJECTION`] is typed into a new bash or zsh shell once it shows its
+//! - [`injection`] is typed into a new bash or zsh shell once it shows its
 //!   first prompt (never written to the remote rc files). It adds a prompt
 //!   hook that reports `$PWD` with OSC 7
 //!   (`ESC ] 7 ; file://host/percent-encoded-path BEL`) before every prompt,
@@ -9,6 +9,13 @@
 //!   that these markers are unsupported.
 //!   The nonprinting `input` marker follows the primary prompt itself and is
 //!   read by the terminal renderer to locate the editable command line.
+//! - Each hook carries a [`MarkerCheck`], a random value new for every shell
+//!   it is typed into, in a shell variable that is not exported. Its prompt,
+//!   command start and command end markers print it; output that imitates
+//!   them cannot. [`ShellOutput`] reports a command line as `trusted` only
+//!   with the right value, ignores prompt and end markers without it, and
+//!   takes the value out of every marker before the screen (and so logs,
+//!   Recordings and saved screens) sees it.
 //! - [`ShellOutput`] hides the shell's output from the injection to that
 //!   marker (the echoed line, the repeated prompt) and finds the directory
 //!   reports ([`CwdParser`]) and private markers. Terminal emulators ignore
@@ -16,16 +23,76 @@
 //! - [`REPORT_CWD`] asks any POSIX-ish shell for one report, for shells the
 //!   injection does not cover (the File panel's "sync" button).
 
-/// Typed into a new remote shell when ShellIntegration is on. The leading
-/// space keeps it out of history where the shell ignores such lines (bash's
-/// `ignorespace`, zsh's `HIST_IGNORE_SPACE`). One line, short enough for any
-/// canonical-mode line buffer.
+use serde::{Deserialize, Serialize};
+
+/// The random value a Terminal's hook prints in its markers (see the module
+/// docs): 32 lowercase hex digits. Its `Debug` form never shows it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct MarkerCheck(String);
+
+impl MarkerCheck {
+    pub fn random() -> Self {
+        Self(format!("{:032x}", uuid::Uuid::new_v4().as_u128()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for MarkerCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MarkerCheck(..)")
+    }
+}
+
+impl TryFrom<String> for MarkerCheck {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        if text.len() == 32 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            Ok(Self(text))
+        } else {
+            Err("invalid Shell integration check value".into())
+        }
+    }
+}
+
+impl From<MarkerCheck> for String {
+    fn from(check: MarkerCheck) -> Self {
+        check.0
+    }
+}
+
+/// The shell variable holding the check value.
+const CHECK_VARIABLE: &str = "__sshastra_check";
+
+/// The line typed into a new remote shell when ShellIntegration is on, with
+/// `check` for its markers. The leading space keeps it out of history where
+/// the shell ignores such lines (bash's `ignorespace`, zsh's
+/// `HIST_IGNORE_SPACE`). One line, short enough for any canonical-mode line
+/// buffer. Each supported shell has its own part, run only by that shell;
+/// the last part prints whether one of them set the hook up.
+pub fn injection(check: &MarkerCheck) -> String {
+    [
+        " __sshastra_ready=unsupported; ",
+        CHECK_VARIABLE,
+        "=",
+        check.as_str(),
+        ";",
+        BASH_HOOK,
+        ZSH_HOOK,
+        " printf '\\033]6973;%s\\007' \"$__sshastra_ready\"\r",
+    ]
+    .concat()
+}
+
 // Bash PS0 expands after reading a command and immediately before executing it.
 // Its assignment marks the pending exit status without replacing a DEBUG trap.
 // The history entry supplies the full command, including compound commands. If
 // Bash skipped the entry, never reuse the preceding command from history.
-pub const INJECTION: &str = concat!(
-    " __sshastra_ready=unsupported;",
+const BASH_HOOK: &str = concat!(
     " [ -n \"$BASH_VERSION\" ] && eval '",
     "__sshastra_encode(){ local LC_ALL=C s=$1 o= c i;",
     " for ((i=0;i<${#s};i++)); do c=${s:i:1};",
@@ -36,10 +103,10 @@ pub const INJECTION: &str = concat!(
     " line=$(HISTTIMEFORMAT= builtin history 1); line=${line#*[0-9][*\\ ] };",
     " if ((${#line}<=2700)); then __sshastra_encode \"$line\"; fi; };",
     " __sshastra_prompt(){ local rc=$?;",
-    " if [[ -n ${__sshastra_running-} ]]; then printf \"\\e]6973;end;%d\\a\" \"$rc\"; fi;",
+    " if [[ -n ${__sshastra_running-} ]]; then printf \"\\e]6973;end;%s;%d\\a\" \"$__sshastra_check\" \"$rc\"; fi;",
     " unset __sshastra_running; __sshastra_history=$HISTCMD;",
     " printf \"\\e]7;file://%s%s\\a\" \"$HOSTNAME\" \"$(__sshastra_encode \"$PWD\")\";",
-    " if [[ $__sshastra_ready == ready ]]; then printf \"\\e]6973;prompt\\a\"; fi;",
+    " if [[ $__sshastra_ready == ready ]]; then printf \"\\e]6973;prompt;%s\\a\" \"$__sshastra_check\"; fi;",
     " return \"$rc\"; };",
     " __sshastra_input_prompt(){ local rc=$? marker='\\''\\[\\e]6973;input\\a\\]'\\'';",
     " if [[ $__sshastra_ready == ready && $PS1 != *\"$marker\" ]]; then PS1+=$marker; fi;",
@@ -48,26 +115,28 @@ pub const INJECTION: &str = concat!(
     " PROMPT_COMMAND=(__sshastra_prompt \"${PROMPT_COMMAND[@]}\" __sshastra_input_prompt);",
     " else PROMPT_COMMAND=\"__sshastra_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}\"$'\\''\\n'\\''__sshastra_input_prompt; fi;",
     " if ((BASH_VERSINFO[0]>4 || (BASH_VERSINFO[0]==4 && BASH_VERSINFO[1]>=4))) && shopt -q promptvars; then",
-    " PS0=\"${PS0-}\"'\\''\\e]6973;start;${__sshastra_running:=1};$(__sshastra_command)\\a'\\'';",
+    " PS0=\"${PS0-}\"'\\''\\e]6973;start;${__sshastra_running:=1};${__sshastra_check};$(__sshastra_command)\\a'\\'';",
     " __sshastra_ready=ready; fi';",
+);
+
+const ZSH_HOOK: &str = concat!(
     " [ -n \"$ZSH_VERSION\" ] && eval '",
     "__sshastra_encode(){ emulate -L zsh; setopt extendedglob; local LC_ALL=C s=$1;",
     " printf %s \"${s//(#m)[^-\\/._~A-Za-z0-9]/%${(l:2::0:)$(([##16]#MATCH))}}\"; };",
     " __sshastra_preexec(){ local LC_ALL=C line=$1; __sshastra_running=1;",
-    " printf \"\\e]6973;start;1;\";",
+    " printf \"\\e]6973;start;1;%s;\" \"$__sshastra_check\";",
     " if ((${#line}<=2700)); then __sshastra_encode \"$line\"; fi; printf \"\\a\"; };",
     " __sshastra_prompt(){ local rc=$?;",
-    " if [[ -n ${__sshastra_running-} ]]; then printf \"\\e]6973;end;%d\\a\" \"$rc\"; fi;",
+    " if [[ -n ${__sshastra_running-} ]]; then printf \"\\e]6973;end;%s;%d\\a\" \"$__sshastra_check\" \"$rc\"; fi;",
     " unset __sshastra_running;",
     " printf \"\\e]7;file://%s%s\\a\" \"$HOST\" \"$(__sshastra_encode \"$PWD\")\";",
-    " printf \"\\e]6973;prompt\\a\";",
+    " printf \"\\e]6973;prompt;%s\\a\" \"$__sshastra_check\";",
     " local marker=$'\\''%{\\e]6973;input\\a%}'\\'';",
     " if [[ ! -o promptpercent ]]; then PROMPT=${PROMPT%\"$marker\"};",
     " elif [[ $PROMPT != *\"$marker\" ]]; then PROMPT+=$marker; fi; };",
     " autoload -Uz add-zsh-hook;",
     " add-zsh-hook precmd __sshastra_prompt && add-zsh-hook preexec __sshastra_preexec",
     " && __sshastra_ready=ready';",
-    " printf '\\033]6973;%s\\007' \"$__sshastra_ready\"\r",
 );
 
 /// The OSC payloads printed when the injection finishes.
@@ -91,6 +160,13 @@ pub struct ShellOutput {
     held: Option<Vec<u8>>,
     /// Waiting for the ready marker without hiding ([`Self::expect_ready`]).
     expecting: bool,
+    /// The check value of the hook running in this shell; `None` when it is
+    /// not known (a Durable Terminal whose hook an earlier run typed in),
+    /// when markers are read but no command line is trusted.
+    check: Option<MarkerCheck>,
+    /// The start of a sequence that may be a marker, held back until it
+    /// ends so its check value can be taken out.
+    carry: Vec<u8>,
 }
 
 /// What to show of a chunk of output, and the shell events it reported.
@@ -112,7 +188,28 @@ impl ShellOutput {
         }
     }
 
-    /// Holds back all output until the [`INJECTION`] ready marker: the
+    /// Starts reading a new hook: returns the [`injection`] line to type,
+    /// with a new check value, and hides the output until its ready marker
+    /// ([`Self::hide_until_ready`]).
+    pub fn install_hook(&mut self) -> String {
+        let check = MarkerCheck::random();
+        let line = injection(&check);
+        self.check = Some(check);
+        self.hide_until_ready();
+        line
+    }
+
+    /// The check value of a hook typed in before: a Durable Terminal's
+    /// shell the app attaches to again.
+    pub fn set_check(&mut self, check: Option<MarkerCheck>) {
+        self.check = check;
+    }
+
+    pub fn check(&self) -> Option<&MarkerCheck> {
+        self.check.as_ref()
+    }
+
+    /// Holds back all output until the hook's ready marker: the
     /// screen keeps the prompt the line was typed at, and the cursor goes
     /// back to its start so the next prompt replaces it.
     pub fn hide_until_ready(&mut self) {
@@ -144,17 +241,38 @@ impl ShellOutput {
     }
 
     /// Stops hiding without the marker (the shell never printed it) and
-    /// returns what was held back.
+    /// returns what was held back, with any check value in it masked (the
+    /// echoed hook names it).
     pub fn reveal(&mut self) -> Vec<u8> {
-        self.held.take().unwrap_or_default()
+        let mut held = self.held.take().unwrap_or_default();
+        held.append(&mut self.carry);
+        mask_check(&mut held, self.check.as_ref());
+        held
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Shown {
+        let carried = std::mem::take(&mut self.carry);
+        // Indices into `input`: the held back start of a sequence, then `bytes`.
+        let offset = carried.len();
+        let input = [carried.as_slice(), bytes].concat();
+        let mut out = Vec::with_capacity(input.len());
+        let mut copied = 0;
+        let mut shown_from = None;
         let mut events = Vec::new();
         let mut ready_at = None;
         let mut ready_start = None;
         let awaiting_ready = self.held.is_some() || self.expecting;
-        self.parser.scan(bytes, |end, len, payload| {
+        let Self {
+            parser,
+            charset,
+            integrated,
+            prompt_id,
+            expecting,
+            check,
+            ..
+        } = self;
+        parser.scan(bytes, |end, len, payload| {
+            let at = offset + end;
             if awaiting_ready && ready_at.is_none() {
                 let status = match payload {
                     READY => ShellIntegrationStatus::Available,
@@ -163,28 +281,55 @@ impl ShellOutput {
                 };
                 ready_at = Some(end);
                 ready_start = Some(end as isize - len as isize);
-                self.expecting = false;
-                self.integrated = status == ShellIntegrationStatus::Available;
+                out.extend_from_slice(&input[copied..at]);
+                copied = at;
+                shown_from = Some(out.len());
+                *expecting = false;
+                *integrated = status == ShellIntegrationStatus::Available;
                 events.push(TerminalEvent::ShellIntegration(
                     ShellIntegrationEvent::Availability { status },
                 ));
-            } else if let Some(cwd) = cwd_from_osc(payload) {
-                events.push(TerminalEvent::Cwd(cwd));
-            } else if self.integrated {
-                events.extend(
-                    marker_from_osc(payload, self.charset, &mut self.prompt_id)
-                        .map(TerminalEvent::ShellIntegration),
-                );
+                return;
             }
+            if let Some(cwd) = cwd_from_osc(payload) {
+                events.push(TerminalEvent::Cwd(cwd));
+                return;
+            }
+            if !*integrated {
+                return;
+            }
+            let Some((event, shown)) = read_marker(payload, *charset, prompt_id, check.as_ref())
+            else {
+                return;
+            };
+            // Markers are held back whole, so all of one is in `input`.
+            if let Some(start) = at.checked_sub(len).filter(|&start| start >= copied) {
+                out.extend_from_slice(&input[copied..start]);
+                if let Some(shown) = shown {
+                    out.extend_from_slice(b"\x1b]");
+                    out.extend_from_slice(&shown);
+                    out.push(BEL);
+                }
+                copied = at;
+            }
+            events.extend(event.map(TerminalEvent::ShellIntegration));
         });
-        let output = match (&mut self.held, ready_at) {
-            (None, _) => bytes.to_vec(),
-            (Some(_), Some(end)) => {
+        let hold = self
+            .parser
+            .open_marker_len()
+            .and_then(|len| input.len().checked_sub(len))
+            .filter(|&from| from >= copied)
+            .unwrap_or(input.len());
+        out.extend_from_slice(&input[copied..hold]);
+        self.carry = input[hold..].to_vec();
+        let output = match (&mut self.held, shown_from) {
+            (None, _) => out,
+            (Some(_), Some(from)) => {
                 self.held = None;
-                [b"\r\x1b[K", &bytes[end..]].concat()
+                [b"\r\x1b[K", &out[from..]].concat()
             }
             (Some(held), None) => {
-                held.extend_from_slice(bytes);
+                held.extend_from_slice(&out);
                 Vec::new()
             }
         };
@@ -194,6 +339,41 @@ impl ShellOutput {
             ready_at: ready_start,
         }
     }
+}
+
+/// Masks every check value in `bytes`: `check`, and whatever follows the
+/// check variable's assignment.
+fn mask_check(bytes: &mut [u8], check: Option<&MarkerCheck>) {
+    let assignment = format!("{CHECK_VARIABLE}=");
+    let mut masks = vec![];
+    let mut from = 0;
+    while let Some(found) = find(&bytes[from..], assignment.as_bytes()) {
+        let value = from + found + assignment.len();
+        let len = bytes[value..]
+            .iter()
+            .take(32)
+            .take_while(|b| b.is_ascii_hexdigit())
+            .count();
+        masks.push(value..value + len);
+        from = value + len;
+    }
+    if let Some(check) = check {
+        let check = check.as_str().as_bytes();
+        let mut from = 0;
+        while let Some(found) = find(&bytes[from..], check) {
+            masks.push(from + found..from + found + check.len());
+            from += found + check.len();
+        }
+    }
+    for range in masks {
+        bytes[range].fill(b'*');
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 /// The longest OSC payload kept; longer ones are dropped.
@@ -231,6 +411,20 @@ impl CwdParser {
         let mut found = Vec::new();
         self.scan(bytes, |_, _, payload| found.extend(cwd_from_osc(payload)));
         found
+    }
+
+    /// The length of the unfinished sequence the output so far ends in, if
+    /// it may still be a Shell integration marker.
+    fn open_marker_len(&self) -> Option<usize> {
+        const MARKER: &[u8] = b"6973;";
+        let may_be_marker = |payload: &[u8]| {
+            !self.overflow && (payload.starts_with(MARKER) || MARKER.starts_with(payload))
+        };
+        match self.state {
+            State::Ground => None,
+            State::Esc => Some(self.len),
+            State::Osc | State::OscEsc => may_be_marker(&self.payload).then_some(self.len),
+        }
     }
 
     /// Calls `on_osc(end, len, payload)` for every OSC sequence that ends in
@@ -277,26 +471,61 @@ impl CwdParser {
     }
 }
 
-fn marker_from_osc(
+/// A Shell integration marker the hook prints: its event, if it counts, and
+/// the payload the screen gets instead (`None`: none at all). `None` for a
+/// payload that is not one of these markers, which stays as it is.
+///
+/// With `check` known, a command line is trusted only with that check
+/// value, and prompt and end markers without it are dropped; without it,
+/// markers are read but no command line is trusted.
+fn read_marker(
     payload: &[u8],
     charset: TerminalCharset,
     prompt_id: &mut u64,
-) -> Option<ShellIntegrationEvent> {
+    check: Option<&MarkerCheck>,
+) -> Option<(Option<ShellIntegrationEvent>, Option<Vec<u8>>)> {
     let marker = payload.strip_prefix(b"6973;")?;
-    if marker == b"prompt" {
+    let verified =
+        |given: Option<&[u8]>| check.is_some_and(|c| given == Some(c.as_str().as_bytes()));
+    let counts = |given: Option<&[u8]>| check.is_none() || verified(given);
+    if marker == b"prompt" || marker.starts_with(b"prompt;") {
+        if !counts(marker.strip_prefix(b"prompt;")) {
+            return Some((None, None));
+        }
         *prompt_id += 1;
-        return Some(ShellIntegrationEvent::PromptStart {
+        let event = ShellIntegrationEvent::PromptStart {
             prompt_id: *prompt_id,
-        });
+        };
+        return Some((Some(event), Some(b"6973;prompt".to_vec())));
     }
-    if let Some(command) = marker.strip_prefix(b"start;1;") {
+    if let Some(rest) = marker.strip_prefix(b"start;1;") {
+        let (given, command) = split_check(rest);
         let command_line =
             (!command.is_empty()).then(|| charset.decode_command(&percent_decode(command)));
-        return Some(ShellIntegrationEvent::CommandStart { command_line });
+        let event = ShellIntegrationEvent::CommandStart {
+            command_line,
+            trusted: verified(given),
+        };
+        return Some((Some(event), Some([b"6973;start;1;", command].concat())));
     }
-    let code = marker.strip_prefix(b"end;")?;
-    let exit_code = std::str::from_utf8(code).ok()?.parse().ok()?;
-    Some(ShellIntegrationEvent::CommandEnd { exit_code })
+    let (given, code) = split_check(marker.strip_prefix(b"end;")?);
+    if !counts(given) {
+        return Some((None, None));
+    }
+    let exit_code = std::str::from_utf8(code)
+        .ok()
+        .and_then(|code| code.parse().ok());
+    let event = exit_code.map(|exit_code| ShellIntegrationEvent::CommandEnd { exit_code });
+    Some((event, Some([b"6973;end;", code].concat())))
+}
+
+/// A marker's `<check>;<rest>`; the check value is missing when there is no
+/// `;` (the encoded command line and the exit code never hold one).
+fn split_check(fields: &[u8]) -> (Option<&[u8]>, &[u8]) {
+    match fields.iter().position(|&b| b == b';') {
+        Some(at) => (Some(&fields[..at]), &fields[at + 1..]),
+        None => (None, fields),
+    }
 }
 
 /// The directory in an OSC payload `7;file://host/path`, if it is one.

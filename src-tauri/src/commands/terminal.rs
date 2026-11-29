@@ -59,10 +59,10 @@ use sshastra_core::terminal::tmux::{
 };
 use sshastra_core::terminal::{
     local_shell_command, local_shells, local_wsl_paths, ConnectionState, InTerminalTransfer,
-    LocalPty, LocalShell, LogOptions, OutputBuffer, OutputClock, OutputKind, OutputStatus,
-    SavedTerminalMetadata, ShellCommand, ShellIntegrationEvent, TerminalError, TerminalEvent,
-    TerminalId, TerminalLogs, TerminalOutput, TerminalRegistry, TerminalSettings, TerminalSize,
-    REPORT_CWD,
+    LocalPty, LocalShell, LogOptions, MarkerCheck, OutputBuffer, OutputClock, OutputKind,
+    OutputStatus, SavedTerminalMetadata, ShellCommand, ShellIntegrationEvent, TerminalError,
+    TerminalEvent, TerminalId, TerminalLogs, TerminalOutput, TerminalRegistry, TerminalSettings,
+    TerminalSize, REPORT_CWD,
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{Manager, State, Webview, WebviewWindow};
@@ -254,6 +254,10 @@ pub struct DurableAttach {
     /// in the shell there (`RemoteTerminalOptions::resume_integrated`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     integrated: Option<bool>,
+    /// The check value of the Shell integration hook in its shell
+    /// (`RemoteTerminalOptions::resume_check`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    check: Option<MarkerCheck>,
 }
 
 fn send_json(channel: &Channel<InvokeResponseBody>, message: &impl Serialize) {
@@ -298,13 +302,14 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
             TerminalEvent::OutputGap { missing } => {
                 send_routed_json(&route, &DurableMessage::OutputGap(missing));
             }
-            TerminalEvent::Durable { id, from } => {
+            TerminalEvent::Durable { id, from, check } => {
                 send_routed_json(
                     &route,
                     &DurableMessage::Durable(DurableAttach {
                         id,
                         from,
                         integrated: None,
+                        check,
                     }),
                 );
             }
@@ -571,10 +576,12 @@ pub async fn remote_terminal_open(
                 id,
                 from,
                 integrated,
+                check,
             }) => {
                 options.durable = Some(id);
                 options.resume_from = Some(from);
                 options.resume_integrated = integrated;
+                options.resume_check = check;
             }
             None => options.durable = Some(DurableId::random()),
         }
@@ -591,8 +598,10 @@ pub async fn remote_terminal_open(
             if let Some(metadata) = &observed {
                 metadata.observe(&event);
             }
+            // Only what the hook reported: output can imitate its markers.
             if let TerminalEvent::ShellIntegration(ShellIntegrationEvent::CommandStart {
                 command_line: Some(command),
+                trusted: true,
             }) = &event
             {
                 command_history::record(&reconnect_app, &reconnect_host_id, command);

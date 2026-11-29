@@ -640,7 +640,8 @@ async fn shell_integration_goes_into_the_new_shell_after_a_reconnect() {
     assert_eq!(
         events.marker().await,
         ShellIntegrationEvent::CommandStart {
-            command_line: Some(line.into())
+            command_line: Some(line.into()),
+            trusted: true,
         }
     );
     assert_eq!(
