@@ -60,6 +60,8 @@ export interface Transfer {
   bytesTotal: number;
   filesDone: number;
   filesTotal: number;
+  /** Entries of an uploaded folder its exclude patterns skipped (an excluded folder counts once); absent when none. */
+  excluded?: number;
 }
 
 /** Mirrors `sshastra_core::files::ConflictSide`: one file of a conflict. */

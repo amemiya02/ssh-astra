@@ -109,6 +109,7 @@ impl TransfersState {
         self.queue.set_pack_folders(settings.pack_folders);
         self.queue.set_keep_metadata(settings.keep_metadata);
         self.queue.set_skip_identical(settings.skip_identical);
+        self.queue.set_upload_exclude(&settings.upload_exclude);
         self.queue
             .set_conflict_default(settings.conflict_answer.action());
     }

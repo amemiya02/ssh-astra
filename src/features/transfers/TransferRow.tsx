@@ -68,6 +68,7 @@ export function TransferRow({ transfer, speed, canReveal = false, queuePlace }: 
       if (stalled) parts.unshift(t("transfers.state.stalled"));
       if (transfer.filesTotal > 1)
         parts.push(t("transfers.files", { done: count.format(transfer.filesDone), total: count.format(transfer.filesTotal) }));
+      if (transfer.excluded) parts.push(t("transfers.excluded", { count: transfer.excluded, shown: count.format(transfer.excluded) }));
       if (state.type === "running" && speed !== undefined) parts.push(formatSpeed(speed));
       if (state.type === "running" && left !== null) parts.push(t("transfers.timeLeft", { time: formatDuration(left) }));
       detail = parts.join(" · ");
