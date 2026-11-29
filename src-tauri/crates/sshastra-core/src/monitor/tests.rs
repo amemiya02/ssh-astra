@@ -29,7 +29,7 @@ end
 
 fn parsed(frame: &[u8]) -> Sample {
     match parse_frame(frame).unwrap() {
-        Frame::Snapshot(sample) => sample,
+        Frame::Snapshot(sample) => *sample,
         Frame::Unsupported => panic!("expected snapshot"),
     }
 }
@@ -213,6 +213,15 @@ mod recorded {
     }
 
     pub fn sample(system: Option<&str>, tools: &[(&str, String)]) -> Vec<u8> {
+        sample_with(SAMPLER, system, tools, b"\n")
+    }
+
+    pub fn sample_with(
+        script: &str,
+        system: Option<&str>,
+        tools: &[(&str, String)],
+        request: &[u8],
+    ) -> Vec<u8> {
         let dir = tempfile::tempdir().unwrap();
         for (name, output) in tools {
             let recorded = dir.path().join(format!("{name}.out"));
@@ -221,7 +230,7 @@ mod recorded {
             std::fs::write(
                 &stub,
                 format!(
-                    "#!/bin/sh\n[ \"$LC_ALL\" = C ] || exit 3\ncat '{}'\n",
+                    "#!/bin/sh\n[ \"$LC_ALL\" = C ] || exit 3\n/bin/cat '{}'\n",
                     recorded.display()
                 ),
             )
@@ -230,7 +239,7 @@ mod recorded {
         }
         let mut child = Command::new("/bin/sh")
             .arg("-c")
-            .arg(SAMPLER)
+            .arg(script)
             .arg("sshastra-resource-sampler")
             .args(system)
             .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
@@ -239,14 +248,32 @@ mod recorded {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        child.stdin.take().unwrap().write_all(request).unwrap();
         child.wait_with_output().unwrap().stdout
+    }
+
+    /// Only the process listing, through the real script, as the core reads it.
+    pub fn processes(system: &str, tools: &[(&str, String)]) -> Vec<(u32, ProcessSample)> {
+        let script = format!(
+            "{}\nLC_ALL=C\nexport LC_ALL\nsystem=$1\nsample_processes\n",
+            include_str!("processes.sh")
+        );
+        let output = sample_with(&script, Some(system), tools, b"");
+        output
+            .split(|&byte| byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| {
+                let fields = line.strip_prefix(b"proc ").expect("a proc line");
+                process_line(&String::from_utf8_lossy(fields))
+                    .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(line)))
+            })
+            .collect()
     }
 
     pub fn snapshot(system: Option<&str>, tools: &[(&str, String)]) -> Sample {
         let frame = sample(system, tools);
         match parse_frame(&frame) {
-            Some(Frame::Snapshot(sample)) => sample,
+            Some(Frame::Snapshot(sample)) => *sample,
             _ => panic!("not a snapshot: {}", String::from_utf8_lossy(&frame)),
         }
     }
@@ -427,4 +454,287 @@ fn a_tool_that_fails_gives_no_snapshot() {
         "{}",
         String::from_utf8_lossy(&frame)
     );
+}
+
+const WITH_PROCESSES: &str = "proc 1 12.50 9840 root /sbin/init splash
+proc 4410 100.00 393216 deploy node /srv/app/server.js
+proc 4502 3.00 400 deploy ./a b) --flag
+";
+
+fn with_processes(frame: &[u8], processes: &str) -> Vec<u8> {
+    let frame = std::str::from_utf8(frame).unwrap();
+    frame
+        .replace("end\n", &format!("{processes}end\n"))
+        .into_bytes()
+}
+
+#[test]
+fn processes_use_cpu_time_between_two_samples() {
+    let first = parsed(&with_processes(FIRST, WITH_PROCESSES));
+    let initial = first.snapshot(None);
+    let processes = initial.processes.as_ref().unwrap();
+    assert_eq!(processes.len(), 3);
+    assert_eq!(
+        processes[1],
+        ProcessUsage {
+            pid: 4410,
+            user: "deploy".into(),
+            cpu_percent: None,
+            memory: 393_216 * 1024,
+            command: "node /srv/app/server.js".into(),
+        }
+    );
+    assert_eq!(processes[2].command, "./a b) --flag");
+
+    // Two seconds later: 4410 used 3 s on two cores, 1 used nothing, 4502
+    // shows less time than before (a new process with the same id), 77 is new.
+    let later = "proc 1 12.50 9840 root /sbin/init splash
+proc 4410 103.00 393216 deploy node /srv/app/server.js
+proc 4502 0.50 400 deploy ./other
+proc 77 1.00 10 root \n";
+    let next = parsed(&with_processes(SECOND, later)).snapshot(Some(&first));
+    let cpu: Vec<_> = next
+        .processes
+        .unwrap()
+        .iter()
+        .map(|process| (process.pid, process.cpu_percent))
+        .collect();
+    assert_eq!(
+        cpu,
+        [
+            (1, Some(0.0)),
+            (77, None),
+            (4410, Some(150.0)),
+            (4502, None)
+        ]
+    );
+    assert_eq!(parsed(SECOND).snapshot(Some(&first)).processes, None);
+}
+
+#[test]
+fn process_lines_keep_odd_commands_but_reject_bad_fields() {
+    let mut frame = with_processes(FIRST, "proc 9 1.00 10 root caf");
+    // A command cut inside a character, and a stray control character.
+    frame.splice(frame.len() - 4..frame.len() - 4, *b"\xc3\x01\n");
+    let processes = parsed(&frame).snapshot(None).processes.unwrap();
+    assert_eq!(processes[0].command, "caf\u{fffd}?");
+
+    for bad in [
+        "proc 0 1.00 10 root init\n",
+        "proc -1 1.00 10 root init\n",
+        "proc 9 NaN 10 root init\n",
+        "proc 9 1.00 -10 root init\n",
+        "proc 9 1.00 10\n",
+        "proc 9 1.00 10 root x\nproc 9 1.00 10 root y\n",
+    ] {
+        assert!(
+            parse_frame(&with_processes(FIRST, bad)).is_none(),
+            "{bad:?}"
+        );
+    }
+    let too_many: String = (1..=MAX_PROCESSES + 1)
+        .map(|pid| format!("proc {pid} 0.00 1 root x\n"))
+        .collect();
+    assert!(parse_frame(&with_processes(FIRST, &too_many)).is_none());
+}
+
+#[test]
+fn the_request_line_names_the_sections_asked_for() {
+    assert_eq!(ResourceSections::default().request(), "\n");
+    let sections: ResourceSections = serde_json::from_str(r#"["processes", "processes"]"#).unwrap();
+    assert!(sections.contains(ResourceSection::Processes));
+    assert_eq!(sections.request(), "processes\n");
+    assert!(serde_json::from_str::<ResourceSections>(r#"["shell"]"#).is_err());
+}
+
+#[test]
+fn a_signal_is_a_fixed_name_and_a_process_id() {
+    assert_eq!(
+        signal_command(4410, ProcessSignal::Term).unwrap(),
+        "exec /bin/sh -c 'LC_ALL=C; export LC_ALL; kill -s TERM 4410'"
+    );
+    assert!(signal_command(9, ProcessSignal::Kill)
+        .unwrap()
+        .ends_with("kill -s KILL 9'"));
+    assert!(signal_command(0, ProcessSignal::Term).is_none());
+    assert!(signal_command(u32::MAX, ProcessSignal::Term).is_none());
+    let signals: Vec<ProcessSignal> =
+        serde_json::from_str(r#"["term", "int", "hup", "kill", "stop", "cont"]"#).unwrap();
+    assert_eq!(signals.len(), 6);
+}
+
+#[test]
+fn kill_failures_say_why() {
+    assert!(signal_result(7, 0, b"").is_ok());
+    for message in [
+        &b"sh: 1: kill: Operation not permitted\n"[..],
+        b"bash: line 1: kill: (1) - Operation not permitted\n",
+    ] {
+        assert!(matches!(
+            signal_result(1, 1, message),
+            Err(SignalError::PermissionDenied(1))
+        ));
+    }
+    assert!(matches!(
+        signal_result(7, 1, b"kill: 7: No such process\n"),
+        Err(SignalError::NoSuchProcess(7))
+    ));
+    match signal_result(7, 2, b"kill: something else\n") {
+        Err(SignalError::Failed(message)) => assert_eq!(message, "kill: something else"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn reads_linux_processes_from_proc_and_ps() {
+    use recorded::*;
+
+    let tools = vec![
+        ("cat", include_str!("fixtures/linux/stat.txt").to_owned()),
+        ("ps", include_str!("fixtures/linux/ps.txt").to_owned()),
+        ("getconf", "100\n".to_owned()),
+    ];
+    let processes = processes("linux", &tools);
+    let listed: Vec<_> = processes
+        .iter()
+        .map(|(pid, process)| {
+            (
+                *pid,
+                process.cpu_seconds,
+                process.memory_kib,
+                process.user.as_str(),
+                process.command.as_str(),
+            )
+        })
+        .collect();
+    // ps's own line has no /proc entry and is left out; so is 9999, which ps
+    // did not list.
+    assert_eq!(
+        listed,
+        [
+            (1, 13.85, 9840, "root", "/sbin/init splash"),
+            (2, 0.04, 0, "root", "[kthreadd]"),
+            (
+                612,
+                0.55,
+                8416,
+                "root",
+                "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"
+            ),
+            (
+                2841,
+                56.5,
+                245_760,
+                "postgres",
+                "/usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main"
+            ),
+            (3307, 3.1, 5120, "deploy", "tmux new-session -s work"),
+            (
+                4410,
+                1273.1,
+                393_216,
+                "deploy",
+                "node /srv/app/server.js --port 8080 --name ünïcode"
+            ),
+            (4502, 0.02, 400, "deploy", "./a b) --flag"),
+        ]
+    );
+
+    let fast = replaced(tools, "getconf", "100", "1000");
+    assert_eq!(processes_of(&fast)[3], (2841, 5.65));
+}
+
+#[cfg(unix)]
+fn processes_of(tools: &[(&str, String)]) -> Vec<(u32, f64)> {
+    recorded::processes("linux", tools)
+        .iter()
+        .map(|(pid, process)| (*pid, process.cpu_seconds))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn reads_macos_and_freebsd_processes_from_ps() {
+    use recorded::*;
+
+    let macos = processes(
+        "macos",
+        &[("ps", include_str!("fixtures/macos/ps.txt").to_owned())],
+    );
+    let times: Vec<_> = macos
+        .iter()
+        .map(|(pid, process)| (*pid, process.cpu_seconds))
+        .collect();
+    assert_eq!(
+        times,
+        [
+            (1, 10_044.08),
+            (555, 3_948.67),
+            (558, 272.13),
+            (7443, 88_339.75),
+            (48461, 337_981.68),
+            (51022, 0.04),
+            (51990, 0.0),
+        ]
+    );
+    let (_, server) = &macos[3];
+    assert_eq!(server.user, "_windowserver");
+    assert_eq!(server.memory_kib, 51_168);
+    // Commands are cut to 256 bytes on the Host.
+    assert_eq!(macos[4].1.command.len(), 256);
+    assert_eq!(macos[2].1.command, "/usr/libexec/UserEventAgent (System)");
+
+    // Hand-written in FreeBSD's ps format, including a time with days.
+    let freebsd = processes(
+        "freebsd",
+        &[("ps", include_str!("fixtures/freebsd/ps.txt").to_owned())],
+    );
+    let listed: Vec<_> = freebsd
+        .iter()
+        .map(|(pid, process)| (*pid, process.cpu_seconds, process.user.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (1, 0.04, "root"),
+            (612, 1.37, "root"),
+            (790, 0.12, "root"),
+            (845, 93_784.5, "www"),
+            (1204, 720.0, "postgres"),
+            (1388, 0.02, "deploy"),
+            (1390, 0.0, "deploy"),
+        ]
+    );
+    assert_eq!(freebsd[3].1.command, "nginx: worker process (nginx)");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_sampler_lists_processes_only_when_asked() {
+    use recorded::*;
+
+    let mut tools = macos();
+    tools.push(("ps", include_str!("fixtures/macos/ps.txt").to_owned()));
+    let frame = sample_with(SAMPLER, Some("macos"), &tools, b"processes\n");
+    let Some(Frame::Snapshot(sample)) = parse_frame(&frame) else {
+        panic!("{}", String::from_utf8_lossy(&frame));
+    };
+    assert_eq!(sample.snapshot(None).processes.unwrap().len(), 7);
+    assert_eq!(
+        snapshot(Some("macos"), &tools).snapshot(None).processes,
+        None
+    );
+
+    // A ps that fails leaves the list out rather than the snapshot.
+    let mut tools: Vec<_> = tools
+        .into_iter()
+        .filter(|(name, _)| *name != "ps")
+        .collect();
+    tools.push(("ps", String::new()));
+    let frame = sample_with(SAMPLER, Some("macos"), &tools, b"processes\n");
+    let Some(Frame::Snapshot(sample)) = parse_frame(&frame) else {
+        panic!("{}", String::from_utf8_lossy(&frame));
+    };
+    assert_eq!(sample.snapshot(None).processes, None);
 }

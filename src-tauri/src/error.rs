@@ -6,6 +6,7 @@ use sshastra_core::files::FsError;
 use sshastra_core::forward::ForwardError;
 use sshastra_core::hosts::HostStoreError;
 use sshastra_core::known_hosts::KnownHostsError;
+use sshastra_core::monitor::SignalError;
 use sshastra_core::settings::SettingsError;
 use sshastra_core::snippets::SnippetStoreError;
 use sshastra_core::ssh::durable::DurableUnavailable;
@@ -315,6 +316,18 @@ impl From<ExecError> for CommandError {
             ExecError::Stopped => "stopped",
         };
         Self::new(kind, err)
+    }
+}
+
+impl From<SignalError> for CommandError {
+    fn from(err: SignalError) -> Self {
+        match err {
+            SignalError::Exec(err) => err.into(),
+            SignalError::PermissionDenied(_) => Self::new("permissionDenied", err),
+            SignalError::NoSuchProcess(_) => Self::new("noSuchProcess", err),
+            SignalError::InvalidPid(_) => Self::new("invalidProcess", err),
+            SignalError::Failed(_) => Self::new("signalFailed", err),
+        }
     }
 }
 

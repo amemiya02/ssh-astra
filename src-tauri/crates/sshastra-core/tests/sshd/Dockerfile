@@ -4,7 +4,7 @@
 FROM debian:bookworm-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-server openssh-client socat zsh fish iproute2 tmux lrzsz \
+ && apt-get install -y --no-install-recommends openssh-server openssh-client socat zsh fish iproute2 procps tmux lrzsz \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /run/sshd \
  && rm -f /etc/ssh/ssh_host_*
