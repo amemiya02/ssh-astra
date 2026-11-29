@@ -7,7 +7,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal as XTerm } from "@xterm/xterm";
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { exposeTerminal } from "@/lib/e2e";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { SnippetBar } from "@/features/snippets/SnippetBar";
@@ -67,6 +67,8 @@ import { readCommandError } from "@/lib/ipc/connect";
 import { commandOutlines } from "./command-outline";
 import { saveScreenAsText } from "./screen-save";
 import { screenText } from "./screen-text";
+import { attachOutputTimes, type OutputTimeFormat, type OutputTimes } from "./output-times";
+import { attachTimeColumn } from "./xterm-time-column";
 
 type BroadcastRecipients = ReturnType<Broadcast["capture"]>;
 
@@ -102,9 +104,12 @@ interface XtermViewProps {
    * Link providers it adds report the link under the pointer to `links`, for the menu.
    * While `browse.active`, nothing the backend types for the app (Triggers, Broadcast, dropped paths) may reach the shell.
    * `paste` types text into this Terminal alone as a user paste would (`planPaste`, its confirmation
-   * included), never relayed to Broadcast peers.
+   * included), never relayed to Broadcast peers. A backend that sets `outputTimes` tells `times` when
+   * its output arrived (`times.arrived`, from the Terminal Channel's `outputTime`).
    */
-  attach(xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse, paste: (text: string) => void): () => void;
+  attach(xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse, paste: (text: string) => void, times?: OutputTimes): () => void;
+  /** Its backend reports when output arrived, so the time column (`timeColumn` setting) can show. */
+  outputTimes?: boolean;
   /** The backend's overlays, placed over the screen (above the Snippet bar). */
   children?: ReactNode;
   /** The grid size the backend sets (a tmux pane's), instead of what fits the pane. */
@@ -128,7 +133,7 @@ function appearanceOptions(
  */
 export function XtermView({
   label, active, visible = active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
-  children, fixedSize,
+  children, fixedSize, outputTimes = false,
 }: XtermViewProps) {
   const { t, i18n } = useTranslation();
   const privacy = usePrivacy();
@@ -137,6 +142,10 @@ export function XtermView({
   const paneMenu = useContext(TerminalPaneMenuContext);
   const { prefs, updatePrefs } = useTerminalPrefs();
   const containerRef = useRef<HTMLDivElement>(null);
+  const timeColumnRef = useRef<HTMLDivElement>(null);
+  const timeColumnViewRef = useRef<ReturnType<typeof attachTimeColumn> | null>(null);
+  /** What the time column shows, for the Terminal opening after the layout effects ran. */
+  const timeColumnFormatRef = useRef<OutputTimeFormat | undefined>(undefined);
   const xtermRef = useRef<XTerm | null>(null);
   const applyingPaste = useRef(false);
   const resizerRef = useRef<ReturnType<typeof createScreenResizer> | null>(null);
@@ -205,6 +214,7 @@ export function XtermView({
   });
   const { bar: snippetBar, setShown: showSnippetBar } = useSnippetBar();
   const snippetBarShown = snippetBar.shown && broadcast !== undefined && paneId !== undefined;
+  const timeColumn = outputTimes && prefs.timeColumn !== "off" ? prefs.timeColumn : undefined;
 
   useEffect(() => {
     prefsRef.current = prefs;
@@ -309,6 +319,12 @@ export function XtermView({
   useLayoutEffect(() => {
     resizerRef.current?.fit({ quiet: true });
   }, [snippetBarShown]);
+  // The time column takes its width from the screen the same way.
+  useLayoutEffect(() => {
+    timeColumnFormatRef.current = timeColumn;
+    resizerRef.current?.fit({ quiet: true });
+    timeColumnViewRef.current?.update({ format: timeColumn });
+  }, [timeColumn]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -571,7 +587,11 @@ export function XtermView({
     container.addEventListener("gesturechange", onGestureChange);
     container.addEventListener("gestureend", onGestureEnd);
 
-    const detach = attachRef.current(xterm, links, browse, (text) => requestPaste(text, undefined));
+    const times = attachOutputTimes(xterm);
+    const column = timeColumnRef.current;
+    const timeColumnView = column && attachTimeColumn(xterm, times, column, { format: timeColumnFormatRef.current });
+    timeColumnViewRef.current = timeColumnView;
+    const detach = attachRef.current(xterm, links, browse, (text) => requestPaste(text, undefined), times);
     // After the backend's providers, so a path containing an address stays a path link.
     const addressLinks = attachAddressLinks(xterm, links);
     const wordHighlights = attachWordHighlights(xterm, { suspended: () => findingRef.current });
@@ -624,6 +644,9 @@ export function XtermView({
       manualHighlights.dispose();
       manualHighlightsRef.current = null;
       detach();
+      timeColumnView?.dispose();
+      timeColumnViewRef.current = null;
+      times.dispose();
       renderer.dispose();
       images.disposeTerminal();
       xtermRef.current = null;
@@ -794,13 +817,27 @@ export function XtermView({
             xtermRef.current?.focus();
           }
         }}>
-          <ContextMenuTrigger asChild onContextMenu={onTerminalContextMenu}>
+          <div className="flex h-full w-full">
+            {/* When each row's output arrived; its rows sit level with the screen's (`xterm-time-column.ts`). */}
             <div
-              ref={containerRef}
-              className={cn("h-full w-full py-2 pr-1 pl-3", !prefs.inlineImages && "[&_.xterm-image-layer]:hidden")}
-              aria-label={label}
+              ref={timeColumnRef}
+              hidden={!timeColumn}
+              aria-hidden="true"
+              className="terminal-time-column relative h-full shrink-0 overflow-hidden"
+              style={{
+                fontFamily: prefs.fontFamily,
+                fontSize: prefs.fontSize,
+                "--terminal-time-color": palette.foreground,
+              } as CSSProperties}
             />
-          </ContextMenuTrigger>
+            <ContextMenuTrigger asChild onContextMenu={onTerminalContextMenu}>
+              <div
+                ref={containerRef}
+                className={cn("h-full min-w-0 flex-1 py-2 pr-1 pl-3", !prefs.inlineImages && "[&_.xterm-image-layer]:hidden")}
+                aria-label={label}
+              />
+            </ContextMenuTrigger>
+          </div>
           {(fullMenu || menuLink) && (
             <ContextMenuContent aria-label={t("terminal.menu.label")} onCloseAutoFocus={(event) => {
               event.preventDefault();

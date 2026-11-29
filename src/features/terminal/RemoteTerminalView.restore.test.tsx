@@ -11,6 +11,7 @@ import { appThemes } from "@/theme/themes";
 import { RemoteTerminalView } from "./RemoteTerminalView";
 import { savedScreens } from "./screen-history";
 import { XtermView } from "./XtermView";
+import { attachOutputTimes } from "./output-times";
 
 const notBrowsing = { active: false, onChange: () => ({ dispose() {} }) };
 
@@ -55,7 +56,7 @@ function snapshot(durable?: ScreenSnapshot["durable"]): ScreenSnapshot {
 }
 
 /** Mounts a pane restored after a restart whose saved screen is `saved`; resolves once its Terminal opened. */
-async function restoredPane(paneId: string, saved: ScreenSnapshot, durable?: DurableTerminalRef) {
+async function restoredPane(paneId: string, saved: ScreenSnapshot, durable?: DurableTerminalRef, timed = false) {
   const ipc = vi.mocked(invoke);
   ipc.mockImplementation(async (command) => {
     if (command === "screen_snapshot_load") return saved;
@@ -64,14 +65,16 @@ async function restoredPane(paneId: string, saved: ScreenSnapshot, durable?: Dur
   savedScreens.expect([paneId]);
   const root = createRoot(document.createElement("div"));
   const terminal = new Terminal({ cols: 60, rows: 5, allowProposedApi: true });
+  const times = timed ? attachOutputTimes(terminal) : undefined;
   act(() => root.render(
     <RemoteTerminalView paneId={paneId} host={{ ...host, durableTerminal: true }} durable={durable} onEditHost={() => {}} onClose={() => {}} />,
   ));
   let detach: (() => void) | undefined;
-  await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing, () => {}); });
+  await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing, () => {}, times); });
   await vi.waitFor(() => expect(ipc.mock.calls.some(([command]) => command === "remote_terminal_open")).toBe(true));
   cleanups.push(() => {
     detach?.();
+    times?.dispose();
     terminal.dispose();
     root.unmount();
   });
@@ -81,7 +84,7 @@ async function restoredPane(paneId: string, saved: ScreenSnapshot, durable?: Dur
     const buffer = terminal.buffer.active;
     return Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)!.translateToString(true).trimEnd()).join("\n").trimEnd();
   };
-  return { terminal, onEvent, attach, text };
+  return { terminal, onEvent, attach, text, times };
 }
 
 it("shows a restored pane's last screen, then a line, then its new shell", async () => {
@@ -110,4 +113,33 @@ it("replays a Durable Terminal from its start when the saved screen does not end
   const pane = await restoredPane("restored-other-durable", snapshot(), { id: durableId, from: 12 });
   expect(pane.attach).toEqual({ id: durableId, from: 12 });
   expect(pane.text()).toBe("");
+});
+
+it("gives a restored screen's rows no time, and a new shell's rows the time its output arrived", async () => {
+  const pane = await restoredPane("restored-times", snapshot(), undefined, true);
+  await act(async () => {
+    pane.onEvent.onmessage({ outputTime: 1_700_000_000_000 });
+    pane.onEvent.onmessage(Array.from(new TextEncoder().encode("fresh$ ")));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  await vi.waitFor(() => expect(pane.text()).toContain("fresh$"));
+  const buffer = pane.terminal.buffer.normal;
+  const fresh = Array.from({ length: buffer.length }, (_, line) => line).find((line) => buffer.getLine(line)!.translateToString(true).startsWith("fresh"))!;
+  expect([0, 1, 2].map((line) => pane.times!.timeAt(line))).toEqual([undefined, undefined, undefined]);
+  expect(pane.times!.timeAt(fresh)).toBe(1_700_000_000_000);
+});
+
+it("gives a Durable Terminal's replayed output no time, and its live output after the replay its own", async () => {
+  const pane = await restoredPane("replayed-times", snapshot(), { id: durableId, from: 12 }, true);
+  await act(async () => {
+    pane.onEvent.onmessage({ replaying: true });
+    pane.onEvent.onmessage({ outputTime: 1_000 });
+    pane.onEvent.onmessage(Array.from(new TextEncoder().encode("old output\r\n")));
+    pane.onEvent.onmessage({ replaying: false });
+    pane.onEvent.onmessage({ outputTime: 9_000 });
+    pane.onEvent.onmessage(Array.from(new TextEncoder().encode("live")));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  await vi.waitFor(() => expect(pane.text()).toBe("old output\nlive"));
+  expect([pane.times!.timeAt(0), pane.times!.timeAt(1)]).toEqual([undefined, 9_000]);
 });

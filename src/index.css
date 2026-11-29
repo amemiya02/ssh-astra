@@ -204,6 +204,23 @@
   background: var(--command-mark-color);
 }
 
+/* The time column left of a Terminal (`xterm-time-column.ts`): when each row's output arrived, level with the row; the Terminal's font and foreground are set inline. */
+.terminal-time-column {
+  width: calc(8ch + 0.5rem);
+  pointer-events: none;
+  user-select: none;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in oklch, var(--terminal-time-color) 65%, transparent);
+}
+
+.terminal-time-column .terminal-time-row {
+  position: absolute;
+  left: 0.5rem;
+  right: 0;
+  overflow: hidden;
+}
+
 /* The rows of the command under the pointer, beside its Command mark in the left padding; xterm-screen is its containing block. */
 .xterm .terminal-command-range {
   position: absolute;

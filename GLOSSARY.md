@@ -100,6 +100,10 @@ _Avoid_: Block, cell
 A finished command whose output rows are taken out of the Terminal's screen, leaving its prompt and command line and one labelled row that unfolds it. Search and selection skip the hidden rows; copying its output still gives all of it.
 _Avoid_: Collapsed block
 
+**Time column**:
+A column at a Terminal's left edge, off by default, giving each row the time its output arrived: the time of day, or how long after the command above it started. Rows shown again from a restored, moved or replayed screen have no time.
+_Avoid_: Timestamps, which a Terminal log may add to its lines
+
 **Fix suggestion**:
 A command line (or, for a merge request link, a page) the app offers after a command fails in a common way: a taken port, a push with no upstream branch, a misspelled command or subcommand. Taking it only fills the command line; the user runs it.
 _Avoid_: Quick fix, autocorrect
