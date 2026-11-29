@@ -563,3 +563,46 @@ fn the_document_has_the_adr_shape() {
     }
     assert!(!ids.iter().any(|(_, id)| id == "triggers.rules"));
 }
+
+#[test]
+fn a_backup_file_round_trips_and_a_wrong_passphrase_or_damage_is_refused() {
+    use sshastra_core::sync::backup::{self, BackupError};
+    use sshastra_core::sync::container::ContainerError;
+    let studio = studio();
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("all.sshastra-backup");
+    backup::export_to(&path, PASSPHRASE, &studio.document()).unwrap();
+    assert_eq!(
+        backup::read_from(&path, PASSPHRASE).unwrap(),
+        studio.document()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    assert!(matches!(
+        backup::read_from(&path, "not the passphrase"),
+        Err(BackupError::Container(
+            ContainerError::WrongPassphraseOrDamaged
+        ))
+    ));
+    let mut bytes = std::fs::read(&path).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0x10;
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(matches!(
+        backup::read_from(&path, PASSPHRASE),
+        Err(BackupError::Container(
+            ContainerError::WrongPassphraseOrDamaged
+        ))
+    ));
+    let big = dir.path().join("big.sshastra-backup");
+    let file = std::fs::File::create(&big).unwrap();
+    file.set_len(container::MAX_FILE_SIZE as u64 + 1).unwrap();
+    assert!(matches!(
+        backup::read_from(&big, PASSPHRASE),
+        Err(BackupError::Container(ContainerError::TooLarge))
+    ));
+}

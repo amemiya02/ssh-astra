@@ -232,19 +232,27 @@ fn delete_saved_hosts(
 ) -> CommandResult<HostTree> {
     let mut seen = HashSet::new();
     ids.retain(|id| seen.insert(id.clone()));
-    let tree = hosts.edit(|store| {
-        let tree = store.delete_hosts(&ids)?;
-        for id in &ids {
-            if let Err(error) = history.clear(id) {
-                log::warn!(
-                    "Could not remove Command history for a deleted Host: {:?}",
-                    error.kind()
-                );
-            }
-        }
-        Ok(tree)
-    })?;
+    let tree = hosts.edit(|store| Ok(store.delete_hosts(&ids)?))?;
+    forget_deleted_hosts(forwards, connections, vault, history, ids);
+    Ok(tree)
+}
+
+/// Lets go of everything kept for Hosts that are no longer saved: Command
+/// history, Port forwards, held Connections and saved credentials.
+pub(super) fn forget_deleted_hosts(
+    forwards: &ForwardsState,
+    connections: &ConnectionsState,
+    vault: &Vault,
+    history: &CommandHistory,
+    ids: Vec<HostId>,
+) {
     for id in &ids {
+        if let Err(error) = history.clear(id) {
+            log::warn!(
+                "Could not remove Command history for a deleted Host: {:?}",
+                error.kind()
+            );
+        }
         forwards.forwarder.forget_host(id);
         connections.release(id);
     }
@@ -255,7 +263,6 @@ fn delete_saved_hosts(
             let _ = vault.clear(id).await;
         }
     });
-    Ok(tree)
 }
 
 /// Every Group and Host, siblings in display order.

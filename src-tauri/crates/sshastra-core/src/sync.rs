@@ -2,6 +2,7 @@
 //! container, the sync document, the item-by-item merge, which settings are
 //! portable, and restoring a Backup.
 
+pub mod backup;
 pub mod container;
 pub mod document;
 pub mod merge;

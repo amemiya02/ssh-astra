@@ -38,6 +38,16 @@ impl CommandError {
         Self::new("notOpen", "the File panel's SFTP session is closed")
     }
 
+    /// A Backup restore whose opened file was discarded or already restored.
+    pub fn backup_not_open() -> Self {
+        Self::new("backupNotOpen", "the Backup is no longer open")
+    }
+
+    /// A Backup file problem; `kind` names it for the UI.
+    pub fn backup(kind: &'static str, err: impl ToString) -> Self {
+        Self::new(kind, err)
+    }
+
     pub fn window_closed() -> Self {
         Self::new("windowClosed", "the Window closed")
     }
