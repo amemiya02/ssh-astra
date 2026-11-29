@@ -1,7 +1,9 @@
 /**
  * Builds the Durable Terminal helper as static Linux executables (ADR 0004):
  * `pnpm helper:build [x86_64|aarch64 ...]` (both by default) writes
- * `src-tauri/crates/sshastra-terminal-helper/dist/sshastra-terminal-<arch>`.
+ * `src-tauri/crates/sshastra-terminal-helper/dist/sshastra-terminal-<arch>`,
+ * and `dist/SHA256SUMS` (`sha256sum` format) for every helper in `dist/`,
+ * which the release check holds the built app to.
  *
  * Linking uses `rust-lld` and the musl C runtime that ships with Rust's musl
  * targets, so no C cross-toolchain is needed on Linux or macOS. Each target
@@ -9,7 +11,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, chmodSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -62,6 +64,15 @@ for (const arch of arches.length > 0 ? arches : Object.keys(machines)) {
   const out = join(dist, `sshastra-terminal-${arch}`);
   copyFileSync(built, out);
   chmodSync(out, 0o755);
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
-  console.log(`${out}: ${bytes.length} bytes, sha256 ${sha256}`);
+  console.log(`${out}: ${bytes.length} bytes`);
 }
+
+let sums = "";
+for (const arch of Object.keys(machines)) {
+  const name = `sshastra-terminal-${arch}`;
+  if (!existsSync(join(dist, name))) continue;
+  const sha256 = createHash("sha256").update(readFileSync(join(dist, name))).digest("hex");
+  sums += `${sha256}  ${name}\n`;
+}
+writeFileSync(join(dist, "SHA256SUMS"), sums);
+process.stdout.write(sums);

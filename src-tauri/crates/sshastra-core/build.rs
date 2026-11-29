@@ -1,9 +1,12 @@
 //! Embeds the Durable Terminal helpers (ADR 0004) when `pnpm helper:build`
 //! has put them in the helper crate's `dist/` (or the directory named by
 //! `SSHASTRA_TERMINAL_HELPER_DIR`). A build without them reports Durable
-//! Terminal as not included.
+//! Terminal as not included. Each helper's SHA-256 is written in beside its
+//! bytes, so the release check can find both in the app executable.
 
 use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
 
 const ARCHES: [&str; 2] = ["x86_64", "aarch64"];
 
@@ -22,12 +25,16 @@ fn main() {
         let constant = arch.to_uppercase();
         let value = match file.canonicalize() {
             Ok(path) if path.is_file() => {
-                format!("Some(include_bytes!({:?}))", path.display().to_string())
+                let sha256: [u8; 32] = Sha256::digest(std::fs::read(&path).unwrap()).into();
+                format!(
+                    "Some((include_bytes!({:?}), {sha256:?}))",
+                    path.display().to_string()
+                )
             }
             _ => "None".to_owned(),
         };
         generated.push_str(&format!(
-            "pub(super) const {constant}: Option<&[u8]> = {value};\n"
+            "pub(super) const {constant}: Option<(&[u8], [u8; 32])> = {value};\n"
         ));
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
