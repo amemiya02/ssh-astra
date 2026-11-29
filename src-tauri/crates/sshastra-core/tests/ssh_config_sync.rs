@@ -4,7 +4,7 @@ use sshastra_core::forward::{ForwardDraft, ForwardKind};
 use sshastra_core::hosts::{diff_open_ssh, HostDraft, HostStore};
 use sshastra_core::ssh::ConnectionSettings;
 use sshastra_core::ssh_config::{read_user_config, ParseContext};
-use sshastra_core::ssh_config_export::{ConfigExport, INCLUDE_LINE};
+use sshastra_core::ssh_config_export::{generate, ConfigExport, INCLUDE_LINE};
 
 #[test]
 fn changing_user_config_updates_linked_hosts_and_offers_new_aliases() {
@@ -315,4 +315,76 @@ fn a_linked_host_keeps_leaving_its_user_to_its_group_until_the_config_changes_it
     .unwrap();
     store.sync_open_ssh(&read()).unwrap();
     assert_eq!(store.resolve(&linked.id).unwrap().host.user, "bob");
+}
+
+#[test]
+fn a_remote_forward_on_port_zero_in_the_user_config_syncs_as_an_automatic_port() {
+    let home = tempfile::tempdir().unwrap();
+    let ssh = home.path().join(".ssh");
+    fs::create_dir(&ssh).unwrap();
+    let source = ssh.join("config");
+    let read = || {
+        read_user_config(
+            home.path(),
+            &ParseContext {
+                local_user: "tester".into(),
+            },
+        )
+        .unwrap()
+    };
+    let remote_ports = |store: &HostStore| -> Vec<(u16, u16)> {
+        store.list()[0]
+            .forwards
+            .iter()
+            .filter_map(|rule| match rule.kind {
+                ForwardKind::Remote {
+                    bind_port,
+                    local_port,
+                    ..
+                } => Some((bind_port, local_port)),
+                _ => None,
+            })
+            .collect()
+    };
+    fs::write(&source, "Host app\n RemoteForward 0 localhost:3000\n").unwrap();
+    let mut store = HostStore::open(home.path().join("hosts.json")).unwrap();
+
+    store.import_open_ssh(read()).unwrap();
+    assert_eq!(remote_ports(&store), [(0, 3000)]);
+    let id = store.list()[0].forwards[0].id.clone();
+
+    // Unchanged in the config: the same rule, still automatic.
+    fs::write(
+        &source,
+        "Host app\n RemoteForward 0 localhost:3000\n RemoteForward 9000 localhost:3001\n",
+    )
+    .unwrap();
+    store.sync_open_ssh(&read()).unwrap();
+    assert_eq!(remote_ports(&store), [(0, 3000), (9000, 3001)]);
+    assert_eq!(store.list()[0].forwards[0].id, id);
+
+    // A Host with the same rules in the managed fragment writes it back as
+    // OpenSSH reads it (linked Hosts stay in the user's own file).
+    let mut copy: HostDraft =
+        serde_json::from_value(serde_json::to_value(&store.list()[0]).unwrap()).unwrap();
+    copy.name = "App copy".into();
+    let copy = store.upsert(None, copy).unwrap();
+    for rule in store.list()[0].forwards.clone() {
+        let draft = ForwardDraft {
+            label: rule.label,
+            auto_start: rule.auto_start,
+            kind: rule.kind,
+        };
+        store.save_forward(&copy.id, None, draft).unwrap();
+    }
+    let fragment = generate(
+        store.list(),
+        &Default::default(),
+        &ConnectionSettings::default(),
+    )
+    .text;
+    assert!(
+        fragment.contains("    RemoteForward localhost:0 localhost:3000\n"),
+        "{fragment}"
+    );
 }

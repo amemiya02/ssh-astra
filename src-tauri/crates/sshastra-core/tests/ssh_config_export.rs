@@ -34,6 +34,9 @@ fn a_fragment_can_be_read_by_openssh_without_connecting() {
         json!({"type":"remote","bindAddress":"localhost","bindPort":3001,"localHost":"127.0.0.1","localPort":81}),
         json!({"type":"dynamic","bindAddress":"127.0.0.1","bindPort":3002}),
         json!({"type":"http","bindAddress":"127.0.0.1","bindPort":3003}),
+        json!({"type":"remote","bindAddress":"localhost","bindPort":0,"localHost":"127.0.0.1","localPort":3005}),
+        json!({"type":"local","bindAddress":"127.0.0.1","bindPort":0,"remoteHost":"web","remotePort":3006}),
+        json!({"type":"dynamic","bindAddress":"127.0.0.1","bindPort":0}),
     ] {
         let mut fields = fields.as_object().unwrap().clone();
         fields.insert("autoStart".into(), true.into());
@@ -81,6 +84,18 @@ fn a_fragment_can_be_read_by_openssh_without_connecting() {
     assert!(fragment
         .text
         .contains("    DynamicForward 127.0.0.1:3002\n"));
+    assert!(fragment
+        .report
+        .issues
+        .iter()
+        .any(|issue| issue.reason == ExportIssue::AutomaticPortForward));
+    // The server chooses a remote forward's port 0; OpenSSH refuses one for
+    // a local or SOCKS forward, so those are left out.
+    assert!(fragment
+        .text
+        .contains("    RemoteForward localhost:0 127.0.0.1:3005\n"));
+    assert!(!fragment.text.contains("3006"));
+    assert!(!fragment.text.contains("DynamicForward 127.0.0.1:0"));
     assert!(!fragment.text.contains("3003"));
     assert!(!fragment.text.contains("3004"));
 
@@ -96,6 +111,7 @@ fn a_fragment_can_be_read_by_openssh_without_connecting() {
         "identitiesonly yes",
         "forwardagent yes",
         "serveraliveinterval 0",
+        "remoteforward [localhost]:0 [127.0.0.1]:3005",
     ] {
         assert!(
             output.lines().any(|line| line == expected),

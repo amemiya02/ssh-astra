@@ -15,7 +15,7 @@ const host = (id: string, forwards: string[]): Host => ({
   groupId: null,
   forwards: forwards.map(rule),
 });
-const running = (hostId: string, forwardId: string): ForwardEvent => ({ hostId, forwardId, status: { state: "running" } });
+const running = (hostId: string, forwardId: string): ForwardEvent => ({ hostId, forwardId, status: { state: "running", port: 8080 } });
 
 describe("hostsWithForwards", () => {
   it("lists only Hosts with rules, counting the running ones", () => {

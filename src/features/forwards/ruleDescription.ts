@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import { privateAddress } from "@/features/workspace/privacy-mode";
-import { hostPort, parsePort, shownBindAddress, type ForwardFormValues } from "./forwardForm";
+import { hostPort, parseListenPort, parsePort, shownBindAddress, type ForwardFormValues } from "./forwardForm";
 import { forwardKind } from "./kinds";
 
 /** Stands for a field the user has not filled in (or not validly) yet. */
@@ -15,16 +15,21 @@ function audience(address: string): "loopback" | "any" | "address" {
 }
 
 /**
- * One or two sentences saying what the rule in the editor does, as it stands while the user
- * types: where it listens, where connections go, and who can connect. A field not filled in
- * yet shows as `…`. Privacy mode shows the addresses' stand-ins.
+ * A few sentences saying what the rule in the editor does, as it stands while the user types:
+ * where it listens, where connections go, who chooses an automatic port, and who can connect.
+ * A field not filled in yet shows as `…`. Privacy mode shows the addresses' stand-ins.
  */
 export function describeForwardRule(values: ForwardFormValues, t: TFunction, privacyMode = false): string {
   const kind = forwardKind(values.type);
   const bindAddress = values.bindAddress.trim() || kind.defaultBindAddress;
   const address = (host: string) => privateAddress(host, privacyMode);
   const port = (text: string) => String(parsePort(text) ?? missing);
-  const from = hostPort(address(shownBindAddress(bindAddress)), port(values.bindPort));
+  const listenPort = parseListenPort(values);
+  const automatic = listenPort === 0;
+  const from = hostPort(
+    address(shownBindAddress(bindAddress)),
+    automatic ? t("forwards.automaticPort") : String(listenPort ?? missing),
+  );
   const targetHost = values.targetHost.trim();
   const to =
     !targetHost && parsePort(values.targetPort) === null
@@ -33,5 +38,7 @@ export function describeForwardRule(values: ForwardFormValues, t: TFunction, pri
   const who = audience(bindAddress);
   const main = t(kind.description, { from, to });
   const reach = t(`forwards.description.audience.${kind.listensOn}.${who}`, { address: address(bindAddress) });
-  return t("forwards.description.sentences", { main, reach });
+  if (!automatic) return t("forwards.description.sentences", { main, reach });
+  const chooser = t(`forwards.description.automatic.${kind.listensOn}`);
+  return t("forwards.description.sentencesAutomatic", { main, automatic: chooser, reach });
 }

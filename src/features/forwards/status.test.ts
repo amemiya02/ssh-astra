@@ -26,10 +26,10 @@ const host = (id: string, forwards: PortForward[] = []): Host => ({
   groupId: null,
   forwards,
 });
-const running = (hostId: string, forwardId: string): ForwardEvent => ({
+const running = (hostId: string, forwardId: string, port = 15432): ForwardEvent => ({
   hostId,
   forwardId,
-  status: { state: "running" },
+  status: { state: "running", port },
 });
 
 describe("activeConnections", () => {
@@ -92,6 +92,10 @@ describe("forwardStatusText", () => {
     expect(forwardStatusText(socks, en(), true)).toBe("SOCKS localhost:1080");
   });
 
+  it("shows the port an automatic rule got while it runs", () => {
+    expect(forwardStatusText(rule("a", 0), en(), false, 50123)).toBe("localhost:50123 → db:5432");
+  });
+
   it("shows an HTTP CONNECT proxy and its listening port", () => {
     const http: PortForward = { id: "h", label: "", autoStart: false, type: "http", bindAddress: "127.0.0.1", bindPort: 8080 };
     expect(forwardStatusText(http, en())).toBe("HTTP CONNECT localhost:8080");
@@ -101,8 +105,8 @@ describe("forwardStatusText", () => {
 describe("runningRules", () => {
   it("pairs each running forward with its Host and saved rule", () => {
     const db = host("db", [rule("d1", 15432), rule("d2", 15433)]);
-    expect(runningRules([running("db", "d2"), running("db", "missing")], [db])).toEqual([
-      { host: db, rule: db.forwards[1] },
+    expect(runningRules([running("db", "d2", 15433), running("db", "missing")], [db])).toEqual([
+      { host: db, rule: db.forwards[1], port: 15433 },
     ]);
   });
 });

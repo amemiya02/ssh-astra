@@ -5,7 +5,7 @@ import { createForwardsStore, runningForwards, statusOf, type ForwardsApi } from
 const running = (forwardId: string, hostId = "h1"): ForwardEvent => ({
   hostId,
   forwardId,
-  status: { state: "running" },
+  status: { state: "running", port: 8080 },
 });
 
 function fakeApi(overrides: Partial<ForwardsApi> = {}) {
@@ -30,7 +30,7 @@ describe("forwards store", () => {
     const failures: string[] = [];
     const store = createForwardsStore(api, (failure) => failures.push(failure));
     await store.getState().watch();
-    expect(statusOf(store.getState(), "a")).toEqual({ state: "running" });
+    expect(statusOf(store.getState(), "a")).toEqual({ state: "running", port: 8080 });
 
     push({ hostId: "h1", forwardId: "b", status: { state: "failed", reason: "port 80 on 127.0.0.1 is already in use" } });
     push({ hostId: "h1", forwardId: "a", status: { state: "stopped" } });

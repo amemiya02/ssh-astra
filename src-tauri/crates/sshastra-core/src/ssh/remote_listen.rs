@@ -157,6 +157,12 @@ impl RemoteListener {
         self.incoming.recv().await
     }
 
+    /// The port the server listens on: the one asked for, or the one it
+    /// chose when asked for port 0.
+    pub(crate) fn port(&self) -> u16 {
+        u16::try_from(self.port).unwrap_or(0)
+    }
+
     pub(crate) fn connection(&self) -> &Arc<Connection> {
         &self.connection
     }

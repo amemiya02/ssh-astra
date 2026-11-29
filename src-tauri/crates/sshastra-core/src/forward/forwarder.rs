@@ -26,7 +26,11 @@ const CONNECTION_CHECK: Duration = Duration::from_secs(1);
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum ForwardStatus {
     Stopped,
-    Running,
+    /// Listening on `port`: the rule's own, or the one this machine (or, for
+    /// a remote forward, the server) chose for a rule whose port is 0.
+    Running {
+        port: u16,
+    },
     /// It could not start, or stopped by itself; `reason` is for the user.
     Failed {
         reason: String,
@@ -361,7 +365,7 @@ impl Inner {
             drop(state);
             let status = match &event.status {
                 ForwardStatus::Stopped => "stopped",
-                ForwardStatus::Running => "running",
+                ForwardStatus::Running { .. } => "running",
                 ForwardStatus::Failed { .. } => "failed",
             };
             log::info!(
@@ -465,6 +469,7 @@ impl Start {
         entry.restore &= matches!(opened, Err(ForwardError::ConnectionLost));
         let result = match opened {
             Ok(opened) => {
+                let port = opened.port();
                 let finished = Finished {
                     inner: Arc::downgrade(&self.inner),
                     id: self.rule.id.clone(),
@@ -474,7 +479,7 @@ impl Start {
                     let failure = opened.run().await;
                     finished.fail(failure);
                 });
-                entry.status = ForwardStatus::Running;
+                entry.status = ForwardStatus::Running { port };
                 entry.running = Some(Running {
                     connection: connection.clone(),
                     task,
@@ -626,6 +631,16 @@ async fn open(connection: Arc<Connection>, kind: &ForwardKind) -> Result<Opened,
 }
 
 impl Opened {
+    /// The port it listens on, as bound (or granted by the server).
+    fn port(&self) -> u16 {
+        match self {
+            Opened::Local { listener, .. } | Opened::Proxy { listener, .. } => {
+                listener.local_addr().map_or(0, |address| address.port())
+            }
+            Opened::Remote { listener, .. } => listener.port(),
+        }
+    }
+
     /// Serves the rule until aborted. Returns why it stopped by itself.
     async fn run(self) -> RunFailure {
         match self {

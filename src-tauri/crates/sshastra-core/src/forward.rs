@@ -58,6 +58,10 @@ impl fmt::Display for ForwardId {
 /// `ssh -L [bind:]port:host:hostport`, `-R [bind:]port:host:hostport` and
 /// `-D [bind:]port` map one-to-one onto `local`, `remote` and `dynamic`
 /// (`bindAddress` blank for the defaults, which [`ForwardDraft`] fills in).
+///
+/// A `bindPort` of 0 is an automatic port: this machine (or, for a remote
+/// forward, the server) chooses one each time the rule starts, and the
+/// running state ([`ForwardStatus::Running`]) says which.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -135,29 +139,13 @@ impl ForwardDraft {
     /// The rule, trimmed and checked; `Err` names the first invalid field.
     pub(crate) fn into_forward(self, id: ForwardId) -> Result<PortForward, &'static str> {
         let mut kind = self.kind;
-        let (bind_address, bind_port, default_bind) = match &mut kind {
-            ForwardKind::Local {
-                bind_address,
-                bind_port,
-                ..
-            }
-            | ForwardKind::Dynamic {
-                bind_address,
-                bind_port,
-            }
-            | ForwardKind::Http {
-                bind_address,
-                bind_port,
-            } => (bind_address, *bind_port, LOOPBACK),
-            ForwardKind::Remote {
-                bind_address,
-                bind_port,
-                ..
-            } => (bind_address, *bind_port, REMOTE_LOOPBACK),
+        // A bind port of 0 is an automatic port (see [`ForwardKind`]).
+        let (bind_address, default_bind) = match &mut kind {
+            ForwardKind::Local { bind_address, .. }
+            | ForwardKind::Dynamic { bind_address, .. }
+            | ForwardKind::Http { bind_address, .. } => (bind_address, LOOPBACK),
+            ForwardKind::Remote { bind_address, .. } => (bind_address, REMOTE_LOOPBACK),
         };
-        if bind_port == 0 {
-            return Err("bindPort");
-        }
         *bind_address = match bind_address.trim() {
             "" => default_bind.to_owned(),
             other => other.to_owned(),

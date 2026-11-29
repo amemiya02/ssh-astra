@@ -750,7 +750,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   const connectingHeld = useConnections((s) => s.connecting);
   const running = useMemo(() => runningForwards({ states: forwardStates }), [forwardStates]);
   const connected = useMemo(() => activeConnections(connectedHosts(state), running, hosts, held), [state, running, hosts, held]);
-  const forwards = runningRules(running, hosts).map(({ rule }) => forwardStatusText(rule, t, privacyMode));
+  const forwards = runningRules(running, hosts).map(({ rule, port }) => forwardStatusText(rule, t, privacyMode, port));
   const reconnecting = reconnectingHosts(state);
   // "Connect only" Hosts can be disconnected from the palette.
   const heldHosts = useMemo(() => hosts.filter((host) => held.includes(host.id)), [hosts, held]);
