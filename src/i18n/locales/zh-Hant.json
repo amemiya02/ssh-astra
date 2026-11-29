@@ -1676,6 +1676,9 @@
     "shellIntegration": {
       "disabled": "設定中已關閉 Shell 整合。",
       "unsupported": "目前的 shell 不支援整合。請使用已啟用提示字元展開的 bash 4.4 以上版本、zsh 或 fish 3.0 以上版本。",
+      "restricted": "受限 shell 中無法使用 Shell 整合，因此沒有向它輸入任何內容。",
+      "multiplexer": "在 tmux、screen 或其他全螢幕程式中無法使用 Shell 整合，因此沒有向 shell 輸入任何內容。",
+      "noPrompt": "Shell 沒有及時顯示提示字元，無法使用 Shell 整合，因此沒有向它輸入任何內容。",
       "timedOut": "Shell 未回應，無法使用整合功能。"
     },
     "starting": "正在啟動 shell…",

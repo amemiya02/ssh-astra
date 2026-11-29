@@ -6,7 +6,10 @@
 //!   adds a prompt hook that reports `$PWD` with OSC 7
 //!   (`ESC ] 7 ; file://host/percent-encoded-path BEL`) before every prompt,
 //!   and emits private OSC command and prompt markers. Other shells report
-//!   that these markers are unsupported. fish's ready and prompt markers say
+//!   that these markers are unsupported, and inside tmux or screen no shell
+//!   sets the hook up. Nothing is typed at all into a login shell the
+//!   [`LoginShell`] probe does not find usable, or one whose output left a
+//!   full-screen program on ([`ShellScreen`]). fish's ready and prompt markers say
 //!   it is fish ([`ShellSyntax`]), so lines the app types later use its
 //!   syntax.
 //!   The nonprinting `input` marker follows the primary prompt itself and is
@@ -91,6 +94,8 @@ pub fn injection(check: &MarkerCheck) -> String {
         CHECK_VARIABLE,
         "=",
         check,
+        "; ",
+        POSIX_MULTIPLEXER,
         "';",
         BASH_HOOK,
         ZSH_HOOK,
@@ -98,19 +103,25 @@ pub fn injection(check: &MarkerCheck) -> String {
         CHECK_VARIABLE,
         " ",
         check,
-        ";",
+        "; if [ -n \"$TMUX$STY\" ]; set -g __sshastra_ready multiplexer; else;",
         FISH_HOOK,
+        " end';",
         " printf '\\033]6973;%s\\007' \"$__sshastra_ready\"\r",
     ]
     .concat()
 }
+
+/// Inside tmux or screen (whose shells keep running after the app leaves,
+/// and whose screens the app cannot hide output on) no hook is set up; the
+/// ready marker says why. Each shell's hook checks the same variables.
+const POSIX_MULTIPLEXER: &str = "[ -z \"$TMUX$STY\" ] || __sshastra_ready=multiplexer";
 
 // Bash PS0 expands after reading a command and immediately before executing it.
 // Its assignment marks the pending exit status without replacing a DEBUG trap.
 // The history entry supplies the full command, including compound commands. If
 // Bash skipped the entry, never reuse the preceding command from history.
 const BASH_HOOK: &str = concat!(
-    " [ -n \"$BASH_VERSION\" ] && eval '",
+    " [ -n \"$BASH_VERSION\" ] && [ -z \"$TMUX$STY\" ] && eval '",
     "__sshastra_encode(){ local LC_ALL=C s=$1 o= c i;",
     " for ((i=0;i<${#s};i++)); do c=${s:i:1};",
     " case $c in [-/._~A-Za-z0-9]) o+=$c;; *) printf -v c %%%02X \"'\\''$c\"; o+=$c;; esac;",
@@ -137,7 +148,7 @@ const BASH_HOOK: &str = concat!(
 );
 
 const ZSH_HOOK: &str = concat!(
-    " [ -n \"$ZSH_VERSION\" ] && eval '",
+    " [ -n \"$ZSH_VERSION\" ] && [ -z \"$TMUX$STY\" ] && eval '",
     "__sshastra_encode(){ emulate -L zsh; setopt extendedglob; local LC_ALL=C s=$1;",
     " printf %s \"${s//(#m)[^-\\/._~A-Za-z0-9]/%${(l:2::0:)$(([##16]#MATCH))}}\"; };",
     " __sshastra_preexec(){ local LC_ALL=C line=$1; __sshastra_running=1;",
@@ -160,7 +171,8 @@ const ZSH_HOOK: &str = concat!(
 // command line to `fish_preexec`. The prompt function is wrapped to append the
 // `input` marker; a wrapper already there (a hook typed in again) is kept.
 // `__sshastra_status` sets `$status` for the lines typed later
-// ([`ShellSyntax::Fish`]). Ends inside the `eval` string the injection opens.
+// ([`ShellSyntax::Fish`]). Runs inside the `eval` string and the `else`
+// branch the injection opens.
 const FISH_HOOK: &str = concat!(
     " function __sshastra_preexec --on-event fish_preexec; set -g __sshastra_running 1;",
     " set -l line $argv[1]; test (string length -- \"$line\") -le 2700; or set line \"\";",
@@ -174,13 +186,14 @@ const FISH_HOOK: &str = concat!(
     " functions -q __sshastra_fish_prompt; or functions -c fish_prompt __sshastra_fish_prompt;",
     " function fish_prompt; __sshastra_fish_prompt; printf \"\\e]6973;input\\a\"; end;",
     " function __sshastra_status; return $argv[1]; end;",
-    " set -g __sshastra_ready \"ready;fish\"';",
+    " set -g __sshastra_ready \"ready;fish\";",
 );
 
 /// The OSC payloads printed when the injection finishes.
 const READY: &[u8] = b"6973;ready";
 const READY_FISH: &[u8] = b"6973;ready;fish";
 const UNSUPPORTED: &[u8] = b"6973;unsupported";
+const MULTIPLEXER: &[u8] = b"6973;multiplexer";
 
 /// The syntax of the shell a hook runs in, for the lines the app types into
 /// it later (a directory to change to, the post-login command).
@@ -195,6 +208,144 @@ pub enum ShellSyntax {
 /// Typed into the Terminal (visibly) to make the shell report its directory
 /// once, when ShellIntegration is off or the shell is not bash, zsh or fish.
 pub const REPORT_CWD: &str = " printf '\\033]7;file://%s%s\\007' \"$(hostname)\" \"$PWD\"\r";
+
+/// What the login shell probe found out about a Host's login shell, before
+/// anything is typed into a new shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginShell {
+    /// A shell that reads the hook line: bash, zsh, fish 3.0+, or another
+    /// POSIX shell (which the hook tells it does not support).
+    Usable,
+    /// A restricted shell, which cannot change directory.
+    Restricted,
+    /// Not a shell the app can identify (a network device's command line,
+    /// csh, fish before 3.0), or the Host ran no command.
+    Unsupported,
+}
+
+impl LoginShell {
+    /// Run with `Connection::exec`, so by the login shell itself. Every
+    /// shell the hook supports reads it; fish before 3.0 cannot parse `&&`,
+    /// csh stops at the unset variable, a restricted shell refuses `cd`.
+    pub const PROBE: &'static str =
+        "printf 'sshastra-shell;%s\\n' \"$FISH_VERSION\"; cd / && printf 'sshastra-free\\n'";
+
+    /// Reads the probe's output (whatever else the login printed around it).
+    pub fn from_probe(output: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(output);
+        let mut lines = text.lines().map(|line| line.trim_end_matches('\r'));
+        let Some(fish) = lines.find_map(|line| line.strip_prefix("sshastra-shell;")) else {
+            return Self::Unsupported;
+        };
+        let major = fish
+            .split('.')
+            .next()
+            .and_then(|major| major.parse::<u32>().ok());
+        if !fish.is_empty() && major.is_none_or(|major| major < 3) {
+            return Self::Unsupported;
+        }
+        if lines.any(|line| line == "sshastra-free") {
+            Self::Usable
+        } else {
+            Self::Restricted
+        }
+    }
+}
+
+/// Follows a new shell's output for a full-screen program left on: a login
+/// that starts tmux or screen (or a menu) switches to the alternate screen.
+#[derive(Debug, Default)]
+pub struct ShellScreen {
+    alternate: bool,
+    state: ScreenState,
+}
+
+#[derive(Debug, Default)]
+enum ScreenState {
+    #[default]
+    Ground,
+    Esc,
+    /// Inside `CSI`: whether it is a private (`?`) one, its parameters so
+    /// far, and whether anything else showed up in it.
+    Csi {
+        private: bool,
+        params: Vec<u32>,
+        other: bool,
+    },
+}
+
+/// The private modes that switch to the alternate screen.
+const ALTERNATE_SCREEN_MODES: [u32; 3] = [47, 1047, 1049];
+
+impl ShellScreen {
+    pub fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.state = match (std::mem::take(&mut self.state), b) {
+                (_, ESC) => ScreenState::Esc,
+                (ScreenState::Ground, _) => ScreenState::Ground,
+                (ScreenState::Esc, b'[') => ScreenState::Csi {
+                    private: false,
+                    params: vec![0],
+                    other: false,
+                },
+                (ScreenState::Esc, _) => ScreenState::Ground,
+                (
+                    ScreenState::Csi {
+                        private,
+                        mut params,
+                        other,
+                    },
+                    b,
+                ) => match b {
+                    b'?' if params == [0] && !private => ScreenState::Csi {
+                        private: true,
+                        params,
+                        other,
+                    },
+                    b'0'..=b'9' => {
+                        if let Some(last) = params.last_mut() {
+                            *last = last.saturating_mul(10).saturating_add(u32::from(b - b'0'));
+                        }
+                        ScreenState::Csi {
+                            private,
+                            params,
+                            other,
+                        }
+                    }
+                    b';' if params.len() < 16 => {
+                        params.push(0);
+                        ScreenState::Csi {
+                            private,
+                            params,
+                            other,
+                        }
+                    }
+                    0x40..=0x7e => {
+                        if private && !other && matches!(b, b'h' | b'l') {
+                            let alternate = params
+                                .iter()
+                                .any(|mode| ALTERNATE_SCREEN_MODES.contains(mode));
+                            if alternate {
+                                self.alternate = b == b'h';
+                            }
+                        }
+                        ScreenState::Ground
+                    }
+                    _ => ScreenState::Csi {
+                        private,
+                        params,
+                        other: true,
+                    },
+                },
+            };
+        }
+    }
+
+    /// Whether the output so far left the alternate screen on.
+    pub fn full_screen(&self) -> bool {
+        self.alternate
+    }
+}
 
 use super::{ShellIntegrationEvent, ShellIntegrationStatus, TerminalCharset, TerminalEvent};
 
@@ -344,6 +495,7 @@ impl ShellOutput {
                 let status = match payload {
                     READY | READY_FISH => ShellIntegrationStatus::Available,
                     UNSUPPORTED => ShellIntegrationStatus::Unsupported,
+                    MULTIPLEXER => ShellIntegrationStatus::Multiplexer,
                     _ => return,
                 };
                 if status == ShellIntegrationStatus::Available {

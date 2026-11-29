@@ -68,6 +68,27 @@ RUN apt-get update \
 # An unsupported interactive shell for Shell integration tests.
 RUN useradd -m -s /bin/dash dashuser && echo 'dashuser:testpass' | chpasswd
 
+# Where Shell integration types nothing (all passwords testpass):
+# `deviceuser`'s login shell is a network device style command line that
+# answers every line, and every `-c` command, with an error; `rbashuser`'s
+# is the restricted bash; `muxuser`'s login starts tmux; `lateuser`'s login
+# shows its prompt only after 6 s.
+RUN printf '%s\n' '#!/bin/sh' \
+      'if [ "$1" = -c ]; then echo "% Invalid input"; exit 1; fi' \
+      'printf "router> "' \
+      'while IFS= read -r line; do printf "%% Invalid input\nrouter> "; done' \
+      > /usr/local/bin/devicecli \
+ && chmod 755 /usr/local/bin/devicecli \
+ && useradd -m -s /usr/local/bin/devicecli deviceuser && echo 'deviceuser:testpass' | chpasswd \
+ && useradd -m -s /bin/rbash rbashuser && echo 'rbashuser:testpass' | chpasswd \
+ && useradd -m -s /bin/bash muxuser && echo 'muxuser:testpass' | chpasswd \
+ && printf '%s\n' "PS1='\\u@\\h:\\w\\$ '" '[ -n "$TMUX" ] || exec tmux new-session' \
+      > /home/muxuser/.bash_profile \
+ && chown muxuser:muxuser /home/muxuser/.bash_profile \
+ && useradd -m -s /bin/bash lateuser && echo 'lateuser:testpass' | chpasswd \
+ && printf '%s\n' 'sleep 6' "PS1='\\u@\\h:\\w\\$ '" > /home/lateuser/.bash_profile \
+ && chown lateuser:lateuser /home/lateuser/.bash_profile
+
 # Key login for tester with the public keys of the fixtures in keys/ (all
 # test-only; id_ed25519_unauthorized is deliberately left out).
 COPY --chown=tester:tester --chmod=600 keys/authorized_keys /home/tester/.ssh/authorized_keys

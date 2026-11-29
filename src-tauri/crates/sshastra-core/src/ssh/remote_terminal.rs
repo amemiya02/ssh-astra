@@ -10,7 +10,10 @@
 //!
 //! With ShellIntegration on ([`RemoteTerminalOptions::shell_integration`]),
 //! every shell it starts, the first and each after a reconnect, gets the
-//! prompt hook typed in. It reports the current directory and shell markers.
+//! prompt hook typed in at its first prompt. It reports the current directory
+//! and shell markers. A shell that shows no prompt in time, runs inside tmux
+//! or screen, or whose login shell is restricted or not one the app can
+//! identify gets nothing typed in, and the Terminal says why.
 //! The configured post-login command runs in each new shell after startup.
 //! A split Terminal also changes to its inherited directory in its first shell.
 //! After a reconnect the new shell restores the last reported directory.
@@ -43,16 +46,17 @@ use super::durable::{
 use super::progress::HopProgress;
 use super::shell::ShellEvent;
 use super::{
-    shell_quote, BoxFuture, ConnectError, ConnectStage, Connection, Prompter, RemoteShell,
+    shell_quote, BoxFuture, ConnectError, ConnectStage, Connection, ExecLimits, Prompter,
+    RemoteShell,
 };
 use crate::hosts::Host;
 use crate::terminal::tmux::client::{ResumeStart, TmuxClient};
 use crate::terminal::tmux::{PaneId, Piece, TmuxEvent, TmuxReply, TmuxSession, TmuxView};
 use crate::terminal::{
-    ConnectionState, IdlePrompt, InTerminalTransfer, MarkerCheck, OutputBuffer, OutputDecoder,
-    OutputFlow, Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, ShellSyntax,
-    Terminal, TerminalBackspace, TerminalCharset, TerminalError, TerminalEvent, TerminalSize,
-    TransferFilter, TransferStep,
+    ConnectionState, IdlePrompt, InTerminalTransfer, LoginShell, MarkerCheck, OutputBuffer,
+    OutputDecoder, OutputFlow, Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput,
+    ShellScreen, ShellSyntax, Terminal, TerminalBackspace, TerminalCharset, TerminalError,
+    TerminalEvent, TerminalSize, TransferFilter, TransferStep,
 };
 use sshastra_terminal_helper::protocol::Welcome;
 
@@ -357,6 +361,7 @@ impl RemoteTerminal {
             ),
             tmux_ask_session: false,
             tmux_deadline: None,
+            login_shell: None,
         };
         match shell {
             Some(shell) => {
@@ -812,8 +817,12 @@ async fn attach_durable(
 /// How long output must pause at what looks like a prompt (not after a
 /// newline) before sending startup input.
 const PROMPT_QUIET: Duration = Duration::from_millis(150);
-/// The longest wait for that prompt before sending startup input.
+/// The longest wait for that prompt before sending startup input. Without
+/// one by then, the ShellIntegration hook is not typed in.
 const PROMPT_WAIT: Duration = Duration::from_secs(5);
+/// The longest the login shell probe ([`LoginShell::PROBE`]) may take.
+const PROBE_LIMITS: ExecLimits =
+    ExecLimits::within(Duration::from_secs(5)).with_output_limit(16 * 1024);
 /// How long output is hidden waiting for the hook's ready marker.
 const READY_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long tmux control mode may take to start after the line that
@@ -824,6 +833,9 @@ const TMUX_RESUME_WAIT: Duration = Duration::from_secs(8);
 enum Startup {
     /// Waiting for the shell's first prompt.
     Waiting(Waiting),
+    /// At the first prompt, waiting for the login shell probe's answer
+    /// before typing the hook in.
+    Probing(Waiting),
     /// The hook is typed in; output is hidden until its ready marker or this deadline.
     InstallingHook(Instant),
     /// Startup input has been sent, or none was configured.
@@ -834,6 +846,8 @@ struct Waiting {
     started: Instant,
     /// When output last arrived, if its last byte was not a newline.
     at_prompt: Option<Instant>,
+    /// Whether the output so far left a full-screen program on.
+    screen: ShellScreen,
 }
 
 impl Default for Waiting {
@@ -841,15 +855,72 @@ impl Default for Waiting {
         Self {
             started: Instant::now(),
             at_prompt: None,
+            screen: ShellScreen::default(),
         }
     }
 }
 
 impl Waiting {
     fn saw(&mut self, output: &[u8]) {
+        self.screen.feed(output);
         if let Some(&last) = output.last() {
             self.at_prompt = (last != b'\n').then(Instant::now);
         }
+    }
+
+    /// Whether output has paused at what looks like a prompt, rather than
+    /// the wait running out.
+    fn at_prompt(&self) -> bool {
+        self.at_prompt
+            .is_some_and(|at| at + PROMPT_QUIET <= Instant::now())
+    }
+
+    /// Whether to type the ShellIntegration hook into this shell, given what
+    /// the login shell probe said (`None` while it has not answered).
+    fn hook(&self, login_shell: Option<LoginShell>) -> Option<Hook> {
+        let skip = |status| Some(Hook::Skip(status));
+        if !self.at_prompt() {
+            return skip(ShellIntegrationStatus::NoPrompt);
+        }
+        if self.screen.full_screen() {
+            return skip(ShellIntegrationStatus::Multiplexer);
+        }
+        match login_shell? {
+            LoginShell::Usable => Some(Hook::Type),
+            LoginShell::Restricted => skip(ShellIntegrationStatus::Restricted),
+            LoginShell::Unsupported => skip(ShellIntegrationStatus::Unsupported),
+        }
+    }
+}
+
+/// Whether a new shell gets the ShellIntegration hook.
+enum Hook {
+    Type,
+    /// Nothing is typed in, for this reason.
+    Skip(ShellIntegrationStatus),
+}
+
+/// Asks the login shell what it is ([`LoginShell::PROBE`]) on a Connection
+/// of its own channel; stopped when dropped.
+struct Probe(tokio::task::JoinHandle<LoginShell>);
+
+impl Probe {
+    fn start(connection: Arc<Connection>) -> Self {
+        Self(tokio::spawn(async move {
+            match connection.exec(LoginShell::PROBE, PROBE_LIMITS).await {
+                Ok(output) => LoginShell::from_probe(&output.stdout),
+                Err(e) => {
+                    log::info!("login shell probe failed: {e}");
+                    LoginShell::Unsupported
+                }
+            }
+        }))
+    }
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -863,6 +934,7 @@ impl Startup {
                         .map_or(latest, |at| (at + PROMPT_QUIET).min(latest)),
                 )
             }
+            Startup::Probing(_) => None,
             Startup::InstallingHook(until) => Some(*until),
             Startup::Ready => None,
         }
@@ -990,6 +1062,9 @@ struct Runner {
     tmux_ask_session: bool,
     /// Until when control mode may take to start after the attach line.
     tmux_deadline: Option<Instant>,
+    /// What the login shell probe found, kept for the shells after a
+    /// reconnect; not kept when it found nothing usable.
+    login_shell: Option<LoginShell>,
 }
 
 impl Runner {
@@ -1167,6 +1242,18 @@ impl Runner {
         } else {
             Startup::Ready
         };
+        // Asked at once, while the shell starts, unless an earlier shell of
+        // this Terminal (the same Host) already answered.
+        let mut login_shell = self.login_shell;
+        let mut probe =
+            (self.integration && login_shell.is_none() && matches!(startup, Startup::Waiting(_)))
+                .then(|| self.connection())
+                .flatten()
+                .map(Probe::start);
+        // No Connection to ask on: the shell is ending anyway.
+        if probe.is_none() && login_shell.is_none() {
+            login_shell = Some(LoginShell::Unsupported);
+        }
         // Where a new screen should start replaying a new Durable Terminal:
         // after its hidden startup, at the hook's ready marker.
         let mut replay_from = 0;
@@ -1193,7 +1280,7 @@ impl Runner {
                 biased;
                 event = next_shell_event(&mut self.given_back, &mut self.shell_events), if !paused => match event {
                     Some(ShellEvent::Output(bytes)) => {
-                        if let Startup::Waiting(waiting) = &mut startup {
+                        if let Startup::Waiting(waiting) | Startup::Probing(waiting) = &mut startup {
                             waiting.saw(&bytes);
                         }
                         let at = self.raw;
@@ -1357,26 +1444,41 @@ impl Runner {
                         None => {}
                     }
                 }
-                () = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
-                    if matches!(startup, Startup::Waiting(_)) && self.integration {
-                        let _ = shell.write(output.install_hook().as_bytes());
-                        startup = Startup::InstallingHook(Instant::now() + READY_TIMEOUT);
-                    } else {
-                        if matches!(startup, Startup::InstallingHook(_)) {
-                            // The shell never printed the marker: show what it did.
-                            self.show(decoder.decode(output.reveal(), false));
-                            self.report_integration(ShellIntegrationStatus::TimedOut);
-                        }
-                        self.finish_startup(
-                            shell,
-                            post_login.as_deref(),
-                            std::mem::take(&mut typed),
-                            false,
-                            ShellSyntax::Posix,
-                        );
-                        startup = Startup::Ready;
-                        self.announce_durable(replay_from, None);
+                answer = async { (&mut probe.as_mut().expect("probing").0).await }, if probe.is_some() => {
+                    probe = None;
+                    login_shell = Some(answer.unwrap_or(LoginShell::Unsupported));
+                    // A failed probe may do better on the next Connection.
+                    self.login_shell = login_shell.filter(|&shell| shell != LoginShell::Unsupported);
+                    if let Startup::Probing(waiting) = &startup {
+                        let hook = waiting.hook(login_shell).expect("the probe answered");
+                        startup = self.start_hook(hook, shell, output, post_login.as_deref(), &mut typed, replay_from);
                     }
+                },
+                () = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
+                    startup = match std::mem::replace(&mut startup, Startup::Ready) {
+                        Startup::Waiting(waiting) if self.integration => match waiting.hook(login_shell) {
+                            Some(hook) => self.start_hook(hook, shell, output, post_login.as_deref(), &mut typed, replay_from),
+                            None => Startup::Probing(waiting),
+                        },
+                        startup => {
+                            if matches!(startup, Startup::InstallingHook(_)) {
+                                // The shell never printed the marker: show what it
+                                // did. It is not known what reads what is typed.
+                                self.show(decoder.decode(output.reveal(), false));
+                                self.report_integration(ShellIntegrationStatus::TimedOut);
+                                self.split_startup_cwd = None;
+                            }
+                            self.finish_startup(
+                                shell,
+                                post_login.as_deref(),
+                                std::mem::take(&mut typed),
+                                false,
+                                ShellSyntax::Posix,
+                            );
+                            self.announce_durable(replay_from, None);
+                            Startup::Ready
+                        }
+                    };
                 },
                 () = tokio::time::sleep_until(self.tmux_deadline.unwrap_or_else(Instant::now)), if self.tmux_deadline.is_some() => {
                     self.tmux_deadline = None;
@@ -1654,6 +1756,47 @@ impl Runner {
         self.transfer
             .as_ref()
             .is_some_and(TransferFilter::is_active)
+    }
+
+    /// Types the ShellIntegration hook into a new shell at its first
+    /// prompt, or, when it should not get one, says why and ends its
+    /// startup without typing anything the user did not ask for: the
+    /// post-login command and what the user typed meanwhile still go.
+    fn start_hook(
+        &mut self,
+        hook: Hook,
+        shell: &mut Shell,
+        output: &mut ShellOutput,
+        post_login: Option<&[u8]>,
+        typed: &mut Vec<u8>,
+        replay_from: u64,
+    ) -> Startup {
+        match hook {
+            Hook::Type => {
+                let _ = shell.write(output.install_hook().as_bytes());
+                Startup::InstallingHook(Instant::now() + READY_TIMEOUT)
+            }
+            Hook::Skip(status) => {
+                log::info!("Shell integration not typed in: {status:?}");
+                self.report_integration(status);
+                self.split_startup_cwd = None;
+                self.finish_startup(
+                    shell,
+                    post_login,
+                    std::mem::take(typed),
+                    false,
+                    ShellSyntax::Posix,
+                );
+                self.announce_durable(replay_from, None);
+                Startup::Ready
+            }
+        }
+    }
+
+    /// The Connection the current shell runs on.
+    fn connection(&self) -> Option<Arc<Connection>> {
+        let connection = self.active_connection.borrow();
+        connection.as_ref()?.1.upgrade()
     }
 
     fn report_integration(&mut self, status: ShellIntegrationStatus) {
