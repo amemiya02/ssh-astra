@@ -3245,3 +3245,152 @@ async fn clearing_the_action_after_the_queue_runs_nothing() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(ran.lock().unwrap().is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Speed limit.
+
+const KIB: u64 = 1024;
+
+#[tokio::test(start_paused = true)]
+async fn running_transfers_share_the_speed_limit() {
+    let h = Harness::new();
+    h.queue.set_speed_limit(64 * KIB);
+    h.local.dir("/up");
+    h.remote.dir("/down");
+    let mut ids = Vec::new();
+    for i in 0..2 {
+        h.local
+            .file(&format!("/up/{i}"), vec![i as u8; 100 * KIB as usize]);
+        ids.push(h.upload(&format!("/up/{i}"), "/"));
+    }
+    h.remote.file("/down/2", vec![2; 100 * KIB as usize]);
+    ids.push(h.download("/down/2", "/"));
+
+    let started = tokio::time::Instant::now();
+    h.until_for("the limited transfers", Duration::from_secs(60), |all| {
+        all.iter().all(|t| t.state == TransferState::Done)
+    })
+    .await;
+    // 300 KiB through a shared 64 KiB/s cannot take less than 300 / 64 s.
+    assert!(
+        started.elapsed() >= Duration::from_secs_f64(300.0 / 64.0),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(h.remote.read("/1"), Some(vec![1; 100 * KIB as usize]));
+    assert_eq!(h.local.read("/2"), Some(vec![2; 100 * KIB as usize]));
+    for id in ids {
+        assert!(!states_of(&h, id).contains(&TransferState::Stalled));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_folders_files_in_flight_together_share_the_speed_limit() {
+    let h = Harness::new();
+    h.queue.set_concurrency(4);
+    h.queue.set_speed_limit(32 * KIB);
+    h.local.dir("/site");
+    for i in 0..4 {
+        h.local
+            .file(&format!("/site/{i}"), vec![i as u8; 40 * KIB as usize]);
+    }
+
+    let started = tokio::time::Instant::now();
+    let id = h.upload("/site", "/");
+    h.until_for("the folder", Duration::from_secs(60), |all| {
+        all[0].state == TransferState::Done
+    })
+    .await;
+    assert!(started.elapsed() >= Duration::from_secs(160 / 32));
+    assert_eq!(h.remote.tree("/site"), h.local.tree("/site"));
+    assert_eq!(h.transfer(id).bytes_done, 160 * KIB);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_packed_upload_keeps_to_the_speed_limit() {
+    let h = Harness::new();
+    let placed = Arc::new(Notify::new());
+    placed.notify_one();
+    *h.remote.packed_publish.lock().unwrap() = Some(placed);
+    h.queue.set_speed_limit(16 * KIB);
+    h.local.dir("/many");
+    for i in 0..40 {
+        h.local
+            .file(&format!("/many/{i}"), vec![7; 2 * KIB as usize]);
+    }
+
+    let started = tokio::time::Instant::now();
+    let id = h.upload("/many", "/");
+    h.until_for("the archive", Duration::from_secs(60), |all| {
+        all[0].state == TransferState::Done
+    })
+    .await;
+    // 80 KiB of file contents at 16 KiB/s.
+    assert!(
+        started.elapsed() >= Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(h.transfer(id).files_done, 40);
+}
+
+#[tokio::test(start_paused = true)]
+async fn changing_the_speed_limit_applies_to_running_transfers_at_once() {
+    let h = Harness::new();
+    h.queue.set_speed_limit(4 * KIB);
+    h.local.file("/big", vec![3; 1024 * KIB as usize]);
+
+    let id = h.upload("/big", "/");
+    h.until("bytes to move", |all| all[0].bytes_done > 0).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    // At 4 KiB/s this would take over four minutes.
+    let raised = tokio::time::Instant::now();
+    h.queue.set_speed_limit(1024 * KIB);
+    h.until_for("the raised limit", Duration::from_secs(5), |all| {
+        all[0].state == TransferState::Done
+    })
+    .await;
+    assert!(
+        raised.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        raised.elapsed()
+    );
+
+    // A lowered limit holds the next transfer back; turning it off frees it.
+    h.local.file("/big2", vec![4; 1024 * KIB as usize]);
+    h.queue.set_speed_limit(0);
+    let second = h.upload("/big2", "/");
+    h.queue.set_speed_limit(4 * KIB);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(
+        h.transfer(second).bytes_done <= 48 * KIB,
+        "{}",
+        h.transfer(second).bytes_done
+    );
+    h.queue.set_speed_limit(0);
+    h.until_state(second, TransferState::Done).await;
+    assert_eq!(h.remote.read("/big2"), Some(vec![4; 1024 * KIB as usize]));
+    assert!(!states_of(&h, id).contains(&TransferState::Stalled));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transfer_held_back_by_a_low_speed_limit_is_not_stalled() {
+    let h = Harness::new();
+    h.queue.set_concurrency(10);
+    h.queue.set_speed_limit(KIB);
+    let ids: Vec<_> = (0..10)
+        .map(|i| {
+            h.local.file(&format!("/f{i}"), vec![1; 16 * KIB as usize]);
+            h.upload(&format!("/f{i}"), "/")
+        })
+        .collect();
+    tokio::time::sleep(3 * STALL_AFTER).await;
+    for id in &ids {
+        assert_eq!(h.transfer(*id).state, TransferState::Running);
+    }
+    h.queue.set_speed_limit(0);
+    h.until_settled().await;
+    for id in ids {
+        assert!(!states_of(&h, id).contains(&TransferState::Stalled));
+    }
+}
