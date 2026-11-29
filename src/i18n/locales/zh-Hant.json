@@ -70,6 +70,17 @@
         "failed": "失敗",
         "unconfirmed": "未確認",
         "protected": "受保護的路徑"
+      },
+      "restore": {
+        "open": "還原…",
+        "title": "還原之前的檔案？",
+        "description": "本次寫入前儲存在 {{host}} 上的副本（{{time}}）將取代該路徑上現在的檔案。",
+        "confirm": "還原",
+        "cancel": "取消",
+        "done": "已還原 {{path}}。",
+        "notConnected": "請先連線 {{host}}，然後重試。",
+        "notFound": "這份備份已不在 Host 上。",
+        "failed": "無法還原該檔案。"
       }
     }
   },

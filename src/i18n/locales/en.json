@@ -70,6 +70,17 @@
         "failed": "Failed",
         "unconfirmed": "Unconfirmed",
         "protected": "Protected path"
+      },
+      "restore": {
+        "open": "Restore…",
+        "title": "Restore the earlier file?",
+        "description": "The copy saved on {{host}} before this write ({{time}}) replaces the file now at this path.",
+        "confirm": "Restore",
+        "cancel": "Cancel",
+        "done": "Restored {{path}}.",
+        "notConnected": "Connect to {{host}}, then try again.",
+        "notFound": "This backup is no longer on the Host.",
+        "failed": "Could not restore the file."
       }
     }
   },

@@ -1,6 +1,10 @@
+use std::collections::BTreeMap;
+use std::io::Cursor;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
-use std::time::{Duration, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use sshastra_core::agent::{
@@ -8,10 +12,16 @@ use sshastra_core::agent::{
     OpenTerminal, ReadError, ReadTarget, ReviewOutcome, TerminalOrigin, TerminalScreen,
     TerminalStatus, WritePreview,
 };
-use sshastra_core::agent::{dispatch_recording, AgentActivityLog};
-use sshastra_core::files::{FileEntry, FileKind};
+use sshastra_core::agent::{
+    dispatch_recording, restore_backup, AgentActivityLog, BackedUpWrite, BackupId, BACKUPS_KEPT,
+    BACKUP_DAYS,
+};
+use sshastra_core::files::{
+    FileEntry, FileKind, FileReader, FileStat, FileWriter, FsError, FsResult, RemoteFs,
+};
 use sshastra_core::ssh::BoxFuture;
 use sshastra_core::terminal::TerminalId;
+use tokio::io::AsyncWrite;
 
 struct TestBackend<F> {
     snapshot: F,
@@ -31,6 +41,8 @@ struct TestBackend<F> {
     current_files: Mutex<Vec<(String, Result<CurrentFile, ReadError>)>>,
     /// The path and preview the last write review showed.
     reviewed: Mutex<Option<(String, Value)>>,
+    /// Approved writes go to this Host's files, backed up as the app does.
+    host: Option<Arc<MemoryHost>>,
 }
 
 impl<F> TestBackend<F> {
@@ -50,6 +62,7 @@ impl<F> TestBackend<F> {
             link_during_approval: None,
             current_files: Mutex::new(Vec::new()),
             reviewed: Mutex::new(None),
+            host: None,
         }
     }
 }
@@ -121,7 +134,8 @@ impl<F: Fn() -> Vec<OpenTerminal> + Send + Sync> AgentBackend for TestBackend<F>
     ) -> BoxFuture<'a, Result<ApprovedFileWrite<'a>, ReviewOutcome>> {
         assert_eq!(target.host_name, "Build");
         assert_eq!(self.permission, AgentPermission::Approval);
-        *self.reviewed.lock().unwrap() = Some((path, serde_json::to_value(preview).unwrap()));
+        *self.reviewed.lock().unwrap() =
+            Some((path.clone(), serde_json::to_value(preview).unwrap()));
         Box::pin(async move {
             match self.file_approval {
                 Some(ReviewOutcome::Written) => {
@@ -133,6 +147,20 @@ impl<F: Fn() -> Vec<OpenTerminal> + Send + Sync> AgentBackend for TestBackend<F>
                     }
                     let write: ApprovedFileWrite<'_> = Box::new(move |bytes, _, publication| {
                         Box::pin(async move {
+                            if let Some(host) = &self.host {
+                                let fs: Arc<dyn RemoteFs> = host.clone();
+                                return match BackedUpWrite::prepare(
+                                    fs,
+                                    &path,
+                                    &bytes,
+                                    SystemTime::now(),
+                                )
+                                .await
+                                {
+                                    Ok(stage) => stage.publish(&|| true, &publication).await,
+                                    Err(_) => ReviewOutcome::WriteFailed,
+                                };
+                            }
                             publication.start();
                             *self.written.lock().unwrap() = Some(bytes);
                             if self.lose_publication_reply {
@@ -1160,4 +1188,452 @@ async fn a_destination_that_cannot_be_read_is_never_offered_for_approval() {
     .await;
     assert_eq!(reply, json!({"outcome":"writeFailed"}));
     assert!(reviewed.is_none());
+}
+
+/// Path to contents and permission bits.
+type Files = BTreeMap<String, (Vec<u8>, u32)>;
+
+/// A Host's files in memory.
+struct MemoryHost {
+    files: Arc<Mutex<Files>>,
+    dirs: Mutex<BTreeMap<String, u32>>,
+    /// Refuses to create the backup folder, as a full or read-only home would.
+    refuse_backups: AtomicBool,
+}
+
+const BACKUP_FOLDER: &str = "/home/tester/.sshastra/agent-backups";
+
+impl MemoryHost {
+    fn new(files: &[(&str, &[u8])]) -> Arc<Self> {
+        let dirs = ["/", "/home", "/home/tester", "/sample"]
+            .into_iter()
+            .map(|dir| (dir.to_owned(), 0o755))
+            .collect();
+        let files = files
+            .iter()
+            .map(|(path, bytes)| (path.to_string(), (bytes.to_vec(), 0o640)))
+            .collect();
+        Arc::new(Self {
+            files: Arc::new(Mutex::new(files)),
+            dirs: Mutex::new(dirs),
+            refuse_backups: AtomicBool::new(false),
+        })
+    }
+
+    fn file(&self, path: &str) -> Option<(Vec<u8>, u32)> {
+        self.files.lock().unwrap().get(path).cloned()
+    }
+
+    fn dir_mode(&self, path: &str) -> Option<u32> {
+        self.dirs.lock().unwrap().get(path).copied()
+    }
+
+    /// Names of the files directly in `dir`.
+    fn names_in(&self, dir: &str) -> Vec<String> {
+        self.files
+            .lock()
+            .unwrap()
+            .keys()
+            .filter_map(|path| path.strip_prefix(&format!("{dir}/")))
+            .filter(|name| !name.contains('/'))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn backups(&self) -> usize {
+        self.names_in(BACKUP_FOLDER)
+            .iter()
+            .filter(|name| name.ends_with(".json"))
+            .count()
+    }
+
+    fn parent_exists(&self, path: &str) -> bool {
+        let parent = match path.rsplit_once('/') {
+            Some(("", _)) => "/",
+            Some((parent, _)) => parent,
+            None => return false,
+        };
+        self.dirs.lock().unwrap().contains_key(parent)
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.files.lock().unwrap().contains_key(path)
+            || self.dirs.lock().unwrap().contains_key(path)
+    }
+
+    fn writer(&self, path: &str) -> FileWriter {
+        Box::new(MemoryWriter {
+            files: self.files.clone(),
+            path: path.to_owned(),
+            buffer: Vec::new(),
+        })
+    }
+}
+
+struct MemoryWriter {
+    files: Arc<Mutex<Files>>,
+    path: String,
+    buffer: Vec<u8>,
+}
+
+impl AsyncWrite for MemoryWriter {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        self.buffer.extend_from_slice(data);
+        Poll::Ready(Ok(data.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let mut files = self.files.lock().unwrap();
+        let mode = files.get(&self.path).map_or(0o644, |(_, mode)| *mode);
+        files.insert(self.path.clone(), (self.buffer.clone(), mode));
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl RemoteFs for MemoryHost {
+    fn home(&self) -> BoxFuture<'_, FsResult<String>> {
+        Box::pin(async { Ok("/home/tester".to_owned()) })
+    }
+
+    fn canonicalize<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<String>> {
+        Box::pin(async move { Ok(path.to_owned()) })
+    }
+
+    fn list_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<Vec<FileEntry>>> {
+        Box::pin(async move {
+            if !self.dirs.lock().unwrap().contains_key(path) {
+                return Err(FsError::NotFound(path.to_owned()));
+            }
+            Ok(self
+                .names_in(path)
+                .into_iter()
+                .map(|name| FileEntry {
+                    name,
+                    kind: FileKind::File,
+                    size: 0,
+                    size_unknown: false,
+                    modified: None,
+                    permissions: None,
+                    uid: None,
+                    gid: None,
+                    link_target: None,
+                })
+                .collect())
+        })
+    }
+
+    fn stat<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<FileStat>> {
+        self.lstat(path)
+    }
+
+    fn lstat<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<FileStat>> {
+        Box::pin(async move {
+            if let Some((bytes, mode)) = self.file(path) {
+                return Ok(FileStat {
+                    kind: FileKind::File,
+                    size: bytes.len() as u64,
+                    modified: Some(1),
+                    permissions: Some(mode),
+                });
+            }
+            match self.dir_mode(path) {
+                Some(mode) => Ok(FileStat {
+                    kind: FileKind::Dir,
+                    size: 0,
+                    modified: Some(1),
+                    permissions: Some(mode),
+                }),
+                None => Err(FsError::NotFound(path.to_owned())),
+            }
+        })
+    }
+
+    fn create_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            if self.refuse_backups.load(Ordering::Relaxed) && path.starts_with(BACKUP_FOLDER) {
+                return Err(FsError::PermissionDenied(path.to_owned()));
+            }
+            if self.exists(path) {
+                return Err(FsError::AlreadyExists(path.to_owned()));
+            }
+            if !self.parent_exists(path) {
+                return Err(FsError::NotFound(path.to_owned()));
+            }
+            self.dirs.lock().unwrap().insert(path.to_owned(), 0o755);
+            Ok(())
+        })
+    }
+
+    fn rename<'a>(&'a self, from: &'a str, to: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            if self.exists(to) {
+                return Err(FsError::AlreadyExists(to.to_owned()));
+            }
+            let mut files = self.files.lock().unwrap();
+            let file = files
+                .remove(from)
+                .ok_or_else(|| FsError::NotFound(from.to_owned()))?;
+            files.insert(to.to_owned(), file);
+            Ok(())
+        })
+    }
+
+    fn publish_atomic<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+        _overwrite: bool,
+        authorized: &'a (dyn Fn() -> bool + Sync),
+    ) -> BoxFuture<'a, FsResult<bool>> {
+        Box::pin(async move {
+            if !authorized() {
+                return Ok(false);
+            }
+            let mut files = self.files.lock().unwrap();
+            let file = files
+                .remove(from)
+                .ok_or_else(|| FsError::NotFound(from.to_owned()))?;
+            files.insert(to.to_owned(), file);
+            Ok(true)
+        })
+    }
+
+    fn remove_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            self.files
+                .lock()
+                .unwrap()
+                .remove(path)
+                .map(drop)
+                .ok_or_else(|| FsError::NotFound(path.to_owned()))
+        })
+    }
+
+    fn remove_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            self.dirs
+                .lock()
+                .unwrap()
+                .remove(path)
+                .map(drop)
+                .ok_or_else(|| FsError::NotFound(path.to_owned()))
+        })
+    }
+
+    fn set_permissions<'a>(&'a self, path: &'a str, mode: u32) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            if let Some((_, current)) = self.files.lock().unwrap().get_mut(path) {
+                *current = mode;
+                return Ok(());
+            }
+            match self.dirs.lock().unwrap().get_mut(path) {
+                Some(current) => {
+                    *current = mode;
+                    Ok(())
+                }
+                None => Err(FsError::NotFound(path.to_owned())),
+            }
+        })
+    }
+
+    fn open_read_at<'a>(
+        &'a self,
+        path: &'a str,
+        offset: u64,
+    ) -> BoxFuture<'a, FsResult<FileReader>> {
+        Box::pin(async move {
+            let (bytes, _) = self
+                .file(path)
+                .ok_or_else(|| FsError::NotFound(path.to_owned()))?;
+            let reader: FileReader = Box::new(Cursor::new(bytes[offset as usize..].to_vec()));
+            Ok(reader)
+        })
+    }
+
+    fn open_write_at<'a>(
+        &'a self,
+        path: &'a str,
+        _offset: u64,
+    ) -> BoxFuture<'a, FsResult<FileWriter>> {
+        Box::pin(async move { Err(FsError::Io(format!("{path}: not supported"))) })
+    }
+
+    fn create_write<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<FileWriter>> {
+        Box::pin(async move {
+            if !self.parent_exists(path) {
+                return Err(FsError::NotFound(path.to_owned()));
+            }
+            Ok(self.writer(path))
+        })
+    }
+
+    fn create_new<'a>(
+        &'a self,
+        path: &'a str,
+        private: bool,
+    ) -> BoxFuture<'a, FsResult<FileWriter>> {
+        Box::pin(async move {
+            if self.exists(path) {
+                return Err(FsError::AlreadyExists(path.to_owned()));
+            }
+            if !self.parent_exists(path) {
+                return Err(FsError::NotFound(path.to_owned()));
+            }
+            let mode = if private { 0o600 } else { 0o644 };
+            self.files
+                .lock()
+                .unwrap()
+                .insert(path.to_owned(), (Vec::new(), mode));
+            Ok(self.writer(path))
+        })
+    }
+}
+
+/// An approved write over the fake Host, with its activity record.
+async fn host_write(host: &Arc<MemoryHost>, path: &str, data: &str) -> (Value, Value) {
+    let mut backend = TestBackend::new(Vec::new);
+    backend.permission = AgentPermission::Approval;
+    backend.file_approval = Some(ReviewOutcome::Written);
+    backend.host = Some(host.clone());
+    let frame = json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{
+        "name":"write_file","arguments":{"terminalId":4,"path":path,"data":data}
+    }})
+    .to_string();
+    let mut activity = None;
+    let reply = dispatch_recording(frame.as_bytes(), || true, &backend, &mut activity)
+        .await
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let log = AgentActivityLog::new(directory.path().join("agent-activity"));
+    let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
+    log.record(activity.unwrap(), now).unwrap();
+    let record = serde_json::to_value(log.list(now, None).unwrap().records).unwrap()[0].clone();
+    (response_data(&reply), record)
+}
+
+#[tokio::test]
+async fn a_replaced_file_is_backed_up_privately_and_the_user_can_restore_it() {
+    let host = MemoryHost::new(&[("/sample/notes.txt", b"original\n")]);
+    let (reply, record) = host_write(&host, "/sample/notes.txt", "bmV3Cg==").await;
+    assert_eq!(reply, json!({"outcome":"written"}));
+    assert_eq!(
+        host.file("/sample/notes.txt").unwrap(),
+        (b"new\n".to_vec(), 0o640)
+    );
+
+    assert_eq!(record["outcome"], "allowed");
+    assert_eq!(record["backup"]["hostId"], "build");
+    let id: BackupId = serde_json::from_value(record["backup"]["id"].clone()).unwrap();
+    assert_eq!(host.backups(), 1);
+    assert_eq!(host.dir_mode(BACKUP_FOLDER), Some(0o700));
+    for name in host.names_in(BACKUP_FOLDER) {
+        assert_eq!(
+            host.file(&format!("{BACKUP_FOLDER}/{name}")).unwrap().1,
+            0o600
+        );
+    }
+    // The staging file is gone; only the written file is left beside it.
+    assert_eq!(host.names_in("/sample"), ["notes.txt"]);
+
+    // The agent can neither read nor overwrite a backup.
+    let mut backend = TestBackend::new(Vec::new);
+    backend.permission = AgentPermission::Approval;
+    backend.file_approval = Some(ReviewOutcome::Written);
+    for name in host.names_in(BACKUP_FOLDER) {
+        let path = format!("{BACKUP_FOLDER}/{name}");
+        let reply = call(&backend, "read_file", json!({"terminalId":4,"path":path})).await;
+        assert_eq!(tool_error_text(&reply), Some(PROTECTED));
+        let reply = call(
+            &backend,
+            "write_file",
+            json!({"terminalId":4,"path":path,"data":"//5h"}),
+        )
+        .await;
+        assert_eq!(tool_error_text(&reply), Some(PROTECTED));
+    }
+
+    let fs: Arc<dyn RemoteFs> = host.clone();
+    assert_eq!(restore_backup(fs, &id).await.unwrap(), "/sample/notes.txt");
+    assert_eq!(
+        host.file("/sample/notes.txt").unwrap(),
+        (b"original\n".to_vec(), 0o640)
+    );
+}
+
+#[tokio::test]
+async fn a_new_file_has_nothing_to_back_up() {
+    let host = MemoryHost::new(&[]);
+    let (reply, record) = host_write(&host, "/sample/notes.new", "bmV3Cg==").await;
+    assert_eq!(reply, json!({"outcome":"written"}));
+    assert_eq!(host.file("/sample/notes.new").unwrap().0, b"new\n");
+    assert_eq!(record.get("backup"), None);
+    assert_eq!(host.backups(), 0);
+}
+
+#[tokio::test]
+async fn a_write_whose_backup_fails_never_happens() {
+    let host = MemoryHost::new(&[("/sample/notes.txt", b"original\n")]);
+    host.refuse_backups.store(true, Ordering::Relaxed);
+    let (reply, record) = host_write(&host, "/sample/notes.txt", "bmV3Cg==").await;
+    assert_eq!(reply, json!({"outcome":"writeFailed"}));
+    assert_eq!(record["outcome"], "failed");
+    assert_eq!(record.get("backup"), None);
+    assert_eq!(host.file("/sample/notes.txt").unwrap().0, b"original\n");
+    assert_eq!(host.names_in("/sample"), ["notes.txt"]);
+}
+
+#[tokio::test]
+async fn backups_past_the_kept_count_or_age_are_removed() {
+    let host = MemoryHost::new(&[("/sample/notes.txt", b"version 0")]);
+    let start = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
+    let mut ids = Vec::new();
+    for version in 1..=BACKUPS_KEPT + 2 {
+        let fs: Arc<dyn RemoteFs> = host.clone();
+        let now = start + Duration::from_secs(version as u64);
+        let stage = BackedUpWrite::prepare(
+            fs,
+            "/sample/notes.txt",
+            format!("version {version}").as_bytes(),
+            now,
+        )
+        .await
+        .unwrap();
+        ids.push(stage.backup().cloned().unwrap());
+        let publication = Default::default();
+        assert_eq!(
+            stage.publish(&|| true, &publication).await,
+            ReviewOutcome::Written
+        );
+    }
+    assert_eq!(host.backups(), BACKUPS_KEPT);
+    // The two oldest are gone; the oldest kept one still restores.
+    for id in &ids[..2] {
+        let fs: Arc<dyn RemoteFs> = host.clone();
+        assert!(restore_backup(fs, id).await.is_err());
+    }
+    let fs: Arc<dyn RemoteFs> = host.clone();
+    restore_backup(fs, &ids[2]).await.unwrap();
+    assert_eq!(host.file("/sample/notes.txt").unwrap().0, b"version 2");
+
+    // A write after the kept days leaves only its own backup.
+    let later = start + Duration::from_secs(BACKUP_DAYS * 24 * 60 * 60 + 3600);
+    let fs: Arc<dyn RemoteFs> = host.clone();
+    let stage = BackedUpWrite::prepare(fs, "/sample/notes.txt", b"latest", later)
+        .await
+        .unwrap();
+    let publication = Default::default();
+    assert_eq!(
+        stage.publish(&|| true, &publication).await,
+        ReviewOutcome::Written
+    );
+    assert_eq!(host.backups(), 1);
+    assert_eq!(host.names_in(BACKUP_FOLDER).len(), 2);
 }

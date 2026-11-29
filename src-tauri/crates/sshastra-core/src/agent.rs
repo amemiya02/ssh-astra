@@ -2,11 +2,12 @@
 //! local transport and supplies the current Terminal and Host state.
 
 mod activity;
+mod backups;
 mod sensitive;
 mod write_preview;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use regex::Regex;
@@ -23,6 +24,9 @@ use crate::terminal::TerminalId;
 
 pub use activity::{ActivityCall, ActivityCursor, ActivityPage, AgentActivityLog};
 use activity::{Outcome, Tool};
+pub use backups::{
+    restore_backup, BackedUpWrite, BackupId, BACKUPS_KEPT, BACKUP_BYTE_LIMIT, BACKUP_DAYS,
+};
 pub use sensitive::is_sensitive;
 pub use write_preview::{CurrentFile, FileSummary, PreviewBody, WritePreview, PREVIEW_BYTE_LIMIT};
 
@@ -257,13 +261,33 @@ pub type ApprovedFileWrite<'a> = Box<
     dyn FnOnce(Vec<u8>, Instant, FileWritePublication) -> BoxFuture<'a, ReviewOutcome> + Send + 'a,
 >;
 
-/// Tracks when a rename can have reached the server even if its reply is lost.
+/// Tracks when a rename can have reached the server even if its reply is
+/// lost, and the backup of the file it replaces.
 #[derive(Clone, Default)]
-pub struct FileWritePublication(Arc<AtomicBool>);
+pub struct FileWritePublication {
+    started: Arc<AtomicBool>,
+    backup: Arc<Mutex<Option<BackupId>>>,
+}
 
 impl FileWritePublication {
     pub fn start(&self) {
-        self.0.store(true, Ordering::Release);
+        self.started.store(true, Ordering::Release);
+    }
+
+    /// Notes the backup made of the file this write replaces.
+    pub fn backed_up(&self, backup: BackupId) {
+        *self.backup.lock().unwrap_or_else(|p| p.into_inner()) = Some(backup);
+    }
+
+    /// The backup, once the write may have replaced the file.
+    fn published_backup(&self) -> Option<BackupId> {
+        if !self.has_started() {
+            return None;
+        }
+        self.backup
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     pub fn interrupted(&self, before_publication: ReviewOutcome) -> ReviewOutcome {
@@ -275,7 +299,7 @@ impl FileWritePublication {
     }
 
     fn has_started(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.started.load(Ordering::Acquire)
     }
 }
 
