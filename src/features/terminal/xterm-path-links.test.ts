@@ -138,7 +138,7 @@ it("starts a Remote edit when the path is clicked with Cmd held", async () => {
   const [link] = await linksOn(1);
   click(link!, { metaKey: true });
 
-  await vi.waitFor(() => expect(host.api.openRemoteEdit).toHaveBeenCalledWith("web", "/srv/app/server.js", expect.any(Function), { allowBinary: false }));
+  await vi.waitFor(() => expect(host.api.openRemoteEdit).toHaveBeenCalledWith("web", "/srv/app/server.js", expect.any(Function), { allowBinary: false, application: null }));
   expect(showPanel).not.toHaveBeenCalled();
 });
 
@@ -156,7 +156,7 @@ it("opens nothing on a plain or right-button click when links need Cmd, which sh
   expect(host.api.openRemoteEdit).not.toHaveBeenCalled();
 
   click(link!, { metaKey: true, shiftKey: true });
-  await vi.waitFor(() => expect(host.api.openRemoteEdit).toHaveBeenCalledWith("web", "/srv/app/server.js", expect.any(Function), { allowBinary: false }));
+  await vi.waitFor(() => expect(host.api.openRemoteEdit).toHaveBeenCalledWith("web", "/srv/app/server.js", expect.any(Function), { allowBinary: false, application: null }));
   expect(showPanel).toHaveBeenCalledTimes(1);
 });
 
