@@ -157,6 +157,13 @@ export interface FileBrowserState {
   resolveEditConflict(key: RemoteEditKey, action: EditConflictAction): Promise<boolean>;
   /** Uploads a failed edit again, or opens again one that could not be opened. */
   retryEdit(key: RemoteEditKey): Promise<void>;
+  /**
+   * "Save with sudo" for an edit whose upload was refused (`RemoteEditItem.sudo`): one upload
+   * through a one-off elevated session, sudo's password asked in `sudoPrompt`.
+   */
+  saveEditWithSudo(key: RemoteEditKey): Promise<void>;
+  /** Whether "Save with sudo" can run here (the API has it). */
+  canSaveWithSudo: boolean;
   /** Releases this pane’s edit. Its last pane stops uploads and deletes the temp copy. */
   closeEdit(key: RemoteEditKey): void;
   /** `order` is the names as displayed, for Shift-click ranges. */
@@ -415,6 +422,14 @@ export function createFileBrowserStore(
       if (target !== undefined) await list(target, false, { targetIndex, userNavigation: true });
     };
 
+    /** Asks sudo's password in `sudoPrompt` while `current()` holds; refuses otherwise. */
+    const sudoQuestion = (current: () => boolean) => (prompt: ConnectPrompt) => new Promise<PromptAnswer>((resolve) => {
+      if (prompt.type !== "sudoPassword" || !current()) return resolve(refusal(prompt));
+      answerSudo?.(refusal(prompt));
+      answerSudo = resolve;
+      set({ sudoPrompt: prompt });
+    });
+
     const remoteEdits = editsForPanel(hostId, (item) => {
       const { key, path, name, error } = item;
       const edits = get().edits;
@@ -560,12 +575,7 @@ export function createFileBrowserStore(
           const mine = openGeneration;
           set({ phase: "opening", error: null, elevationFailed: false });
           const elevate = !asUser && api.openElevatedFiles !== undefined && (elevation?.() ?? false);
-          const askSudo = (prompt: ConnectPrompt) => new Promise<PromptAnswer>((resolve) => {
-            if (prompt.type !== "sudoPassword" || mine !== openGeneration) return resolve(refusal(prompt));
-            answerSudo?.(refusal(prompt));
-            answerSudo = resolve;
-            set({ sudoPrompt: prompt });
-          });
+          const askSudo = sudoQuestion(() => mine === openGeneration);
           try {
             const id = elevate && api.openElevatedFiles ? await api.openElevatedFiles(hostId, askSudo) : await api.openFiles(hostId);
             let capabilities = allCapabilities;
@@ -708,6 +718,8 @@ export function createFileBrowserStore(
 
       resolveEditConflict: remoteEdits.resolveConflict,
       retryEdit: remoteEdits.retry,
+      saveEditWithSudo: (key) => remoteEdits.saveWithSudo(key, sudoQuestion(() => true)),
+      canSaveWithSudo: api.saveRemoteEditWithSudo !== undefined,
       closeEdit(key) {
         remoteEdits.release(key);
         set({ edits: get().edits.filter((e) => e.key !== key) });

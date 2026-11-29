@@ -1005,6 +1005,8 @@
         "openAnyway": "Open anyway",
         "cancel": "Cancel"
       },
+      "saveWithSudo": "Save with sudo",
+      "sudoersInvalid": "visudo found errors, so the file was not replaced.",
       "retry": "Retry",
       "close": "Stop editing {{name}}"
     },

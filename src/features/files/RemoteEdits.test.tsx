@@ -20,6 +20,7 @@ const api: FilesApi = {
     return Promise.resolve(3);
   }),
   retryRemoteEdit: vi.fn(() => Promise.resolve()),
+  saveRemoteEditWithSudo: vi.fn(() => Promise.resolve()),
   closeRemoteEdit: vi.fn(() => Promise.resolve()),
   overwriteRemoteEdit: vi.fn(() => Promise.resolve()),
   openRemoteEditConflictCopy: vi.fn((_id, _conflictId, onEvent) => {
@@ -94,6 +95,25 @@ describe("RemoteEdits", () => {
     act(() => button("Stop editing app.conf")!.click());
     expect(api.closeRemoteEdit).toHaveBeenCalledWith(3);
     expect(container.textContent).toBe("");
+  });
+
+  it("offers Save with sudo after a refused upload and shows visudo's output when it rejects the file", async () => {
+    const store = await render();
+    await act(() => store.getState().open({ name: "admins", kind: "file", size: 1, modified: null, permissions: null, linkTarget: null }));
+    act(() => editEvents({ state: "uploadFailed", reason: "connection lost" }));
+    expect(button("Save with sudo")).toBeUndefined();
+
+    act(() => editEvents({ state: "uploadFailed", reason: "permission denied: /etc/sudoers.d/admins", kind: "permissionDenied" }));
+    await act(async () => button("Save with sudo")!.click());
+    expect(api.saveRemoteEditWithSudo).toHaveBeenCalledWith(3, expect.any(Function));
+
+    act(() => editEvents({
+      state: "uploadFailed", reason: "the sudoers check failed", kind: "sudoersInvalid", output: ">>> syntax error near line 1 <<<",
+    }));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("visudo found errors, so the file was not replaced.");
+    expect(container.querySelector("pre")?.textContent).toBe(">>> syntax error near line 1 <<<");
+    expect(button("Save with sudo")).toBeDefined();
+    expect(button("Retry")).toBeDefined();
   });
 
   it("announces a fallback to the system application without changing the edit status", async () => {

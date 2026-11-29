@@ -135,6 +135,8 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, linked =
   const remotePhase = useStore(remote, (s) => s.phase);
   const remotePath = useStore(remote, (s) => s.path);
   const remoteError = useStore(remote, (s) => s.error);
+  /** sudo's password for a Remote edit's "Save with sudo". */
+  const sudoPrompt = useStore(remote, (s) => s.sudoPrompt);
   const localPath = useStore(local, (s) => s.path);
   const localPhase = useStore(local, (s) => s.phase);
   const connectionError = remoteError?.kind === "protocol" || remoteError?.kind === "notConnected" || remoteError?.kind === "notOpen";
@@ -221,6 +223,7 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, linked =
         if (localReady) download([path]);
         else setTransferError(t("sftp.localUnavailable"));
       }} />}
+      {sudoPrompt && <ConnectPromptDialog prompt={sudoPrompt} open onAnswer={(answer) => remote.getState().answerSudoPrompt(answer)} />}
       {pending && (
         <ConnectPromptDialog prompt={pending.prompt} open={showPrompts} hideCredentialSaving={isTemporaryHost(host)} onAnswer={pending.resolve} />
       )}

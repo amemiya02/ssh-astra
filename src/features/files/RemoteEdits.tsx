@@ -22,6 +22,7 @@ export function RemoteEdits({ store, hostName }: { store: StoreApi<FileBrowserSt
   const { t } = useTranslation();
   const privacy = usePrivacy();
   const edits = useStore(store, (s) => s.edits);
+  const canSaveWithSudo = useStore(store, (s) => s.canSaveWithSudo);
   const [reviewing, setReviewing] = useState<RemoteEditKey | null>(null);
   const conflict = edits.find((edit) => edit.key === reviewing && edit.conflictId !== null);
   const resolving = conflict?.status === "resolvingConflict" || conflict?.status === "uploading";
@@ -44,7 +45,17 @@ export function RemoteEdits({ store, hostName }: { store: StoreApi<FileBrowserSt
               >
                 {privacy.text(statusText(t, edit, hostName))}
               </p>
+              {edit.status === "uploadFailed" && edit.error?.kind === "sudoersInvalid" && (
+                <pre className="bg-muted mt-0.5 max-h-24 overflow-auto rounded-sm px-1.5 py-1 font-mono text-xs whitespace-pre-wrap wrap-anywhere">
+                  {String(edit.error.details?.output ?? "")}
+                </pre>
+              )}
             </div>
+            {canSaveWithSudo && edit.status === "uploadFailed" && edit.sudo && (
+              <Button variant="outline" size="sm" disabled={edit.savingWithSudo} onClick={() => void store.getState().saveEditWithSudo(edit.key)}>
+                {t("files.edit.saveWithSudo")}
+              </Button>
+            )}
             {failed(edit) && (
               <Button variant="outline" size="sm" onClick={() => void store.getState().retryEdit(edit.key)}>
                 {t("files.edit.retry")}
@@ -129,7 +140,19 @@ function statusText(t: TFunction, edit: RemoteEditItem, hostName: string): strin
     case "resolvingConflict":
       return t("files.edit.conflict.resolving");
     case "uploadFailed":
-      return t("files.edit.uploadFailed", { message: edit.error?.message ?? "" });
+      switch (edit.error?.kind) {
+        case "sudoersInvalid":
+          return t("files.edit.sudoersInvalid");
+        case "notConnected":
+        case "sudoUnavailable":
+        case "sftpServerNotFound":
+        case "sudoPasswordIncorrect":
+        case "sudoRefused":
+        case "sudoTimedOut":
+          return errorText(t, edit.error, hostName);
+        default:
+          return t("files.edit.uploadFailed", { message: edit.error?.message ?? "" });
+      }
     case "openFailed":
       switch (edit.error?.kind) {
         case "openFailed":
