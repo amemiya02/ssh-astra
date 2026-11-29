@@ -1056,6 +1056,41 @@
       "columns": {
         "difference": "差異",
         "path": "路徑"
+      },
+      "sync": {
+        "direction": "同步方向",
+        "directions": {
+          "upload": "上傳到 {{host}}",
+          "download": "下載到這台電腦",
+          "newer": "雙向，較新的為準"
+        },
+        "deleteRemote": "刪除僅在 {{host}} 上的項目",
+        "deleteLocal": "刪除僅在這台電腦上的項目",
+        "run_one": "同步 {{count, number}} 個項目",
+        "run_other": "同步 {{count, number}} 個項目",
+        "checkAll": "勾選顯示的全部項目",
+        "notSyncable": {
+          "kind": "一側是檔案、另一側是資料夾的項目不會同步。",
+          "same": "兩側已相同。"
+        },
+        "confirmRemote_one": "刪除 {{host}} 上的 {{count, number}} 個項目？",
+        "confirmRemote_other": "刪除 {{host}} 上的 {{count, number}} 個項目？",
+        "confirmLocal_one": "刪除這台電腦上的 {{count, number}} 個項目？",
+        "confirmLocal_other": "刪除這台電腦上的 {{count, number}} 個項目？",
+        "confirmDescription_one": "資料夾會連同其中的全部內容一起刪除，無法復原。之後複製 {{count, number}} 個項目。",
+        "confirmDescription_other": "資料夾會連同其中的全部內容一起刪除，無法復原。之後複製 {{count, number}} 個項目。",
+        "confirm_one": "刪除 {{count, number}} 個並同步",
+        "confirm_other": "刪除 {{count, number}} 個並同步",
+        "syncing": "正在同步…",
+        "failed": "無法開始同步：{{error}}",
+        "queued_one": "已加入 {{count, number}} 個傳輸",
+        "queued_other": "已加入 {{count, number}} 個傳輸",
+        "removed_one": "已刪除 {{count, number}} 個",
+        "removed_other": "已刪除 {{count, number}} 個",
+        "left_one": "{{count, number}} 個保持不變",
+        "left_other": "{{count, number}} 個保持不變",
+        "notRemoved_one": "{{count, number}} 個無法刪除",
+        "notRemoved_other": "{{count, number}} 個無法刪除"
       }
     },
     "preview": {

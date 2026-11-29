@@ -1056,6 +1056,41 @@
       "columns": {
         "difference": "Difference",
         "path": "Path"
+      },
+      "sync": {
+        "direction": "Sync direction",
+        "directions": {
+          "upload": "Upload to {{host}}",
+          "download": "Download to this computer",
+          "newer": "Both ways, newer wins"
+        },
+        "deleteRemote": "Delete what is only on {{host}}",
+        "deleteLocal": "Delete what is only on this computer",
+        "run_one": "Sync {{count, number}} entry",
+        "run_other": "Sync {{count, number}} entries",
+        "checkAll": "Check every entry shown",
+        "notSyncable": {
+          "kind": "A file on one side and a folder on the other is not synced.",
+          "same": "Already the same."
+        },
+        "confirmRemote_one": "Delete {{count, number}} entry on {{host}}?",
+        "confirmRemote_other": "Delete {{count, number}} entries on {{host}}?",
+        "confirmLocal_one": "Delete {{count, number}} entry on this computer?",
+        "confirmLocal_other": "Delete {{count, number}} entries on this computer?",
+        "confirmDescription_one": "A folder is deleted with everything in it. This cannot be undone. {{count, number}} entry is copied afterwards.",
+        "confirmDescription_other": "A folder is deleted with everything in it. This cannot be undone. {{count, number}} entries are copied afterwards.",
+        "confirm_one": "Delete {{count, number}} and sync",
+        "confirm_other": "Delete {{count, number}} and sync",
+        "syncing": "Syncing…",
+        "failed": "The sync could not start: {{error}}",
+        "queued_one": "{{count, number}} transfer queued",
+        "queued_other": "{{count, number}} transfers queued",
+        "removed_one": "{{count, number}} deleted",
+        "removed_other": "{{count, number}} deleted",
+        "left_one": "{{count, number}} left as it is",
+        "left_other": "{{count, number}} left as they are",
+        "notRemoved_one": "{{count, number}} could not be deleted",
+        "notRemoved_other": "{{count, number}} could not be deleted"
       }
     },
     "preview": {
