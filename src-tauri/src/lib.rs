@@ -384,6 +384,7 @@ pub fn run() {
             commands::agent::agent_activity_list,
             commands::agent::agent_activity_clear,
             commands::command_history::command_history_list,
+            commands::command_history::command_history_remove,
             commands::command_history::command_history_clear,
             commands::known_hosts::known_hosts_list,
             commands::known_hosts::known_hosts_reveal,

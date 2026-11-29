@@ -2,8 +2,21 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { HostId } from "./hosts";
 
-export function listCommandHistory(hostId: HostId): Promise<string[]> {
+/** One recorded command line: how often it ran and when last (Unix milliseconds). */
+export interface HistoryEntry {
+  command: string;
+  count: number;
+  lastUsed: number;
+}
+
+/** A saved Host's recorded commands, most recently used first. */
+export function listCommandHistory(hostId: HostId): Promise<HistoryEntry[]> {
   return invoke("command_history_list", { hostId });
+}
+
+/** Forgets one command line of a saved Host's history. */
+export function removeCommandHistory(hostId: HostId, command: string): Promise<void> {
+  return invoke("command_history_remove", { hostId, command });
 }
 
 export function clearCommandHistory(hostId: HostId): Promise<void> {
