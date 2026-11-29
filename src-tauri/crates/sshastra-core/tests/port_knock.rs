@@ -10,8 +10,8 @@ use std::sync::Arc;
 use sshastra_core::hosts::{Host, HostAuth, HostId, KnockPort, KnockProtocol, PortKnock};
 use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::ssh::{
-    BoxFuture, ConnectError, ConnectionManager, HostKeyDecision, HostKeyPrompt, PasswordPrompt,
-    Prompter, Secret,
+    BoxFuture, ConnectError, ConnectProgress, ConnectStage, ConnectionManager, HostKeyDecision,
+    HostKeyPrompt, PasswordPrompt, ProgressStatus, Prompter, Secret,
 };
 use support::{Service, Sshd};
 
@@ -27,6 +27,24 @@ impl Prompter for Answers {
 
     fn password(&self, _: PasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
         Box::pin(async { Some(Secret::new(support::PASSWORD)) })
+    }
+}
+
+/// [`Answers`], keeping the steps reported.
+#[derive(Default)]
+struct Recording(std::sync::Mutex<Vec<ConnectProgress>>);
+
+impl Prompter for Recording {
+    fn progress(&self, progress: ConnectProgress) {
+        self.0.lock().unwrap().push(progress);
+    }
+
+    fn confirm_host_key(&self, prompt: HostKeyPrompt) -> BoxFuture<'_, HostKeyDecision> {
+        Answers.confirm_host_key(prompt)
+    }
+
+    fn password(&self, prompt: PasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
+        Answers.password(prompt)
     }
 }
 
@@ -173,14 +191,27 @@ async fn the_connection_test_knocks_too() {
     assert!(unknocked.is_err());
 
     let knock = sequence(sshd.knock_ports());
+    let recording = Arc::new(Recording::default());
     manager
         .test_connection(
             &[],
             &host(&sshd.host, sshd.port, Some(knock)),
-            Arc::new(Answers),
+            recording.clone(),
         )
         .await
         .unwrap();
+
+    // Knocking is a step of its own, between resolving and the TCP connect.
+    use ConnectStage::*;
+    let steps: Vec<_> = recording
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|step| step.status == ProgressStatus::Succeeded)
+        .map(|step| step.stage)
+        .collect();
+    assert_eq!(steps, [Resolve, Knock, Reach, HostKey, Authenticate]);
 }
 
 #[tokio::test]

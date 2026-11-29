@@ -34,15 +34,28 @@ export type ConnectPrompt =
    */
   | { type: "sudoPassword"; id: number; host: string; user: string; askedFor: string; retry: boolean };
 
+/**
+ * Where a hop's address is resolved and its port reached from (`sshastra_core::ssh::ReachFrom`):
+ * this computer, a Jump host's tunnel, the outbound proxy or the Host's ProxyCommand.
+ */
+export type ReachFrom =
+  | { kind: "here" }
+  | { kind: "jumpHost"; name: string }
+  | { kind: "proxy" }
+  | { kind: "proxyCommand" };
+
 /** A step reported by `sshastra_core::ssh::ConnectProgress`. */
 export interface ConnectProgress {
   hostId: HostId;
   hostName: string;
   jumpHost: boolean;
-  stage: "waiting" | "reused" | "reach" | "hostKey" | "authenticate" | "shell";
+  /** `resolve` and `knock` run only where this computer dials the Host itself. */
+  stage: "waiting" | "reused" | "resolve" | "knock" | "reach" | "hostKey" | "authenticate" | "shell";
   status: "running" | "succeeded" | "failed";
   elapsedMs: number;
   method: "none" | "agent" | "keyFile" | "password" | "keyboardInteractive" | null;
+  /** Set for `resolve`, `knock` and `reach`. */
+  from?: ReachFrom | null;
 }
 
 type PromptMessage = ConnectPrompt

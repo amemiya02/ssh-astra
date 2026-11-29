@@ -161,3 +161,19 @@ it("lists the environment variables the server refused for the shell", () => {
     ]);
   }
 });
+
+it("says where a Jump host or a proxy resolves and reaches a hop, with stand-ins in privacy mode", () => {
+  const reach = (from: ConnectProgress["from"]): ConnectionDetail => ({
+    at: at(1), type: "progress", progress: { ...step(host.id, "reach", "failed", 100), from },
+  });
+  const lines = (details: ConnectionDetail[], privacyMode = false) =>
+    formatConnectionDetails(details, { host, privacyMode, t: i18n.t }).split("\n").slice(3).filter(Boolean);
+
+  expect(lines([reach({ kind: "here" })])).toEqual(["10:00:01.000  web-01 · Reach server: Failed (0.1 s)"]);
+  expect(lines([reach({ kind: "proxy" })])).toEqual([
+    "10:00:01.000  web-01 · Resolve address and reach server · through the proxy: Failed (0.1 s)",
+  ]);
+  const viaJump = lines([reach({ kind: "jumpHost", name: jump.name })], true);
+  expect(viaJump[0]).toMatch(/^10:00:01\.000 {2}web-01 · Resolve address and reach server · from Jump host “[^”]+”: Failed/);
+  expect(viaJump[0]).not.toContain("10.20.30.7");
+});

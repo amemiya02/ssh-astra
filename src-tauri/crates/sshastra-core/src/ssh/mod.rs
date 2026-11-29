@@ -53,7 +53,7 @@ pub use health::{ConnectionHealth, SLOW_REPLY, UNRESPONSIVE_AFTER};
 pub use held::{HeldConnections, HeldEvent};
 pub use host_keys::HostKeyRecord;
 pub use outbound_proxy::ProxyError;
-pub use progress::{AuthMethod, ConnectProgress, ConnectStage, ProgressStatus};
+pub use progress::{AuthMethod, ConnectProgress, ConnectStage, ProgressStatus, ReachFrom};
 pub use prompt_kind::{classify_prompt, looks_like_secret_prompt, PromptKind};
 pub use remote_terminal::{DurableStatus, ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions};
 pub use shell::{RemoteShell, ShellSetup, DEFAULT_TERM};
@@ -768,20 +768,21 @@ impl ConnectionManager {
         let mut via = None;
         for jump in jump_hosts {
             let hop = self.hop(jump, via, prompter.clone(), true, purpose).await;
-            via = Some(hop.map_err(|e| ConnectError::JumpHost {
+            let hop = hop.map_err(|e| ConnectError::JumpHost {
                 name: jump.name.clone(),
                 source: Box::new(e),
-            })?);
+            })?;
+            via = Some((hop, jump.name.clone()));
         }
         self.hop(host, via, prompter, false, purpose).await
     }
 
     /// The live Connection to `host`, or a new one opened directly or, with
-    /// `via`, through that Jump host's Connection.
+    /// `via`, through that Jump host's Connection (and its name).
     async fn hop(
         &self,
         host: &Host,
-        via: Option<Arc<Connection>>,
+        via: Option<(Arc<Connection>, String)>,
         prompter: Arc<dyn Prompter>,
         jump_host: bool,
         purpose: ConnectionPurpose<'_>,
@@ -801,13 +802,14 @@ impl ConnectionManager {
             );
         }
         let open = || async {
-            let reach = progress.start(ConnectStage::Reach);
             match via {
                 None => {
                     log::info!("connection hop={} step=tcp result=starting", host.id);
-                    let stream = self.open_first_hop(host, prompter.as_ref(), purpose).await;
+                    let stream = self
+                        .open_first_hop(progress, host, prompter.as_ref(), purpose)
+                        .await;
                     log_hop(&host.id, "tcp", &stream);
-                    match reach.finish(stream)? {
+                    match stream? {
                         FirstHop::Socket(stream) => {
                             self.establish(progress, stream, prompter.clone(), None, purpose)
                                 .await
@@ -830,11 +832,13 @@ impl ConnectionManager {
                         }
                     }
                 }
-                Some(jump) => {
+                Some((jump, name)) => {
                     log::info!(
                         "connection hop={} step=jump-tunnel result=starting",
                         host.id
                     );
+                    let reach =
+                        progress.start_from(ConnectStage::Reach, ReachFrom::JumpHost { name });
                     let stream = jump.open_tunnel(host).await;
                     log_hop(&host.id, "jump-tunnel", &stream);
                     self.establish(
@@ -858,8 +862,12 @@ impl ConnectionManager {
         result
     }
 
+    /// Opens the first hop's stream, reporting each step: through the
+    /// ProxyCommand or the proxy one `reach` step; directly `resolve`, then
+    /// `knock` when the Host has a sequence, then `reach`.
     async fn open_first_hop(
         &self,
+        progress: HopProgress<'_>,
         host: &Host,
         prompter: &dyn Prompter,
         purpose: ConnectionPurpose<'_>,
@@ -872,35 +880,53 @@ impl ConnectionManager {
             HostProxy::Direct => (None, None),
             HostProxy::Override(config) => (Some(config.clone()), Some(&host.id)),
             HostProxy::ProxyCommand(command) => {
-                let (stream, process) = proxy_command::start(command, host)?;
+                let reach = progress.start_from(ConnectStage::Reach, ReachFrom::ProxyCommand);
+                let (stream, process) = reach.finish(proxy_command::start(command, host))?;
                 return Ok(FirstHop::Command(stream, process));
             }
         };
-        match proxy {
-            Some(config) => {
-                let can_save = matches!(purpose, ConnectionPurpose::Shared);
-                let credentials =
-                    outbound_proxy::ProxyCredentials::new(&self.vault, owner, can_save);
-                outbound_proxy::dial(config, host, credentials, prompter)
-                    .await
-                    .map(FirstHop::Socket)
+        if let Some(config) = proxy {
+            let reach = progress.start_from(ConnectStage::Reach, ReachFrom::Proxy);
+            let can_save = matches!(purpose, ConnectionPurpose::Shared);
+            let credentials = outbound_proxy::ProxyCredentials::new(&self.vault, owner, can_save);
+            let dialed = outbound_proxy::dial(config, host, credentials, prompter).await;
+            return reach.finish(dialed).map(FirstHop::Socket);
+        }
+        let resolve = progress.start_from(ConnectStage::Resolve, ReachFrom::Here);
+        let addresses = resolve_address(host)
+            .await
+            .map_err(|error| match host.port_knock {
+                // The knocks need the address first: a knocking Host that does
+                // not resolve fails as port knocking.
+                Some(_) => ConnectError::PortKnockFailed {
+                    reason: "the Host address did not resolve".into(),
+                },
+                None => error,
+            });
+        let addresses = resolve.finish(addresses)?;
+        match &host.port_knock {
+            None => {
+                let reach = progress.start_from(ConnectStage::Reach, ReachFrom::Here);
+                reach
+                    .finish(with_connect_timeout(TcpStream::connect(&addresses[..])).await)
+                    .map(|stream| FirstHop::Socket(BufReader::new(stream)))
             }
-            None => match &host.port_knock {
-                None => open_tcp(host)
+            // Only a Host this computer dials itself is knocked on: a proxy
+            // or a Jump host would have to send the knocks. A knock opens
+            // the port to one source and destination, so the SSH connection
+            // goes to the address knocked on.
+            Some(sequence) => {
+                let target = addresses[0].ip();
+                let knock = progress.start_from(ConnectStage::Knock, ReachFrom::Here);
+                knock.finish(port_knock::knock(target, sequence).await)?;
+                let reach = progress.start_from(ConnectStage::Reach, ReachFrom::Here);
+                let stream = open_tcp_to(SocketAddr::new(target, host.port))
                     .await
-                    .map(|stream| FirstHop::Socket(BufReader::new(stream))),
-                // Only a Host this computer dials itself is knocked on: a
-                // proxy or a Jump host would have to send the knocks.
-                Some(sequence) => {
-                    let knocked = port_knock::knock(&host.address, sequence).await?;
-                    let target = SocketAddr::new(knocked.ip(), host.port);
-                    let stream = open_tcp_to(target).await.map_err(|error| {
-                        port_knock::closed_after_knocking(error, &Default::default())
-                    })?;
-                    let (stream, heard) = port_knock::Listening::new(BufReader::new(stream));
-                    Ok(FirstHop::Knocked(stream, heard))
-                }
-            },
+                    .map_err(|error| port_knock::closed_after_knocking(error, &Default::default()));
+                let (stream, heard) =
+                    port_knock::Listening::new(BufReader::new(reach.finish(stream)?));
+                Ok(FirstHop::Knocked(stream, heard))
+            }
         }
     }
 
@@ -1222,8 +1248,22 @@ enum FirstHop {
     Command(proxy_command::Stream, proxy_command::Process),
 }
 
-async fn open_tcp(host: &Host) -> Result<TcpStream, ConnectError> {
-    with_connect_timeout(TcpStream::connect((host.address.as_str(), host.port))).await
+/// The Host's addresses, as this computer's resolver gives them (never
+/// empty). A lookup gets the same time a TCP connect does.
+async fn resolve_address(host: &Host) -> Result<Vec<SocketAddr>, ConnectError> {
+    let lookup = tokio::net::lookup_host((host.address.as_str(), host.port));
+    let found = tokio::time::timeout(CONNECT_TIMEOUT, lookup)
+        .await
+        .map_err(|_| ConnectError::TimedOut)?
+        .map_err(|e| ConnectError::Unreachable(format!("cannot resolve {}: {e}", host.address)))?
+        .collect::<Vec<_>>();
+    if found.is_empty() {
+        return Err(ConnectError::Unreachable(format!(
+            "cannot resolve {}: no address found",
+            host.address
+        )));
+    }
+    Ok(found)
 }
 
 async fn open_tcp_to(target: SocketAddr) -> Result<TcpStream, ConnectError> {

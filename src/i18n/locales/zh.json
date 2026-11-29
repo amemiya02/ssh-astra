@@ -2192,10 +2192,18 @@
       "stage": {
         "waiting": "等待已有的连接",
         "reused": "使用已有的连接",
+        "resolve": "解析地址",
+        "knock": "端口敲门",
         "reach": "到达服务器",
+        "resolveAndReach": "解析地址并到达服务器",
         "hostKey": "核对主机密钥",
         "authenticate": "登录",
         "shell": "打开 shell"
+      },
+      "from": {
+        "jumpHost": "由 Jump host“{{name}}”发起",
+        "proxy": "经代理发起",
+        "proxyCommand": "经 ProxyCommand 发起"
       },
       "status": {
         "pending": "未开始",

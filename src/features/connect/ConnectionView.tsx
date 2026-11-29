@@ -7,12 +7,23 @@ import { usePrivacy } from "@/features/workspace/privacy-mode";
 import type { Host, HostId } from "@/lib/ipc/hosts";
 import { ConnectErrorPanel, type ConnectErrorFixes } from "./ConnectErrorPanel";
 import { ConnectionDetailsButton } from "./ConnectionDetailsButton";
+import { progressStageLabel, reachedElsewhere, type ObservedProgress } from "./connection-details";
 
 type Stage = ConnectProgress["stage"];
-export type ObservedProgress = ConnectProgress & { receivedAt: number };
+export type { ObservedProgress };
 
-const connectionStages: Stage[] = ["reach", "hostKey", "authenticate"];
-const terminalStages: Stage[] = [...connectionStages, "shell"];
+/**
+ * A hop's steps up to logging in. This computer resolves the address, knocks (when the Host has
+ * a sequence) and reaches the port; through a Jump host, a proxy or a ProxyCommand those run
+ * there, as one `reach` step.
+ */
+function connectionStages(hop: Hop): Stage[] {
+  const opening = hop.steps.get("reach") ?? hop.steps.get("resolve") ?? hop.steps.get("knock");
+  const reach: Stage[] = reachedElsewhere(opening?.from)
+    ? ["reach"]
+    : ["resolve", ...(hop.steps.has("knock") ? ["knock" as const] : []), "reach"];
+  return [...reach, "hostKey", "authenticate"];
+}
 
 const statusStyle = {
   pending: { Icon: Circle, color: "text-muted-foreground" },
@@ -27,8 +38,15 @@ interface Hop {
   steps: Map<Stage, ObservedProgress>;
 }
 
-/** Each hop's steps. `host.name` is shown as given; Jump hosts' names show stand-ins for addresses in privacy mode. */
-export function ConnectionSteps({ host, steps }: { host: Pick<Host, "id" | "name">; steps: ObservedProgress[] }) {
+/**
+ * Each hop's steps. `host.name` is shown as given; Jump hosts' names show stand-ins for addresses
+ * in privacy mode. `shell`: the target's last step opens a shell (not in a connection test).
+ */
+export function ConnectionSteps({ host, steps, shell = true }: {
+  host: Pick<Host, "id" | "name">;
+  steps: readonly ObservedProgress[];
+  shell?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const privacy = usePrivacy();
   const hopName = (step: ObservedProgress) => step.hostId === host.id ? host.name : privacy.text(step.hostName);
@@ -56,10 +74,11 @@ export function ConnectionSteps({ host, steps }: { host: Pick<Host, "id" | "name
   return (
     <div className="space-y-3">
       {[...hops].map(([id, hop]) => {
-        const stages = hop.steps.has("reused")
-          ? hop.jumpHost ? ["reused"] as const : ["reused", "shell"] as const
-          : hop.jumpHost ? connectionStages : terminalStages;
-        const shown = hop.steps.has("waiting") ? ["waiting", ...stages] as const : stages;
+        const opensShell = shell && !hop.jumpHost;
+        const stages: Stage[] = hop.steps.has("reused")
+          ? opensShell ? ["reused", "shell"] : ["reused"]
+          : opensShell ? [...connectionStages(hop), "shell"] : connectionStages(hop);
+        const shown: Stage[] = hop.steps.has("waiting") ? ["waiting", ...stages] : stages;
         const name = hop.jumpHost ? t("connect.progress.jumpHost", { name: hop.name }) : hop.name;
         return (
           <div key={id} className="border-border bg-surface overflow-hidden rounded-lg border">
@@ -74,7 +93,7 @@ export function ConnectionSteps({ host, steps }: { host: Pick<Host, "id" | "name
                   <li key={stage} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2 text-xs">
                     <Icon className={`size-3.5 shrink-0 ${color}`} aria-hidden />
                     <span className="min-w-24 flex-1 font-medium">
-                      {t(`connect.progress.stage.${stage}`)}
+                      {progressStageLabel(t, { stage, from: step?.from }, privacy.text)}
                       {step?.method && <span className="text-muted-foreground font-normal"> · {t(`connect.progress.method.${step.method}`)}</span>}
                     </span>
                     <span className={status === "failed" ? "text-destructive" : "text-muted-foreground"}>
@@ -93,7 +112,7 @@ export function ConnectionSteps({ host, steps }: { host: Pick<Host, "id" | "name
       <span className="sr-only" role="status">
         {running && t("connect.progress.announcement", {
           host: hopName(running),
-          stage: t(`connect.progress.stage.${running.stage}`),
+          stage: progressStageLabel(t, running, privacy.text),
         })}
       </span>
     </div>

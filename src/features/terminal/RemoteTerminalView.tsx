@@ -6,7 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { notifySystem } from "@/features/notifications/system-notifications";
-import { addConnectionDetail, formatConnectionDetails, promptAnswered, type ConnectionDetail } from "@/features/connect/connection-details";
+import { addConnectionDetail, formatConnectionDetails, promptAnswered, updateConnectionSteps, type ConnectionDetail } from "@/features/connect/connection-details";
 import type { ConnectErrorFixes } from "@/features/connect/ConnectErrorPanel";
 import { ConnectionView, type ObservedProgress } from "@/features/connect/ConnectionView";
 import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
@@ -61,13 +61,6 @@ const statusAfterDrop: Record<ConnectionState["state"], ConnectionStatus> = {
   reconnecting: "connecting",
   disconnected: "disconnected",
 };
-
-/** One entry per Host and step, keeping the order in which the route was reported. */
-function updateConnectionSteps(previous: ObservedProgress[], progress: ObservedProgress): ObservedProgress[] {
-  const index = previous.findIndex((step) => step.hostId === progress.hostId && step.stage === progress.stage);
-  if (index < 0) return [...previous, progress];
-  return previous.map((step, i) => i === index ? progress : step);
-}
 
 /**
  * Files dropped on the Terminal: first whether to upload them (`inTerminal`: an In-terminal transfer is offered,

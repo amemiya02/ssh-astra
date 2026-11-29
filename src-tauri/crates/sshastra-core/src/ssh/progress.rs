@@ -12,6 +12,11 @@ use crate::hosts::{Host, HostId};
 pub enum ConnectStage {
     Waiting,
     Reused,
+    /// Looking up the Host's address (only where this computer does it).
+    Resolve,
+    /// Sending the Host's port knocking sequence.
+    Knock,
+    /// Opening the TCP connection, or the tunnel or proxy that stands for it.
     Reach,
     HostKey,
     Authenticate,
@@ -36,6 +41,25 @@ pub enum AuthMethod {
     KeyboardInteractive,
 }
 
+/// Where a hop's address is resolved and its port reached from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ReachFrom {
+    /// This computer, directly.
+    Here,
+    /// The Jump host `name`, through its `direct-tcpip` tunnel: it resolves
+    /// the address and opens the TCP connection itself.
+    JumpHost { name: String },
+    /// The outbound proxy, which may resolve the address itself.
+    Proxy,
+    /// The Host's ProxyCommand, which does both its own way.
+    ProxyCommand,
+}
+
 /// A step starting, changing authentication method, or ending. The elapsed
 /// time is wall time for the step, including time spent answering questions.
 #[derive(Debug, Clone, Serialize)]
@@ -48,6 +72,8 @@ pub struct ConnectProgress {
     pub status: ProgressStatus,
     pub elapsed_ms: u64,
     pub method: Option<AuthMethod>,
+    /// Where the step runs from: set for `resolve`, `knock` and `reach`.
+    pub from: Option<ReachFrom>,
 }
 
 #[derive(Clone, Copy)]
@@ -59,7 +85,13 @@ pub(super) struct HopProgress<'a> {
 
 impl<'a> HopProgress<'a> {
     pub(super) fn reused(self) {
-        self.report(ConnectStage::Reused, ProgressStatus::Succeeded, 0, None);
+        self.report(
+            ConnectStage::Reused,
+            ProgressStatus::Succeeded,
+            0,
+            None,
+            None,
+        );
     }
 
     fn report(
@@ -68,6 +100,7 @@ impl<'a> HopProgress<'a> {
         status: ProgressStatus,
         elapsed_ms: u64,
         method: Option<AuthMethod>,
+        from: Option<&ReachFrom>,
     ) {
         self.prompter.progress(ConnectProgress {
             host_id: self.host.id.clone(),
@@ -77,13 +110,24 @@ impl<'a> HopProgress<'a> {
             status,
             elapsed_ms,
             method,
+            from: from.cloned(),
         });
     }
 
     pub(super) fn start(self, stage: ConnectStage) -> ActiveStep<'a> {
+        self.start_step(stage, None)
+    }
+
+    /// Starts a step that runs from `from` (resolve, knock, reach).
+    pub(super) fn start_from(self, stage: ConnectStage, from: ReachFrom) -> ActiveStep<'a> {
+        self.start_step(stage, Some(from))
+    }
+
+    fn start_step(self, stage: ConnectStage, from: Option<ReachFrom>) -> ActiveStep<'a> {
         let step = ActiveStep {
             hop: self,
             stage,
+            from,
             since: Instant::now(),
             method: None,
             finished: false,
@@ -96,6 +140,7 @@ impl<'a> HopProgress<'a> {
 pub(super) struct ActiveStep<'a> {
     hop: HopProgress<'a>,
     stage: ConnectStage,
+    from: Option<ReachFrom>,
     since: Instant,
     method: Option<AuthMethod>,
     finished: bool,
@@ -127,6 +172,7 @@ impl ActiveStep<'_> {
             status,
             self.since.elapsed().as_millis() as u64,
             self.method,
+            self.from.as_ref(),
         );
     }
 }

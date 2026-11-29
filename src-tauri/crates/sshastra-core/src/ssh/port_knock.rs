@@ -7,7 +7,7 @@
 //! handshake budget, so it eats neither.
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -24,20 +24,13 @@ use crate::hosts::{KnockProtocol, PortKnock};
 /// out at once; a port that drops it would otherwise hold the sequence.
 const TCP_KNOCK_WAIT: Duration = Duration::from_millis(250);
 
-/// Knocks on `address`'s ports in order, waiting the sequence's delay after
-/// each one. Returns the address it knocked on, which the SSH connection
-/// must use too: a knock opens the port to one source and destination.
-pub(crate) async fn knock(address: &str, sequence: &PortKnock) -> Result<SocketAddr, ConnectError> {
-    let target = tokio::net::lookup_host((address, 0))
-        .await
-        .ok()
-        .and_then(|mut found| found.next())
-        .ok_or_else(|| ConnectError::PortKnockFailed {
-            reason: "the Host address did not resolve".into(),
-        })?;
+/// Knocks on `target`'s ports in order, waiting the sequence's delay after
+/// each one. The SSH connection must go to `target` too: a knock opens the
+/// port to one source and destination.
+pub(crate) async fn knock(target: IpAddr, sequence: &PortKnock) -> Result<(), ConnectError> {
     let delay = Duration::from_millis(u64::from(sequence.delay_ms));
     for knock in &sequence.ports {
-        let to = SocketAddr::new(target.ip(), knock.port);
+        let to = SocketAddr::new(target, knock.port);
         let sent = match knock.protocol {
             KnockProtocol::Tcp => knock_tcp(to).await,
             KnockProtocol::Udp => knock_udp(to).await,
@@ -47,7 +40,7 @@ pub(crate) async fn knock(address: &str, sequence: &PortKnock) -> Result<SocketA
         })?;
         tokio::time::sleep(delay).await;
     }
-    Ok(target)
+    Ok(())
 }
 
 async fn knock_tcp(to: SocketAddr) -> io::Result<()> {
@@ -181,13 +174,14 @@ mod tests {
             delay_ms: 0,
         };
 
-        let target = knock("127.0.0.1", &sequence).await.unwrap();
+        knock(LOOPBACK, &sequence).await.unwrap();
 
-        assert_eq!(target.ip().to_string(), "127.0.0.1");
         first.accept().await.unwrap();
         let mut datagram = [0u8; 8];
         second.recv_from(&mut datagram).await.unwrap();
     }
+
+    const LOOPBACK: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 
     #[tokio::test]
     async fn a_closed_knock_port_still_counts_as_knocked() {
@@ -202,7 +196,7 @@ mod tests {
             delay_ms: 0,
         };
 
-        assert!(knock("127.0.0.1", &sequence).await.is_ok());
+        assert!(knock(LOOPBACK, &sequence).await.is_ok());
     }
 
     #[tokio::test]

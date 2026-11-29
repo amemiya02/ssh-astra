@@ -2192,10 +2192,18 @@
       "stage": {
         "waiting": "Wait for the existing connection",
         "reused": "Use existing connection",
+        "resolve": "Resolve address",
+        "knock": "Knock on ports",
         "reach": "Reach server",
+        "resolveAndReach": "Resolve address and reach server",
         "hostKey": "Verify host key",
         "authenticate": "Log in",
         "shell": "Open shell"
+      },
+      "from": {
+        "jumpHost": "from Jump host “{{name}}”",
+        "proxy": "through the proxy",
+        "proxyCommand": "through the ProxyCommand"
       },
       "status": {
         "pending": "Pending",
