@@ -202,6 +202,44 @@
       "moveLeft": "左移",
       "moveRight": "右移",
       "remove": "從按鈕列移除"
+    },
+    "hostRun": {
+      "openNamed": "在多個 Host 上執行 {{name}}",
+      "title": "在多個 Host 上執行 {{name}}",
+      "description": "命令不經過 Terminal，直接在每個 Host 上執行，同時最多 {{count}} 個。未連線的 Host 會照常連線。",
+      "scope": "傳送到",
+      "scopes": {
+        "hosts": "Host",
+        "group": "群組",
+        "tag": "標籤"
+      },
+      "filter": "篩選 Host",
+      "noHosts": "這裡沒有可以執行此命令片段的 Host。",
+      "noGroups": "還沒有群組。",
+      "noTags": "沒有 Host 帶標籤。",
+      "timeout": "每個 Host 的時間上限（秒）",
+      "run_one": "在 {{count}} 個 Host 上執行",
+      "run_other": "在 {{count}} 個 Host 上執行",
+      "resultsTitle_one": "{{name}}：{{count}} 個 Host",
+      "resultsTitle_other": "{{name}}：{{count}} 個 Host",
+      "progress": "已完成 {{done}} / {{total}}",
+      "summary": "{{total}} 個中 {{succeeded}} 個成功",
+      "states": {
+        "waiting": "等待中",
+        "connecting": "正在連線",
+        "running": "正在執行"
+      },
+      "exitCode": "結束代碼 {{code}}",
+      "failures": {
+        "stopped": "已停止",
+        "cancelled": "連線已取消",
+        "timedOut_one": "未在 {{count}} 秒內完成",
+        "timedOut_other": "未在 {{count}} 秒內完成",
+        "outputLimit": "輸出超過 1 MiB"
+      },
+      "copyOne": "複製 {{name}} 的結果",
+      "copyAll": "複製全部結果",
+      "stop": "停止"
     }
   },
   "hosts": {
@@ -1750,6 +1788,7 @@
       "body_other": "以下 {{count}} 處命令會刪除、格式化或關機：",
       "line": "第 {{line}} 行",
       "recipients": "這段文字會傳送給 {{count}} 個 Terminal，因此即使在設定中關閉了確認，也會詢問。",
+      "recipientsHosts": "這段命令會傳送給 {{count}} 個 Host，因此即使在設定中關閉了確認，也會詢問。",
       "back": "返回",
       "sendAnyway": "仍要傳送"
     },

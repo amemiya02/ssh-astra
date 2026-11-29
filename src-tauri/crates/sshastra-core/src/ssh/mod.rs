@@ -29,6 +29,7 @@ mod exec;
 mod handshake;
 mod held;
 mod host_keys;
+pub mod host_run;
 mod os_detection;
 mod outbound_proxy;
 mod progress;

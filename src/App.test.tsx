@@ -2528,7 +2528,7 @@ it("searches eligible Snippets in the command palette and prompts before sending
   await render(workspace({ type: "open", tabId: "work", pane: remote("shell") }));
   await openPalette();
   await search(paletteSearch(), "Production tools");
-  expect(paletteOptions().map((option) => option.textContent)).toEqual(["Run Find logs"]);
+  expect(paletteOptions().map((option) => option.textContent)).toEqual(["Run Find logs", "Run Find logs on several Hosts"]);
 
   await enter(paletteSearch());
   expect(dialog()?.querySelector("h2")?.textContent).toBe("Run Find logs");

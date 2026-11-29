@@ -202,6 +202,44 @@
       "moveLeft": "Move left",
       "moveRight": "Move right",
       "remove": "Remove from bar"
+    },
+    "hostRun": {
+      "openNamed": "Run {{name}} on several Hosts",
+      "title": "Run {{name}} on several Hosts",
+      "description": "The command runs on each Host without a Terminal, at most {{count}} at a time. A Host that is not connected connects as usual.",
+      "scope": "Send to",
+      "scopes": {
+        "hosts": "Hosts",
+        "group": "Group",
+        "tag": "Tag"
+      },
+      "filter": "Filter Hosts",
+      "noHosts": "No Hosts here can run this Snippet.",
+      "noGroups": "There are no Groups.",
+      "noTags": "No Host has a Tag.",
+      "timeout": "Time limit per Host (seconds)",
+      "run_one": "Run on {{count}} Host",
+      "run_other": "Run on {{count}} Hosts",
+      "resultsTitle_one": "{{name}} on {{count}} Host",
+      "resultsTitle_other": "{{name}} on {{count}} Hosts",
+      "progress": "{{done}} of {{total}} done",
+      "summary": "{{succeeded}} of {{total}} succeeded",
+      "states": {
+        "waiting": "Waiting",
+        "connecting": "Connecting",
+        "running": "Running"
+      },
+      "exitCode": "Exit code {{code}}",
+      "failures": {
+        "stopped": "Stopped",
+        "cancelled": "Connecting was cancelled",
+        "timedOut_one": "Did not finish within {{count}} second",
+        "timedOut_other": "Did not finish within {{count}} seconds",
+        "outputLimit": "Printed more than 1 MiB of output"
+      },
+      "copyOne": "Copy the result of {{name}}",
+      "copyAll": "Copy all results",
+      "stop": "Stop"
     }
   },
   "hosts": {
@@ -1750,6 +1788,7 @@
       "body_other": "These {{count}} commands delete, format or power off something:",
       "line": "Line {{line}}",
       "recipients": "This goes to {{count}} Terminals, so the question is asked even when it is turned off in Settings.",
+      "recipientsHosts": "This goes to {{count}} Hosts, so the question is asked even when it is turned off in Settings.",
       "back": "Back",
       "sendAnyway": "Send anyway"
     },

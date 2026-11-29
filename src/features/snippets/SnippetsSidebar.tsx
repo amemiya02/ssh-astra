@@ -1,4 +1,4 @@
-import { Download, PanelBottom, Pencil, Play, Plus, Trash2, Upload } from "lucide-react";
+import { Download, Network, PanelBottom, Pencil, Play, Plus, Trash2, Upload } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
@@ -13,7 +13,9 @@ import type { Host, HostId } from "@/lib/ipc/hosts";
 import { deleteSnippet, exportSnippets, importSnippets, saveSnippet, type Snippet, type SnippetImportReport } from "@/lib/ipc/snippets";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
 import { cn } from "@/lib/utils";
+import { HostRunDialog } from "./HostRunDialog";
 import { DeleteSnippetDialog, SnippetEditor, SnippetImportDialog } from "./SnippetDialogs";
+import { canRunOnSeveralHosts } from "./snippet-steps";
 import { useSnippetLibrary, visibleOnHost } from "./snippet-library";
 import { useSnippetBar } from "./use-snippet-bar";
 import { useSnippetRunner } from "./use-snippet-runner";
@@ -39,6 +41,8 @@ export function SnippetsSidebar({ broadcast, paneId, hostId, host, hosts }: {
   const canRun = useStore(broadcast.store, ({ writers }) => paneId !== undefined && writers.has(paneId));
   const [library, setLibrary] = useSnippetLibrary();
   const [dialog, setDialog] = useState<SnippetDialog | null>(null);
+  /** The Snippet being sent to several Hosts. */
+  const [hostRun, setHostRun] = useState<Snippet | null>(null);
   const [busy, setBusy] = useState(false);
   const operationPending = useRef(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
@@ -133,6 +137,12 @@ export function SnippetsSidebar({ broadcast, paneId, hostId, host, hosts }: {
         keywords: snippet.group ? [t("snippets.title"), snippet.group] : [t("snippets.title")],
         run: () => run(snippet),
       })) : []),
+      ...visibleSnippets.filter(canRunOnSeveralHosts).map((snippet) => ({
+        id: `snippet.runOnHosts:${snippet.id}`,
+        title: t("snippets.hostRun.openNamed", { name: snippet.name }),
+        keywords: snippet.group ? [t("snippets.title"), snippet.group] : [t("snippets.title")],
+        run: () => setHostRun(snippet),
+      })),
     ];
   }, [canExport, canRun, dialog, ready, run, t, transfer, visibleSnippets]));
 
@@ -176,6 +186,11 @@ export function SnippetsSidebar({ broadcast, paneId, hostId, host, hosts }: {
                   <IconButton label={t("snippets.runNamed", { name: snippet.name })} disabled={!canRun || busy} onClick={() => run(snippet)}>
                     <Play />
                   </IconButton>
+                  {canRunOnSeveralHosts(snippet) && (
+                    <IconButton label={t("snippets.hostRun.openNamed", { name: snippet.name })} disabled={busy} onClick={() => setHostRun(snippet)}>
+                      <Network />
+                    </IconButton>
+                  )}
                   <IconButton label={t("snippets.editNamed", { name: snippet.name })} disabled={busy} onClick={() => openDialog({ kind: "edit", snippet })}>
                     <Pencil />
                   </IconButton>
@@ -219,6 +234,7 @@ export function SnippetsSidebar({ broadcast, paneId, hostId, host, hosts }: {
         {dialog?.kind === "importReport" && <SnippetImportDialog report={dialog.report} onClose={closeDialog} />}
       </Dialog>
       {runDialog}
+      {hostRun && <HostRunDialog snippet={hostRun} onClose={() => setHostRun(null)} />}
     </section>
   );
 }
