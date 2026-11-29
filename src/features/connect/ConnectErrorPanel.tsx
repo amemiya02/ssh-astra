@@ -89,6 +89,8 @@ export function ConnectErrorPanel({ error, addresses = [], fixes = {} }: { error
     "noSupportedMethod",
     "noCommonAlgorithm",
     "tooManyAgentKeys",
+    "portKnockFailed",
+    "portKnockClosed",
   ] as const;
   const kind = known.find((k) => k === error.kind);
   // Authentication errors carry `keyPath`, `reason` or `methods` for their copy.

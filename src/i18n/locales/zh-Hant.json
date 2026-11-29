@@ -336,7 +336,9 @@
       "environment": "環境變數",
       "terminalDelete": "Delete 鍵傳送",
       "altKey": "Option 鍵",
-      "idleKeepalive": "閒置保活"
+      "idleKeepalive": "閒置保活",
+      "portKnock": "連接埠敲門",
+      "portKnockDelayMs": "每次敲門後等待（毫秒）"
     },
     "noJumpHost": "無（直接連線）",
     "icons": {
@@ -414,7 +416,9 @@
       "terminalDirectory": "請輸入以 /、~ 或 ~/ 開頭的路徑",
       "terminalType": "只能使用字母、數字和 . _ + -",
       "environment": "名稱由字母、數字和 _ 組成，不能以數字開頭，且不能重複",
-      "idleKeepaliveSeconds": "請輸入 10 到 3600 之間的整數秒"
+      "idleKeepaliveSeconds": "請輸入 10 到 3600 之間的整數秒",
+      "portKnock": "最多填寫 16 個 1 到 65535 之間的連接埠，每個連接埠後可加 /tcp 或 /udp",
+      "portKnockDelayMs": "請輸入 0 到 5000 之間的整數"
     },
     "save": "儲存",
     "connectionTest": {
@@ -744,7 +748,9 @@
       "after": "閒置",
       "seconds": "秒後",
       "shellIntegrationOff": "閒置保活需要 Shell 整合，而它在 Terminal 設定裡已關閉。"
-    }
+    },
+    "portKnockHint": "連線前依序敲這些連接埠：預設 TCP，加 /udp 為 UDP。只在本機直接連線這台主機時敲門，經 Jump host 或代理時不敲。留空則不敲門。",
+    "portKnockJumpHost": "這台主機經 Jump host 連線，因此不會敲門。請在路線上的第一台主機上設定敲門。"
   },
   "sftp": {
     "open": "開啟 SFTP 工作區",
@@ -2245,7 +2251,9 @@
       "agentKeysRejected": "伺服器拒絕 ssh-agent 中的所有金鑰。",
       "noSupportedMethod": "沒有可用的驗證方式。伺服器只接受：{{methods}}。",
       "noCommonAlgorithm": "伺服器與此主機沒有共同的{{algorithm}}演算法。伺服器提供：{{offered}}。",
-      "tooManyAgentKeys": "嘗試登入次數過多，伺服器中斷了連線：ssh-agent 提供了 {{agentKeys}} 把金鑰，伺服器把每一把都算作一次嘗試。為此主機選擇金鑰後，只會提供那一把。"
+      "tooManyAgentKeys": "嘗試登入次數過多，伺服器中斷了連線：ssh-agent 提供了 {{agentKeys}} 把金鑰，伺服器把每一把都算作一次嘗試。為此主機選擇金鑰後，只會提供那一把。",
+      "portKnockFailed": "連接埠敲門失敗：有一次敲門沒能送出。",
+      "portKnockClosed": "連接埠敲門後 SSH 連接埠仍未開啟。請檢查敲門連接埠、順序和等待時間。"
     },
     "atJumpHost": "跳板主機 {{name}}：",
     "save": {

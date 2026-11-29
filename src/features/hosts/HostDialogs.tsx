@@ -95,6 +95,8 @@ const advancedFieldIds = {
   terminalType: "host-form-terminal-type",
   environment: "host-form-environment-0-name",
   idleKeepaliveSeconds: "host-form-idle-keepalive-seconds",
+  portKnock: "host-form-port-knock",
+  portKnockDelayMs: "host-form-port-knock-delay",
   proxyAddress: "host-form-proxy-address",
   proxyPort: "host-form-proxy-port",
   proxyUsername: "host-form-proxy-username",
@@ -812,6 +814,55 @@ export function HostFormDialogContent({
                   <p id="host-form-keepalive-error" className="text-destructive text-xs">
                     {t("hosts.errors.keepaliveSeconds")}
                   </p>
+                )}
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor={advancedFieldIds.portKnock} className="text-xs">
+                  {t("hosts.fields.portKnock")}
+                </Label>
+                <Input
+                  id={advancedFieldIds.portKnock}
+                  className="h-8 font-mono"
+                  value={values.portKnock}
+                  placeholder="7001, 7002/udp, 7003"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  aria-invalid={errors.portKnock ? true : undefined}
+                  aria-describedby={errors.portKnock ? "host-form-port-knock-hint host-form-port-knock-error" : "host-form-port-knock-hint"}
+                  onChange={(event) => setValues((v) => ({ ...v, portKnock: event.target.value }))}
+                />
+                <p id="host-form-port-knock-hint" className="text-muted-foreground text-xs">
+                  {t("hosts.portKnockHint")}
+                </p>
+                {values.jumpHost && values.portKnock.trim() !== "" && (
+                  <p className="text-muted-foreground text-xs">{t("hosts.portKnockJumpHost")}</p>
+                )}
+                {errors.portKnock && (
+                  <p id="host-form-port-knock-error" className="text-destructive text-xs">
+                    {t("hosts.errors.portKnock")}
+                  </p>
+                )}
+                {values.portKnock.trim() !== "" && (
+                  <div className="grid gap-1.5">
+                    <Label htmlFor={advancedFieldIds.portKnockDelayMs} className="text-xs">
+                      {t("hosts.fields.portKnockDelayMs")}
+                    </Label>
+                    <Input
+                      id={advancedFieldIds.portKnockDelayMs}
+                      className="h-8 w-28"
+                      value={values.portKnockDelayMs}
+                      inputMode="numeric"
+                      aria-invalid={errors.portKnockDelayMs ? true : undefined}
+                      aria-describedby={errors.portKnockDelayMs ? "host-form-port-knock-delay-error" : undefined}
+                      onChange={(event) => setValues((v) => ({ ...v, portKnockDelayMs: event.target.value }))}
+                    />
+                    {errors.portKnockDelayMs && (
+                      <p id="host-form-port-knock-delay-error" className="text-destructive text-xs">
+                        {t("hosts.errors.portKnockDelayMs")}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
               <div className="grid gap-1.5">

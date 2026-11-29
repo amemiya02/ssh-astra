@@ -104,6 +104,8 @@ describe("hostFormFrom", () => {
       altKey: "setting",
       idleKeepalive: false,
       idleKeepaliveSeconds: "300",
+      portKnock: "",
+      portKnockDelayMs: "200",
     });
     expect(parseHostForm(form)).toEqual({ ok: true, draft: { ...host, id: undefined, groupId: undefined, forwards: undefined, identitiesOnly: false, forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false } });
     const revoked = parseHostForm({ ...form, agentAccess: "off" });
@@ -212,6 +214,38 @@ describe("hostFormFrom", () => {
     const off = parseHostForm({ ...form, idleKeepalive: false, idleKeepaliveSeconds: "x" });
     expect(off.ok && "idleKeepaliveSeconds" in off.draft).toBe(false);
     expect(hostFormFrom({ ...host, idleKeepaliveSeconds: undefined })).toMatchObject({ idleKeepalive: false, idleKeepaliveSeconds: "300" });
+  });
+
+  it("round-trips a port knocking sequence with its protocols and wait", () => {
+    const host = {
+      id: "7", name: "db", address: "db.local", port: 22, user: "ops", auth: { type: "auto" as const }, jumpHost: null, groupId: null, forwards: [],
+      portKnock: { ports: [{ port: 7001, protocol: "tcp" as const }, { port: 7002, protocol: "udp" as const }], delayMs: 500 },
+    };
+    const form = hostFormFrom(host);
+    expect(form).toMatchObject({ portKnock: "7001, 7002/udp", portKnockDelayMs: "500" });
+    const saved = parseHostForm({ ...form, portKnock: " 7001/TCP 7002/udp,9000 " });
+    expect(saved.ok && saved.draft.portKnock).toEqual({
+      ports: [{ port: 7001, protocol: "tcp" }, { port: 7002, protocol: "udp" }, { port: 9000, protocol: "tcp" }],
+      delayMs: 500,
+    });
+    // An empty sequence knocks on nothing, whatever the wait says.
+    const none = parseHostForm({ ...form, portKnock: " ", portKnockDelayMs: "x" });
+    expect(none.ok && "portKnock" in none.draft).toBe(false);
+    expect(hostFormFrom({ ...host, portKnock: undefined })).toMatchObject({ portKnock: "", portKnockDelayMs: "200" });
+  });
+
+  it.each([
+    [{ portKnock: "7001, 0" }, "portKnock"],
+    [{ portKnock: "65536" }, "portKnock"],
+    [{ portKnock: "7001/sctp" }, "portKnock"],
+    [{ portKnock: "70a1" }, "portKnock"],
+    [{ portKnock: Array.from({ length: 17 }, (_, i) => 7000 + i).join(",") }, "portKnock"],
+    [{ portKnock: "7001", portKnockDelayMs: "5001" }, "portKnockDelayMs"],
+    [{ portKnock: "7001", portKnockDelayMs: "1.5" }, "portKnockDelayMs"],
+  ])("refuses a knocking sequence the core would refuse: %o", (change, field) => {
+    const result = parseHostForm({ ...valid, ...change });
+    expect(result.ok).toBe(false);
+    expect(!result.ok && Object.keys(result.errors)).toEqual([field]);
   });
 
   it("round-trips Elevated file access and leaves it out when off", () => {

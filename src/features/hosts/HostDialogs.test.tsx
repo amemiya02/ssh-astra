@@ -558,6 +558,22 @@ describe("Host editor", () => {
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ idleKeepaliveSeconds: 120 }), "prod");
   });
 
+  it("saves a port knocking sequence and its wait", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ save });
+    act(() => button("Advanced").click());
+    const type = (input: HTMLInputElement, text: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    type(field("Port knocking") as HTMLInputElement, "7001, 7002/udp");
+    type(field("Wait after each knock (ms)") as HTMLInputElement, "500");
+    await act(async () => button("Save").click());
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      portKnock: { ports: [{ port: 7001, protocol: "tcp" }, { port: 7002, protocol: "udp" }], delayMs: 500 },
+    }), "prod");
+  });
+
   it("offers idle keepalive only with Shell integration and says why", async () => {
     const prefs = getSetting(terminalSetting);
     act(() => setSetting(terminalSetting, { ...prefs, shellIntegration: false }));

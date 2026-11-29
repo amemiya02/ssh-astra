@@ -129,3 +129,13 @@ it("explains too many agent keys and offers to choose a key for the Host", () =>
   expect(chooseKey).toHaveBeenCalledWith("h");
   view.unmount();
 });
+
+it("words port knocking failures as their own, never as a sign-in failure, and hides addresses in privacy mode", () => {
+  setSetting(privacyModeSetting, true);
+  const closed = shown({ kind: "portKnockClosed", message: "the SSH port stayed closed after port knocking (cannot reach the host: 10.9.8.7 refused)" });
+  expect(closed).toContain("The SSH port stayed closed after port knocking.");
+  expect(closed).not.toContain("Authentication failed");
+  expect(closed).not.toContain("10.9.8.7");
+  const failed = shown({ kind: "portKnockFailed", message: "port knocking failed: port 7001: network is unreachable" });
+  expect(failed).toContain("Port knocking failed: a knock could not be sent.");
+});
