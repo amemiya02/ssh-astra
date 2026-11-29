@@ -26,10 +26,8 @@ mod offsets;
 mod shell;
 
 use std::fmt;
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 pub(crate) use install::{prepare, ConnectionDurable, Installed};
 pub use manage::{clear, end, host_files, list, HostFile, HostFiles, RunningDurable};
@@ -135,23 +133,23 @@ impl Helper {
     }
 }
 
-/// The helper this build embeds for `arch`, if any. Its hash is computed
-/// from the embedded bytes, so the hash the app trusts is that of the bytes
-/// it uploads.
+/// The helper this build embeds for `arch`, if any. `build.rs` computes its
+/// hash from the very file it embeds, so the hash the app trusts is that of
+/// the bytes it uploads; both sit in the executable, where the release
+/// check finds them.
 pub(crate) fn helper(arch: HelperArch) -> Option<&'static Helper> {
-    static X86_64: OnceLock<Option<Helper>> = OnceLock::new();
-    static AARCH64: OnceLock<Option<Helper>> = OnceLock::new();
-    let (cell, bytes) = match arch {
-        HelperArch::X86_64 => (&X86_64, embedded::X86_64),
-        HelperArch::Aarch64 => (&AARCH64, embedded::AARCH64),
-    };
-    cell.get_or_init(|| {
-        bytes.map(|bytes| Helper {
-            bytes,
-            sha256: Sha256::digest(bytes).into(),
-        })
-    })
-    .as_ref()
+    const fn embed(embedded: Option<(&'static [u8], [u8; 32])>) -> Option<Helper> {
+        match embedded {
+            Some((bytes, sha256)) => Some(Helper { bytes, sha256 }),
+            None => None,
+        }
+    }
+    static X86_64: Option<Helper> = embed(embedded::X86_64);
+    static AARCH64: Option<Helper> = embed(embedded::AARCH64);
+    match arch {
+        HelperArch::X86_64 => X86_64.as_ref(),
+        HelperArch::Aarch64 => AARCH64.as_ref(),
+    }
 }
 
 /// Whether this build carries a helper for at least one architecture.
@@ -168,7 +166,28 @@ pub fn helper_sha256(arch: HelperArch) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::DurableId;
+    use sha2::{Digest, Sha256};
+
+    use super::{helper, DurableId, HelperArch};
+
+    /// The release check looks for these hashes in the app executable, so
+    /// they are written into it at build time; each must be that of the
+    /// bytes uploaded.
+    #[test]
+    fn embedded_hashes_are_those_of_the_embedded_helpers() {
+        for (arch, embedded) in [
+            (HelperArch::X86_64, super::embedded::X86_64),
+            (HelperArch::Aarch64, super::embedded::AARCH64),
+        ] {
+            let Some((bytes, sha256)) = embedded else {
+                assert!(helper(arch).is_none());
+                continue;
+            };
+            assert_eq!(<[u8; 32]>::from(Sha256::digest(bytes)), sha256);
+            let helper = helper(arch).unwrap();
+            assert_eq!((helper.bytes, helper.sha256), (bytes, sha256));
+        }
+    }
 
     #[test]
     fn ids_are_sixteen_lowercase_hex_digits() {
