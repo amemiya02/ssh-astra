@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FileEntry } from "@/lib/ipc/files";
 import {
+  baseName,
   childPath,
   expandPathVariables,
   fileIconKind,
@@ -8,6 +9,7 @@ import {
   formatPermissions,
   formatSize,
   formatSpeed,
+  freeName,
   isDirLike,
   nameProblem,
   octalMode,
@@ -268,5 +270,21 @@ describe("path variables", () => {
   it("puts each value in as text", () => {
     const values = new Map([["HOME", "/home/me"], ["ODD", "$HOME"]]);
     expect(expandPathVariables("$HOME/${ODD}x/$5", values)).toBe("/home/me/$HOMEx/$5");
+  });
+});
+
+describe("names for copies", () => {
+  it("numbers a taken name before its extension, as the core does", () => {
+    expect(freeName("notes.txt", new Set())).toBe("notes.txt");
+    expect(freeName("notes.txt", new Set(["notes.txt", "notes (1).txt"]))).toBe("notes (2).txt");
+    expect(freeName("a.tar.gz", new Set(["a.tar.gz"]))).toBe("a.tar (1).gz");
+    expect(freeName(".bashrc", new Set([".bashrc"]))).toBe(".bashrc (1)");
+    expect(freeName("src", new Set(["src"]))).toBe("src (1)");
+  });
+
+  it("takes the last part of a path", () => {
+    expect(baseName("/home/me/notes.txt")).toBe("notes.txt");
+    expect(baseName("/home/me/src/")).toBe("src");
+    expect(baseName("/")).toBe("/");
   });
 });

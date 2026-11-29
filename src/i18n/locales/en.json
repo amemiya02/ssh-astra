@@ -1269,6 +1269,17 @@
     "rename": {
       "title": "Rename “{{name}}”"
     },
+    "copyOnHost": {
+      "copying": "Copying items…",
+      "failures": "Items that could not be copied"
+    },
+    "symlink": {
+      "action": "New symbolic link…",
+      "title": "New symbolic link",
+      "description": "The link is created in this folder and points to the target exactly as typed; a relative target is relative to this folder.",
+      "name": "Link name",
+      "target": "Target"
+    },
     "move": {
       "cut": "Cut",
       "paste": "Paste",
@@ -1331,6 +1342,7 @@
       "archiveFailed": "The archive operation failed. {{message}}",
       "commandTimedOut": "The command on the Host did not finish in time.",
       "moveIntoSelf": "A folder cannot be moved into itself.",
+      "copyIntoItself": "A folder cannot be copied into itself.",
       "notOpen": "The File panel is not connected.",
       "other": "The server refused: {{message}}",
       "unsupported": "This server's file access can't do that."

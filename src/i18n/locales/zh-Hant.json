@@ -1269,6 +1269,17 @@
     "rename": {
       "title": "重新命名「{{name}}」"
     },
+    "copyOnHost": {
+      "copying": "正在複製項目…",
+      "failures": "無法複製的項目"
+    },
+    "symlink": {
+      "action": "新增符號連結…",
+      "title": "新增符號連結",
+      "description": "連結建立在此資料夾中，指向的目標與輸入完全一致；相對路徑相對於此資料夾。",
+      "name": "連結名稱",
+      "target": "目標"
+    },
     "move": {
       "cut": "剪下",
       "paste": "貼上",
@@ -1331,6 +1342,7 @@
       "archiveFailed": "壓縮檔操作失敗。{{message}}",
       "commandTimedOut": "主機上的命令沒有在時限內完成。",
       "moveIntoSelf": "不能將資料夾移入自身。",
+      "copyIntoItself": "不能將資料夾複製到自身中。",
       "notOpen": "檔案面板未連線。",
       "other": "伺服器拒絕操作：{{message}}",
       "unsupported": "此伺服器的檔案存取不支援此操作。"

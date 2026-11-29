@@ -93,6 +93,24 @@ export function parentPath(path: string): string {
   return cut <= 0 ? "/" : trimmed.slice(0, cut);
 }
 
+/** The last part of an absolute path (`/` for the root). */
+export function baseName(path: string): string {
+  const trimmed = path.replace(/\/+$/, "");
+  return trimmed.slice(trimmed.lastIndexOf("/") + 1) || "/";
+}
+
+/**
+ * `name`, or the first `name (n)` (the number before the extension, as the core's `numbered_name`)
+ * not in `taken`: what a copy beside its source is called.
+ */
+export function freeName(name: string, taken: ReadonlySet<string>): string {
+  const dot = name.lastIndexOf(".");
+  for (let n = 0; ; n++) {
+    const candidate = n === 0 ? name : dot > 0 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
 /** `name` inside the directory `dir`. */
 export function childPath(dir: string, name: string): string {
   return dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`;

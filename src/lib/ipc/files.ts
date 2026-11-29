@@ -84,6 +84,8 @@ export interface FsCapabilities {
   resume: boolean;
   /** `$NAME` in the path bar is looked up on the Host (`environmentVariable`). */
   environment: boolean;
+  /** Creating symlinks (`createSymlink`). */
+  symlink?: boolean;
   /**
    * Limited file access: the server has no SFTP, so files are browsed with `ls` and moved with
    * `scp`. Not an operation; the File panel says so.
@@ -207,6 +209,22 @@ export function createEmptyFile(id: FsId, path: string): Promise<void> {
 /** Renames (moves) `from` to `to`; rejects with `alreadyExists` rather than replacing `to`. */
 export function renameFile(id: FsId, from: string, to: string): Promise<void> {
   return invoke("files_rename", { id, from, to });
+}
+
+/** How `copyEntry` copied: by the Host itself, or through this computer where it could not. */
+export type CopyRoute = "host" | "throughThisComputer";
+
+/**
+ * Copies the file, folder or symlink `from` to `to` on the same Host, keeping modes and times;
+ * rejects with `alreadyExists` rather than replacing `to`, `copyIntoItself` for a folder into itself.
+ */
+export function copyEntry(id: FsId, from: string, to: string): Promise<CopyRoute> {
+  return invoke("files_copy", { id, from, to });
+}
+
+/** Creates the symlink `link` pointing to `target` (stored as given); rejects with `alreadyExists` when taken. */
+export function createSymlink(id: FsId, target: string, link: string): Promise<void> {
+  return invoke("files_create_symlink", { id, target, link });
 }
 
 /** Creates a new tar.gz on the Host from entries in one directory. */

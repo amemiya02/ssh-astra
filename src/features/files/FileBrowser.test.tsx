@@ -81,6 +81,7 @@ const api: FilesApi = {
   searchNames: vi.fn(() => Promise.resolve(null)),
   deleteFiles: vi.fn(() => Promise.resolve()),
   chmodFile: vi.fn(() => Promise.resolve()),
+  createSymlink: vi.fn(() => Promise.resolve()),
 };
 
 let root: Root | null = null;
@@ -308,6 +309,21 @@ describe("FileBrowser", () => {
     expect(api.extractArchive).toHaveBeenCalledExactlyOnceWith(1, "/archive", "b.zip");
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain("unzip is missing");
     expect(store.getState().error).toBeNull();
+  });
+
+  it("creates a symbolic link to a row, its target and name filled in and editable", async () => {
+    const { rows } = await render({ startPath: "/archive" });
+    const [first] = rows();
+    await act(async () => first!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((menuItem) => menuItem.textContent === "New symbolic link…")!;
+    await act(async () => item.click());
+    const [name, target] = [...dialog()!.querySelectorAll<HTMLInputElement>("input")];
+    expect([name!.value, target!.value]).toEqual(["a.txt-link", "/archive/a.txt"]);
+    await act(async () => type(target!, "a.txt"));
+    await act(async () => button("Create").click());
+    expect(api.createSymlink).toHaveBeenCalledExactlyOnceWith(1, "a.txt", "/archive/a.txt-link");
+    expect(dialog()).toBeNull();
   });
 
   it("searches beneath the current path and reveals a hidden result in its canonical parent", async () => {

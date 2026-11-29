@@ -28,6 +28,7 @@ export type FileOperation =
   | { kind: "compress"; directory: string; names: string[] }
   | { kind: "extract"; directory: string; archive: string }
   | { kind: "delete"; names: string[] }
+  | { kind: "symlink"; target: string; name: string }
   | { kind: "permissions"; entry: FileEntry; directory: string };
 
 /** The dialog for `operation`, run on `store`; closes itself once the operation succeeds. */
@@ -77,6 +78,16 @@ export function FileOperationDialog({
         <ExtractDialog
           archive={operation.archive}
           onSubmit={() => store.getState().extractArchive(operation.directory, operation.archive)}
+          onClose={onClose}
+        />
+      );
+    case "symlink":
+      return (
+        <SymlinkDialog
+          target={operation.target}
+          name={operation.name}
+          existing={names}
+          onSubmit={(target, name) => store.getState().createSymlink(target, name)}
           onClose={onClose}
         />
       );
@@ -176,11 +187,11 @@ export function MoveQuestionDialog({ store }: { store: FileBrowserStore }) {
   );
 }
 
-/** Reports every entry that could not be moved. Other entries may have moved successfully. */
-export function MoveFailureDialog({ failures, onClose }: { failures: readonly MoveFailure[]; onClose(): void }) {
+/** Reports every entry that could not be moved (or copied, `copy`). Other entries may have succeeded. */
+export function MoveFailureDialog({ failures, copy = false, onClose }: { failures: readonly MoveFailure[]; copy?: boolean; onClose(): void }) {
   const { t } = useTranslation();
   return (
-    <OperationDialog title={t("files.move.failures")} onClose={onClose}>
+    <OperationDialog title={t(copy ? "files.copyOnHost.failures" : "files.move.failures")} onClose={onClose}>
       <ul className="text-destructive max-h-56 space-y-2 overflow-auto text-xs break-all">
         {failures.map(({ name, error }) => (
           <li key={name}>
@@ -250,6 +261,55 @@ function NameDialog({
           </Button>
           <Button type="submit" size="sm" disabled={problem !== null || busy}>
             {confirmLabel ?? t("files.create")}
+          </Button>
+        </DialogFooter>
+      </form>
+    </OperationDialog>
+  );
+}
+
+/** Asks for a new symlink's target (stored as typed) and name, both filled in to start with. */
+function SymlinkDialog({
+  target: initialTarget, name: initialName, existing, onSubmit, onClose,
+}: {
+  target: string;
+  name: string;
+  existing: readonly string[];
+  onSubmit(target: string, name: string): Promise<CommandError | null>;
+  onClose(): void;
+}) {
+  const { t } = useTranslation();
+  const [target, setTarget] = useState(initialTarget);
+  const [name, setName] = useState(initialName);
+  const { busy, failure, run } = useOperation(onClose);
+  const problem = nameProblem(name, existing);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (problem === null && target !== "") void run(() => onSubmit(target, name));
+  };
+  const field = { spellCheck: false, autoCapitalize: "off", autoCorrect: "off" } as const;
+  return (
+    <OperationDialog title={t("files.symlink.title")} description={t("files.symlink.description")} onClose={() => { if (!busy) onClose(); }}>
+      <form className="flex flex-col gap-3" onSubmit={submit}>
+        <label className="flex flex-col gap-1 text-xs">
+          {t("files.symlink.name")}
+          <Input value={name} autoFocus {...field} aria-invalid={problem !== null && problem !== "empty"}
+            onChange={(event) => setName(event.target.value)} />
+        </label>
+        {problem !== null && problem !== "empty" && (
+          <p className="text-destructive text-xs">{t(`files.nameProblem.${problem}`, { name })}</p>
+        )}
+        <label className="flex flex-col gap-1 text-xs">
+          {t("files.symlink.target")}
+          <Input value={target} className="font-mono" {...field} onChange={(event) => setTarget(event.target.value)} />
+        </label>
+        <Failure error={failure} />
+        <DialogFooter>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClose}>
+            {t("files.cancel")}
+          </Button>
+          <Button type="submit" size="sm" disabled={problem !== null || target === "" || busy}>
+            {t("files.create")}
           </Button>
         </DialogFooter>
       </form>
