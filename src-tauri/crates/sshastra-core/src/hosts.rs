@@ -22,6 +22,7 @@ mod bookmarks;
 mod import_preview;
 mod open_ssh;
 mod synced;
+mod terminal_options;
 mod transfer;
 pub use batch::HostTagChange;
 pub use bookmarks::Bookmark;
@@ -30,12 +31,15 @@ pub use import_preview::{
 };
 pub use open_ssh::{diff_open_ssh, OpenSshDiff, OpenSshReadReport, OpenSshSource};
 pub(crate) use synced::decode_synced;
+pub use terminal_options::{
+    AltKey, EnvironmentVariable, HostTerminalOptions, TerminalDirectory, MAX_ENVIRONMENT_VARIABLES,
+};
 pub use transfer::{ImportSummary, EXPORT_FORMAT};
 
 /// The file format version this build writes, to the store and to export
 /// files. Bump it together with a migration step in [`migrate`], which reads
 /// both.
-pub(crate) const CURRENT_VERSION: u32 = 30;
+pub(crate) const CURRENT_VERSION: u32 = 31;
 
 /// The port a Host uses when neither it nor any of its Groups sets one.
 pub const DEFAULT_PORT: u16 = 22;
@@ -350,6 +354,10 @@ pub struct Host {
     /// itself: `sudo` on the Host decides. Added in version 28.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub elevated_files: bool,
+    /// The Host's own Terminal options: start directory, `TERM`,
+    /// environment variables, Delete and Alt keys. Added in version 31.
+    #[serde(flatten)]
+    pub terminal: HostTerminalOptions,
 }
 
 /// What happens when a program on a Host offers files to download through
@@ -461,6 +469,9 @@ pub struct HostDraft {
     /// File panels open with Elevated file access.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub elevated_files: bool,
+    /// The Host's own Terminal options.
+    #[serde(flatten)]
+    pub terminal: HostTerminalOptions,
 }
 
 impl HostDraft {
@@ -521,6 +532,7 @@ impl HostDraft {
             in_terminal_downloads: self.in_terminal_downloads,
             notes: self.notes.trim().to_owned(),
             elevated_files: self.elevated_files,
+            terminal: self.terminal.normalize()?,
         })
     }
 }
@@ -1268,6 +1280,7 @@ impl HostStore {
                 in_terminal_downloads: Default::default(),
                 notes: String::new(),
                 elevated_files: false,
+                terminal: Default::default(),
             }
             .into_host(id)?;
             host.group_id = library.import_group_path(&entry.group_path)?;
@@ -1560,7 +1573,8 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
             let hosts = serde_json::from_value(hosts.into()).map_err(corrupt)?;
             Ok(Library { groups, hosts })
         }
-        CURRENT_VERSION => {
+        // v31 adds the Host's own Terminal options, unset by default.
+        30 | CURRENT_VERSION => {
             let FileV2 { groups, hosts } = serde_json::from_str(text).map_err(corrupt)?;
             Ok(Library { groups, hosts })
         }
@@ -1627,6 +1641,11 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
                 rule.on_demand = false;
             }
         }
+        // An extra field in an older file was never set in the Host editor.
+        if version < 31 {
+            host.terminal = HostTerminalOptions::default();
+        }
+        host.terminal.retain_valid();
         host.tags = normalize_tags(&host.tags);
         host.post_login_commands =
             normalize_login_commands(std::mem::take(&mut host.post_login_commands));

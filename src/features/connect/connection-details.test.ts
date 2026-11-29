@@ -151,3 +151,13 @@ it("starts over at a dropped Connection and keeps at most the newest entries", (
     "",
   ]);
 });
+
+it("lists the environment variables the server refused for the shell", () => {
+  const details: ConnectionDetail[] = [{ at: at(7), type: "environmentRefused", names: ["LANG", "DEPLOY_ENV"] }];
+  for (const privacyMode of [false, true]) {
+    expect(formatConnectionDetails(details, { host, privacyMode, t: i18n.t }).split("\n").slice(3)).toEqual([
+      "10:00:07.000  Environment variables refused by the server: LANG, DEPLOY_ENV",
+      "",
+    ]);
+  }
+});

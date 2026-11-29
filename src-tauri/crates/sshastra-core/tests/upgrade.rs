@@ -11,10 +11,16 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use sshastra_core::files::TransferSettings;
 use sshastra_core::forward::ForwardKind;
-use sshastra_core::hosts::{GroupId, HostAuth, HostDraft, HostId, HostStore, InTerminalDownloads};
+use sshastra_core::hosts::{
+    AltKey, EnvironmentVariable, GroupId, HostAuth, HostDraft, HostId, HostStore,
+    HostTerminalOptions, InTerminalDownloads, TerminalDirectory,
+};
 use sshastra_core::settings::SettingsStore;
 use sshastra_core::ssh::ConnectionSettings;
-use sshastra_core::terminal::{CommandHistory, LoginCommand, TerminalSettings};
+use sshastra_core::terminal::{CommandHistory, LoginCommand, TerminalDelete, TerminalSettings};
+
+/// The Host file version this build writes.
+const CURRENT: u32 = 31;
 
 /// A config dir holding the files `version` wrote.
 fn config_dir_from(version: &str) -> tempfile::TempDir {
@@ -36,7 +42,7 @@ fn settings_path(dir: &tempfile::TempDir) -> PathBuf {
     dir.path().join("settings.json")
 }
 
-/// `host` as version 30 writes it: its post-login command is the first of a list.
+/// `host` as version 30 and later write it: its post-login command is the first of a list.
 fn current_host(host: &serde_json::Value) -> serde_json::Value {
     let mut host = host.clone();
     let fields = host.as_object_mut().unwrap();
@@ -48,7 +54,7 @@ fn current_host(host: &serde_json::Value) -> serde_json::Value {
 
 /// A file of an older version as this build saves it.
 fn at_current_version(file: &mut serde_json::Value) {
-    file["version"] = json!(30);
+    file["version"] = json!(CURRENT);
     current_hosts(file);
 }
 
@@ -160,6 +166,7 @@ fn saving_after_upgrading_from_v0_1_0_keeps_every_host() {
                 in_terminal_downloads: Default::default(),
                 notes: String::new(),
                 elevated_files: false,
+                terminal: Default::default(),
             },
         )
         .unwrap();
@@ -216,13 +223,14 @@ fn saving_automatic_auth_keeps_the_explicit_auth_of_v0_3_0_hosts() {
                     in_terminal_downloads: Default::default(),
                     notes: String::new(),
                     elevated_files: false,
+                    terminal: Default::default(),
                 },
             )
             .unwrap(),
     );
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["version"], 30);
+    assert_eq!(saved["version"], CURRENT);
     assert_eq!(saved["hosts"][2]["auth"], json!({ "type": "auto" }));
     assert_eq!(HostStore::open(path).unwrap().list(), expected);
 }
@@ -254,7 +262,7 @@ fn version_6_hosts_keep_their_authentication_and_default_to_identities_only_off(
         )
         .unwrap();
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["version"], 30);
+    assert_eq!(saved["version"], CURRENT);
     assert_eq!(saved["hosts"][1]["identitiesOnly"], true);
     let reopened = HostStore::open(path).unwrap();
     assert_eq!(
@@ -282,7 +290,7 @@ fn version_8_hosts_inherit_global_keepalive_until_edited() {
         .unwrap();
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["version"], 30);
+    assert_eq!(saved["version"], CURRENT);
     assert!(saved["hosts"][0].get("keepaliveSeconds").is_none());
     assert_eq!(saved["hosts"][1]["keepaliveSeconds"], 0);
     assert!(saved["hosts"][2].get("keepaliveSeconds").is_none());
@@ -313,7 +321,7 @@ fn version_9_hosts_have_no_post_login_command_until_edited() {
         .unwrap();
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["version"], 30);
+    assert_eq!(saved["version"], CURRENT);
     assert!(saved["hosts"][0].get("postLoginCommands").is_none());
     assert_eq!(
         saved["hosts"][1]["postLoginCommands"],
@@ -355,7 +363,7 @@ fn version_10_hosts_keep_their_login_command_and_default_terminal_behavior() {
         .unwrap();
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["version"], 30);
+    assert_eq!(saved["version"], CURRENT);
     assert!(saved["hosts"][0].get("terminalCharset").is_none());
     assert!(saved["hosts"][0].get("terminalBackspace").is_none());
     assert_eq!(saved["hosts"][1]["terminalCharset"], "gbk");
@@ -387,7 +395,7 @@ fn version_7_hosts_keep_identities_only_and_default_to_agent_forwarding_off() {
         .unwrap();
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["version"], 30);
+    assert_eq!(saved["version"], CURRENT);
     assert_eq!(saved["hosts"][0]["forwardAgent"], false);
     assert_eq!(saved["hosts"][1]["forwardAgent"], true);
     assert_eq!(saved["hosts"][1]["identitiesOnly"], true);
@@ -474,7 +482,7 @@ fn version_11_hosts_inherit_the_global_proxy_and_keep_their_terminal_options() {
         .unwrap();
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["version"], 30);
+    assert_eq!(saved["version"], CURRENT);
     assert_eq!(saved["hosts"][1]["proxy"]["mode"], "direct");
     assert!(saved["hosts"][0].get("proxy").is_none());
     assert_eq!(
@@ -515,7 +523,7 @@ fn version_12_hosts_keep_their_outbound_proxy_choices() {
         .unwrap();
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["version"], 30);
+    assert_eq!(saved["version"], CURRENT);
     assert_eq!(edited.proxy, HostProxy::ProxyCommand("nc %h %p".into()));
     assert_eq!(
         HostStore::open(&path).unwrap().list(),
@@ -546,7 +554,7 @@ fn version_13_hosts_start_without_tags_and_keep_their_proxy_command() {
         .unwrap();
     expected.tags = vec!["Production".into()];
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["version"], 30);
+    assert_eq!(saved["version"], CURRENT);
     assert_eq!(saved["hosts"][0]["tags"], json!(["Production"]));
     assert_eq!(HostStore::open(path).unwrap().list(), &[expected]);
 }
@@ -572,7 +580,7 @@ fn version_14_hosts_keep_their_tags_and_can_set_and_clear_an_icon() {
         )
         .unwrap();
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved["version"], 30);
+    assert_eq!(saved["version"], CURRENT);
     assert_eq!(saved["hosts"][0], selected);
     let mut reopened = HostStore::open(&path).unwrap();
     assert_eq!(serde_json::to_value(&reopened.list()[0]).unwrap(), selected);
@@ -612,7 +620,7 @@ fn version_15_hosts_keep_their_icons_and_can_set_and_clear_a_colour() {
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         saved.as_object_mut().unwrap().remove("version"),
-        Some(json!(30))
+        Some(json!(CURRENT))
     );
     assert_eq!(saved, expected);
     let mut reopened = HostStore::open(&path).unwrap();
@@ -656,7 +664,7 @@ fn version_16_hosts_keep_their_icons_and_colours_before_detection() {
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         saved.as_object_mut().unwrap().remove("version"),
-        Some(json!(30))
+        Some(json!(CURRENT))
     );
     assert_eq!(saved, expected);
     let mut reopened = HostStore::open(path).unwrap();
@@ -690,7 +698,7 @@ fn legacy_algorithms_require_opt_in_per_host_after_upgrading_from_v17() {
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         saved.as_object_mut().unwrap().remove("version"),
-        Some(json!(30))
+        Some(json!(CURRENT))
     );
     assert_eq!(saved, expected);
     let mut reopened = HostStore::open(&path).unwrap();
@@ -732,7 +740,7 @@ fn version_18_hosts_keep_their_settings_and_start_without_bookmarks() {
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         saved.as_object_mut().unwrap().remove("version"),
-        Some(json!(30))
+        Some(json!(CURRENT))
     );
     assert_eq!(saved, expected);
     let reopened = HostStore::open(path).unwrap();
@@ -767,7 +775,7 @@ fn version_19_hosts_keep_their_settings_and_require_an_explicit_startup_opt_in()
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         saved.as_object_mut().unwrap().remove("version"),
-        Some(json!(30))
+        Some(json!(CURRENT))
     );
     assert_eq!(saved, expected);
     let mut reopened = HostStore::open(&path).unwrap();
@@ -824,7 +832,7 @@ fn a_version_20_file_keeps_all_existing_forward_kinds_when_saved_as_version_25()
     let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         saved.as_object_mut().unwrap().remove("version"),
-        Some(json!(30))
+        Some(json!(CURRENT))
     );
     assert_eq!(saved, expected);
     assert_eq!(
@@ -1148,10 +1156,84 @@ fn a_version_29_file_keeps_every_value_and_its_login_command_starts_the_list() {
     let draft = serde_json::from_value(current_host(&expected["hosts"][1])).unwrap();
     store.upsert(Some(id("h-web")), draft).unwrap();
 
-    expected["version"] = json!(30);
+    expected["version"] = json!(CURRENT);
     let web = expected["hosts"][1].as_object_mut().unwrap();
     web.remove("postLoginCommand");
     web.insert("postLoginCommands".into(), json!([{ "command": "pwd" }]));
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(saved, expected);
+}
+
+#[test]
+fn a_version_30_file_keeps_every_value_and_its_hosts_use_the_default_terminal_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    let fixture = include_str!("fixtures/hosts-v30/hosts.json");
+    let mut expected: serde_json::Value = serde_json::from_str(fixture).unwrap();
+    fs::write(&path, fixture).unwrap();
+
+    let mut store = HostStore::open(&path).unwrap();
+    for host in store.list() {
+        assert_eq!(host.terminal, HostTerminalOptions::default());
+    }
+    assert_eq!(store.list()[1].post_login_commands.len(), 2);
+    let draft = serde_json::from_value(expected["hosts"][1].clone()).unwrap();
+    store.upsert(Some(id("h-web")), draft).unwrap();
+
+    expected["version"] = json!(CURRENT);
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved, expected);
+}
+
+#[test]
+fn terminal_options_in_a_file_older_than_version_31_are_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    let mut file: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/hosts-v30/hosts.json")).unwrap();
+    let web = file["hosts"][1].as_object_mut().unwrap();
+    web.insert("terminalType".into(), json!("vt100"));
+    web.insert(
+        "environment".into(),
+        json!([{ "name": "LANG", "value": "C" }]),
+    );
+    web.insert("terminalDirectory".into(), json!({ "type": "filePanel" }));
+    fs::write(&path, file.to_string()).unwrap();
+
+    let store = HostStore::open(&path).unwrap();
+    assert_eq!(store.list()[1].terminal, HostTerminalOptions::default());
+}
+
+#[test]
+fn a_hosts_terminal_options_are_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    fs::write(&path, include_str!("fixtures/hosts-v30/hosts.json")).unwrap();
+    let mut store = HostStore::open(&path).unwrap();
+    let mut draft: HostDraft = serde_json::from_value(current_host(
+        &serde_json::from_str::<serde_json::Value>(include_str!("fixtures/hosts-v30/hosts.json"))
+            .unwrap()["hosts"][1],
+    ))
+    .unwrap();
+    draft.terminal = HostTerminalOptions {
+        terminal_directory: Some(TerminalDirectory::FilePanel),
+        terminal_type: Some("xterm".into()),
+        environment: vec![EnvironmentVariable {
+            name: "EDITOR".into(),
+            value: "vim".into(),
+        }],
+        terminal_delete: Some(TerminalDelete::Del),
+        alt_key: Some(AltKey::Characters),
+    };
+    store.upsert(Some(id("h-web")), draft.clone()).unwrap();
+
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved["hosts"][1]["terminalDirectory"],
+        json!({ "type": "filePanel" })
+    );
+    assert_eq!(saved["hosts"][1]["terminalDelete"], "del");
+    assert_eq!(saved["hosts"][1]["altKey"], "characters");
+    let reopened = HostStore::open(&path).unwrap();
+    assert_eq!(reopened.list()[1].terminal, draft.terminal);
 }

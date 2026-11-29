@@ -15,8 +15,15 @@
 //! or screen, or whose login shell is restricted or not one the app can
 //! identify gets nothing typed in, and the Terminal says why.
 //! The configured post-login command runs in each new shell after startup.
-//! A split Terminal also changes to its inherited directory in its first shell.
-//! After a reconnect the new shell restores the last reported directory.
+//! A split Terminal also changes to its inherited directory in its first shell,
+//! otherwise to its Host's start directory
+//! ([`RemoteTerminalOptions::start_directory`]), before the post-login
+//! commands. After a reconnect the new shell restores the last reported
+//! directory, or changes to the start directory when none was reported.
+//! A new shell channel asks for the Host's `TERM` and environment variables
+//! ([`RemoteTerminalOptions::shell`]); the ones the server refuses are
+//! reported as [`TerminalEvent::EnvironmentRefused`]. A Durable Terminal's
+//! shell, started by the helper, gets neither.
 //!
 //! A Durable Terminal ([`RemoteTerminalOptions::durable`], ADR 0004) runs its
 //! shell under the helper on the Host instead of on a session channel. After
@@ -44,7 +51,7 @@ use super::durable::{
     self, AttachError, DurableId, DurableResume, DurableShell, DurableUnavailable, OffsetTable,
 };
 use super::progress::HopProgress;
-use super::shell::ShellEvent;
+use super::shell::{ShellEvent, ShellSetup};
 use super::{
     health::EchoWait, shell_quote, BoxFuture, ConnectError, ConnectStage, Connection,
     ConnectionHealth, ExecLimits, Prompter, RemoteShell, ServerParting,
@@ -56,8 +63,8 @@ use crate::terminal::{
     split_login_commands, ConnectionState, IdlePrompt, InTerminalTransfer, LoginCommand, LoginRun,
     LoginShell, LoginStep, MarkerCheck, OutputBuffer, OutputDecoder, OutputFlow, Result,
     ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, ShellScreen, ShellSyntax, Terminal,
-    TerminalBackspace, TerminalCharset, TerminalError, TerminalEvent, TerminalSize, TransferFilter,
-    TransferStep,
+    TerminalBackspace, TerminalCharset, TerminalDelete, TerminalError, TerminalEvent, TerminalSize,
+    TransferFilter, TransferStep,
 };
 use sshastra_terminal_helper::protocol::Welcome;
 
@@ -130,7 +137,16 @@ pub struct RemoteTerminalOptions {
     /// attached to again.
     pub post_login_commands: Vec<LoginCommand>,
     /// Working directory inherited when a new Terminal is split from another.
+    /// It takes the place of `start_directory` in the first shell.
     pub initial_cwd: Option<String>,
+    /// The Host's start directory (absolute, `~` or `~/…`): every new shell
+    /// changes to it before the post-login commands, unless it restores a
+    /// directory after a reconnect.
+    pub start_directory: Option<String>,
+    /// `TERM` and environment variables asked for by every new shell channel.
+    pub shell: ShellSetup,
+    /// What the Delete key sends.
+    pub delete: TerminalDelete,
     /// Character set for the shell's input and output.
     pub charset: TerminalCharset,
     /// Byte sent for the Backspace key.
@@ -182,6 +198,11 @@ impl RemoteTerminalOptions {
             post_login_commands: host.post_login_commands.clone(),
             charset: host.terminal_charset.unwrap_or_default(),
             backspace: host.terminal_backspace.unwrap_or_default(),
+            start_directory: host
+                .terminal
+                .start_directory(host.default_directory.as_deref()),
+            shell: ShellSetup::for_host(host),
+            delete: host.terminal.terminal_delete.unwrap_or_default(),
             ..Self::default()
         }
     }
@@ -229,6 +250,7 @@ pub struct RemoteTerminal {
     connection: watch::Receiver<Option<(u64, Weak<Connection>)>>,
     charset: TerminalCharset,
     backspace: TerminalBackspace,
+    delete: TerminalDelete,
 }
 
 /// Whether a Terminal asked to be a Durable Terminal became one.
@@ -311,9 +333,14 @@ impl RemoteTerminal {
     {
         // The first command goes with the startup line when it can.
         let (post_login, login_commands) = split_login_commands(&options.post_login_commands);
-        let split_startup_cwd = options
+        let start_directory = options
+            .start_directory
+            .filter(|cwd| builtin_shell_cd(cwd, ShellSyntax::Posix).is_some());
+        let startup_directory = options
             .initial_cwd
-            .filter(|cwd| encode_shell_directory(cwd).is_some());
+            .filter(|cwd| encode_shell_directory(cwd).is_some())
+            .map(StartupDirectory::Split)
+            .or_else(|| start_directory.clone().map(StartupDirectory::Start));
         let (shell_tx, shell_events) = mpsc::channel(super::shell::SHELL_EVENT_QUEUE);
         let connection = connect().await?;
         let mut opening = Opening::Started;
@@ -335,15 +362,30 @@ impl RemoteTerminal {
                     }
                     Err(DurableStart::Unavailable(reason)) => {
                         log::warn!("Durable Terminal unavailable: {reason}");
-                        let shell =
-                            start_shell(&connection, size, &shell_tx, progress.as_ref()).await?;
+                        let shell = start_shell(
+                            &connection,
+                            size,
+                            &shell_tx,
+                            progress.as_ref(),
+                            &options.shell,
+                        )
+                        .await?;
                         (Some(shell), Some((id, Err(reason))))
                     }
                     Err(DurableStart::Connection(e)) => return Err(e),
                 }
             }
             None => (
-                Some(start_shell(&connection, size, &shell_tx, progress.as_ref()).await?),
+                Some(
+                    start_shell(
+                        &connection,
+                        size,
+                        &shell_tx,
+                        progress.as_ref(),
+                        &options.shell,
+                    )
+                    .await?,
+                ),
                 None,
             ),
         };
@@ -373,7 +415,9 @@ impl RemoteTerminal {
             post_login,
             login_commands,
             login: None,
-            split_startup_cwd,
+            startup_directory,
+            start_directory,
+            shell_setup: options.shell,
             prompt_id: 0,
             size,
             sink: Box::new(sink),
@@ -425,6 +469,7 @@ impl RemoteTerminal {
             connection,
             charset: options.charset,
             backspace: options.backspace,
+            delete: options.delete,
         })
     }
 
@@ -504,20 +549,79 @@ fn fish_quote(text: &str) -> String {
     format!("'{}'", text.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
+/// Where a new shell changes to before it is handed to the user.
+#[derive(Debug, Clone)]
+enum StartupDirectory {
+    /// The directory of the pane it was split from: changed to after the
+    /// post-login command, which may have gone elsewhere.
+    Split(String),
+    /// The Host's start directory: changed to before the post-login
+    /// commands, which then run there.
+    Start(String),
+}
+
+/// The line that changes a new shell to its Host's start directory `path`
+/// (absolute, `~` or `~/…`), then runs the first post-login command there.
+fn start_directory_command(
+    path: &str,
+    post_login: Option<&str>,
+    syntax: ShellSyntax,
+) -> Option<String> {
+    let cd = match syntax {
+        ShellSyntax::Posix => format!(r"\cd -- {}", posix_directory(path, r"\printf")?),
+        ShellSyntax::Fish => format!("cd -- {}", fish_home_directory(path)?),
+    };
+    Some(match (post_login, syntax) {
+        (None, _) => format!(" {cd}"),
+        (Some(login), ShellSyntax::Posix) => format!(" {cd}; eval {}", shell_quote(login)),
+        (Some(login), ShellSyntax::Fish) => format!(" {cd}; eval {}", fish_quote(login)),
+    })
+}
+
 fn split_startup_command(
     cwd: &str,
     post_login: Option<&str>,
     syntax: ShellSyntax,
 ) -> Option<String> {
     let cd = match syntax {
-        ShellSyntax::Posix => {
-            let (format, directory) = encode_shell_directory(cwd)?;
-            // Escaping the command names bypasses aliases and lets zsh use its built-ins.
-            format!(r#"\cd -- "$(\printf '{format}' {directory})""#)
-        }
-        ShellSyntax::Fish => format!("cd -- {}", fish_directory(cwd)?),
+        // Escaping the command names bypasses aliases and lets zsh use its built-ins.
+        ShellSyntax::Posix => format!(r"\cd -- {}", posix_directory(cwd, r"\printf")?),
+        ShellSyntax::Fish => format!("cd -- {}", fish_home_directory(cwd)?),
     };
     Some(with_post_login(&cd, post_login, syntax))
+}
+
+/// `path` (absolute, `~` or `~/…`) as one POSIX shell word, its bytes
+/// printed by `printf` (`\printf` or `\builtin printf`).
+fn posix_directory(path: &str, printf: &str) -> Option<String> {
+    let (home, path) = split_home(path)?;
+    if path.is_empty() {
+        return Some(r#""$HOME""#.into());
+    }
+    let (format, directory) = encode_shell_directory(path)?;
+    let home = if home { "$HOME" } else { "" };
+    Some(format!(r#""{home}$({printf} '{format}' {directory})""#))
+}
+
+/// `path` (absolute, `~` or `~/…`) as one fish word.
+fn fish_home_directory(path: &str) -> Option<String> {
+    let (home, path) = split_home(path)?;
+    let home = if home { "$HOME" } else { "" };
+    let path = if path.is_empty() {
+        String::new()
+    } else {
+        fish_directory(path)?
+    };
+    Some(format!("{home}{path}"))
+}
+
+/// Whether `path` starts at the home directory, and the absolute rest.
+fn split_home(path: &str) -> Option<(bool, &str)> {
+    match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => Some((true, rest)),
+        Some(_) => None,
+        None => path.starts_with('/').then_some((false, path)),
+    }
 }
 
 fn with_post_login(cd: &str, post_login: Option<&str>, syntax: ShellSyntax) -> String {
@@ -543,14 +647,12 @@ fn builtin_shell_cd(path: &str, syntax: ShellSyntax) -> Option<String> {
         return None;
     }
     match syntax {
-        ShellSyntax::Posix => {
-            let (format, directory) = encode_shell_directory(path)?;
-            // Use the shell's built-ins in case an alias or function overrides cd or printf.
-            Some(format!(
-                r#"\builtin cd -- "$(\builtin printf '{format}' {directory})""#
-            ))
-        }
-        ShellSyntax::Fish => Some(format!("builtin cd -- {}", fish_directory(path)?)),
+        // Use the shell's built-ins in case an alias or function overrides cd or printf.
+        ShellSyntax::Posix => Some(format!(
+            r"\builtin cd -- {}",
+            posix_directory(path, r"\builtin printf")?
+        )),
+        ShellSyntax::Fish => Some(format!("builtin cd -- {}", fish_home_directory(path)?)),
     }
 }
 
@@ -581,9 +683,10 @@ impl Terminal for RemoteTerminal {
     fn write(&mut self, data: &[u8]) -> Result<()> {
         // xterm sends a Backspace key as its own event, optionally with ESC
         // for Alt. Embedded DEL bytes in pasted text retain their value.
-        let data: &[u8] = match (self.backspace, data) {
-            (TerminalBackspace::CtrlH, b"\x7f") => b"\x08",
-            (TerminalBackspace::CtrlH, b"\x1b\x7f") => b"\x1b\x08",
+        let data: &[u8] = match (self.backspace, self.delete, data) {
+            (TerminalBackspace::CtrlH, _, b"\x7f") => b"\x08",
+            (TerminalBackspace::CtrlH, _, b"\x1b\x7f") => b"\x1b\x08",
+            (_, TerminalDelete::Del, b"\x1b[3~") => b"\x7f",
             _ => data,
         };
         self.send(Command::Data(self.charset.encode_input(data)))
@@ -730,6 +833,14 @@ impl Shell {
         }
     }
 
+    /// The environment variables the server refused for this shell, once.
+    fn take_refused_environment(&mut self) -> Vec<String> {
+        match self {
+            Shell::Plain(shell) => std::mem::take(&mut shell.refused_environment),
+            Shell::Durable(_) => Vec::new(),
+        }
+    }
+
     fn reconnect_failure_reported(&self) -> Arc<AtomicBool> {
         Arc::clone(match self {
             Shell::Plain(shell) => &shell.reconnect_failure_reported,
@@ -762,10 +873,14 @@ async fn start_shell(
     size: TerminalSize,
     events: &mpsc::Sender<ShellEvent>,
     progress: Option<&ShellProgress>,
+    setup: &ShellSetup,
 ) -> Result<Shell, ConnectError> {
-    with_progress(progress, connection.start_shell(size, events.clone()))
-        .await
-        .map(Shell::Plain)
+    with_progress(
+        progress,
+        connection.start_shell(size, events.clone(), setup),
+    )
+    .await
+    .map(Shell::Plain)
 }
 
 enum DurableStart {
@@ -1059,8 +1174,13 @@ struct Runner {
     login_commands: Vec<LoginCommand>,
     /// Typing `login_commands` into the current shell.
     login: Option<LoginRun>,
-    /// The directory the first shell changes to (a split pane's), until typed.
-    split_startup_cwd: Option<String>,
+    /// The directory the next new shell changes to, until typed.
+    startup_directory: Option<StartupDirectory>,
+    /// [`RemoteTerminalOptions::start_directory`], for shells after a
+    /// reconnect that have no directory to restore.
+    start_directory: Option<String>,
+    /// `TERM` and environment variables for every new shell channel.
+    shell_setup: ShellSetup,
     prompt_id: u64,
     size: TerminalSize,
     sink: Box<dyn FnMut(TerminalEvent) + Send>,
@@ -1166,6 +1286,10 @@ impl Runner {
                     OutputDecoder::new(self.charset),
                 )
             });
+            let refused = shell.take_refused_environment();
+            if !refused.is_empty() {
+                (self.sink)(TerminalEvent::EnvironmentRefused { names: refused });
+            }
             // Kept to read why it ended, if the server said.
             let connection = self.connection();
             let ended = self.serve(&mut shell, cwd, fresh, output, decoder).await;
@@ -1179,6 +1303,10 @@ impl Runner {
                 return;
             };
             cwd = last_cwd;
+            // Without a directory to restore, a new shell starts where the first did.
+            if cwd.is_none() && self.durable.is_none() && self.startup_directory.is_none() {
+                self.startup_directory = self.start_directory.clone().map(StartupDirectory::Start);
+            }
             log::warn!("remote Terminal Connection lost");
             let reported = shell.reconnect_failure_reported();
             drop(shell);
@@ -1290,7 +1418,7 @@ impl Runner {
             && (self.integration
                 || post_login.is_some()
                 || !self.login_commands.is_empty()
-                || self.split_startup_cwd.is_some()
+                || self.startup_directory.is_some()
                 || resume_tmux)
         {
             Startup::Waiting(Waiting::default())
@@ -1378,7 +1506,7 @@ impl Runner {
                         }
                         let installing = matches!(startup, Startup::InstallingHook(_));
                         if installing {
-                            startup_command_pending = self.split_startup_cwd.is_some()
+                            startup_command_pending = self.startup_directory.is_some()
                                 || restore.is_some()
                                 || post_login.is_some()
                                 || !typed.is_empty();
@@ -1537,7 +1665,7 @@ impl Runner {
                                 // did. It is not known what reads what is typed.
                                 self.show(decoder.decode(output.reveal(), false));
                                 self.report_integration(ShellIntegrationStatus::TimedOut);
-                                self.split_startup_cwd = None;
+                                self.startup_directory = None;
                             }
                             self.finish_startup(
                                 shell,
@@ -1715,14 +1843,18 @@ impl Runner {
         syntax: ShellSyntax,
     ) {
         let mut alone = true;
-        let split = self.split_startup_cwd.as_deref().and_then(|cwd| {
-            let command = split_startup_command(cwd, self.post_login.as_deref(), syntax)?;
+        let split = self.startup_directory.as_ref().and_then(|directory| {
+            let post_login = self.post_login.as_deref();
+            let command = match directory {
+                StartupDirectory::Split(cwd) => split_startup_command(cwd, post_login, syntax),
+                StartupDirectory::Start(path) => start_directory_command(path, post_login, syntax),
+            }?;
             Some(startup_line(self.charset, &command))
         });
         if let Some(line) = split.as_deref().or(input) {
             alone = false;
             if shell.write(line).is_ok() {
-                self.split_startup_cwd = None;
+                self.startup_directory = None;
             }
         }
         // Only the attach line typed: Shell integration tells when it ends.
@@ -1901,7 +2033,7 @@ impl Runner {
             Hook::Skip(status) => {
                 log::info!("Shell integration not typed in: {status:?}");
                 self.report_integration(status);
-                self.split_startup_cwd = None;
+                self.startup_directory = None;
                 self.finish_startup(
                     shell,
                     post_login,
@@ -2092,6 +2224,7 @@ impl Runner {
                 self.size,
                 &self.shell_tx,
                 self.progress.as_ref(),
+                &self.shell_setup,
             )
             .await
             .map_err(ReconnectError::Shell),
@@ -2206,6 +2339,46 @@ mod tests {
         assert_eq!(
             split_startup_command("/srv", None, ShellSyntax::Fish).as_deref(),
             Some(" cd -- /srv")
+        );
+    }
+
+    #[test]
+    fn the_start_directory_comes_before_the_post_login_command() {
+        assert_eq!(
+            start_directory_command("/srv/a b", None, ShellSyntax::Posix).as_deref(),
+            Some(r#" \cd -- "$(\printf '%b' '/srv/a\0040b')""#)
+        );
+        assert_eq!(
+            start_directory_command("~/work", Some("ls -l"), ShellSyntax::Posix).as_deref(),
+            Some(r#" \cd -- "$HOME$(\printf '%b' '/work')"; eval 'ls -l'"#)
+        );
+        assert_eq!(
+            start_directory_command("~", None, ShellSyntax::Posix).as_deref(),
+            Some(r#" \cd -- "$HOME""#)
+        );
+        assert_eq!(
+            start_directory_command("~/a b", Some("ls"), ShellSyntax::Fish).as_deref(),
+            Some(r" cd -- $HOME/a\X20b; eval 'ls'")
+        );
+        assert_eq!(
+            start_directory_command("~user", None, ShellSyntax::Posix),
+            None
+        );
+        assert_eq!(
+            start_directory_command("work", None, ShellSyntax::Fish),
+            None
+        );
+    }
+
+    #[test]
+    fn a_home_directory_is_restored_through_the_shells_builtins() {
+        assert_eq!(
+            builtin_shell_cd("~/x", ShellSyntax::Posix).as_deref(),
+            Some(r#"\builtin cd -- "$HOME$(\builtin printf '%b' '/x')""#)
+        );
+        assert_eq!(
+            builtin_shell_cd("/x", ShellSyntax::Posix).as_deref(),
+            Some(r#"\builtin cd -- "$(\builtin printf '%b' '/x')""#)
         );
     }
 }

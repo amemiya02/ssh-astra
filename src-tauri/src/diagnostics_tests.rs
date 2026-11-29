@@ -88,6 +88,7 @@ async fn log_files_record_an_ssh_connection_without_password_or_terminal_data() 
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     };
     let manager = ConnectionManager::new(KnownHosts::new(sandbox.path().join("known_hosts")));
     let connection = manager

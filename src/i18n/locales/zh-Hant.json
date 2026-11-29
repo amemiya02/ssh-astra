@@ -329,7 +329,13 @@
       "defaultDirectory": "檔案面板目錄",
       "inTerminalDownloads": "經終端機下載",
       "notes": "備註",
-      "elevatedFiles": "提權檔案存取"
+      "elevatedFiles": "提權檔案存取",
+      "terminalDirectory": "終端機起始位置",
+      "startDirectory": "起始目錄",
+      "terminalType": "TERM",
+      "environment": "環境變數",
+      "terminalDelete": "Delete 鍵傳送",
+      "altKey": "Option 鍵"
     },
     "noJumpHost": "無（直接連線）",
     "icons": {
@@ -403,7 +409,10 @@
       "required": "必填",
       "port": "請輸入 1 到 65535 之間的連接埠",
       "keepaliveSeconds": "請輸入 0 到 4,294,967,295 之間的整數",
-      "loginDelay": "請輸入 0 到 60 秒之間的延遲"
+      "loginDelay": "請輸入 0 到 60 秒之間的延遲",
+      "terminalDirectory": "請輸入以 /、~ 或 ~/ 開頭的路徑",
+      "terminalType": "只能使用字母、數字和 . _ + -",
+      "environment": "名稱由字母、數字和 _ 組成，不能以數字開頭，且不能重複"
     },
     "save": "儲存",
     "connectionTest": {
@@ -708,7 +717,26 @@
       "proxyHint": "代理只在主機是第一跳時生效。",
       "saveFailed": "無法儲存群組預設值：{{message}}"
     },
-    "elevatedFilesHint": "此 Host 的 File panel 透過 sudo 以 root（或 sudo 執行指令時所用的使用者）身分開啟。是否允許由 Host 上的 sudo 決定；SSH Astra 每次都會詢問其密碼，且從不儲存。"
+    "elevatedFilesHint": "此 Host 的 File panel 透過 sudo 以 root（或 sudo 執行指令時所用的使用者）身分開啟。是否允許由 Host 上的 sudo 決定；SSH Astra 每次都會詢問其密碼，且從不儲存。",
+    "terminalDirectory": {
+      "home": "登入目錄",
+      "filePanel": "檔案面板目錄",
+      "path": "指定目錄"
+    },
+    "terminalDirectoryHint": "每個新 shell 先切換到這裡，再執行登入後指令。路徑以 /、~ 或 ~/ 開頭。",
+    "terminalTypeHint": "留空則為 xterm-256color。對之後開啟的終端機生效。",
+    "environment": {
+      "name": "變數 {{n}} 名稱",
+      "value": "變數 {{n}} 值",
+      "add": "新增變數",
+      "remove": "移除變數 {{n}}"
+    },
+    "environmentHint": "在每個 shell 啟動時傳送。伺服器只接受其 AcceptEnv 設定列出的名稱；被拒絕的變數會列在連線詳情中。Durable Terminal 不使用這些變數和 TERM。",
+    "altKey": {
+      "setting": "與設定相同",
+      "meta": "作為 Meta 鍵",
+      "characters": "輸入特殊字元"
+    }
   },
   "sftp": {
     "open": "開啟 SFTP 工作區",
@@ -2211,7 +2239,8 @@
       "disconnected": "已中斷：{{reason}}",
       "connected": "已重新連線",
       "resumed": "已重新連線，沿用原本的 shell",
-      "failed": "失敗（{{kind}}）：{{message}}"
+      "failed": "失敗（{{kind}}）：{{message}}",
+      "environmentRefused": "伺服器拒絕的環境變數：{{names}}"
     },
     "sudo": {
       "title": "{{host}} 上的 sudo 密碼",

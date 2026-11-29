@@ -9,7 +9,9 @@ use std::sync::Arc;
 use base64::Engine as _;
 use std::time::{Duration, Instant};
 
-use sshastra_core::hosts::{Host, HostAuth, HostId};
+use sshastra_core::hosts::{
+    EnvironmentVariable, Host, HostAuth, HostId, HostTerminalOptions, TerminalDirectory,
+};
 use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::ssh::{
     BoxFuture, ConnectionManager, HostKeyDecision, HostKeyPrompt, PasswordPrompt, Prompter,
@@ -17,7 +19,7 @@ use sshastra_core::ssh::{
 };
 use sshastra_core::terminal::{
     ConnectionState, LoginCommand, ShellIntegrationEvent, ShellIntegrationStatus, Terminal,
-    TerminalBackspace, TerminalCharset, TerminalEvent, TerminalSize, REPORT_CWD,
+    TerminalBackspace, TerminalCharset, TerminalDelete, TerminalEvent, TerminalSize, REPORT_CWD,
 };
 use support::{Service, Sshd};
 use tokio::sync::{mpsc, Mutex};
@@ -49,6 +51,7 @@ struct Shell {
     output: Vec<u8>,
     integration: Vec<ShellIntegrationEvent>,
     connection: Option<ConnectionState>,
+    refused_environment: Vec<String>,
     _known_hosts: tempfile::TempDir,
 }
 
@@ -117,45 +120,22 @@ impl Shell {
         terminal_backspace: Option<TerminalBackspace>,
         initial_cwd: Option<&str>,
     ) -> Self {
+        let mut host = test_host(sshd, user);
+        host.post_login_commands = post_login_commands;
+        host.terminal_charset = terminal_charset;
+        host.terminal_backspace = terminal_backspace;
+        Self::open_host(host, shell_integration, initial_cwd).await
+    }
+
+    async fn open_host(host: Host, shell_integration: bool, initial_cwd: Option<&str>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let manager = Arc::new(ConnectionManager::new(KnownHosts::new(
             dir.path().join("known_hosts"),
         )));
-        let host = Host {
-            id: HostId::from(format!("{user}-shell")),
-            name: "shell".into(),
-            tags: Vec::new(),
-            icon: None,
-            detected_os: None,
-            color: None,
-            address: sshd.host.clone(),
-            port: sshd.port,
-            user: user.into(),
-            auth: HostAuth::Password,
-            jump_host: None,
-            group_id: None,
-            terminal_scheme: None,
-            identities_only: false,
-            forward_agent: false,
-            allow_legacy_algorithms: false,
-            open_on_startup: false,
-            agent_access: Default::default(),
-            proxy: Default::default(),
-            keepalive_seconds: None,
-            post_login_commands,
-            terminal_charset,
-            terminal_backspace,
-            default_directory: None,
-            forwards: Vec::new(),
-            bookmarks: Vec::new(),
-            open_ssh_source: None,
-            durable_terminal: false,
-            in_terminal_downloads: Default::default(),
-            notes: String::new(),
-            elevated_files: false,
-        };
         let mut options = RemoteTerminalOptions::for_host(&host, shell_integration);
-        options.initial_cwd = initial_cwd.map(str::to_owned);
+        if let Some(cwd) = initial_cwd {
+            options.initial_cwd = Some(cwd.to_owned());
+        }
         let connect = move || {
             let (manager, host) = (manager.clone(), host.clone());
             async move { manager.connect(&host, Arc::new(TrustingPrompter)).await }
@@ -173,6 +153,7 @@ impl Shell {
             output: Vec::new(),
             integration: Vec::new(),
             connection: None,
+            refused_environment: Vec::new(),
             _known_hosts: dir,
         }
     }
@@ -197,6 +178,9 @@ impl Shell {
                 Ok(Some(TerminalEvent::Cwd(path))) => cwds.push(path),
                 Ok(Some(TerminalEvent::ShellIntegration(event))) => self.integration.push(event),
                 Ok(Some(TerminalEvent::Connection(state))) => self.connection = Some(state),
+                Ok(Some(TerminalEvent::EnvironmentRefused { names })) => {
+                    self.refused_environment.extend(names)
+                }
                 Ok(other) => panic!("unexpected {other:?}; output so far: {}", self.text()),
             }
         }
@@ -249,6 +233,44 @@ impl Shell {
             .map(|l| l.trim_end().to_owned())
             .filter(|l| !l.is_empty())
             .collect()
+    }
+}
+
+/// A Host for the Docker server's `user`, signing in with its password.
+fn test_host(sshd: &Sshd, user: &str) -> Host {
+    Host {
+        id: HostId::from(format!("{user}-shell")),
+        name: "shell".into(),
+        tags: Vec::new(),
+        icon: None,
+        detected_os: None,
+        color: None,
+        address: sshd.host.clone(),
+        port: sshd.port,
+        user: user.into(),
+        auth: HostAuth::Password,
+        jump_host: None,
+        group_id: None,
+        terminal_scheme: None,
+        identities_only: false,
+        forward_agent: false,
+        allow_legacy_algorithms: false,
+        open_on_startup: false,
+        agent_access: Default::default(),
+        proxy: Default::default(),
+        keepalive_seconds: None,
+        post_login_commands: Vec::new(),
+        terminal_charset: None,
+        terminal_backspace: None,
+        default_directory: None,
+        forwards: Vec::new(),
+        bookmarks: Vec::new(),
+        open_ssh_source: None,
+        durable_terminal: false,
+        in_terminal_downloads: Default::default(),
+        notes: String::new(),
+        elevated_files: false,
+        terminal: Default::default(),
     }
 }
 
@@ -1405,6 +1427,98 @@ async fn big5_and_latin1_terminals_round_trip_their_bytes() {
             shell.rows().iter().any(|row| row == expected),
             "{}",
             shell.text(),
+        );
+    }
+}
+
+fn variable(name: &str, value: &str) -> EnvironmentVariable {
+    EnvironmentVariable {
+        name: name.into(),
+        value: value.into(),
+    }
+}
+
+/// A Host's `TERM` and the environment variables the server accepts reach
+/// the shell; the refused one is reported by name; the shell starts in the
+/// start directory, where the post-login command then runs; Delete sends DEL.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hosts_terminal_options_reach_the_shell() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut host = test_host(&sshd, support::USER);
+    host.post_login_commands = vec![login_command("echo \"login in $PWD\"", 0, None)];
+    host.terminal = HostTerminalOptions {
+        terminal_directory: Some(TerminalDirectory::Path {
+            path: "/srv/files/docs".into(),
+        }),
+        terminal_type: Some("vt100".into()),
+        environment: vec![
+            variable("SSHASTRA_ACCEPTED_GREETING", "hello there"),
+            variable("NOT_ACCEPTED", "x"),
+        ],
+        terminal_delete: Some(TerminalDelete::Del),
+        alt_key: None,
+    };
+    let mut shell = Shell::open_host(host, true, None).await;
+    shell
+        .run(Duration::from_secs(10), |_, cwds| {
+            cwds.iter().any(|cwd| cwd == "/srv/files/docs")
+        })
+        .await;
+    shell.settle().await;
+    assert_eq!(shell.refused_environment, ["NOT_ACCEPTED"]);
+    assert!(
+        shell
+            .rows()
+            .iter()
+            .any(|row| row == "login in /srv/files/docs"),
+        "{:#?}",
+        shell.rows()
+    );
+
+    shell.type_line(r#"echo "[$TERM|$SSHASTRA_ACCEPTED_GREETING|${NOT_ACCEPTED-unset}]""#);
+    shell.settle().await;
+    assert!(
+        shell
+            .rows()
+            .iter()
+            .any(|row| row == "[vt100|hello there|unset]"),
+        "{:#?}",
+        shell.rows()
+    );
+
+    shell.type_line("stty -icanon -echo; head -c1 | od -An -tx1; stty sane");
+    shell.settle().await;
+    shell.terminal.write(b"\x1b[3~").unwrap();
+    shell.settle().await;
+    assert!(
+        shell.rows().iter().any(|row| row.trim() == "7f"),
+        "{:#?}",
+        shell.rows()
+    );
+}
+
+/// Without Shell integration, and in fish, a `~` start directory still
+/// takes effect.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_home_start_directory_takes_effect_in_every_shell() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    for (user, integration) in [(support::USER, false), (support::FISH_USER, true)] {
+        let mut host = test_host(&sshd, user);
+        host.terminal.terminal_directory = Some(TerminalDirectory::Path {
+            path: "~/..".into(),
+        });
+        let mut shell = Shell::open_host(host, integration, None).await;
+        shell.settle().await;
+        shell.type_line("pwd");
+        shell.settle().await;
+        assert!(
+            shell.rows().iter().any(|row| row == "/home"),
+            "{user}: {:#?}",
+            shell.rows()
         );
     }
 }

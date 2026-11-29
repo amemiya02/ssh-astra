@@ -250,6 +250,7 @@ fn draft(name: &str) -> HostDraft {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     }
 }
 

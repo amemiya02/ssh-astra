@@ -147,6 +147,7 @@ fn host(sshd: &Sshd, auth: HostAuth) -> Host {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     }
 }
 
@@ -708,6 +709,7 @@ fn draft(sshd: &Sshd, auth: HostAuth) -> HostDraft {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     }
 }
 
