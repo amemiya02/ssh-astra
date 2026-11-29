@@ -178,3 +178,42 @@ pub fn host_run_stop(runs: State<'_, HostRuns>, run_id: String) {
         stop.stop();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sshastra_core::ssh::{ExecError, ExecOutput};
+
+    fn wire(event: HostRunEvent<CommandError>) -> serde_json::Value {
+        serde_json::to_value(message(HostId::from("web".to_owned()), event)).unwrap()
+    }
+
+    #[test]
+    fn a_finished_host_sends_its_exit_code_and_output_as_text() {
+        let json = wire(HostRunEvent::Finished(HostRunOutcome::Exited(ExecOutput {
+            stdout: b"up\n".to_vec(),
+            stderr: vec![0xff, b'!'],
+            status: 2,
+        })));
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "finished", "hostId": "web", "exitCode": 2, "stdout": "up\n", "stderr": "\u{fffd}!",
+            })
+        );
+    }
+
+    #[test]
+    fn a_failed_host_sends_a_command_error_with_a_kind() {
+        let timed_out = wire(HostRunEvent::Finished(HostRunOutcome::Failed(
+            HostRunError::Exec(ExecError::TimedOut),
+        )));
+        assert_eq!(timed_out["type"], "failed");
+        assert_eq!(timed_out["error"]["kind"], "commandTimedOut");
+
+        let stopped = wire(HostRunEvent::Finished(HostRunOutcome::Failed(
+            HostRunError::Stopped,
+        )));
+        assert_eq!(stopped["error"]["kind"], "stopped");
+    }
+}

@@ -78,7 +78,7 @@ Allows a local external MCP client to observe selected open Terminals on saved H
 _Avoid_: AI assistant, automation
 
 **Snippet**:
-A saved command, optionally with variables, that the user can send to a Terminal. A variable is text, a choice or a secret (never shown or kept in Command history); context variables are filled in from the Terminal (Host address, username, directory, selection, clipboard, date). Values are quoted for the target shell. A multi-step Snippet is a list of steps (send text, press a key, wait for output or for the command to finish, ask the user) run in one Terminal only: never through Broadcast or on several Hosts. The Snippet bar is a row of chosen Snippets below every Terminal of a Window, each a button that runs it.
+A saved command, optionally with variables, that the user can send to a Terminal. A variable is text, a choice or a secret (never shown or kept in Command history); context variables are filled in from the Terminal (Host address, username, directory, selection, clipboard, date). Values are quoted for the target shell. A multi-step Snippet is a list of steps (send text, press a key, wait for output or for the command to finish, ask the user) run in one Terminal only: never through Broadcast or on several Hosts. A single-step Snippet can also run on several Hosts (checked Hosts, a Group or a Tag) without a Terminal: each Host runs its own copy of the command over its Connection, a few Hosts at a time and each within a time limit, and the results view lists each Host's output and exit code or why it failed. The Snippet bar is a row of chosen Snippets below every Terminal of a Window, each a button that runs it.
 _Avoid_: Macro, script, quick command
 
 **Command history**:

@@ -36,11 +36,12 @@ export function DangerousCommandList({ text, dangers, className }: {
  * The question before the app types a text with dangerous commands (`dangersToConfirm`), placed
  * inside a `DialogContent`. Back is focused, so Enter never sends.
  */
-export function DangerousCommandsQuestion({ text, dangers, recipients, onBack, onSend }: {
+export function DangerousCommandsQuestion({ text, dangers, recipients, recipientsAre = "terminals", onBack, onSend }: {
   text: string;
   dangers: readonly DangerousCommand[];
-  /** How many Terminals the text goes to; more than one says why the question cannot be turned off. */
+  /** How many Terminals (or Hosts) the text goes to; more than one says why the question cannot be turned off. */
   recipients: number;
+  recipientsAre?: "terminals" | "hosts";
   onBack(): void;
   onSend(): void;
 }) {
@@ -52,7 +53,7 @@ export function DangerousCommandsQuestion({ text, dangers, recipients, onBack, o
         <DialogDescription>{t("terminal.dangerous.body", { count: dangers.length })}</DialogDescription>
       </DialogHeader>
       <DangerousCommandList text={text} dangers={dangers} className="max-h-[35vh]" />
-      {recipients > 1 && <p className="text-muted-foreground text-xs">{t("terminal.dangerous.recipients", { count: recipients })}</p>}
+      {recipients > 1 && <p className="text-muted-foreground text-xs">{t(recipientsAre === "hosts" ? "terminal.dangerous.recipientsHosts" : "terminal.dangerous.recipients", { count: recipients })}</p>}
       <DialogFooter>
         <Button autoFocus variant="outline" size="sm" onClick={onBack}>{t("terminal.dangerous.back")}</Button>
         <Button variant="destructive" size="sm" onClick={onSend}>{t("terminal.dangerous.sendAnyway")}</Button>
