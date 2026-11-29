@@ -1,8 +1,12 @@
-import type { DragStartEvent } from "@dnd-kit/core";
+import { isTauri } from "@tauri-apps/api/core";
+import type { DragEndEvent, DragStartEvent } from "@dnd-kit/core";
 import { useCallback, useEffect, useRef } from "react";
 import { showToast } from "@/features/toasts/toastStore";
+import { dragPointer, outsideViewport } from "@/features/workspace/workspace-drag";
 import { readCommandError } from "@/lib/ipc/connect";
 import { cancelFileDragExit, dragFileOut, type FilePromise } from "@/lib/ipc/files";
+import type { TransferHost } from "@/lib/ipc/transfers";
+import { dragOutStaging } from "./drag-out-staging";
 import { operationErrorText } from "./fileErrors";
 
 declare global {
@@ -11,9 +15,20 @@ declare global {
   }
 }
 
+/** What a remote row's drag can stage for a drag out (ADR 0008): its entries on their Host. */
+export interface DragOutSource {
+  host: TransferHost;
+  /** Absolute remote paths. */
+  paths: string[];
+}
+
 let latestGesture = 0;
 
-/** Dnd-kit keeps the gesture inside the window, including moves and cross-Host copies. */
+/**
+ * Dnd-kit keeps the gesture inside the window, including moves and cross-Host copies. Leaving
+ * the window with one remote file hands it to the system as a file promise (macOS, Windows);
+ * releasing anything else outside the window stages it for a drag out (`finish`).
+ */
 export function useNativeFileDrag() {
   const activeGesture = useRef<number | null>(null);
   const stop = useCallback(() => {
@@ -51,5 +66,18 @@ export function useNativeFileDrag() {
       }), "error");
     });
   };
-  return { track, stop };
+
+  /** A drag released: outside the window, remote entries no file promise took are staged. */
+  const finish = (event: DragEndEvent) => {
+    const promised = activeGesture.current !== null;
+    stop();
+    if (promised || !isTauri() || !(event.activatorEvent instanceof PointerEvent)) return;
+    if (!outsideViewport(dragPointer(event), window.innerWidth, window.innerHeight)) return;
+    const source = (event.active.data.current?.dragOut as (() => DragOutSource | null) | undefined)?.();
+    if (!source || source.paths.length === 0) return;
+    void dragOutStaging.getState().stage(source.host, source.paths).catch((error: unknown) => {
+      showToast((t) => t("files.dragOut.stageFailed", { error: operationErrorText(t, readCommandError(error)) }), "error");
+    });
+  };
+  return { track, stop, finish };
 }

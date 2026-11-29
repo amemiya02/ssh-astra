@@ -204,6 +204,10 @@ _Avoid_: Favorite, pinned folder
 A file from a Host opened in the local editor with automatic upload on save. File panels editing the same path on that Host share the Remote edit until the last one closes it. When the remote file changes before an upload, the user can open the remote version as a separate Remote edit while keeping the local changes.
 _Avoid_: Download, transfer
 
+**Staged drag out**:
+Remote files or folders released outside the Window that no file promise carries (folders, several entries, anything on Linux) are downloaded into a temp folder of this run, then dragged from the File panel's drag-out row to the desktop or a file manager as local copies. The copy is deleted when the row is discarded or the app exits.
+_Avoid_: Drag to desktop, export
+
 **Auto-upload**:
 A local folder whose changes a File panel copies to the folder it showed when the user turned it on: changed and new files are uploaded, renames are renamed on the Host, deletes stay local. One per File panel; it stops when the panel closes or its Connection drops and stays off until the user turns it on again.
 _Avoid_: Sync, mirror

@@ -1367,7 +1367,16 @@
     "downloadTitle": "下载到…",
     "dragOut": {
       "copied": "已复制 {{name}}",
-      "failed": "无法复制 {{name}}。{{error}}"
+      "failed": "无法复制 {{name}}。{{error}}",
+      "stageFailed": "无法准备要拖出的文件。{{error}}",
+      "title": "拖出",
+      "downloading_one": "正在准备拖出“{{name}}”…",
+      "downloading_other": "正在准备拖出 {{count}} 项…",
+      "ready_one": "把“{{name}}”拖到桌面或文件夹",
+      "ready_other": "把 {{count}} 项拖到桌面或文件夹",
+      "downloadFailed": "部分文件没有下载成功，可在传输列表中重试。",
+      "discard": "丢弃副本",
+      "dropped": "已复制到放下的位置"
     },
     "dropHere": "松开即可上传到 {{path}}",
     "capabilities": {
