@@ -48,6 +48,15 @@ impl CommandError {
         Self::new(kind, err)
     }
 
+    /// A sync problem; `kind` is the core's `SyncError::kind`.
+    pub fn sync(kind: &'static str, err: impl ToString) -> Self {
+        Self::new(kind, err)
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
     pub fn window_closed() -> Self {
         Self::new("windowClosed", "the Window closed")
     }

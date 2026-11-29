@@ -221,6 +221,7 @@ struct FileRef<'a> {
 pub struct SnippetStore {
     path: PathBuf,
     snippets: Vec<Snippet>,
+    generation: u64,
 }
 
 impl SnippetStore {
@@ -232,7 +233,17 @@ impl SnippetStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(source) => return Err(SnippetStoreError::Io { path, source }),
         };
-        Ok(Self { path, snippets })
+        Ok(Self {
+            path,
+            snippets,
+            generation: 0,
+        })
+    }
+
+    /// Counts the saves since the store was opened, so that a sync round can
+    /// tell whether the Snippets changed while it ran.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn list(&self) -> &[Snippet] {
@@ -337,6 +348,7 @@ impl SnippetStore {
     fn save(&mut self, snippets: Vec<Snippet>) -> Result<(), SnippetStoreError> {
         write_file(&self.path, &snippets, None)?;
         self.snippets = snippets;
+        self.generation += 1;
         Ok(())
     }
 }

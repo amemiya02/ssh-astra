@@ -1854,7 +1854,7 @@
       "updates": "更新",
       "agentAccess": "代理存取",
       "diagnostics": "診斷",
-      "backup": "備份"
+      "backup": "備份與同步"
     },
     "globalHotkey": {
       "label": "全域熱鍵",
@@ -2612,6 +2612,15 @@
         "label": "還原 Backup",
         "description": "開啟本機或另一台電腦匯出的 Backup，在變更任何內容之前先顯示將要變更什麼。"
       }
+    },
+    "sync": {
+      "target": {
+        "label": "Sync target",
+        "description": "本機與你的其他電腦共用的一個資料夾，例如由雲端硬碟同步。Host、Group、Snippet、Trigger 和可攜的設定在每台電腦上保持一致。密碼和金鑰密碼片語不會離開本機。"
+      },
+      "now": {
+        "label": "同步狀態"
+      }
     }
   },
   "backup": {
@@ -2791,5 +2800,77 @@
     "ungrouped": "未群組",
     "emptyTitle": "還沒有 Host",
     "emptyBody": "在上方輸入 SSH 位址即可連線。也可以新增或匯入 Host，以便下次開啟。"
+  },
+  "sync": {
+    "cancel": "取消",
+    "now": "立即同步",
+    "keywords": "同步 共用 多台電腦",
+    "turnOff": "關閉同步",
+    "lastSync": "上次同步：{{date}}。",
+    "never": "尚未同步。",
+    "notice": "同步失敗：{{reason}}",
+    "target": {
+      "folder": "資料夾：{{path}}"
+    },
+    "status": {
+      "off": "同步已關閉。",
+      "idle": "已是最新。",
+      "syncing": "正在同步…",
+      "conflicts_one": "{{count}} 個項目在本機和另一台電腦上都改過，請選擇保留哪個版本。",
+      "conflicts_other": "{{count}} 個項目在本機和另一台電腦上都改過，請選擇保留哪個版本。",
+      "locked": "正在等待同步密碼片語。",
+      "needsUpdate": "Sync target 由較新版本的 SSH Astra 寫入。請在本機更新 SSH Astra。",
+      "failed": "同步失敗：{{reason}}"
+    },
+    "setup": {
+      "action": "設定同步…",
+      "title": "設定同步",
+      "pickFolder": "選擇 Sync target 資料夾",
+      "joinDescription": "這個資料夾裡已有同步的資料。請輸入設定時使用的密碼片語。",
+      "createDescription": "這個資料夾裡還沒有同步的資料。請設定一個密碼片語，其他電腦加入時需要它。",
+      "confirmDescription": "加入後，同步的資料與本機的資料合併，不會刪除任何內容。",
+      "passphrase": "同步密碼片語",
+      "confirm": "再次輸入密碼片語",
+      "hint": "至少 8 個字元。SSH Astra 無法找回密碼片語。密碼片語儲存在本機的鑰匙圈裡。",
+      "open": "繼續",
+      "turnOn": "開啟同步",
+      "added": "本機新增：{{count}}",
+      "conflicts": "兩邊不同、需要選擇：{{count}}",
+      "settings": "將變更的可攜設定：{{count}}",
+      "joinHint": "設定不同時使用同步的值。本機路徑、Agent access 以及只屬於本機的設定保持不變。"
+    },
+    "unlock": {
+      "action": "輸入密碼片語…",
+      "title": "同步密碼片語",
+      "description": "請輸入 Sync target 的密碼片語。它可能已在另一台電腦上變更。",
+      "submit": "同步"
+    },
+    "conflict": {
+      "title": "兩邊都改過",
+      "description": "在你選擇之前，本機保留自己的版本。",
+      "changedHere": "本機改過",
+      "deletedHere": "本機已刪除",
+      "changedThere": "{{device}} 於 {{date}} 改過",
+      "deletedThere": "另一台電腦已刪除",
+      "keepLocal": "保留本機的",
+      "keepRemote": "保留另一台的"
+    },
+    "errors": {
+      "conflict": "另一台電腦同時寫入了。請重試。",
+      "unauthorized": "Sync target 拒絕了登入。",
+      "certificate": "Sync target 的憑證不受信任。",
+      "notFound": "Sync target 資料夾不存在或無法存取。",
+      "unavailable": "這個 Sync target 無法在本機使用。",
+      "unreachable": "無法連線到 Sync target。",
+      "io": "無法讀取或寫入 Sync target。",
+      "wrongPassphrase": "密碼片語錯誤或同步檔案已損壞。",
+      "damaged": "同步檔案不是 SSH Astra 的同步檔案，或已損壞。",
+      "passphraseTooShort": "密碼片語至少需要 8 個字元。",
+      "tooShort": "密碼片語至少需要 8 個字元。",
+      "mismatch": "兩次輸入的密碼片語不一致。",
+      "local": "無法在本機儲存同步的資料。",
+      "busy": "同步期間資料一直在變動，稍後會再試。",
+      "unknown": "發生問題。"
+    }
   }
 }

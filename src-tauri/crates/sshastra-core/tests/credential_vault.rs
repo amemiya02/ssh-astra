@@ -21,7 +21,8 @@ use sshastra_core::ssh::{
     BoxFuture, ConnectError, ConnectionManager, HostKeyDecision, HostKeyPrompt, PassphrasePrompt,
     PasswordPrompt, Prompter, QuickConnectTarget, Secret,
 };
-use sshastra_core::sync::{container, Snapshot, Stamp, SyncDocument};
+use sshastra_core::sync::state::{SyncState, STATE_FILE};
+use sshastra_core::sync::{container, Base, Snapshot, Stamp, SyncDocument};
 use support::{Service, Sshd};
 
 /// Trusts host keys and answers password / passphrase prompts from a script,
@@ -554,13 +555,50 @@ async fn saved_credentials_never_reach_sshastras_own_files() {
         );
     }
 
+    // Sync: the passphrase is in the keychain; the target configuration and
+    // the sync state are files of their own.
+    let sync_passphrase = "the Sync passphrase";
+    vault
+        .set(
+            &CredentialKind::sync_owner(),
+            CredentialKind::SyncPassphrase,
+            sync_passphrase,
+        )
+        .unwrap();
+    settings
+        .set(
+            "sync",
+            serde_json::json!({ "enabled": true, "target": { "kind": "folder", "path": "/sync" } }),
+        )
+        .unwrap();
+    let mut state = SyncState::default();
+    state.set_base(&Base::of(&document));
+    state.save(&fx.path().join(STATE_FILE)).unwrap();
+    assert_eq!(
+        vault.get(
+            &CredentialKind::sync_owner(),
+            CredentialKind::SyncPassphrase
+        ),
+        Ok(Some(sync_passphrase.to_owned()))
+    );
+
     let files = files_under(&fx.path());
-    for name in ["hosts.json", "settings.json", "all.sshastra-backup"] {
+    for name in [
+        "hosts.json",
+        "settings.json",
+        "all.sshastra-backup",
+        STATE_FILE,
+    ] {
         assert!(files.iter().any(|f| f.ends_with(name)), "{files:?}");
     }
     for file in files {
         let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
-        for secret in [sshd.password, support::KEY_PASSPHRASE, backup_passphrase] {
+        for secret in [
+            sshd.password,
+            support::KEY_PASSPHRASE,
+            backup_passphrase,
+            sync_passphrase,
+        ] {
             assert!(
                 !text.contains(secret),
                 "{} contains a credential",
