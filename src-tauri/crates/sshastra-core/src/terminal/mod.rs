@@ -130,6 +130,10 @@ pub enum TerminalEvent {
     /// (with a new shell, or attached to the same Durable Terminal). Local
     /// terminals never send it.
     Connection(ConnectionState),
+    /// How the remote Terminal's live Connection answers (`ssh::health`):
+    /// sent when it changes, and when a shell starts on a Connection that is
+    /// not normal. Only meaningful while the Connection is up.
+    Health(crate::ssh::ConnectionHealth),
     /// `missing` bytes of a Durable Terminal's output were overwritten on the
     /// Host before the app received them (ADR 0004). The screen marks the
     /// place; the output before and after it is complete.

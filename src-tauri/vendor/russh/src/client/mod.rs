@@ -1489,6 +1489,7 @@ impl Session {
                             return Err(crate::Error::KeepaliveTimeout.into());
                         }
                         self.send_timed_keepalive()?;
+                        handler.keepalive_sent();
                     }
                 }
                 () = &mut inactivity_timer => {
@@ -2800,6 +2801,10 @@ pub trait Handler: Sized + Send {
     /// Reports the round-trip time of a scheduled client keepalive, including
     /// replies using SSH_MSG_REQUEST_FAILURE.
     fn keepalive_rtt(&mut self, _rtt: Duration) {}
+
+    /// A scheduled client keepalive that wants a reply was queued for the
+    /// server; [`Self::keepalive_rtt`] follows once it is answered.
+    fn keepalive_sent(&mut self) {}
 
     /// Called when the server sends us an authentication banner. This
     /// is usually meant to be shown to the user, see

@@ -16,9 +16,9 @@ use sshastra_core::files::{
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::ssh::{
-    BoxFuture, ConnectError, ConnectProgress, ConnectStage, ConnectionManager, ExecError,
-    ExecLimits, HeldConnections, HostKeyDecision, HostKeyPrompt, PasswordPrompt, ProgressStatus,
-    Prompter, ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions, Secret,
+    BoxFuture, ConnectError, ConnectProgress, ConnectStage, ConnectionHealth, ConnectionManager,
+    ExecError, ExecLimits, HeldConnections, HostKeyDecision, HostKeyPrompt, PasswordPrompt,
+    ProgressStatus, Prompter, ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{
     ConnectionState, ShellIntegrationEvent, Terminal, TerminalEvent, TerminalRegistry, TerminalSize,
@@ -191,6 +191,7 @@ impl Events {
             match self.next(within).await {
                 TerminalEvent::Output(_)
                 | TerminalEvent::Cwd(_)
+                | TerminalEvent::Health(_)
                 | TerminalEvent::ShellIntegration(_) => {}
                 TerminalEvent::Connection(state) => return state,
                 exit @ TerminalEvent::Exit { .. } => panic!("the Terminal ended: {exit:?}"),
@@ -203,7 +204,9 @@ impl Events {
     async fn cwd(&mut self, within: Duration) -> String {
         loop {
             match self.next(within).await {
-                TerminalEvent::Output(_) | TerminalEvent::ShellIntegration(_) => {}
+                TerminalEvent::Output(_)
+                | TerminalEvent::ShellIntegration(_)
+                | TerminalEvent::Health(_) => {}
                 TerminalEvent::Cwd(path) => return path,
                 other => panic!("unexpected {other:?} while waiting for a directory report"),
             }
@@ -219,9 +222,33 @@ impl Events {
             {
                 TerminalEvent::ShellIntegration(ShellIntegrationEvent::Availability { .. })
                 | TerminalEvent::Output(_)
+                | TerminalEvent::Health(_)
                 | TerminalEvent::Cwd(_) => {}
                 TerminalEvent::ShellIntegration(marker) => return marker,
                 other => panic!("unexpected {other:?} while waiting for a shell marker"),
+            }
+        }
+    }
+
+    /// The next Connection health `wanted` accepts, skipping output and
+    /// other health changes; fails on a Connection change or `Exit`.
+    async fn health(
+        &mut self,
+        within: Duration,
+        wanted: impl Fn(ConnectionHealth) -> bool,
+    ) -> ConnectionHealth {
+        let deadline = Instant::now() + within;
+        loop {
+            match self
+                .next(deadline.saturating_duration_since(Instant::now()))
+                .await
+            {
+                TerminalEvent::Health(health) if wanted(health) => return health,
+                TerminalEvent::Output(_)
+                | TerminalEvent::Cwd(_)
+                | TerminalEvent::ShellIntegration(_)
+                | TerminalEvent::Health(_) => {}
+                other => panic!("unexpected {other:?} while waiting for a health change"),
             }
         }
     }
@@ -242,7 +269,9 @@ impl Events {
             }
             match self.next(deadline - Instant::now()).await {
                 TerminalEvent::Output(bytes) => seen.push_str(&String::from_utf8_lossy(&bytes)),
-                TerminalEvent::Cwd(_) | TerminalEvent::ShellIntegration(_) => {}
+                TerminalEvent::Cwd(_)
+                | TerminalEvent::ShellIntegration(_)
+                | TerminalEvent::Health(_) => {}
                 other => panic!("unexpected {other:?} while waiting for the shell; saw {seen:?}"),
             }
         }
@@ -557,6 +586,78 @@ async fn a_jump_host_keepalive_uses_the_jump_hosts_override() {
         matches!(noticed, Ok(Some(TerminalEvent::Exit { code: None }))),
         "{noticed:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frozen_server_shows_as_unwell_and_normal_again_once_it_answers() {
+    let Some(sshd) = support::sshd(Service::Flaky) else {
+        return;
+    };
+    let _turn = SERVER.lock().await;
+    let mut fx = Fixture::new(sshd);
+    // Four unanswered keepalives drop it: 8 s, well after the first unanswered one.
+    fx.host.keepalive_seconds = Some(2);
+    let (mut terminal, mut events) = fx.open().await;
+    events.shell_pid(&mut terminal).await;
+
+    fx.sshd.pause();
+    let unwell = tokio::time::timeout(
+        Duration::from_secs(6),
+        events.health(EVENT_WAIT, |health| health != ConnectionHealth::Normal),
+    )
+    .await;
+    fx.sshd.unpause();
+
+    assert!(
+        matches!(
+            unwell,
+            Ok(ConnectionHealth::Slow | ConnectionHealth::Unresponsive)
+        ),
+        "a waiting keepalive makes it slow, then unresponsive: {unwell:?}"
+    );
+    events
+        .health(Duration::from_secs(15), |health| {
+            health == ConnectionHealth::Normal
+        })
+        .await;
+    events.shell_pid(&mut terminal).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn typed_input_without_an_echo_notices_a_frozen_server_long_before_a_keepalive() {
+    let Some(sshd) = support::sshd(Service::Flaky) else {
+        return;
+    };
+    let _turn = SERVER.lock().await;
+    let mut fx = Fixture::new(sshd);
+    fx.host.keepalive_seconds = Some(30);
+    let (mut terminal, mut events) = fx.open().await;
+    events.shell_pid(&mut terminal).await;
+
+    fx.sshd.pause();
+    let typed = Instant::now();
+    terminal.write(b"x").unwrap();
+    let noticed = tokio::time::timeout(
+        Duration::from_secs(10),
+        events.health(EVENT_WAIT, |health| {
+            health == ConnectionHealth::Unresponsive
+        }),
+    )
+    .await;
+    let waited = typed.elapsed();
+    fx.sshd.unpause();
+
+    assert!(noticed.is_ok(), "not reported unresponsive in time");
+    // An echo wait (1 s) and an unanswered probe (3 s), not a 30 s keepalive.
+    assert!(waited < Duration::from_secs(8), "noticed after {waited:?}");
+    events
+        .health(Duration::from_secs(15), |health| {
+            health == ConnectionHealth::Normal
+        })
+        .await;
+    // Rub out the typed character; the same shell is still there.
+    terminal.write(b"\x7f").unwrap();
+    events.shell_pid(&mut terminal).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

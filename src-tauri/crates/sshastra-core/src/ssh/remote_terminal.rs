@@ -46,8 +46,8 @@ use super::durable::{
 use super::progress::HopProgress;
 use super::shell::ShellEvent;
 use super::{
-    shell_quote, BoxFuture, ConnectError, ConnectStage, Connection, ExecLimits, Prompter,
-    RemoteShell,
+    health::EchoWait, shell_quote, BoxFuture, ConnectError, ConnectStage, Connection,
+    ConnectionHealth, ExecLimits, Prompter, RemoteShell,
 };
 use crate::hosts::Host;
 use crate::terminal::tmux::client::{ResumeStart, TmuxClient};
@@ -1266,8 +1266,22 @@ impl Runner {
         let mut restoring = restore.is_some();
         let mut startup_command_pending = false;
         let mut follow_prompt = FollowPrompt::default();
+        // The Connection's health, pushed as it changes; a shell starting on
+        // a Connection that is already unwell says so at once.
+        let health_of = self.connection();
+        let mut health = health_of
+            .as_ref()
+            .map(|connection| connection.watch_health());
+        let health_of = health_of.as_ref().map(Arc::downgrade);
+        if let Some(state) = health.as_mut().map(|health| *health.borrow_and_update()) {
+            if state != ConnectionHealth::Normal {
+                (self.sink)(TerminalEvent::Health(state));
+            }
+        }
+        let mut echo = EchoWait::default();
         loop {
             let deadline = startup.deadline();
+            let probe_at = echo.probe_at();
             let paused = self.flow.is_paused()
                 || self
                     .transfer
@@ -1280,6 +1294,7 @@ impl Runner {
                 biased;
                 event = next_shell_event(&mut self.given_back, &mut self.shell_events), if !paused => match event {
                     Some(ShellEvent::Output(bytes)) => {
+                        echo.output();
                         if let Startup::Waiting(waiting) | Startup::Probing(waiting) = &mut startup {
                             waiting.saw(&bytes);
                         }
@@ -1480,6 +1495,20 @@ impl Runner {
                         }
                     };
                 },
+                changed = async { health.as_mut().expect("watching").changed().await }, if health.is_some() => match changed {
+                    Ok(()) => {
+                        let state = *health.as_mut().expect("watching").borrow_and_update();
+                        (self.sink)(TerminalEvent::Health(state));
+                    }
+                    // The Connection is gone; the shell reports it.
+                    Err(_) => health = None,
+                },
+                () = tokio::time::sleep_until(probe_at.unwrap_or_else(Instant::now)), if probe_at.is_some() => {
+                    echo.probed();
+                    if let Some(connection) = health_of.as_ref().and_then(Weak::upgrade) {
+                        connection.probe_early();
+                    }
+                },
                 () = tokio::time::sleep_until(self.tmux_deadline.unwrap_or_else(Instant::now)), if self.tmux_deadline.is_some() => {
                     self.tmux_deadline = None;
                     if let Some(event) = self.tmux_client.resume_timed_out() {
@@ -1523,6 +1552,7 @@ impl Runner {
                         }
                     }
                     Command::Data(bytes) => {
+                        echo.input(Instant::now());
                         follow_prompt.input(&bytes);
                         self.report_idle_prompt(follow_prompt.idle);
                         if matches!(startup, Startup::Ready) {
@@ -1533,6 +1563,7 @@ impl Runner {
                     }
                     Command::ConnectionData { generation, input } => {
                         if self.generation == generation {
+                            echo.input(Instant::now());
                             follow_prompt.input(&input);
                             self.report_idle_prompt(follow_prompt.idle);
                             if matches!(startup, Startup::Ready) {

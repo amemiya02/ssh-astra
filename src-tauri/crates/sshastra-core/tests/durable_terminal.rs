@@ -224,6 +224,7 @@ impl Durable {
                 }
                 Ok(Some(TerminalEvent::Replaying(replaying))) => self.replaying.push(replaying),
                 Ok(Some(TerminalEvent::Tmux(event))) => self.tmux.push(event),
+                Ok(Some(TerminalEvent::Health(_))) => {}
                 Ok(None) | Err(_) => panic!("no {what}; output so far: {}", self.text()),
             }
         }
