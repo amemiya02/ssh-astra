@@ -30,6 +30,8 @@ export interface EditQuestion {
   path: string;
   name: string;
   reason: "tooLarge" | "binary";
+  /** The application chosen with "Open with" (null: the system default), used if the answer opens it. */
+  application?: string | null;
 }
 
 /** How a click changes the selection: plain, Cmd/Ctrl, Shift. */
@@ -123,6 +125,11 @@ export interface FileBrowserState {
    * folder. Asked before the SFTP session opens, the panel opens there instead.
    */
   locate(path: string, kind: "file" | "dir"): Promise<void>;
+  /**
+   * Edits a remote file (or a link to one) in `application` (null: the system default) instead of
+   * the one the settings give its type; asks first like `open`.
+   */
+  openWith(entry: FileEntry, application: string | null): Promise<void>;
   /** Edits the absolute file `path` (`size` bytes), asking first when it is over the size limit. */
   editPath(path: string, size: number): Promise<void>;
   /** Files opened in the user's editor, uploaded on every save; oldest first. */
@@ -388,7 +395,8 @@ export function createFileBrowserStore(
       const edits = get().edits;
       if (item.status === "openFailed" && (error?.kind === "tooLarge" || error?.kind === "binary")) {
         remoteEdits.release(key);
-        set({ edits: edits.filter((e) => e.key !== key), editQuestion: { path, name, reason: error.kind } });
+        const application = item.application === undefined ? {} : { application: item.application };
+        set({ edits: edits.filter((e) => e.key !== key), editQuestion: { path, name, reason: error.kind, ...application } });
       } else {
         const next = edits.slice();
         const index = next.findIndex((edit) => edit.key === key);
@@ -594,6 +602,15 @@ export function createFileBrowserStore(
         } else if (isFileLike(entry)) await remoteEdits.open(path);
       },
 
+      async openWith(entry, application) {
+        const dir = get().path;
+        if (dir === null || local || !isFileLike(entry)) return;
+        const path = childPath(dir, entry.name);
+        if (entry.kind === "file" && entry.size > maxEditSize && !remoteEdits.isOpen(path)) {
+          set({ editQuestion: { path, name: entry.name, reason: "tooLarge" } });
+        } else await remoteEdits.open(path, { application });
+      },
+
       locate(path, kind) {
         const target = kind === "dir" ? { path } : { path: parentPath(path), selectName: path.slice(path.lastIndexOf("/") + 1) };
         if (fsId === null) {
@@ -612,7 +629,9 @@ export function createFileBrowserStore(
       async answerEditQuestion(answer) {
         const question = get().editQuestion;
         set({ editQuestion: null });
-        if (answer === "open" && question?.reason === "binary") await remoteEdits.open(question.path, true);
+        if (answer === "open" && question?.reason === "binary") {
+          await remoteEdits.open(question.path, { allowBinary: true, application: question.application });
+        }
       },
 
       resolveEditConflict: remoteEdits.resolveConflict,

@@ -79,7 +79,7 @@ describe("EditQuestionDialog", () => {
     expect(document.body.textContent).toContain("data.bin does not look like text");
     await act(async () => button("Open anyway")!.click());
 
-    expect(open).toHaveBeenLastCalledWith("host", "/srv/data.bin", expect.any(Function), { allowBinary: true });
+    expect(open).toHaveBeenLastCalledWith("host", "/srv/data.bin", expect.any(Function), { allowBinary: true, application: null });
     expect(store.getState().edits).toMatchObject([{ name: "data.bin", status: "editing" }]);
   });
 });

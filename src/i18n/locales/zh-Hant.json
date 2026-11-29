@@ -874,6 +874,15 @@
     "disconnected": "與 {{host}} 的連線已中斷。",
     "retry": "重試",
     "openInEditor": "在編輯器中開啟",
+    "openWith": {
+      "label": "開啟方式",
+      "systemDefault": "系統預設",
+      "choose": "選擇應用程式…",
+      "pickTitle": "選擇用來開啟 {{name}} 的應用程式",
+      "always": "一律用它開啟 .{{type}} 檔案",
+      "useDefault": "用預設程式開啟 .{{type}} 檔案",
+      "saveFailed": "無法儲存 .{{type}} 檔案的開啟程式。"
+    },
     "edit": {
       "title": "在編輯器中開啟",
       "opening": "正在下載…",
@@ -2364,6 +2373,21 @@
         "filter": "應用程式",
         "reset": "使用系統預設",
         "changeFailed": "無法更新遠端編輯的開啟程式。"
+      },
+      "typeApplications": {
+        "label": "依檔案類型的開啟程式",
+        "description": "遠端編輯會用這裡為各檔案類型指定的應用程式開啟它們，而不是上面的程式。檔案的「開啟方式」選單也可以新增。",
+        "empty": "還沒有檔案類型指定了自己的開啟程式。",
+        "systemDefault": "系統預設",
+        "typeLabel": "檔案類型",
+        "typePlaceholder": "副檔名，例如 md",
+        "invalidType": "請輸入不含空格、點或斜線的副檔名。",
+        "add": "選擇應用程式…",
+        "change": "更改…",
+        "changeLabel": "更改 .{{type}} 檔案的開啟程式",
+        "remove": "移除 .{{type}}",
+        "pickTitle": "選擇開啟 .{{type}} 檔案的應用程式",
+        "changeFailed": "無法更新依檔案類型的開啟程式。"
       }
     },
     "connection": {

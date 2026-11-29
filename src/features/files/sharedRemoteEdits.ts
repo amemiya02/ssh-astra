@@ -3,6 +3,9 @@ import { readCommandError, type CommandError } from "@/lib/ipc/connect";
 import * as ipc from "@/lib/ipc/edit";
 import type { EditEvent, EditId } from "@/lib/ipc/edit";
 import type { HostId } from "@/lib/ipc/hosts";
+import { getSetting } from "@/lib/storage";
+import { filesSetting } from "./file-prefs";
+import { editApplication } from "./open-with";
 
 export type EditCommands = Pick<typeof ipc,
   "openRemoteEdit" | "closeRemoteEdit" | "retryRemoteEdit" | "overwriteRemoteEdit" | "openRemoteEditConflictCopy"
@@ -21,7 +24,18 @@ export interface RemoteEditItem {
     | "conflict" | "conflictPaused" | "resolvingConflict";
   conflictId: number | null;
   error: CommandError | null;
+  /** The application the user chose with "Open with" (null: the system default); absent: the one the settings give. */
+  application?: string | null;
 }
+
+/** How `open` opens a file: `allowBinary` after the user agreed; `application` as in `RemoteEditItem`. */
+export interface OpenEditOptions {
+  allowBinary?: boolean;
+  application?: string | null;
+}
+
+/** The application the settings give a Remote edit of `path` (`editApplication`). */
+const settingsApplication = (path: string) => editApplication(getSetting(filesSetting), path);
 
 type Panel = (item: RemoteEditItem) => void;
 
@@ -38,7 +52,11 @@ function publish(edit: SharedEdit, change: Partial<RemoteEditItem>) {
 }
 
 /** Share each temp file's event channel and release it after the last pane. */
-export function createSharedRemoteEdits(api: EditCommands, onUploadFailed?: (name: string, reason: string) => void) {
+export function createSharedRemoteEdits(
+  api: EditCommands,
+  onUploadFailed?: (name: string, reason: string) => void,
+  applicationFor: (path: string) => string | null = settingsApplication,
+) {
   const edits = new Map<string, SharedEdit>();
   const closing = new Map<string, Promise<void>>();
 
@@ -77,7 +95,10 @@ export function createSharedRemoteEdits(api: EditCommands, onUploadFailed?: (nam
   return function forPanel(hostId: HostId, panel: Panel) {
     const keyFor = (key: RemoteEditKey) => JSON.stringify([hostId, key]);
 
-    async function open(path: string, allowBinary = false) {
+    const chosenApplication = ({ application, path }: RemoteEditItem) =>
+      application === undefined ? applicationFor(path) : application;
+
+    async function open(path: string, { allowBinary = false, application }: OpenEditOptions = {}) {
       const key = keyFor(path);
       let existing = edits.get(key);
       if (!existing) {
@@ -89,6 +110,8 @@ export function createSharedRemoteEdits(api: EditCommands, onUploadFailed?: (nam
       }
       const edit = existing;
       edit.panels.add(panel);
+      // Not while opening: that open goes on with the application it was asked for.
+      if (!edit.opening) edit.item = { ...edit.item, application };
       if (edit.item.status === "openFailed") publish(edit, { status: "opening", error: null });
       else panel(edit.item);
       if (edit.opening) return edit.opening;
@@ -99,7 +122,9 @@ export function createSharedRemoteEdits(api: EditCommands, onUploadFailed?: (nam
         if (!edit.panels.size) return;
         try {
           // Opening again brings the existing temp file to the foreground.
-          const id = await api.openRemoteEdit(hostId, path, (event) => onEditEvent(edit, event), { allowBinary });
+          const id = await api.openRemoteEdit(hostId, path, (event) => onEditEvent(edit, event), {
+            allowBinary, application: chosenApplication(edit.item),
+          });
           publish(edit, { id, status: edit.item.status === "opening" ? "editing" : edit.item.status });
         } catch (cause) {
           if (edit.item.id === null) publish(edit, { status: "openFailed", error: readCommandError(cause) });
@@ -134,7 +159,7 @@ export function createSharedRemoteEdits(api: EditCommands, onUploadFailed?: (nam
           };
           const copyId = await api.openRemoteEditConflictCopy(id, conflictId, (event) => {
             handleCopyEvent(event);
-          });
+          }, chosenApplication(edit.item));
           const copy: SharedEdit = {
             item: { ...edit.item, key: copyId, id: copyId, status: "editing", conflictId: null, error: null },
             panels: new Set(edit.panels),
@@ -164,7 +189,9 @@ export function createSharedRemoteEdits(api: EditCommands, onUploadFailed?: (nam
       async retry(key: RemoteEditKey) {
         const edit = edits.get(keyFor(key));
         if (!edit?.panels.has(panel)) return;
-        if (edit.item.id === null) return typeof key === "string" ? open(key) : undefined;
+        if (edit.item.id === null) {
+          return typeof key === "string" ? open(key, { application: edit.item.application }) : undefined;
+        }
         if (edit.item.conflictId !== null) return;
         publish(edit, { status: "uploading", error: null });
         try {

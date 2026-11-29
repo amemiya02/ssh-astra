@@ -22,7 +22,8 @@ interface OpenedEdit {
 export const maxEditSize = 10 * 1024 * 1024;
 
 /**
- * Downloads a remote file to a temp file and opens it in the chosen or system default application; each
+ * Downloads a remote file to a temp file and opens it in `application` (an absolute path; null or
+ * absent: the system default; a failing one falls back to it with `applicationFallback`); each
  * save there is uploaded again, reported to `onEvent`. Uses the Host's live Connection. Opening a
  * file that is already open shows it again and resolves to the same id. Rejects with `notFound`,
  * `permissionDenied`, `notConnected`, `notAFile`, `tooLarge` (over `maxEditSize`), `binary` (a NUL
@@ -33,23 +34,25 @@ export async function openRemoteEdit(
   hostId: HostId,
   path: string,
   onEvent: (event: EditEvent) => void,
-  { allowBinary = false }: { allowBinary?: boolean } = {},
+  { allowBinary = false, application = null }: { allowBinary?: boolean; application?: string | null } = {},
 ): Promise<EditId> {
-  return openEdit("edit_open", { hostId, path, allowBinary }, onEvent);
+  return openEdit("edit_open", { hostId, path, allowBinary, application }, onEvent);
 }
 
-/** Opens the remote revision as a separate edit, leaving the original local copy in place. */
+/** Opens the remote revision as a separate edit in `application`, leaving the original local copy in place. */
 export function openRemoteEditConflictCopy(
   id: EditId,
   conflictId: number,
   onEvent: (event: EditEvent) => void,
+  application: string | null = null,
 ): Promise<EditId> {
-  return openEdit("edit_open_conflict_copy", { id, conflictId }, onEvent);
+  return openEdit("edit_open_conflict_copy", { id, conflictId, application }, onEvent);
 }
 
 async function openEdit(
   command: "edit_open" | "edit_open_conflict_copy",
-  args: { hostId: HostId; path: string; allowBinary: boolean } | { id: EditId; conflictId: number },
+  args: ({ hostId: HostId; path: string; allowBinary: boolean } | { id: EditId; conflictId: number })
+    & { application: string | null },
   onEvent: (event: EditEvent) => void,
 ): Promise<EditId> {
   const { id, applicationFallback } = await invoke<OpenedEdit>(command, {

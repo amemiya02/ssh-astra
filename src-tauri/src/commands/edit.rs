@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::Deserialize;
 use sshastra_core::edit::{
     EditEvent, EditId, EditOwner, EditSubscription, OpenEditOptions, OpenedEdit, Opener,
     RemoteEditor,
@@ -15,21 +14,8 @@ use tauri::ipc::Channel;
 use tauri::{Manager, State, WebviewWindow};
 
 use super::files::live_sftp;
-use super::settings::SettingsState;
 use crate::error::CommandResult;
 use crate::windows;
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct FilesSettings {
-    remote_edit_application: Option<PathBuf>,
-}
-
-fn files_settings(settings: &SettingsState) -> FilesSettings {
-    settings
-        .with(|store| Ok(store.section("files")))
-        .unwrap_or_default()
-}
 
 fn send_events(channel: Channel<EditEvent>) -> impl Fn(EditEvent) + Send + Sync + 'static {
     move |event| {
@@ -127,7 +113,9 @@ fn edit_owner(window: &WebviewWindow) -> CommandResult<Arc<EditOwner>> {
 }
 
 /// Downloads `path` from `host_id` over its live Connection and opens it in
-/// the chosen or default application. Upload and conflict events go to `on_event`. Opening a
+/// `application` (an absolute path the front end resolved from the `files`
+/// settings or the user chose with "Open with"; `None` is the system default).
+/// Upload and conflict events go to `on_event`. Opening a
 /// file that is already open shows it again and returns the same id. Only
 /// regular files up to 10 MB (`tooLarge`, `notAFile`); one that looks binary
 /// fails with `binary` unless `allow_binary`.
@@ -135,10 +123,10 @@ fn edit_owner(window: &WebviewWindow) -> CommandResult<Arc<EditOwner>> {
 pub async fn edit_open(
     window: WebviewWindow,
     editor: State<'_, RemoteEditor>,
-    settings: State<'_, SettingsState>,
     host_id: HostId,
     path: String,
     allow_binary: bool,
+    application: Option<PathBuf>,
     on_event: Channel<EditEvent>,
 ) -> CommandResult<OpenedEdit> {
     // An edit outlives File panel sessions and Connections: each save goes
@@ -148,10 +136,9 @@ pub async fn edit_open(
         window.app_handle().clone(),
         host_id.clone(),
     )));
-    let files = files_settings(&settings);
     let options = OpenEditOptions {
         allow_binary,
-        application: files.remote_edit_application.as_deref(),
+        application: application.as_deref(),
     };
     Ok(editor
         .open_subscribed(
@@ -164,23 +151,22 @@ pub async fn edit_open(
         .await?)
 }
 
-/// Opens the current remote version alongside a conflicted edit, using the same editor preference.
+/// Opens the current remote version alongside a conflicted edit in `application` (as for `edit_open`).
 #[tauri::command]
 pub async fn edit_open_conflict_copy(
     window: WebviewWindow,
     editor: State<'_, RemoteEditor>,
-    settings: State<'_, SettingsState>,
     id: EditId,
     conflict_id: u64,
+    application: Option<PathBuf>,
     on_event: Channel<EditEvent>,
 ) -> CommandResult<OpenedEdit> {
     let owner = edit_owner(&window)?;
-    let files = files_settings(&settings);
     Ok(editor
         .open_conflict_copy_subscribed(
             id,
             conflict_id,
-            files.remote_edit_application.as_deref(),
+            application.as_deref(),
             EditSubscription::new(&owner, send_events(on_event)),
         )
         .await?)
@@ -219,30 +205,6 @@ pub fn edit_close(window: WebviewWindow, editor: State<'_, RemoteEditor>, id: Ed
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sshastra_core::settings::SettingsStore;
-
-    #[test]
-    fn files_settings_load_the_chosen_path_and_default_for_older_settings() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("settings.json");
-        let mut store = SettingsStore::open(&path).unwrap();
-        store
-            .set("files", serde_json::json!({ "showHidden": true }))
-            .unwrap();
-        let files: FilesSettings = store.section("files");
-        assert_eq!(files.remote_edit_application, None);
-
-        let application = root.path().join("An Editor");
-        store
-            .set(
-                "files",
-                serde_json::json!({ "remoteEditApplication": application }),
-            )
-            .unwrap();
-        let reopened = SettingsStore::open(path).unwrap();
-        let files: FilesSettings = reopened.section("files");
-        assert_eq!(files.remote_edit_application, Some(application));
-    }
 
     #[test]
     fn a_missing_application_or_relative_program_name_is_rejected() {

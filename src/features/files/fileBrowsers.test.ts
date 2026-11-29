@@ -215,6 +215,7 @@ describe("filesSetting", () => {
       showPermissions: false,
       terminalFollowsFilePanel: false,
       remoteEditApplication: null,
+      typeApplications: [],
     });
     expect(filesSetting.parse(null)).toEqual(filesSetting.defaults);
   });
@@ -227,6 +228,7 @@ describe("filesSetting", () => {
       showPermissions: false,
       terminalFollowsFilePanel: false,
       remoteEditApplication: null,
+      typeApplications: [],
     });
   });
 });

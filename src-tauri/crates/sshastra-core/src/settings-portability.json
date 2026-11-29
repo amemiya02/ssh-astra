@@ -2,7 +2,7 @@
   "appearance": { "scope": "portable", "localFields": ["zoom"] },
   "general": { "scope": "portable" },
   "terminal": { "scope": "portable", "localFields": ["localShell", "logDirectory"] },
-  "files": { "scope": "portable", "localFields": ["remoteEditApplication"] },
+  "files": { "scope": "portable", "localFields": ["remoteEditApplication", "typeApplications"] },
   "transfers": { "scope": "portable", "localFields": ["panelCollapsed", "inTerminalDownloadDirectory"] },
   "connection": { "scope": "portable", "localFields": ["agentPath", "proxy"] },
   "notifications": { "scope": "portable" },

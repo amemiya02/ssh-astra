@@ -8,7 +8,7 @@ import { startI18n } from "@/i18n";
 import { dragFileOut, type FileEntry, type Listing } from "@/lib/ipc/files";
 import * as hostsIpc from "@/lib/ipc/hosts";
 import { pickOpenPath } from "@/lib/ipc/system";
-import { localStorageBackend, openSettings, setSetting, startSettings } from "@/lib/storage";
+import { getSetting, localStorageBackend, openSettings, setSetting, startSettings } from "@/lib/storage";
 import { FileBrowser, type FileExchange } from "./FileBrowser";
 import { PermissionsDialog } from "./FileOperationDialogs";
 import { createFileBrowserStore, type FilesApi } from "./fileBrowserStore";
@@ -744,6 +744,7 @@ describe("FileBrowser", () => {
       showPermissions: true,
       terminalFollowsFilePanel: false,
       remoteEditApplication: null,
+      typeApplications: [],
     });
   });
 
@@ -786,6 +787,81 @@ describe("FileBrowser", () => {
     await click("Use system default");
     expect(container.textContent).toContain("System default");
     expect((await openSettings(backend)).get(filesSetting)).toMatchObject({ showHidden: true, remoteEditApplication: null });
+  });
+
+  it("opens a remote file with a chosen application and can always open its type with it", async () => {
+    const { rows } = await render({ startPath: "/archive" });
+    const app = "/Applications/Writer.app";
+    vi.mocked(pickOpenPath).mockResolvedValueOnce(app);
+    const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')];
+    const item = (label: string) => items().find((element) => element.textContent === label);
+    const openWith = async () => {
+      await act(async () => rows()[0]!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+      await act(async () => item("Open with")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+    };
+
+    await openWith();
+    expect(items().map((element) => element.textContent)).toEqual(expect.arrayContaining([
+      "System default", "Choose application…", "Always open .txt files with it",
+    ]));
+    await act(async () => item("Always open .txt files with it")!.click());
+    expect(item("Always open .txt files with it")?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => item("Choose application…")!.click());
+
+    expect(getSetting(filesSetting).typeApplications).toEqual([{ type: "txt", application: app }]);
+    expect(api.openRemoteEdit).toHaveBeenLastCalledWith("host", "/archive/a.txt", expect.any(Function), {
+      allowBinary: false, application: app,
+    });
+
+    await openWith();
+    await act(async () => item("System default")!.click());
+    expect(api.openRemoteEdit).toHaveBeenLastCalledWith("host", "/archive/a.txt", expect.any(Function), {
+      allowBinary: false, application: null,
+    });
+    expect(getSetting(filesSetting).typeApplications).toEqual([{ type: "txt", application: app }]);
+
+    await openWith();
+    expect(item("Writer")).toBeDefined();
+    await act(async () => item("Open .txt files with the default application")!.click());
+    expect(getSetting(filesSetting).typeApplications).toEqual([]);
+  });
+
+  it("lists, changes, removes and adds applications by file type in Settings", async () => {
+    setSetting(filesSetting, {
+      ...filesSetting.defaults,
+      typeApplications: [{ type: "md", application: "/Applications/Writer.app" }, { type: "png", application: null }],
+    });
+    await render({ showSettings: true });
+    const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((control) => control.getAttribute("aria-label") === label || control.textContent === label);
+    const list = () => [...container.querySelectorAll('[aria-label="Applications by file type"] li')]
+      .map((item) => item.textContent);
+
+    expect(list()).toEqual([expect.stringContaining(".mdWriter"), expect.stringContaining(".pngSystem default")]);
+
+    await act(async () => button("Remove .png")!.click());
+    expect(getSetting(filesSetting).typeApplications).toEqual([{ type: "md", application: "/Applications/Writer.app" }]);
+
+    vi.mocked(pickOpenPath).mockResolvedValueOnce("/Applications/Other.app");
+    await act(async () => button("Change the application for .md files")!.click());
+    expect(getSetting(filesSetting).typeApplications).toEqual([{ type: "md", application: "/Applications/Other.app" }]);
+
+    const typeInput = container.querySelector<HTMLInputElement>('input[aria-label="File type"]')!;
+    const add = () => [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .filter((control) => control.textContent === "Choose application…").at(-1)!;
+    act(() => type(typeInput, "a b"));
+    await act(async () => add().click());
+    expect(container.textContent).toContain("Enter a file name extension without spaces, dots or slashes.");
+    expect(pickOpenPath).toHaveBeenCalledTimes(1);
+
+    vi.mocked(pickOpenPath).mockResolvedValueOnce("/Applications/Viewer.app");
+    act(() => type(typeInput, ".LOG"));
+    await act(async () => add().click());
+    expect(getSetting(filesSetting).typeApplications).toEqual([
+      { type: "md", application: "/Applications/Other.app" },
+      { type: "log", application: "/Applications/Viewer.app" },
+    ]);
+    expect(typeInput.value).toBe("");
   });
 
   it("counts the displayed entries and visible selection through filtering", async () => {

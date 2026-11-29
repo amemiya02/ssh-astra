@@ -4,6 +4,8 @@ import type { FileEntry, Listing } from "@/lib/ipc/files";
 import { createFileBrowserStore, followConnection, type FilesApi } from "./fileBrowserStore";
 import { createFileBrowsers } from "./fileBrowsers";
 import { createSharedRemoteEdits } from "./sharedRemoteEdits";
+import { defaultFilesPrefs, filesSetting } from "./file-prefs";
+import { setSetting } from "@/lib/storage";
 
 const entry = (name: string, kind: FileEntry["kind"] = "file"): FileEntry => ({
   name,
@@ -465,7 +467,7 @@ describe("paths from the Terminal", () => {
     const store = createFileBrowserStore(api, "host-1");
 
     await store.getState().editPath("/srv/app/server.js", 120);
-    expect(api.openRemoteEdit).toHaveBeenCalledWith("host-1", "/srv/app/server.js", expect.any(Function), { allowBinary: false });
+    expect(api.openRemoteEdit).toHaveBeenCalledWith("host-1", "/srv/app/server.js", expect.any(Function), { allowBinary: false, application: null });
     expect(store.getState().edits.map(({ name, status }) => ({ name, status }))).toEqual([{ name: "server.js", status: "editing" }]);
 
     await store.getState().editPath("/srv/app/dump.sql", 10 * 1024 * 1024 + 1);
@@ -484,7 +486,7 @@ describe("remote editing", () => {
     await store.getState().open(entry("notes.txt"));
 
     expect(api.openRemoteEdit).toHaveBeenCalledWith("host-1", "/home/me/notes.txt", expect.any(Function), {
-      allowBinary: false,
+      allowBinary: false, application: null,
     });
     expect(shown(store).path).toBe("/home/me");
     expect(edits(store)).toEqual([{ name: "notes.txt", status: "editing" }]);
@@ -571,6 +573,27 @@ describe("remote editing", () => {
     expect(store.getState().edits[0]).toMatchObject({ id: 9, status: "editing", error: null });
   });
 
+  it("keeps the chosen application when trying again and when opening the remote version of a conflict", async () => {
+    const openRemoteEdit = vi
+      .fn<FilesApi["openRemoteEdit"]>()
+      .mockRejectedValueOnce({ kind: "permissionDenied", message: "denied", details: { path: "/home/me/notes.txt" } })
+      .mockImplementation((_host, _path, onEvent) => {
+        editEvents = onEvent;
+        return Promise.resolve(9);
+      });
+    const { api, store } = await connected({ openRemoteEdit });
+
+    await store.getState().openWith(entry("notes.txt"), "/Applications/Other.app");
+    await store.getState().retryEdit("/home/me/notes.txt");
+    expect(openRemoteEdit).toHaveBeenLastCalledWith("host-1", "/home/me/notes.txt", expect.any(Function), {
+      allowBinary: false, application: "/Applications/Other.app",
+    });
+
+    editEvents({ state: "conflict", conflictId: 2 });
+    await store.getState().resolveEditConflict("/home/me/notes.txt", "openRemote");
+    expect(api.openRemoteEditConflictCopy).toHaveBeenCalledWith(9, 2, expect.any(Function), "/Applications/Other.app");
+  });
+
   it("lists a file opened twice once", async () => {
     const { store } = await connected();
 
@@ -636,10 +659,62 @@ describe("remote editing", () => {
 
     await store.getState().answerEditQuestion("open");
     expect(openRemoteEdit).toHaveBeenLastCalledWith("host-1", "/home/me/tool", expect.any(Function), {
-      allowBinary: true,
+      allowBinary: true, application: null,
     });
     expect(store.getState().editQuestion).toBeNull();
     expect(edits(store)).toEqual([{ name: "tool", status: "editing" }]);
+  });
+
+  it("opens a file in the application chosen for its type", async () => {
+    setSetting(filesSetting, {
+      ...defaultFilesPrefs,
+      remoteEditApplication: "/Applications/Editor.app",
+      typeApplications: [{ type: "txt", application: "/Applications/Writer.app" }],
+    });
+    try {
+      const { api, store } = await connected();
+      await store.getState().open(entry("notes.txt"));
+      await store.getState().editPath("/srv/app/server.js", 1);
+
+      expect(api.openRemoteEdit).toHaveBeenCalledWith("host-1", "/home/me/notes.txt", expect.any(Function), {
+        allowBinary: false, application: "/Applications/Writer.app",
+      });
+      expect(api.openRemoteEdit).toHaveBeenLastCalledWith("host-1", "/srv/app/server.js", expect.any(Function), {
+        allowBinary: false, application: "/Applications/Editor.app",
+      });
+    } finally {
+      setSetting(filesSetting, defaultFilesPrefs);
+    }
+  });
+
+  it("opens a file with a chosen application, also after asking about a binary-looking file", async () => {
+    const openRemoteEdit = vi
+      .fn<FilesApi["openRemoteEdit"]>()
+      .mockResolvedValueOnce(3)
+      .mockRejectedValueOnce({ kind: "binary", message: "binary" })
+      .mockResolvedValue(9);
+    const { store } = await connected({ openRemoteEdit });
+
+    await store.getState().openWith(entry("notes.txt"), "/Applications/Other.app");
+    expect(openRemoteEdit).toHaveBeenLastCalledWith("host-1", "/home/me/notes.txt", expect.any(Function), {
+      allowBinary: false, application: "/Applications/Other.app",
+    });
+
+    await store.getState().openWith(entry("tool"), null);
+    expect(store.getState().editQuestion).toEqual({ path: "/home/me/tool", name: "tool", reason: "binary", application: null });
+    await store.getState().answerEditQuestion("open");
+    expect(openRemoteEdit).toHaveBeenLastCalledWith("host-1", "/home/me/tool", expect.any(Function), {
+      allowBinary: true, application: null,
+    });
+  });
+
+  it("asks before opening a too large file with a chosen application", async () => {
+    const { api, store } = await connected();
+
+    await store.getState().openWith({ ...entry("big.log"), size: 11 * 1024 * 1024 }, "/Applications/Other.app");
+
+    expect(api.openRemoteEdit).not.toHaveBeenCalled();
+    expect(store.getState().editQuestion).toMatchObject({ name: "big.log", reason: "tooLarge" });
   });
 
   it("keeps editing while the Connection is down", async () => {
