@@ -4,8 +4,8 @@
 //! the hook is typed in.
 
 use sshastra_core::terminal::{
-    CwdParser, MarkerCheck, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput,
-    TerminalEvent,
+    injection, CwdParser, MarkerCheck, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput,
+    ShellSyntax, TerminalEvent,
 };
 
 fn parse_all(chunks: &[&[u8]]) -> Vec<String> {
@@ -402,6 +402,90 @@ fn held_output_shown_without_the_ready_marker_hides_the_check_value() {
     let shown = String::from_utf8(out.reveal()).unwrap();
     assert!(!shown.contains(&check), "{shown}");
     assert!(shown.contains("__sshastra_check="), "{shown}");
+}
+
+#[test]
+fn fishs_ready_marker_turns_shell_integration_on_in_fish_syntax() {
+    let mut out = ShellOutput::default();
+    out.install_hook();
+    assert_eq!(out.syntax(), ShellSyntax::Posix);
+    let shown = out.feed(b"echoed\x1b]6973;ready;fish\x07> ");
+    assert_eq!(shown.output, b"\r\x1b[K> ");
+    assert_eq!(
+        shown.events,
+        [TerminalEvent::ShellIntegration(
+            ShellIntegrationEvent::Availability {
+                status: ShellIntegrationStatus::Available
+            }
+        )]
+    );
+    assert_eq!(out.syntax(), ShellSyntax::Fish);
+}
+
+#[test]
+fn a_prompt_marker_says_which_syntax_the_shell_reads() {
+    let (mut out, check) = checked();
+    let shown = out.feed(&marker(&format!("prompt;{check};fish")));
+    assert_eq!(
+        shown.events,
+        [TerminalEvent::ShellIntegration(
+            ShellIntegrationEvent::PromptStart { prompt_id: 1 }
+        )]
+    );
+    assert_eq!(
+        shown.output,
+        marker("prompt"),
+        "the screen gets the plain form"
+    );
+    assert_eq!(out.syntax(), ShellSyntax::Fish);
+
+    // One with a wrong check value says nothing.
+    let other = MarkerCheck::random();
+    out.feed(&marker(&format!("prompt;{check}")));
+    assert_eq!(out.syntax(), ShellSyntax::Posix);
+    let forged = out.feed(&marker(&format!("prompt;{};fish", other.as_str())));
+    assert!(forged.events.is_empty() && forged.output.is_empty());
+    assert_eq!(out.syntax(), ShellSyntax::Posix);
+}
+
+#[test]
+fn held_output_shown_without_the_ready_marker_hides_fishs_check_assignment() {
+    let mut out = ShellOutput::default();
+    out.hide_until_ready();
+    let check = MarkerCheck::random();
+    out.feed(format!("set -g __sshastra_check {}; fish: error", check.as_str()).as_bytes());
+    let shown = String::from_utf8(out.reveal()).unwrap();
+    assert!(!shown.contains(check.as_str()), "{shown}");
+    assert!(shown.contains("__sshastra_check ****"), "{shown}");
+}
+
+/// fish reads the whole line before running any of it, and inside single
+/// quotes takes `\\` and `\'` as escapes where POSIX shells do not: the line
+/// has neither inside single quotes, so both read the same words.
+#[test]
+fn the_injection_reads_the_same_in_posix_shells_and_fish() {
+    let line = injection(&MarkerCheck::random());
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quoted, c) {
+            (false, '\\') => {
+                chars.next();
+            }
+            (_, '\'') => quoted = !quoted,
+            (true, '\\') => assert!(
+                !matches!(chars.peek(), Some('\\' | '\'')),
+                "an escape fish would read in single quotes: {line}"
+            ),
+            _ => {}
+        }
+    }
+    assert!(!quoted);
+    assert!(
+        line.len() < 4096,
+        "fits a canonical-mode line: {}",
+        line.len()
+    );
 }
 
 #[test]

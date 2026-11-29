@@ -50,9 +50,9 @@ use crate::terminal::tmux::client::{ResumeStart, TmuxClient};
 use crate::terminal::tmux::{PaneId, Piece, TmuxEvent, TmuxReply, TmuxSession, TmuxView};
 use crate::terminal::{
     ConnectionState, IdlePrompt, InTerminalTransfer, MarkerCheck, OutputBuffer, OutputDecoder,
-    OutputFlow, Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, Terminal,
-    TerminalBackspace, TerminalCharset, TerminalError, TerminalEvent, TerminalSize, TransferFilter,
-    TransferStep,
+    OutputFlow, Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, ShellSyntax,
+    Terminal, TerminalBackspace, TerminalCharset, TerminalError, TerminalEvent, TerminalSize,
+    TransferFilter, TransferStep,
 };
 use sshastra_terminal_helper::protocol::Welcome;
 
@@ -150,7 +150,7 @@ enum Command {
     },
     FollowDirectory {
         prompt_id: u64,
-        input: Vec<u8>,
+        path: String,
     },
     /// Broadcast types into this Terminal, or stopped.
     Broadcasting(bool),
@@ -267,11 +267,9 @@ impl RemoteTerminal {
         let post_login = options
             .post_login_command
             .filter(|command| !command.trim().is_empty());
-        let split_startup_input = options
+        let split_startup_cwd = options
             .initial_cwd
-            .as_deref()
-            .and_then(|cwd| split_startup_command(cwd, post_login.as_deref()))
-            .map(|command| startup_line(options.charset, &command));
+            .filter(|cwd| encode_shell_directory(cwd).is_some());
         let (shell_tx, shell_events) = mpsc::channel(super::shell::SHELL_EVENT_QUEUE);
         let connection = connect().await?;
         let mut opening = Opening::Started;
@@ -329,7 +327,7 @@ impl RemoteTerminal {
             integration: options.shell_integration,
             charset: options.charset,
             post_login,
-            split_startup_input,
+            split_startup_cwd,
             prompt_id: 0,
             size,
             sink: Box::new(sink),
@@ -437,49 +435,96 @@ fn encode_shell_directory(cwd: &str) -> Option<(&'static str, String)> {
     Some((format, shell_quote(&encoded)))
 }
 
-fn split_startup_command(cwd: &str, post_login: Option<&str>) -> Option<String> {
-    let (format, directory) = encode_shell_directory(cwd)?;
-    // Escaping the command names bypasses aliases and lets zsh use its built-ins.
-    let cd = format!(r#"\cd -- "$(\printf '{format}' {directory})""#);
-    Some(with_post_login(&cd, post_login))
+/// `cwd` as one fish word: special bytes as fish's `\XHH` byte escapes, so
+/// they stay out of both PTY input and shell syntax.
+fn fish_directory(cwd: &str) -> Option<String> {
+    if !cwd.starts_with('/') || cwd.contains('\0') {
+        return None;
+    }
+    let mut word = String::with_capacity(cwd.len());
+    for byte in cwd.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/._-".contains(&byte) {
+            word.push(char::from(byte));
+        } else {
+            write!(word, "\\X{byte:02X}").expect("writing to a String succeeds");
+        }
+    }
+    Some(word)
 }
 
-fn with_post_login(cd: &str, post_login: Option<&str>) -> String {
-    match post_login {
-        None => format!(" {cd}"),
-        Some(login) => {
-            // Keep cd in the evaluated shell line so a foreground login command cannot read
-            // it as input. Quote the login script as written and preserve its exit status.
+/// Quotes text as exactly one fish word.
+fn fish_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+fn split_startup_command(
+    cwd: &str,
+    post_login: Option<&str>,
+    syntax: ShellSyntax,
+) -> Option<String> {
+    let cd = match syntax {
+        ShellSyntax::Posix => {
+            let (format, directory) = encode_shell_directory(cwd)?;
+            // Escaping the command names bypasses aliases and lets zsh use its built-ins.
+            format!(r#"\cd -- "$(\printf '{format}' {directory})""#)
+        }
+        ShellSyntax::Fish => format!("cd -- {}", fish_directory(cwd)?),
+    };
+    Some(with_post_login(&cd, post_login, syntax))
+}
+
+fn with_post_login(cd: &str, post_login: Option<&str>, syntax: ShellSyntax) -> String {
+    match (post_login, syntax) {
+        (None, _) => format!(" {cd}"),
+        (Some(login), ShellSyntax::Posix) => {
+            // Keep cd in the evaluated shell line so a foreground login command cannot read it as
+            // input. Quote the login script as written and preserve its exit status.
             let after_login = shell_quote(&format!("{cd}; (exit "));
             format!("eval {}; eval {after_login}\"$?\"')'", shell_quote(login))
         }
+        // fish reads the whole line first. `__sshastra_status` is the hook's;
+        // the leading space keeps the line, which names it, out of history.
+        (Some(login), ShellSyntax::Fish) => format!(
+            " begin; eval {}; set -l rc $status; {cd}; __sshastra_status $rc; end",
+            fish_quote(login)
+        ),
     }
 }
 
-fn builtin_shell_cd(path: &str) -> Option<String> {
+fn builtin_shell_cd(path: &str, syntax: ShellSyntax) -> Option<String> {
     if path.len() >= MAX_PTY_LINE {
         return None;
     }
-    let (format, directory) = encode_shell_directory(path)?;
-    // Use the shell's built-ins in case an alias or function overrides cd or printf.
-    Some(format!(
-        r#"\builtin cd -- "$(\builtin printf '{format}' {directory})""#
-    ))
+    match syntax {
+        ShellSyntax::Posix => {
+            let (format, directory) = encode_shell_directory(path)?;
+            // Use the shell's built-ins in case an alias or function overrides cd or printf.
+            Some(format!(
+                r#"\builtin cd -- "$(\builtin printf '{format}' {directory})""#
+            ))
+        }
+        ShellSyntax::Fish => Some(format!("builtin cd -- {}", fish_directory(path)?)),
+    }
 }
 
 fn restore_directory_input(
     path: &str,
     post_login: Option<&str>,
     charset: TerminalCharset,
+    syntax: ShellSyntax,
 ) -> Option<Vec<u8>> {
-    let cd = builtin_shell_cd(path)?;
-    let cd = format!(r#"{cd} >/dev/null 2>&1 || \builtin cd -- "$HOME" >/dev/null 2>&1"#);
-    let input = startup_line(charset, &with_post_login(&cd, post_login));
+    let cd = builtin_shell_cd(path, syntax)?;
+    let home = match syntax {
+        ShellSyntax::Posix => r#"\builtin cd -- "$HOME""#,
+        ShellSyntax::Fish => "builtin cd -- $HOME",
+    };
+    let cd = format!("{cd} >/dev/null 2>&1 || {home} >/dev/null 2>&1");
+    let input = startup_line(charset, &with_post_login(&cd, post_login, syntax));
     (input.len() <= MAX_PTY_LINE).then_some(input)
 }
 
-fn follow_directory_input(path: &str) -> Option<Vec<u8>> {
-    let cd = builtin_shell_cd(path)?;
+fn follow_directory_input(path: &str, syntax: ShellSyntax) -> Option<Vec<u8>> {
+    let cd = builtin_shell_cd(path, syntax)?;
     let input = format!(" {cd}\r").into_bytes();
     (input.len() <= MAX_PTY_LINE).then_some(input)
 }
@@ -528,11 +573,12 @@ impl Terminal for RemoteTerminal {
         })
     }
 
+    /// Typed in the shell's syntax; a path that cannot be typed is dropped.
     fn follow_file_directory(&mut self, prompt_id: u64, path: &str) -> Result<()> {
-        if let Some(input) = follow_directory_input(path) {
-            self.send(Command::FollowDirectory { prompt_id, input })?;
-        }
-        Ok(())
+        self.send(Command::FollowDirectory {
+            prompt_id,
+            path: path.to_owned(),
+        })
     }
 
     fn set_broadcasting(&mut self, on: bool) -> Result<()> {
@@ -894,7 +940,8 @@ struct Runner {
     integration: bool,
     charset: TerminalCharset,
     post_login: Option<String>,
-    split_startup_input: Option<Vec<u8>>,
+    /// The directory the first shell changes to (a split pane's), until typed.
+    split_startup_cwd: Option<String>,
     prompt_id: u64,
     size: TerminalSize,
     sink: Box<dyn FnMut(TerminalEvent) + Send>,
@@ -1089,21 +1136,31 @@ impl Runner {
         output: &mut ShellOutput,
         decoder: &mut OutputDecoder,
     ) -> std::result::Result<Option<String>, ()> {
-        let post_login = self.post_login.as_deref().filter(|_| fresh);
+        let post_login_command = self.post_login.clone().filter(|_| fresh);
         // Attaching to tmux again takes the place of the directory.
         let resume_tmux = fresh && self.tmux_client.wants_resume();
-        let restore = cwd
+        // Typed in the shell's syntax, known once the hook is ready.
+        let restore = cwd.clone().filter(|path| {
+            fresh
+                && !resume_tmux
+                && restore_directory_input(
+                    path,
+                    post_login_command.as_deref(),
+                    self.charset,
+                    ShellSyntax::Posix,
+                )
+                .is_some()
+        });
+        let post_login = post_login_command
             .as_deref()
-            .filter(|_| fresh && !resume_tmux)
-            .and_then(|path| restore_directory_input(path, post_login, self.charset));
-        let post_login = post_login.map(|command| startup_line(self.charset, command));
+            .map(|command| startup_line(self.charset, command));
         if !self.integration && fresh {
             self.report_integration(ShellIntegrationStatus::Disabled);
         }
         let mut startup = if fresh
             && (self.integration
                 || post_login.is_some()
-                || self.split_startup_input.is_some()
+                || self.split_startup_cwd.is_some()
                 || resume_tmux)
         {
             Startup::Waiting(Waiting::default())
@@ -1163,7 +1220,7 @@ impl Runner {
                         }
                         let installing = matches!(startup, Startup::InstallingHook(_));
                         if installing {
-                            startup_command_pending = self.split_startup_input.is_some()
+                            startup_command_pending = self.split_startup_cwd.is_some()
                                 || restore.is_some()
                                 || post_login.is_some()
                                 || !typed.is_empty();
@@ -1201,12 +1258,21 @@ impl Runner {
                             (self.sink)(event);
                         }
                         if installing && !output.is_hiding() {
-                            let restore = restore.as_deref().filter(|_| integrated);
+                            let syntax = output.syntax();
+                            let restore = restore.as_deref().filter(|_| integrated).and_then(|path| {
+                                restore_directory_input(
+                                    path,
+                                    post_login_command.as_deref(),
+                                    self.charset,
+                                    syntax,
+                                )
+                            });
                             self.finish_startup(
                                 shell,
-                                restore.or(post_login.as_deref()),
+                                restore.as_deref().or(post_login.as_deref()),
                                 std::mem::take(&mut typed),
                                 integrated,
+                                syntax,
                             );
                             startup = Startup::Ready;
                             let check = output.check().filter(|_| integrated).cloned();
@@ -1306,6 +1372,7 @@ impl Runner {
                             post_login.as_deref(),
                             std::mem::take(&mut typed),
                             false,
+                            ShellSyntax::Posix,
                         );
                         startup = Startup::Ready;
                         self.announce_durable(replay_from, None);
@@ -1373,9 +1440,11 @@ impl Runner {
                             }
                         }
                     }
-                    Command::FollowDirectory { prompt_id, input } => {
+                    Command::FollowDirectory { prompt_id, path } => {
                         // Bind the request to this exact prompt and never buffer it during startup or recovery.
-                        if matches!(startup, Startup::Ready) && follow_prompt.take(prompt_id) {
+                        let input = follow_directory_input(&path, output.syntax())
+                            .filter(|_| matches!(startup, Startup::Ready));
+                        if let Some(input) = input.filter(|_| follow_prompt.take(prompt_id)) {
                             self.report_idle_prompt(follow_prompt.idle);
                             let _ = shell.write(&input);
                         }
@@ -1443,19 +1512,25 @@ impl Runner {
 
     /// Types the startup input, then the line that attaches to tmux again
     /// if tmux view should come back, else what the user typed meanwhile.
-    /// `integrated`: Shell integration runs in the shell.
+    /// `integrated`: Shell integration runs in the shell, whose `syntax`
+    /// the split directory is typed in.
     fn finish_startup(
         &mut self,
         shell: &mut Shell,
         input: Option<&[u8]>,
         typed: Vec<u8>,
         integrated: bool,
+        syntax: ShellSyntax,
     ) {
         let mut alone = true;
-        if let Some(line) = self.split_startup_input.as_deref().or(input) {
+        let split = self.split_startup_cwd.as_deref().and_then(|cwd| {
+            let command = split_startup_command(cwd, self.post_login.as_deref(), syntax)?;
+            Some(startup_line(self.charset, &command))
+        });
+        if let Some(line) = split.as_deref().or(input) {
             alone = false;
             if shell.write(line).is_ok() {
-                self.split_startup_input = None;
+                self.split_startup_cwd = None;
             }
         }
         // Only the attach line typed: Shell integration tells when it ends.
@@ -1765,5 +1840,44 @@ fn is_transient(error: &ConnectError) -> bool {
         ConnectError::Proxy(super::ProxyError::Unreachable | super::ProxyError::TimedOut) => true,
         ConnectError::JumpHost { source, .. } => is_transient(source),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fish_gets_directories_as_byte_escapes_in_one_word() {
+        assert_eq!(
+            fish_directory("/tmp/a b/日'\n").as_deref(),
+            Some(r"/tmp/a\X20b/\XE6\X97\XA5\X27\X0A")
+        );
+        assert_eq!(fish_directory("relative"), None);
+        assert_eq!(
+            follow_directory_input("/srv/my-files", ShellSyntax::Fish).as_deref(),
+            Some(b" builtin cd -- /srv/my-files\r".as_slice())
+        );
+    }
+
+    #[test]
+    fn fish_restores_after_the_post_login_command_and_keeps_its_status() {
+        let input = restore_directory_input(
+            "/srv",
+            Some(r"echo 'it\'s'"),
+            TerminalCharset::Utf8,
+            ShellSyntax::Fish,
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(input).unwrap(),
+            r" begin; eval 'echo \'it\\\'s\''; set -l rc $status; builtin cd -- /srv >/dev/null 2>&1 || builtin cd -- $HOME >/dev/null 2>&1; __sshastra_status $rc; end"
+                .to_owned()
+                + "\r"
+        );
+        assert_eq!(
+            split_startup_command("/srv", None, ShellSyntax::Fish).as_deref(),
+            Some(" cd -- /srv")
+        );
     }
 }
