@@ -1,7 +1,7 @@
 //! Native promises carry listing metadata until the target asks for a dropped file.
 
 use std::sync::Arc;
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 use std::sync::Mutex;
 
 use serde::Deserialize;
@@ -9,13 +9,14 @@ use serde::Deserialize;
 use sshastra_core::files::SftpFs;
 use sshastra_core::files::{FileReader, FsError, FsId, FsResult};
 use sshastra_core::ssh::BoxFuture;
-use tokio::io::AsyncReadExt;
 #[cfg(any(windows, target_os = "macos"))]
-use {
-    tauri::{ipc::Channel, WebviewWindow},
-    tokio::sync::oneshot,
-};
+use tauri::ipc::Channel;
+use tokio::io::AsyncReadExt;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+use {tauri::WebviewWindow, tokio::sync::oneshot};
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
@@ -150,10 +151,10 @@ impl RemoteRead {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 struct Report(Mutex<Option<oneshot::Sender<FsResult<bool>>>>);
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 impl Report {
     fn finish(&self, result: FsResult<bool>) {
         if let Some(sender) = self.0.lock().unwrap().take() {
@@ -286,6 +287,27 @@ pub(crate) async fn start(
     let started = macos::start(window, source, report, handoff);
     #[cfg(windows)]
     let started = windows::start(window, source, report, handoff);
+    started.map_err(|error| FsError::Io(error.to_string()))?;
+    Ok(done.await.unwrap_or(Ok(false))?)
+}
+
+/// Starts a system drag of local files (a staged drag out, ADR 0008) from
+/// the press still held over `window`; resolves once the drag ends, `true`
+/// when a target took a copy. Nothing is dragged (`false`) once the button
+/// is up.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+pub(crate) async fn start_files(
+    window: WebviewWindow,
+    paths: Vec<std::path::PathBuf>,
+) -> crate::error::CommandResult<bool> {
+    let (sender, done) = oneshot::channel();
+    let report = Arc::new(Report(Mutex::new(Some(sender))));
+    #[cfg(target_os = "macos")]
+    let started = macos::start_files(window, paths, report);
+    #[cfg(windows)]
+    let started = windows::start_files(window, paths, report);
+    #[cfg(target_os = "linux")]
+    let started = linux::start_files(window, paths, report);
     started.map_err(|error| FsError::Io(error.to_string()))?;
     Ok(done.await.unwrap_or(Ok(false))?)
 }

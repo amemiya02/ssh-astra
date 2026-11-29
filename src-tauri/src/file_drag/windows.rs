@@ -5,8 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, Weak};
 
 use sshastra_core::files::{FsError, FsResult};
+use std::os::windows::ffi::OsStrExt;
 use tauri::WebviewWindow;
-use windows::core::{implement, Error, Interface, Ref, Result, BOOL, HRESULT};
+
+use windows::core::{implement, Error, Interface, Ref, Result, BOOL, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
     GlobalFree, DATA_S_SAMEFORMATETC, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP,
     DRAGDROP_S_USEDEFAULTCURSORS, DV_E_DVASPECT, DV_E_FORMATETC, DV_E_LINDEX, DV_E_TYMED, E_FAIL,
@@ -30,8 +32,10 @@ use windows::Win32::System::Ole::{
 };
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    IDataObjectAsyncCapability, IDataObjectAsyncCapability_Impl, SHCreateStdEnumFmtEtc,
+    BHID_DataObject, IDataObjectAsyncCapability, IDataObjectAsyncCapability_Impl,
+    ILCreateFromPathW, ILFree, SHCreateShellItemArrayFromIDLists, SHCreateStdEnumFmtEtc,
     CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, CFSTR_INDRAGLOOP, CFSTR_LOGICALPERFORMEDDROPEFFECT,
     CFSTR_PASTESUCCEEDED, CFSTR_PERFORMEDDROPEFFECT, CFSTR_PREFERREDDROPEFFECT, CFSTR_TARGETCLSID,
     FD_ATTRIBUTES, FD_FILESIZE, FD_PROGRESSUI, FD_UNICODE, FD_WRITESTIME, FILEDESCRIPTORW,
@@ -125,6 +129,92 @@ fn run(
         drag.report.finish(Ok(false));
     }
     Ok(())
+}
+
+/// Starts a system drag of local files (a staged drag out, ADR 0008) while
+/// the left button is still held over `window`: the Shell's own data object
+/// for the files (`CF_HDROP` and ID lists), copy only. Reports `Ok(false)`
+/// without a drag when the button is no longer held.
+pub(super) fn start_files(
+    window: WebviewWindow,
+    paths: Vec<std::path::PathBuf>,
+    report: Arc<Report>,
+) -> tauri::Result<()> {
+    window.run_on_main_thread(move || {
+        report.finish(run_files(&paths).map_err(win_error));
+    })
+}
+
+fn run_files(paths: &[std::path::PathBuf]) -> Result<bool> {
+    let held = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } < 0;
+    if !held || DRAG.with(Cell::get) || paths.is_empty() {
+        return Ok(false);
+    }
+    unsafe { OleInitialize(None)? };
+    let _ole = OleThread;
+    DRAG.with(|active| active.set(true));
+
+    let list = ItemList::new(paths)?;
+    let items = unsafe { SHCreateShellItemArrayFromIDLists(&list.pointers())? };
+    let data: IDataObject = unsafe { items.BindToHandler(None::<&IBindCtx>, &BHID_DataObject)? };
+    let drop_source: IDropSource = LocalDropSource.into();
+    let mut effect = DROPEFFECT_NONE;
+    let status = unsafe { DoDragDrop(&data, &drop_source, DROPEFFECT_COPY, &mut effect) };
+    status.ok()?;
+    Ok(status == DRAGDROP_S_DROP && effect.contains(DROPEFFECT_COPY))
+}
+
+/// Absolute item ID lists of local paths, freed on drop.
+struct ItemList(Vec<*mut ITEMIDLIST>);
+
+impl ItemList {
+    fn new(paths: &[std::path::PathBuf]) -> Result<Self> {
+        let mut list = Self(Vec::with_capacity(paths.len()));
+        for path in paths {
+            let wide: Vec<u16> = path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let item = unsafe { ILCreateFromPathW(PCWSTR(wide.as_ptr())) };
+            if item.is_null() {
+                return Err(Error::new(E_FAIL, "The staged file is missing"));
+            }
+            list.0.push(item);
+        }
+        Ok(list)
+    }
+
+    fn pointers(&self) -> Vec<*const ITEMIDLIST> {
+        self.0.iter().map(|item| item.cast_const()).collect()
+    }
+}
+
+impl Drop for ItemList {
+    fn drop(&mut self) {
+        for item in self.0.drain(..) {
+            unsafe { ILFree(Some(item.cast_const())) };
+        }
+    }
+}
+
+#[implement(IDropSource)]
+struct LocalDropSource;
+
+impl IDropSource_Impl for LocalDropSource_Impl {
+    fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+        if escape.as_bool() {
+            DRAGDROP_S_CANCEL
+        } else if keys.contains(MK_LBUTTON) {
+            S_OK
+        } else {
+            DRAGDROP_S_DROP
+        }
+    }
+
+    fn GiveFeedback(&self, _effect: DROPEFFECT) -> HRESULT {
+        DRAGDROP_S_USEDEFAULTCURSORS
+    }
 }
 
 struct OleThread;

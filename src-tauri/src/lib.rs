@@ -37,9 +37,10 @@ use std::time::{Instant, SystemTime};
 use sshastra_core::agent::{AgentActivityLog, AgentSettings};
 use sshastra_core::credentials;
 use sshastra_core::edit::RemoteEditor;
-use sshastra_core::files::{FsRegistry, TransferSettings};
+use sshastra_core::files::{DragStaging, FsRegistry, TransferSettings};
 use sshastra_core::hosts::HostStore;
 use sshastra_core::known_hosts::KnownHosts;
+use sshastra_core::run_folder::RunFolder;
 use sshastra_core::settings::SettingsStore;
 use sshastra_core::snippets::SnippetStore;
 use sshastra_core::ssh::{Agent, ConnectionManager, ConnectionSettings};
@@ -274,6 +275,7 @@ pub fn run() {
             ));
             // Each primary instance owns one scratch directory for remote edits.
             app.manage(remote_editor());
+            app.manage(drag_staging());
             #[cfg(desktop)]
             tray::setup(app.handle());
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -515,6 +517,10 @@ pub fn run() {
             commands::transfers::transfers_watch,
             commands::transfers::transfers_upload,
             commands::transfers::transfers_download,
+            commands::transfers::files_drag_out_stage,
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            commands::transfers::files_drag_out_staged,
+            commands::transfers::files_drag_out_discard,
             commands::transfers::transfers_sync_folders,
             commands::auto_upload::auto_upload_start,
             commands::auto_upload::auto_upload_stop,
@@ -551,11 +557,21 @@ pub fn run() {
                     app.state::<AgentService>().stop();
                     // Remote edits and pasted images' temp files go with the app.
                     app.state::<RemoteEditor>().close_all();
+                    app.state::<DragStaging>().close();
                     app.state::<ClipboardImages>().close();
                 }
                 _ => {}
             }
         });
+}
+
+/// Staged drags out keep their files in a run folder like Remote edits do.
+fn drag_staging() -> DragStaging {
+    let base = std::env::temp_dir().join("sshastra-drag");
+    DragStaging::new(RunFolder::start(&base).unwrap_or_else(|e| {
+        eprintln!("drag out temp folder {}: {e}", base.display());
+        RunFolder::unlocked(base.join(format!("{}-unlocked", std::process::id())))
+    }))
 }
 
 fn remote_editor() -> RemoteEditor {
