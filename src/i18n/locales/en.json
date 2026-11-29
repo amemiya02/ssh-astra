@@ -2067,7 +2067,8 @@
     },
     "keyboardInteractive": {
       "title": "{{user}}@{{host}} asks",
-      "description": "The server asks for more information to sign in."
+      "description": "The server asks for more information to sign in.",
+      "timeLeft": "Time limit for connecting: {{seconds}} s left, paused while you answer."
     },
     "restored": {
       "disconnected": "{{host}} is disconnected.",

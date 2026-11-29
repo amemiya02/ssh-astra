@@ -2067,7 +2067,8 @@
     },
     "keyboardInteractive": {
       "title": "{{user}}@{{host}} 需要驗證",
-      "description": "伺服器需要更多資訊才能登入。"
+      "description": "伺服器需要更多資訊才能登入。",
+      "timeLeft": "連線時限：還剩 {{seconds}} 秒，回答期間暫停計時。"
     },
     "restored": {
       "disconnected": "未連線到 {{host}}。",

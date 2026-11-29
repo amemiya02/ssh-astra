@@ -22,6 +22,11 @@ export type ConnectPrompt =
        * question as asking for (only `password` is ever answered with a saved password).
        */
       prompts: { text: string; echo: boolean; kind: "password" | "oneTimeCode" | "other" }[];
+      /**
+       * Handshake time left (ms) when the questions opened. The clock stands still while they
+       * are open, so it does not count down; absent outside a handshake.
+       */
+      timeLeftMs?: number | null;
     }
   /**
    * The password `sudo` wants before Elevated file access starts, answered with a `password`
