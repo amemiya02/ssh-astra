@@ -5,7 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { hostsStore } from "@/features/hosts/hostsStore";
 import { settingsPageSections } from "@/features/settings/sections";
 import { startI18n } from "@/i18n";
-import { dragFileOut, type FileEntry, type Listing } from "@/lib/ipc/files";
+import { dragFileOut, stageDragOut, type FileEntry, type Listing } from "@/lib/ipc/files";
 import * as hostsIpc from "@/lib/ipc/hosts";
 import { pickOpenPath } from "@/lib/ipc/system";
 import { getSetting, localStorageBackend, openSettings, setSetting, startSettings } from "@/lib/storage";
@@ -17,11 +17,14 @@ import { filesSetting } from "./file-prefs";
 import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import { recentDirectoriesSetting } from "./recent-directories";
 import type { FileTerminal } from "./terminalPaths";
+import type { TransferHost } from "@/lib/ipc/transfers";
+import { dragOutStaging } from "./drag-out-staging";
 
 vi.mock("@/lib/ipc/files", async (original) => ({
   ...(await original<typeof import("@/lib/ipc/files")>()),
   cancelFileDragExit: vi.fn(() => Promise.resolve()),
   dragFileOut: vi.fn(() => Promise.resolve(false)),
+  stageDragOut: vi.fn(() => Promise.resolve({ id: 1, transfers: [] })),
 }));
 
 vi.mock("@/lib/ipc/hosts", async (original) => ({
@@ -107,8 +110,9 @@ afterEach(() => {
   container.remove();
 });
 
-async function render({ showSettings, exchange, startPath, enableMove, bookmarkHostId, onNavigate, terminal, files = api, comparePlace }: {
+async function render({ showSettings, exchange, startPath, enableMove, bookmarkHostId, onNavigate, terminal, files = api, comparePlace, dragOutHost }: {
   files?: FilesApi;
+  dragOutHost?: TransferHost;
   comparePlace?: ComparePlace;
   terminal?: FileTerminal;
   showSettings?: boolean;
@@ -128,7 +132,7 @@ async function render({ showSettings, exchange, startPath, enableMove, bookmarkH
     root!.render(
       <TooltipProvider>
         <FileBrowser store={store} hostName="web-1" exchange={exchange} enableMove={enableMove} bookmarkHostId={bookmarkHostId} terminal={terminal}
-          comparePlace={comparePlace} />
+          comparePlace={comparePlace} dragOutHost={dragOutHost} />
         {showSettings && FilesSection && <FilesSection />}
       </TooltipProvider>,
     ),
@@ -608,6 +612,43 @@ describe("FileBrowser", () => {
       act(() => vi.advanceTimersByTime(50));
       vi.useRealTimers();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("downloads a selection released outside the Window into a staging folder to drag out", async () => {
+    const host = { id: "host", name: "web-1" };
+    const { rows } = await render({ startPath: "/move", enableMove: true, dragOutHost: host });
+    const [folder, a] = rows();
+    rows().forEach((row, index) => { row.getBoundingClientRect = () => new DOMRect(0, index * 26, 100, 26); });
+    const pointer = (target: EventTarget, type: string, x: number, y: number) => target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1,
+        pointerType: "mouse", isPrimary: true, pointerId: 1, clientX: x, clientY: y,
+      }),
+    );
+    act(() => {
+      folder!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      a!.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
+    });
+    vi.stubGlobal("isTauri", true);
+    try {
+      // Released inside the Window: nothing is staged.
+      act(() => pointer(a!, "pointerdown", 10, 36));
+      act(() => pointer(document, "pointermove", 10, 46));
+      await act(async () => pointer(document, "pointerup", 10, 200));
+      expect(stageDragOut).not.toHaveBeenCalled();
+
+      act(() => pointer(a!, "pointerdown", 10, 36));
+      act(() => pointer(document, "pointermove", 10, 46));
+      act(() => pointer(document, "pointermove", -40, 46));
+      await act(async () => pointer(document, "pointerup", -40, 46));
+      expect(stageDragOut).toHaveBeenCalledExactlyOnceWith(host, ["/move/sub", "/move/a.txt"]);
+      expect(dragOutStaging.getState().items.map(({ name, count }) => ({ name, count }))).toEqual([{ name: "sub", count: 2 }]);
+      expect(api.renameFile).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      // The dnd-kit sensor keeps its click listener for one turn after a drag.
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     }
   });
 

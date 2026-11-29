@@ -18,13 +18,14 @@ import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from
 import * as edit from "@/lib/ipc/edit";
 import * as files from "@/lib/ipc/files";
 import { isTemporaryHost, type Host, type HostId } from "@/lib/ipc/hosts";
-import { syncFolders, transferHost } from "@/lib/ipc/transfers";
+import { syncFolders, transferHost, type TransferHost } from "@/lib/ipc/transfers";
 import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { EditQuestionDialog } from "./EditQuestionDialog";
 import { FileBrowser, type FileExchange } from "./FileBrowser";
 import { FolderCompareDialog, type FolderPair } from "./FolderCompareDialog";
 import { useNativeFileDrag } from "./useNativeFileDrag";
+import { DragOutShelf } from "./DragOutShelf";
 import { createFileBrowserStore } from "./fileBrowserStore";
 import type { ComparePlace } from "./file-compare";
 import type { FileBrowserStore } from "./fileBrowsers";
@@ -182,7 +183,7 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, linked =
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const nativeDrag = useNativeFileDrag();
   const drop = (event: DragEndEvent) => {
-    nativeDrag.stop();
+    nativeDrag.finish(event);
     setDragSide(null);
     const source = event.active.data.current;
     if (!source?.paths?.length) return;
@@ -213,7 +214,8 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, linked =
               <div ref={remoteDrop} className="h-full">
                 <WorkspaceColumn store={remote} side="remote" name={hostName} copy={copyRemote}
                   dragSide={dragSide} osOver={osDrop.over && remoteReady} reconnect={reconnect} bookmarkHostId={host.id}
-                  connectionError={connectionError} comparePlace={{ kind: "host", host }} onCompareFolders={compareFolders} />
+                  connectionError={connectionError} comparePlace={{ kind: "host", host }} onCompareFolders={compareFolders}
+                  dragOutHost={transferHost(host)} />
               </div>
             </ResizablePanel>
           </ResizablePanelGroup>
@@ -231,6 +233,7 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, linked =
         {pauseText(t, linkPause, { local: t("sftp.local"), remote: hostName })}
       </p>}
       {transferError && <p role="alert" className="text-destructive border-t px-3 py-2 text-xs">{privateText(transferError, privacyMode)}</p>}
+      <DragOutShelf />
       <TransfersPanel dock="right" visible={active} />
       <FolderCompareDialog pair={folderPair} onClose={() => setFolderPair(null)} />
       {active && <EditQuestionDialog store={remote} onDownload={(path) => {
@@ -257,8 +260,9 @@ function pauseText(t: TFunction, pause: LinkPause, names: Record<LinkPause["side
   }
 }
 
-function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect, connectionError, bookmarkHostId, comparePlace, onCompareFolders }: {
+function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect, connectionError, bookmarkHostId, comparePlace, onCompareFolders, dragOutHost }: {
   store: FileBrowserStore;
+  dragOutHost?: TransferHost;
   side: Side;
   name: string;
   copy?: (paths: string[]) => void;
@@ -291,7 +295,8 @@ function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect,
 
   let body: ReactNode;
   if (ready) {
-    body = <FileBrowser store={store} hostName={name} exchange={{ side, copy }} bookmarkHostId={bookmarkHostId} comparePlace={comparePlace} />;
+    body = <FileBrowser store={store} hostName={name} exchange={{ side, copy }} bookmarkHostId={bookmarkHostId} comparePlace={comparePlace}
+      dragOutHost={dragOutHost} />;
   } else if (error && (phase !== "opening" || connectionError)) {
     body = (
       <div className="flex flex-col items-center">

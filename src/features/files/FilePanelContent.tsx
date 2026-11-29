@@ -144,8 +144,9 @@ export function FilePanelContent({ pane, peers = [], onOpenSftp, tabbed }: {
     dragged.current = source && files ? { pane: source, files } : null;
     nativeDrag.track(event);
   };
-  const drop = ({ over }: DragEndEvent) => {
-    nativeDrag.stop();
+  const drop = (event: DragEndEvent) => {
+    nativeDrag.finish(event);
+    const { over } = event;
     const source = dragged.current;
     dragged.current = null;
     const destination = over?.data.current as FilePanelDropTarget | undefined;
@@ -342,7 +343,7 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
   } else if (ready) {
     body = (
       <div ref={setDropZone} className="relative h-full">
-        <FileBrowser store={store} hostName={hostName} bookmarkHostId={pane.host.id} terminal={terminal} onDownload={(names) => void download(names)} enableMove
+        <FileBrowser store={store} hostName={hostName} bookmarkHostId={pane.host.id} terminal={terminal} onDownload={(names) => void download(names)} enableMove dragOutHost={panelTransferHost(pane)}
           comparePlace={{ kind: "host", host: pane.host }}
           remoteClipboard={{
             paneId: pane.id,
