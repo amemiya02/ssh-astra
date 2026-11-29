@@ -84,6 +84,7 @@ import { trackShellPromptInput } from "./shell-prompt-input";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
 import { mergeOutput } from "./output-merge";
+import type { OutputTimes } from "./output-times";
 import { RECONNECT_RESET } from "./reconnect-reset";
 import { coalesceResizes } from "./terminal-resize";
 import { notifyCommandFinished, notifyNewOutput, notifyTrigger, watchTerminalBell, watchTerminalNotifications } from "./terminal-notifications";
@@ -275,7 +276,7 @@ export function TerminalSurface({
     rangeRef.current?.update({ colors: markColors, enabled: prefs.commandRange });
   }, [markColors]);
 
-  const attach = useCallback((xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse, paste: (text: string) => void) => {
+  const attach = useCallback((xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse, paste: (text: string) => void, times?: OutputTimes) => {
     let id: TerminalId | undefined;
     const lifetime = new AbortController();
     const stopNotifications = watchTerminalNotifications(xterm, (body) => {
@@ -350,6 +351,7 @@ export function TerminalSurface({
       integrated: () => ["available", "starting"].includes(shellIntegration.get(paneId).status),
     });
     marksRef.current = marks;
+    const stopTimeCommands = times?.followCommands(marks);
     xtermRef.current = xterm;
     const decorations = attachCommandDecorations(xterm, marks, {
       colors: markColorsRef.current,
@@ -742,6 +744,11 @@ export function TerminalSurface({
       }
       // Whatever follows output acts on the screen once that output is on it.
       screenOutput.flush();
+      if (event.type === "outputTime") {
+        // Replayed output arrived before the app restarted: its rows get no time.
+        if (!replaying) times?.arrived(event.at);
+        return;
+      }
       if (event.type === "moveFence") {
         invalidateAgentReview(paneId, true);
         resetSuggestions();
@@ -806,6 +813,7 @@ export function TerminalSurface({
         if (event.replaying && !replaying) {
           // Its Triggers and notifications ran before the app restarted.
           triggers.suspend();
+          times?.arrived(null);
           const loud = quietScreen(xterm);
           replaying = () => {
             loud();
@@ -1047,6 +1055,7 @@ export function TerminalSurface({
       rerunRef.current = null;
       fillRef.current = null;
       stopFixes();
+      stopTimeCommands?.();
       setFix(undefined);
       decorationsRef.current = null;
       rangeRef.current = null;
@@ -1098,7 +1107,7 @@ export function TerminalSurface({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div ref={surfaceRef} className="relative min-h-0 flex-1">
-        <XtermView label={label} active={active} visible={visible} colorScheme={colorScheme} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach}
+        <XtermView label={label} active={active} visible={visible} colorScheme={colorScheme} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach} outputTimes
           historyHostId={historyHostId} canPasteHistory={() => shellIntegration.canPasteAtPrompt(paneId)}
           atEmptyPrompt={atEmptyPrompt} runAtPrompt={(commandLine) => rerunRef.current?.(commandLine) ?? false}
           onTerminalKey={(event, shortcut) => {

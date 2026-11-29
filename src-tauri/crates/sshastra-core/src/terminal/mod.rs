@@ -13,6 +13,7 @@ mod local_shells;
 mod log_text;
 mod output;
 mod output_buffer;
+mod output_time;
 mod recording;
 mod registry;
 mod screen_snapshots;
@@ -33,6 +34,7 @@ pub use local_shells::{local_shell_command, local_shells, local_wsl_paths, Local
 pub use log_text::TerminalLogText;
 pub use output::{OutputKind, OutputStatus, TerminalOutput};
 pub use output_buffer::{OutputBuffer, OutputSince};
+pub use output_time::OutputClock;
 pub use registry::{SavedTerminalMetadata, TerminalId, TerminalRegistry};
 pub use screen_snapshots::{ScreenSnapshot, ScreenSnapshots};
 pub use shell_integration::{CwdParser, ShellOutput, Shown, INJECTION, REPORT_CWD};

@@ -14,6 +14,10 @@ describe("decodeTerminalMessage", () => {
     expect(event.type === "output" && Array.from(event.data)).toEqual([104, 105]);
   });
 
+  it("reads when the output after it arrived", () => {
+    expect(decodeTerminalMessage({ outputTime: 1_700_000_000_123 })).toEqual({ type: "outputTime", at: 1_700_000_000_123 });
+  });
+
   it("reads the exit message", () => {
     expect(decodeTerminalMessage({ exitCode: 3 })).toEqual({ type: "exit", code: 3 });
     expect(decodeTerminalMessage({ exitCode: null })).toEqual({ type: "exit", code: null });

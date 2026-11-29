@@ -32,6 +32,7 @@ import { timedSendSetting, timedSends } from "./timed-send-runs";
 import { layoutSetting } from "@/features/shell/shell-layout";
 import type { Snippet } from "@/lib/ipc/snippets";
 import { browseModes } from "./browse-mode";
+import type { OutputTimes } from "./output-times";
 
 vi.hoisted(() => {
   // xterm checks for a canvas while its module loads.
@@ -64,6 +65,8 @@ interface MountOptions {
   runAtPrompt?(commandLine: string): boolean;
   quickConnect?(target: QuickConnectTarget): void;
   onTerminalKey?(event: KeyboardEvent): boolean;
+  /** The backend reports when output arrived (the time column). */
+  outputTimes?: boolean;
 }
 
 function mountTerminal(
@@ -97,9 +100,10 @@ function mountTerminal(
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   let terminal!: Terminal;
+  let times!: OutputTimes;
   const input: string[] = [];
   const imagePasteRef = { current: pasteImage ?? null };
-  const render = ({ atEmptyPrompt, runAtPrompt, quickConnect, onTerminalKey }: MountOptions) => act(() => root.render(
+  const render = ({ atEmptyPrompt, runAtPrompt, quickConnect, onTerminalKey, outputTimes }: MountOptions) => act(() => root.render(
     <ThemeContext.Provider value={{
       theme: appThemes.light,
       settings: appearanceSetting.defaults,
@@ -114,8 +118,10 @@ function mountTerminal(
         <TerminalPaneMenuContext.Provider value={quickConnect && { quickConnect }}>
           <TooltipProvider>
             <XtermView active imagePasteRef={imagePasteRef} historyHostId={historyHostId} canPasteHistory={() => true}
-              atEmptyPrompt={atEmptyPrompt} runAtPrompt={runAtPrompt} onTerminalKey={onTerminalKey} attach={(xterm) => {
+              atEmptyPrompt={atEmptyPrompt} runAtPrompt={runAtPrompt} onTerminalKey={onTerminalKey} outputTimes={outputTimes}
+              attach={(xterm, _links, _browse, _paste, outputTimesOf) => {
                 terminal = xterm;
+                times = outputTimesOf!;
                 const subscription = xterm.onData((data) => input.push(data));
                 return () => subscription.dispose();
               }} />
@@ -128,6 +134,7 @@ function mountTerminal(
   return {
     container,
     terminal,
+    times,
     input,
     rerender: (next: MountOptions) => render({ ...options, ...next }),
     cleanup() {
@@ -921,6 +928,77 @@ it("shows the date and time of a selected Unix timestamp", async () => {
     cleanup();
     setSetting(terminalSetting, original);
   }
+});
+
+describe("the time column", () => {
+  const column = (container: HTMLElement) => container.querySelector<HTMLElement>(".terminal-time-column");
+  const rowLabels = (container: HTMLElement) =>
+    [...column(container)?.querySelectorAll(".terminal-time-row") ?? []].map((row) => row.textContent);
+  const at = (hours: number, minutes: number, seconds: number) => new Date(2026, 10, 29, hours, minutes, seconds).getTime();
+
+  it("shows when each row's output arrived once turned on, blank on a wrapped line's later rows", async () => {
+    const original = getSetting(terminalSetting);
+    setSetting(terminalSetting, { ...original, timeColumn: "clock" });
+    const { container, terminal, times, cleanup } = mountTerminal(undefined, undefined, undefined, { outputTimes: true });
+    const write = (text: string) => act(async () => new Promise<void>((resolve) => terminal.write(text, resolve)));
+    try {
+      expect(column(container)?.hidden).toBe(false);
+      times.arrived(at(9, 30, 1));
+      await write("$ make\r\n");
+      times.arrived(at(9, 30, 4));
+      await write(`compiling ${"x".repeat(terminal.cols)}\r\ndone\r\n$ `);
+      await vi.waitFor(() => expect(rowLabels(container).slice(0, 6)).toEqual(["09:30:01", "09:30:04", "", "09:30:04", "09:30:04", ""]));
+      expect(rowLabels(container)).toHaveLength(terminal.rows);
+    } finally {
+      cleanup();
+      setSetting(terminalSetting, original);
+    }
+  });
+
+  it("takes no room while off, or for a Terminal whose backend reports no arrival times", async () => {
+    const original = getSetting(terminalSetting);
+    const off = mountTerminal(undefined, undefined, undefined, { outputTimes: true });
+    try {
+      expect(column(off.container)?.hidden).toBe(true);
+      expect(rowLabels(off.container)).toEqual([]);
+    } finally {
+      off.cleanup();
+    }
+    setSetting(terminalSetting, { ...original, timeColumn: "clock" });
+    const unreported = mountTerminal();
+    try {
+      expect(column(unreported.container)?.hidden).toBe(true);
+    } finally {
+      unreported.cleanup();
+      setSetting(terminalSetting, original);
+    }
+  });
+
+  it("counts from the command above each row when set to, and goes away when turned off", async () => {
+    const original = getSetting(terminalSetting);
+    setSetting(terminalSetting, { ...original, timeColumn: "sinceCommand" });
+    const { container, terminal, times, cleanup } = mountTerminal(undefined, undefined, undefined, { outputTimes: true });
+    const write = (text: string) => act(async () => new Promise<void>((resolve) => terminal.write(text, resolve)));
+    const started = at(10, 0, 0);
+    const commands = [{ line: 0, startedAt: started }];
+    times.followCommands({ commands: () => commands, subscribe: () => () => {} });
+    try {
+      times.arrived(started - 5_000);
+      await write("$ ");
+      times.arrived(started + 200);
+      await write("sleep 2; date\r\n");
+      times.arrived(started + 2_300);
+      await write("Sun Nov 29\r\n");
+      // The prompt row came before any command, so it says the time of day.
+      await vi.waitFor(() => expect(rowLabels(container).slice(0, 2)).toEqual(["09:59:55", "+2.3s"]));
+      act(() => setSetting(terminalSetting, { ...getSetting(terminalSetting), timeColumn: "off" }));
+      expect(column(container)?.hidden).toBe(true);
+      expect(rowLabels(container)).toEqual([]);
+    } finally {
+      cleanup();
+      setSetting(terminalSetting, original);
+    }
+  });
 });
 
 it("offers Back to bottom once the user scrolls up, says when output arrives, and follows the output again from it", async () => {

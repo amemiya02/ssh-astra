@@ -156,6 +156,8 @@ export interface TmuxReply {
 
 export type TerminalEvent =
   | { type: "output"; data: Uint8Array }
+  /** When the output after it arrived (epoch ms), for the time column; at most one every 100 ms. */
+  | { type: "outputTime"; at: number }
   /** Remote Terminals only. */
   | { type: "connection"; state: ConnectionState }
   /** A Durable Terminal's output the Host dropped before the app received it. */
@@ -190,6 +192,7 @@ export type TerminalEvent =
 export type TerminalMessage =
   | ArrayBuffer
   | number[]
+  | { outputTime: number }
   | { connection: ConnectionState }
   | { outputGap: number }
   | { durable: DurableTerminalRef }
@@ -215,6 +218,7 @@ export type TerminalMessage =
 export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if (message instanceof ArrayBuffer) return { type: "output", data: new Uint8Array(message) };
   if (Array.isArray(message)) return { type: "output", data: Uint8Array.from(message) };
+  if ("outputTime" in message) return { type: "outputTime", at: message.outputTime };
   if ("connection" in message) return { type: "connection", state: message.connection };
   if ("outputGap" in message) return { type: "outputGap", missing: message.outputGap };
   if ("durable" in message) return { type: "durable", durable: message.durable };

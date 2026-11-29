@@ -7,6 +7,7 @@ import {
   normalizeCommandNames,
   terminalBellModes,
   terminalExitBehaviors,
+  terminalTimeColumns,
   terminalClipboardWriteModes,
   terminalRemoteFileDropModes,
   terminalRightClickModes,
@@ -181,6 +182,14 @@ export function TerminalSection() {
       {currentPlatform() === "mac" ? toggle("optionAsMeta") : toggle("ctrlCCopies")}
       {toggle("copyOnSelect")}
       {toggle("hidePointerWhileTyping")}
+      <SettingRow setting={settingRows.timeColumn}>
+        <SegmentedControl
+          label={t(settingRows.timeColumn.title)}
+          value={prefs.timeColumn}
+          options={terminalTimeColumns.map((value) => ({ value, label: t(`settings.terminal.timeColumn.options.${value}`) }))}
+          onChange={(timeColumn) => updatePrefs({ timeColumn })}
+        />
+      </SettingRow>
       <SettingRow setting={settingRows.localEcho}>
         <SegmentedControl
           label={t(settingRows.localEcho.title)}

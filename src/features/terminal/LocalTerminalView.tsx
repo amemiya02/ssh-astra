@@ -34,6 +34,7 @@ import { watchTerminalProgress } from "./terminal-progress";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
 import { mergeOutput, type OutputMerger } from "./output-merge";
+import type { OutputTimes } from "./output-times";
 import { coalesceResizes } from "./terminal-resize";
 import { terminalSetting } from "./terminal-prefs";
 import { notifyTrigger, watchTerminalBell } from "./terminal-notifications";
@@ -94,7 +95,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
     activityTabRef.current = activityTabId;
   });
 
-  const attach = useCallback((xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse) => {
+  const attach = useCallback((xterm: XTerm, links: TerminalLinks, browse: TerminalBrowse, _paste: unknown, times?: OutputTimes) => {
     let id: TerminalId | undefined;
     let disposed = false;
     const lifetime = new AbortController();
@@ -202,6 +203,10 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         }
         // Whatever follows output acts on the screen once that output is on it.
         merged.flush();
+        if (event.type === "outputTime") {
+          times?.arrived(event.at);
+          return;
+        }
         if (event.type === "moveFence") {
           if (paneId !== undefined) receiveMoveFence(paneId, event.token);
           return;
@@ -406,7 +411,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
         </p>
       )}
       <div className="min-h-0 flex-1">
-        <XtermView active={active} visible={visible} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach}>
+        <XtermView active={active} visible={visible} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach} outputTimes>
           {pathLink && active && <PathLinkTooltip target={pathLink} remote={false} mac={currentPlatform() === "mac"} />}
         </XtermView>
       </div>

@@ -7,6 +7,7 @@ import {
 } from "@/theme/terminal-themes";
 import { defaultTerminalHighlighting, normalizeTerminalHighlighting, type TerminalHighlighting } from "./terminal-highlighting";
 import { localEchoModes, type LocalEchoMode } from "./local-echo";
+import type { OutputTimeFormat } from "./output-times";
 import { defaultScreenSelectKinds, normalizeScreenSelectPattern, screenSelectKinds, type ScreenSelectKind } from "./screen-select";
 
 /**
@@ -118,7 +119,15 @@ export interface TerminalPrefs {
    * never, while echo latency is high, or always. Remote Terminals only.
    */
   localEcho: LocalEchoMode;
+  /**
+   * The time column left of every Terminal's rows (`xterm-time-column.ts`): off, the time of day each
+   * row's output arrived, or how long after the command above it started.
+   */
+  timeColumn: TerminalTimeColumn;
 }
+
+export type TerminalTimeColumn = "off" | OutputTimeFormat;
+export const terminalTimeColumns: readonly TerminalTimeColumn[] = ["off", "clock", "sinceCommand"];
 
 export const minFontSize = 8;
 export const maxFontSize = 32;
@@ -229,6 +238,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   sizeOverlay: true,
   hidePointerWhileTyping: true,
   localEcho: "off",
+  timeColumn: "off",
 };
 
 /** The `terminal` section of the settings file. */
@@ -318,5 +328,6 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs |
     sizeOverlay: bool(raw.sizeOverlay, d.sizeOverlay),
     hidePointerWhileTyping: bool(raw.hidePointerWhileTyping, d.hidePointerWhileTyping),
     localEcho: localEchoModes.find((mode) => mode === raw.localEcho) ?? d.localEcho,
+    timeColumn: terminalTimeColumns.find((mode) => mode === raw.timeColumn) ?? d.timeColumn,
   };
 }
