@@ -192,6 +192,7 @@ mod tests {
             source_host: None,
             target_host: None,
             state,
+            queue_order: None,
             private_source: false,
             unprotected: false,
             bytes_done,

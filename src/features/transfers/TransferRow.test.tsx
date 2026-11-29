@@ -1,12 +1,13 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
 import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import type { Transfer } from "@/lib/ipc/transfers";
 import { setSetting } from "@/lib/storage";
 import { TransferRow } from "./TransferRow";
+import { transfersStore } from "./transfersStore";
 
 const failed: Transfer = {
   id: 1, direction: "upload", name: "app.tar", source: "/tmp/app.tar", target: "/srv/app.tar",
@@ -38,12 +39,12 @@ it("shows a Temporary Host and a failure with stand-in addresses in privacy mode
 const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
 
-function render(transfer: Transfer, speed?: number) {
+function render(transfer: Transfer, speed?: number, queuePlace?: { first: boolean; last: boolean }) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   startI18n();
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
-  act(() => root.render(<TooltipProvider><ul><TransferRow transfer={transfer} speed={speed} /></ul></TooltipProvider>));
+  act(() => root.render(<TooltipProvider><ul><TransferRow transfer={transfer} speed={speed} queuePlace={queuePlace} /></ul></TooltipProvider>));
   cleanups.push(() => {
     act(() => root.unmount());
     container.remove();
@@ -82,4 +83,34 @@ it("shows a stalled transfer with its progress and lets it be retried", () => {
 it("gives a running transfer's speed in the units of its sizes", () => {
   const row = render({ ...folder, bytesDone: 1024, bytesTotal: 4096, filesTotal: 1 }, 1536);
   expect(row.container.textContent).toContain("1 KiB of 4 KiB · 1.5 KiB/s");
+});
+
+it("moves a queued transfer in line from its order menu, offering only the moves it can make", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const move = vi.spyOn(transfersStore.getState(), "move").mockResolvedValue();
+  cleanups.push(() => {
+    move.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  const row = render({ ...folder, state: { type: "queued" }, queueOrder: 1 }, undefined, { first: true, last: false });
+  expect(row.buttons()).toEqual(["Order in queue", "Pause", "Cancel"]);
+
+  const trigger = row.container.querySelector<HTMLButtonElement>('[aria-label="Order in queue"]')!;
+  await act(async () => {
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
+  });
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items.map((item) => [item.textContent, item.hasAttribute("data-disabled")])).toEqual([
+    ["Move to top", true],
+    ["Move up", true],
+    ["Move down", false],
+    ["Move to bottom", false],
+  ]);
+  await act(async () => items[3]!.click());
+  expect(move).toHaveBeenCalledWith(2, "last");
+});
+
+it("offers no order menu for a transfer that is not queued", () => {
+  const row = render(folder);
+  expect(row.buttons()).not.toContain("Order in queue");
 });

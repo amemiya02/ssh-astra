@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Transfer, TransferState } from "@/lib/ipc/transfers";
+import type { AfterQueue, Transfer, TransferState } from "@/lib/ipc/transfers";
 import {
   activeTransfers,
   createTransfersStore,
@@ -32,8 +32,9 @@ function conflictAt(path: string): TransferState {
   return { type: "conflict", path, source: file, destination: file };
 }
 
-function setup(initial: Transfer[] = []) {
+function setup(initial: Transfer[] = [], after: AfterQueue | null = null) {
   let push: (t: Transfer) => void = () => {};
+  let changeAfter: (action: AfterQueue | null) => void = () => {};
   const api: TransfersApi = {
     watchTransfers: vi.fn((onEvent: (t: Transfer) => void) => {
       push = onEvent;
@@ -48,6 +49,13 @@ function setup(initial: Transfer[] = []) {
     retryTransfer: vi.fn(() => Promise.resolve()),
     answerConflict: vi.fn(() => Promise.resolve()),
     removeTransfers: vi.fn(() => Promise.resolve()),
+    moveTransfer: vi.fn(() => Promise.resolve()),
+    afterQueue: vi.fn(() => Promise.resolve(after)),
+    setAfterQueue: vi.fn((action: AfterQueue | null) => Promise.resolve(action)),
+    onAfterQueueChanged: vi.fn((handler: (action: AfterQueue | null) => void) => {
+      changeAfter = handler;
+      return Promise.resolve(() => {});
+    }),
   };
   let clock = 0;
   const store = createTransfersStore(api, () => clock);
@@ -55,6 +63,7 @@ function setup(initial: Transfer[] = []) {
     api,
     store,
     push: (t: Transfer) => push(t),
+    changeAfter: (action: AfterQueue | null) => changeAfter(action),
     advance: (ms: number) => {
       clock += ms;
     },
@@ -184,7 +193,50 @@ describe("transfers store", () => {
   });
 });
 
+describe("the queue's order and what follows it", () => {
+  it("moves a queued transfer through the backend", async () => {
+    const { api, store } = setup();
+    await store.getState().move(3, "first");
+    expect(api.moveTransfer).toHaveBeenCalledWith(3, "first");
+  });
+
+  it("loads the action set to follow the queue and follows its changes", async () => {
+    const { store, changeAfter } = setup([transfer(1)], "quit");
+    await store.getState().watch();
+    expect(store.getState().afterQueue).toBe("quit");
+
+    // It ran (or another Window cleared it).
+    changeAfter(null);
+    expect(store.getState().afterQueue).toBeNull();
+  });
+
+  it("keeps the action the backend accepted", async () => {
+    const { api, store } = setup([transfer(1)]);
+    await store.getState().watch();
+    await store.getState().setAfterQueue("notify");
+    expect(api.setAfterQueue).toHaveBeenCalledWith("notify");
+    expect(store.getState().afterQueue).toBe("notify");
+
+    vi.mocked(api.setAfterQueue).mockResolvedValueOnce(null);
+    await store.getState().setAfterQueue("quit");
+    expect(store.getState().afterQueue).toBeNull();
+  });
+});
+
 describe("transfer views", () => {
+  it("shows queued transfers in their order in line, in the places queued rows take", () => {
+    const queued = (id: number, queueOrder: number) => transfer(id, { state: { type: "queued" }, queueOrder });
+    const list = [
+      transfer(1),
+      queued(2, 3),
+      transfer(3, { state: { type: "paused" } }),
+      queued(4, -1),
+      queued(5, 2),
+    ];
+    expect(activeTransfers(list).map((t) => t.id)).toEqual([1, 4, 3, 5, 2]);
+    expect(transferGroups(list, "all")[0]?.transfers.map((t) => t.id)).toEqual([1, 4, 3, 5, 2]);
+  });
+
   it("groups filtered transfers by Host identity in queue order", () => {
     const web = { id: "h1", name: "Web" };
     const replica = { id: "h2", name: "Web" };

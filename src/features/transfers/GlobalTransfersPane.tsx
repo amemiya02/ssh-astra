@@ -6,8 +6,16 @@ import { Button } from "@/components/ui/button";
 import { privacyModeSetting, workspaceHostName } from "@/features/workspace/privacy-mode";
 import type { Transfer, TransferId } from "@/lib/ipc/transfers";
 import { useSetting } from "@/lib/storage";
+import { AfterQueueMenu } from "./AfterQueueMenu";
 import { TransferRow } from "./TransferRow";
-import { clearCompletedTransfers, transferGroups, transfersStore, useTransfers, type TransferFilter } from "./transfersStore";
+import {
+  clearCompletedTransfers,
+  queuePlaces,
+  transferGroups,
+  transfersStore,
+  useTransfers,
+  type TransferFilter,
+} from "./transfersStore";
 
 const filters: readonly TransferFilter[] = ["all", "inProgress", "failed", "completed"];
 const hiddenTransfers: readonly Transfer[] = [];
@@ -25,6 +33,7 @@ export function GlobalTransfersPane({ visible }: { visible: boolean }) {
   if (!visible) return null;
 
   const groups = transferGroups(transfers, filter);
+  const places = queuePlaces(transfers);
   return (
     <section aria-label={t("transfers.title")} className="bg-surface flex h-full min-h-0 flex-col">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
@@ -34,15 +43,18 @@ export function GlobalTransfersPane({ visible }: { visible: boolean }) {
           options={filters.map((value) => ({ value, label: t(`transfers.filters.${value}`) }))}
           onChange={setFilter}
         />
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={!transfers.some(({ state }) => state.type === "done")}
-          onClick={clearCompletedTransfers}
-        >
-          <Trash2 aria-hidden />
-          {t("transfers.clearDone")}
-        </Button>
+        <div className="flex items-center gap-1">
+          <AfterQueueMenu />
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!transfers.some(({ state }) => state.type === "done")}
+            onClick={clearCompletedTransfers}
+          >
+            <Trash2 aria-hidden />
+            {t("transfers.clearDone")}
+          </Button>
+        </div>
       </header>
       <div className="min-h-0 flex-1 overflow-auto px-3">
         {groups.length === 0 ? (
@@ -56,7 +68,13 @@ export function GlobalTransfersPane({ visible }: { visible: boolean }) {
             </h2>
             <ul className="divide-y">
               {transfers.map((transfer) => (
-                <TransferRow key={transfer.id} transfer={transfer} speed={speeds[transfer.id]} canReveal />
+                <TransferRow
+                  key={transfer.id}
+                  transfer={transfer}
+                  speed={speeds[transfer.id]}
+                  queuePlace={places.get(transfer.id)}
+                  canReveal
+                />
               ))}
             </ul>
           </section>

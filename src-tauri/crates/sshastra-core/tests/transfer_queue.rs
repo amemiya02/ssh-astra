@@ -11,11 +11,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use sshastra_core::files::{
-    ConflictAction, ConflictAnswer, ConflictDefault, ConflictSide, FileEntry, FileKind, FileReader,
-    FileStat, FileWriter, FsCapabilities, FsError, FsResult, KeptMetadata, LocalFs, OpenRemote,
-    PackedKeep, PackedPublished, PackedWrite, RemoteFs, RemoteTransfer, StagedRemoteWrite,
-    Transfer, TransferDirection, TransferHost, TransferQueue, TransferSettings, TransferState,
-    STALL_AFTER,
+    AfterQueue, ConflictAction, ConflictAnswer, ConflictDefault, ConflictSide, FileEntry, FileKind,
+    FileReader, FileStat, FileWriter, FsCapabilities, FsError, FsResult, KeptMetadata, LocalFs,
+    OpenRemote, PackedKeep, PackedPublished, PackedWrite, QueueMove, RemoteFs, RemoteTransfer,
+    StagedRemoteWrite, Transfer, TransferDirection, TransferHost, TransferQueue, TransferSettings,
+    TransferState, STALL_AFTER,
 };
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::BoxFuture;
@@ -3033,4 +3033,132 @@ async fn a_packed_upload_waiting_for_the_host_to_unpack_is_not_a_stall() {
     h.until_state(id, TransferState::Done).await;
     assert!(!states_of(&h, id).contains(&TransferState::Stalled));
     assert_eq!(h.transfer(id).files_done, 40);
+}
+
+/// The queued transfers in the order the list shows them: by `queue_order`.
+fn queued_names(h: &Harness) -> Vec<String> {
+    let mut queued: Vec<_> = h
+        .queue
+        .list()
+        .into_iter()
+        .filter(|t| t.state == TransferState::Queued)
+        .collect();
+    queued.sort_by_key(|t| t.queue_order);
+    queued.into_iter().map(|t| t.name).collect()
+}
+
+#[tokio::test]
+async fn queued_transfers_start_in_the_order_they_were_moved_to() {
+    let (local, gate) = MemoryFs::gated();
+    let h = Harness::with(local, MemoryFs::new());
+    h.queue.set_concurrency(1);
+    let ids: Vec<_> = (0..5)
+        .map(|i| {
+            h.local.file(&format!("/f{i}"), "x");
+            h.upload(&format!("/f{i}"), "/")
+        })
+        .collect();
+    h.until("the first to start", |_| {
+        h.local.reading.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    assert_eq!(queued_names(&h), ["f1", "f2", "f3", "f4"]);
+
+    h.queue.move_queued(ids[4], QueueMove::First);
+    h.queue.move_queued(ids[1], QueueMove::Last);
+    h.queue.move_queued(ids[3], QueueMove::Up);
+    h.queue.move_queued(ids[4], QueueMove::Down);
+    // Neither the first queued one moving up, nor the running one, changes anything.
+    h.queue.move_queued(ids[3], QueueMove::Up);
+    h.queue.move_queued(ids[0], QueueMove::Last);
+    assert_eq!(queued_names(&h), ["f3", "f4", "f2", "f1"]);
+    assert!(h
+        .queue
+        .list()
+        .iter()
+        .all(|t| (t.state == TransferState::Queued) == t.queue_order.is_some()));
+
+    gate.add_permits(100);
+    h.until_settled().await;
+    let started: Vec<_> = h
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|t| t.state == TransferState::Running && t.bytes_done == 0)
+        .map(|t| t.name.clone())
+        .fold(Vec::new(), |mut names, name| {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+            names
+        });
+    assert_eq!(started, ["f0", "f3", "f4", "f2", "f1"]);
+    for name in ["f0", "f1", "f2", "f3", "f4"] {
+        assert_eq!(h.remote.read(&format!("/{name}")), Some(b"x".to_vec()));
+    }
+}
+
+/// Records each action the queue hands over once every transfer is finished.
+fn record_after_queue(h: &Harness) -> Arc<Mutex<Vec<AfterQueue>>> {
+    let ran: Arc<Mutex<Vec<AfterQueue>>> = Arc::default();
+    let sink = Arc::clone(&ran);
+    h.queue
+        .on_after_queue(move |action| sink.lock().unwrap().push(action));
+    ran
+}
+
+#[tokio::test]
+async fn the_action_after_the_queue_runs_once_when_every_transfer_is_finished_then_resets() {
+    let (local, gate) = MemoryFs::gated();
+    let h = Harness::with(local, MemoryFs::new());
+    h.queue.set_concurrency(1);
+    let ran = record_after_queue(&h);
+    // Nothing to wait for: the action is not taken.
+    assert_eq!(h.queue.set_after_queue(Some(AfterQueue::Quit)), None);
+    assert_eq!(h.queue.after_queue(), None);
+
+    h.local.file("/a", "x");
+    h.local.file("/b", "x");
+    let a = h.upload("/a", "/");
+    let b = h.upload("/b", "/");
+    assert_eq!(
+        h.queue.set_after_queue(Some(AfterQueue::Notify)),
+        Some(AfterQueue::Notify)
+    );
+    h.queue.pause(b);
+    gate.add_permits(100);
+    h.until_state(a, TransferState::Done).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    // A paused transfer is not finished.
+    assert!(ran.lock().unwrap().is_empty());
+    assert_eq!(h.queue.after_queue(), Some(AfterQueue::Notify));
+
+    h.queue.cancel(b);
+    h.until("the action to run", |_| !ran.lock().unwrap().is_empty())
+        .await;
+    assert_eq!(*ran.lock().unwrap(), [AfterQueue::Notify]);
+    assert_eq!(h.queue.after_queue(), None);
+
+    // One-shot: the next transfers finishing run nothing.
+    h.local.file("/c", "x");
+    h.upload("/c", "/");
+    h.until_settled().await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(*ran.lock().unwrap(), [AfterQueue::Notify]);
+}
+
+#[tokio::test]
+async fn clearing_the_action_after_the_queue_runs_nothing() {
+    let (local, gate) = MemoryFs::gated();
+    let h = Harness::with(local, MemoryFs::new());
+    let ran = record_after_queue(&h);
+    h.local.file("/a", "x");
+    h.upload("/a", "/");
+    h.queue.set_after_queue(Some(AfterQueue::Quit));
+    assert_eq!(h.queue.set_after_queue(None), None);
+    gate.add_permits(100);
+    h.until_settled().await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(ran.lock().unwrap().is_empty());
 }

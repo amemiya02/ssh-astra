@@ -1,5 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
 import { e2eHooks } from "@/lib/e2e";
 import { resolveLanguage } from "@/i18n/language";
@@ -45,6 +47,8 @@ export interface Transfer {
   sourceHost?: TransferHost;
   targetHost?: TransferHost;
   state: TransferState;
+  /** Where a queued transfer stands in line: a lower one starts first. Only while queued. */
+  queueOrder?: number;
   /** A temporary source that requires a fresh paste after cancellation or failure. */
   privateSource?: boolean;
   unprotected: boolean;
@@ -118,6 +122,40 @@ export function retryTransfer(id: TransferId): Promise<void> {
 
 export function answerConflict(id: TransferId, answer: ConflictAnswer): Promise<void> {
   return invoke("transfer_answer", { id, answer });
+}
+
+/** Mirrors `sshastra_core::files::QueueMove`: where to move a queued transfer in line. */
+export type QueueMove = "first" | "last" | "up" | "down";
+
+/** Moves a queued transfer in line; one not queued stays put. */
+export function moveTransfer(id: TransferId, to: QueueMove): Promise<void> {
+  return invoke("transfer_move", { id, to });
+}
+
+/** Mirrors `sshastra_core::files::AfterQueue`: what to do once every transfer is finished. */
+export type AfterQueue = "notify" | "quit";
+
+/** The one-time action set to follow the queue, if any. */
+export function afterQueue(): Promise<AfterQueue | null> {
+  return invoke<AfterQueue | null>("transfers_after_queue");
+}
+
+/**
+ * Sets (or with `null` clears) the one-time action to take once every transfer is finished,
+ * for every Window. Resolves with the action now set: `null` when nothing is unfinished.
+ */
+export function setAfterQueue(action: AfterQueue | null): Promise<AfterQueue | null> {
+  return invoke<AfterQueue | null>("transfers_after_queue_set", { action });
+}
+
+/** Follows the action after the queue: set or cleared in any Window, or `null` once it ran. */
+export function onAfterQueueChanged(handler: (action: AfterQueue | null) => void): Promise<() => void> {
+  return listen<AfterQueue | null>("transfers-after-queue", ({ payload }) => handler(payload));
+}
+
+/** Hears the queue finishing with `quit` set; only the Window the app brought forward hears it. */
+export function onQueueQuit(handler: () => void): Promise<() => void> {
+  return getCurrentWebviewWindow().listen("transfers-queue-quit", () => handler());
 }
 
 /** Forgets finished transfers. */

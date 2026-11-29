@@ -75,6 +75,17 @@ fn close_closes_the_terminal_and_forgets_it() {
 }
 
 #[test]
+fn counts_the_terminals_still_open() {
+    let registry = TerminalRegistry::default();
+    assert_eq!(registry.open_count(), 0);
+    let first = registry.insert(Box::new(FakeTerminal(Arc::default())));
+    registry.insert(Box::new(FakeTerminal(Arc::default())));
+    assert_eq!(registry.open_count(), 2);
+    registry.close(first).unwrap();
+    assert_eq!(registry.open_count(), 1);
+}
+
+#[test]
 fn ids_are_not_reused_after_close() {
     let registry = TerminalRegistry::default();
     let first = registry.insert(Box::new(FakeTerminal(Arc::default())));

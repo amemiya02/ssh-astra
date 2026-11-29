@@ -13,18 +13,24 @@ use batches::{Summary, TransferBatches};
 
 use super::watch::Watcher;
 use sshastra_core::files::{
-    ConflictAnswer, DiskFs, RemoteTransfer, Transfer, TransferHost, TransferId, TransferQueue,
-    TransferSettings,
+    AfterQueue, ConflictAnswer, DiskFs, QueueMove, RemoteTransfer, Transfer, TransferHost,
+    TransferId, TransferQueue, TransferSettings,
 };
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewWindow};
 
 use crate::error::CommandResult;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use crate::transfer_activity::Activity;
 
 use super::files::live_sftp;
-use super::notifications::{show_in_background, NotificationLocale};
+use super::notifications::{show_in_background, show_now, NotificationLocale};
+
+/// The event every Window gets when the action after the queue changes (its payload, or
+/// `null` once it ran or was cleared).
+const AFTER_QUEUE_CHANGED: &str = "transfers-after-queue";
+/// The event the active Window gets when the queue finished with [`AfterQueue::Quit`] set.
+const QUEUE_QUIT: &str = "transfers-queue-quit";
 use super::settings::SettingsState;
 
 /// The TransferQueue and the channel its changes go to.
@@ -47,15 +53,17 @@ impl TransfersState {
         let observe = Arc::clone(&activity);
         let batches = Arc::new(TransferBatches::default());
         let finish = Arc::clone(&batches);
-        let app = app.clone();
+        let handle = app.clone();
         let queue = TransferQueue::new(Arc::new(DiskFs), move |transfer| {
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             observe.changed(transfer);
             sink.send(transfer.clone());
             if let Some(summary) = finish.changed(transfer) {
-                notify_batch(&app, summary);
+                notify_batch(&handle, summary);
             }
         });
+        let handle = app.clone();
+        queue.on_after_queue(move |action| after_queue(&handle, action));
         Self {
             queue,
             watcher,
@@ -102,6 +110,30 @@ impl TransfersState {
         self.queue.set_skip_identical(settings.skip_identical);
         self.queue
             .set_conflict_default(settings.conflict_answer.action());
+    }
+}
+
+/// Runs the action set to follow the queue, which it just finished.
+fn after_queue(app: &AppHandle, action: AfterQueue) {
+    if let Err(error) = app.emit(AFTER_QUEUE_CHANGED, None::<AfterQueue>) {
+        log::warn!("could not report the action after the transfer queue: {error}");
+    }
+    match action {
+        AfterQueue::Notify => {
+            let (title, body) = NotificationLocale::current(app).transfer_queue_done();
+            if let Some(window) = crate::windows::active(app) {
+                show_now(window, title, body);
+            }
+        }
+        AfterQueue::Quit => {
+            if let Some(window) = crate::windows::show_active(app) {
+                if let Err(error) =
+                    app.emit_to(EventTarget::webview_window(window.label()), QUEUE_QUIT, ())
+                {
+                    log::warn!("could not ask to quit after the transfer queue: {error}");
+                }
+            }
+        }
     }
 }
 
@@ -236,6 +268,32 @@ pub fn transfer_retry(transfers: State<'_, TransfersState>, id: TransferId) {
 }
 
 /// Answers a transfer's question about a file that already exists.
+#[tauri::command]
+pub fn transfer_move(transfers: State<'_, TransfersState>, id: TransferId, to: QueueMove) {
+    transfers.queue.move_queued(id, to);
+}
+
+/// The action to take once every transfer is finished, if one is set.
+#[tauri::command]
+pub fn transfers_after_queue(transfers: State<'_, TransfersState>) -> Option<AfterQueue> {
+    transfers.queue.after_queue()
+}
+
+/// Sets (or with `null` clears) the one-time action to take once every transfer is
+/// finished, tells every Window, and returns it: `null` when nothing is unfinished.
+#[tauri::command]
+pub fn transfers_after_queue_set(
+    app: AppHandle,
+    transfers: State<'_, TransfersState>,
+    action: Option<AfterQueue>,
+) -> Option<AfterQueue> {
+    let set = transfers.queue.set_after_queue(action);
+    if let Err(error) = app.emit(AFTER_QUEUE_CHANGED, set) {
+        log::warn!("could not report the action after the transfer queue: {error}");
+    }
+    set
+}
+
 #[tauri::command]
 pub fn transfer_answer(
     transfers: State<'_, TransfersState>,

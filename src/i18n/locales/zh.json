@@ -1051,6 +1051,31 @@
       "skip": "跳过",
       "keepBoth": "保留两份",
       "overwriteIfNewer": "较新时替换"
+    },
+    "order": "队列顺序",
+    "moveFirst": "移到队首",
+    "moveUp": "上移",
+    "moveDown": "下移",
+    "moveLast": "移到队尾",
+    "afterQueue": {
+      "label": "全部传输完成后",
+      "none": "不做什么",
+      "notify": "通知我",
+      "quit": "退出 SSH Astra",
+      "setNotify": "全部传输完成后通知",
+      "setQuit": "全部传输完成后退出",
+      "failed": "无法设置传输完成后的动作。"
+    },
+    "queueQuit": {
+      "title": "传输已完成",
+      "countdown_one": "SSH Astra 将在 {{count}} 秒后退出。",
+      "countdown_other": "SSH Astra 将在 {{count}} 秒后退出。",
+      "stillRunning": "你设置了传输完成后退出，但现在退出还会停止：",
+      "terminals_one": "{{count}} 个终端",
+      "terminals_other": "{{count}} 个终端",
+      "cancel": "不退出",
+      "quitNow": "立即退出",
+      "quit": "退出"
     }
   },
   "forwards": {
@@ -1227,6 +1252,10 @@
     "trigger": {
       "title": "{{host}} 上的 {{name}}",
       "untitled": "{{host}} 上的触发器已触发"
+    },
+    "transferQueue": {
+      "title": "传输已完成",
+      "body": "队列中的传输已全部结束。"
     }
   },
   "status": {

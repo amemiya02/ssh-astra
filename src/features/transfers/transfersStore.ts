@@ -4,7 +4,7 @@ import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { HostId } from "@/lib/ipc/hosts";
 import * as ipc from "@/lib/ipc/transfers";
-import type { ConflictAnswer, Transfer, TransferHost, TransferId } from "@/lib/ipc/transfers";
+import type { AfterQueue, ConflictAnswer, QueueMove, Transfer, TransferHost, TransferId } from "@/lib/ipc/transfers";
 
 /** The TransferQueue commands the store uses (`@/lib/ipc/transfers`); a fake in tests. */
 export type TransfersApi = Pick<
@@ -19,6 +19,10 @@ export type TransfersApi = Pick<
   | "retryTransfer"
   | "answerConflict"
   | "removeTransfers"
+  | "moveTransfer"
+  | "afterQueue"
+  | "setAfterQueue"
+  | "onAfterQueueChanged"
 >;
 
 export interface TransfersState {
@@ -26,6 +30,8 @@ export interface TransfersState {
   transfers: Transfer[];
   /** Bytes per second of each running transfer that has made progress. */
   speeds: Record<TransferId, number>;
+  /** The one-time action set to follow the queue (for every Window); `null` when none. */
+  afterQueue: AfterQueue | null;
   /** Loads the current transfers and follows the backend's changes. Call once. */
   watch(): Promise<void>;
   /** Registers a visible transfer list until the returned cleanup is called. */
@@ -38,6 +44,10 @@ export interface TransfersState {
   resume(id: TransferId): Promise<void>;
   retry(id: TransferId): Promise<void>;
   answer(id: TransferId, answer: ConflictAnswer): Promise<void>;
+  /** Moves a queued transfer in line. */
+  move(id: TransferId, to: QueueMove): Promise<void>;
+  /** Sets or clears the action after the queue; the backend refuses one with nothing unfinished. */
+  setAfterQueue(action: AfterQueue | null): Promise<void>;
   /** Forgets finished transfers among `ids`. */
   dismiss(ids: TransferId[]): Promise<void>;
   /** Forgets the transfers already completed when this action was requested. */
@@ -60,7 +70,34 @@ export function createTransfersStore(
   /** The latest progress seen of each transfer, to measure its speed. */
   const samples = new Map<TransferId, { at: number; bytes: number }>();
   const visiblePanels = new Set<symbol>();
+  let followingAfterQueue = false;
   return createStore<TransfersState>()((set, get) => {
+    const watchTransfers = createSnapshotWatch(
+      api.watchTransfers,
+      (snapshot) => {
+        samples.clear();
+        const at = now();
+        for (const t of snapshot) {
+          if (t.state.type === "running") samples.set(t.id, { at, bytes: t.bytesDone });
+        }
+        set({ transfers: [...snapshot].sort((a, b) => a.id - b.id), speeds: {} });
+      },
+      (transfer) => apply(transfer),
+    );
+
+    /** Loads the action after the queue once, then follows every change to it. */
+    const followAfterQueue = async () => {
+      if (followingAfterQueue) return;
+      followingAfterQueue = true;
+      let changed = false;
+      await api.onAfterQueueChanged((action) => {
+        changed = true;
+        set({ afterQueue: action });
+      });
+      const action = await api.afterQueue();
+      if (!changed) set({ afterQueue: action ?? null });
+    };
+
     const forgetRows = (ids: ReadonlySet<TransferId>) => {
       set({ transfers: get().transfers.filter((transfer) => !ids.has(transfer.id)) });
     };
@@ -96,19 +133,11 @@ export function createTransfersStore(
     return {
       transfers: [],
       speeds: {},
+      afterQueue: null,
 
-      watch: createSnapshotWatch(
-        api.watchTransfers,
-        (snapshot) => {
-          samples.clear();
-          const at = now();
-          for (const t of snapshot) {
-            if (t.state.type === "running") samples.set(t.id, { at, bytes: t.bytesDone });
-          }
-          set({ transfers: [...snapshot].sort((a, b) => a.id - b.id), speeds: {} });
-        },
-        apply,
-      ),
+      async watch() {
+        await Promise.all([watchTransfers(), followAfterQueue()]);
+      },
 
       trackVisiblePanel() {
         const panel = Symbol();
@@ -133,6 +162,11 @@ export function createTransfersStore(
       resume: (id) => api.resumeTransfer(id),
       retry: (id) => api.retryTransfer(id),
       answer: (id, answer) => api.answerConflict(id, answer),
+      move: (id, to) => api.moveTransfer(id, to),
+
+      async setAfterQueue(action) {
+        set({ afterQueue: await api.setAfterQueue(action) });
+      },
 
       async dismiss(ids) {
         const finished = new Set(get().transfers.filter((t) => ids.includes(t.id) && isFinished(t)).map((t) => t.id));
@@ -151,9 +185,42 @@ export function createTransfersStore(
   });
 }
 
+/**
+ * `transfers` (oldest first) with the queued ones in the order they start: they take the places
+ * queued rows have, so moving one in line moves only queued rows.
+ */
+export function inQueueOrder(transfers: readonly Transfer[]): Transfer[] {
+  const queued = transfers
+    .filter(isQueued)
+    .sort((a, b) => (a.queueOrder ?? 0) - (b.queueOrder ?? 0));
+  let next = 0;
+  return transfers.map((t) => (isQueued(t) ? queued[next++]! : t));
+}
+
+function isQueued(t: Transfer): boolean {
+  return t.state.type === "queued";
+}
+
+/** Where a queued transfer stands in line: whether it starts next, or last. */
+export interface QueuePlace {
+  first: boolean;
+  last: boolean;
+}
+
+/** Each queued transfer's place in the whole line. */
+export function queuePlaces(transfers: readonly Transfer[]): Map<TransferId, QueuePlace> {
+  const line = inQueueOrder(transfers).filter(isQueued);
+  return new Map(line.map((t, i) => [t.id, { first: i === 0, last: i === line.length - 1 }]));
+}
+
+/** Whether any transfer is unfinished, so an action after the queue can be set. */
+export function hasUnfinished(transfers: readonly Transfer[]): boolean {
+  return transfers.some((t) => !isFinished(t));
+}
+
 /** The transfer panel's Active list: everything not done, failed ones included (to retry). */
 export function activeTransfers(transfers: readonly Transfer[]): Transfer[] {
-  return transfers.filter((t) => t.state.type !== "done");
+  return inQueueOrder(transfers.filter((t) => t.state.type !== "done"));
 }
 
 export function doneTransfers(transfers: readonly Transfer[]): Transfer[] {
@@ -165,7 +232,7 @@ export type TransferFilter = "all" | "inProgress" | "failed" | "completed";
 /** Groups each matching row once, under the source Host or the upload's target Host. */
 export function transferGroups(transfers: readonly Transfer[], filter: TransferFilter) {
   const groups = new Map<HostId | undefined, { host: TransferHost | undefined; transfers: Transfer[] }>();
-  for (const transfer of transfers) {
+  for (const transfer of inQueueOrder(transfers)) {
     if (filter === "inProgress" && isFinished(transfer)) continue;
     if (filter === "failed" && transfer.state.type !== "failed") continue;
     if (filter === "completed" && transfer.state.type !== "done") continue;

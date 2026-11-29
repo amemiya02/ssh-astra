@@ -6,9 +6,17 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import type { FilePanelDock } from "@/features/shell/shell-layout";
 import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
+import { AfterQueueMenu } from "./AfterQueueMenu";
 import { TransferRow } from "./TransferRow";
 import { transferSetting } from "./transfer-settings";
-import { activeTransfers, clearCompletedTransfers, doneTransfers, transfersStore, useTransfers } from "./transfersStore";
+import {
+  activeTransfers,
+  clearCompletedTransfers,
+  doneTransfers,
+  queuePlaces,
+  transfersStore,
+  useTransfers,
+} from "./transfersStore";
 
 /**
  * The transfer list inside the File panel (DESIGN.md "Transfer row"): Active and Done, each
@@ -30,6 +38,7 @@ export function TransfersPanel({ dock, visible }: { dock: FilePanelDock; visible
   const active = activeTransfers(transfers);
   const done = doneTransfers(transfers);
   const shown = view === "active" ? active : done;
+  const places = queuePlaces(transfers);
   const toggle = () => setSettings({ ...settings, panelCollapsed: !collapsed });
 
   return (
@@ -54,6 +63,7 @@ export function TransfersPanel({ dock, visible }: { dock: FilePanelDock; visible
             <Trash2 />
           </IconButton>
         )}
+        {!collapsed && <AfterQueueMenu />}
         {!collapsed && (
           <SegmentedControl
             label={t("transfers.title")}
@@ -74,7 +84,12 @@ export function TransfersPanel({ dock, visible }: { dock: FilePanelDock; visible
             </li>
           ) : (
             shown.map((transfer) => (
-              <TransferRow key={transfer.id} transfer={transfer} speed={speeds[transfer.id]} />
+              <TransferRow
+                key={transfer.id}
+                transfer={transfer}
+                speed={speeds[transfer.id]}
+                queuePlace={places.get(transfer.id)}
+              />
             ))
           )}
         </ul>
