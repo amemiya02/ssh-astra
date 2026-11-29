@@ -10,6 +10,8 @@ mod in_terminal_transfer;
 mod local_cwd;
 mod local_pty;
 mod local_shells;
+mod log_name;
+mod log_retention;
 mod log_text;
 mod output;
 mod output_buffer;
@@ -31,8 +33,10 @@ pub use in_terminal_transfer::{
 pub(crate) use in_terminal_transfer::{Step as TransferStep, TransferFilter};
 pub use local_pty::{LocalPty, ShellCommand};
 pub use local_shells::{local_shell_command, local_shells, local_wsl_paths, LocalShell};
+pub use log_name::{log_file_name, LogNameContext, DEFAULT_LOG_NAME_TEMPLATE, LOG_NAME_VARIABLES};
+pub use log_retention::{LogRetention, TerminalLogs};
 pub use log_text::TerminalLogText;
-pub use output::{OutputKind, OutputStatus, TerminalOutput};
+pub use output::{LogOptions, OutputKind, OutputStatus, TerminalOutput};
 pub use output_buffer::{OutputBuffer, OutputSince};
 pub use output_time::OutputClock;
 pub use registry::{SavedTerminalMetadata, TerminalId, TerminalRegistry};
@@ -56,6 +60,16 @@ pub struct TerminalSettings {
     pub auto_log: bool,
     /// Where to save Terminal logs and Recordings. None uses the app directory.
     pub log_directory: Option<std::path::PathBuf>,
+    /// The log file name template ([`log_file_name`]); blank uses the default.
+    pub log_name_template: String,
+    /// Start every log line with its time.
+    pub log_timestamps: bool,
+    /// Remove logs last written more than this many days ago; 0 keeps them.
+    pub log_retention_days: u32,
+    /// Remove the oldest logs while all together are larger than this many
+    /// MiB; 0 means no limit.
+    #[serde(rename = "logRetentionMiB")]
+    pub log_retention_mib: u32,
 }
 
 impl Default for TerminalSettings {
@@ -66,6 +80,10 @@ impl Default for TerminalSettings {
             command_history_days: 365,
             auto_log: false,
             log_directory: None,
+            log_name_template: DEFAULT_LOG_NAME_TEMPLATE.into(),
+            log_timestamps: false,
+            log_retention_days: 0,
+            log_retention_mib: 0,
         }
     }
 }
@@ -73,6 +91,22 @@ impl Default for TerminalSettings {
 impl TerminalSettings {
     /// The settings file section this is read from.
     pub const SECTION: &'static str = "terminal";
+
+    /// The log file name template, the default when blank.
+    pub fn log_name_template(&self) -> &str {
+        match self.log_name_template.trim() {
+            "" => DEFAULT_LOG_NAME_TEMPLATE,
+            _ => &self.log_name_template,
+        }
+    }
+
+    /// How long Terminal logs are kept.
+    pub fn log_retention(&self) -> LogRetention {
+        LogRetention {
+            days: self.log_retention_days,
+            max_total_bytes: u64::from(self.log_retention_mib) * 1024 * 1024,
+        }
+    }
 }
 
 /// Terminal grid size in character cells.

@@ -43,7 +43,9 @@ use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::settings::SettingsStore;
 use sshastra_core::snippets::SnippetStore;
 use sshastra_core::ssh::{Agent, ConnectionManager, ConnectionSettings};
-use sshastra_core::terminal::{CommandHistory, ScreenSnapshots, TerminalRegistry};
+use sshastra_core::terminal::{
+    CommandHistory, ScreenSnapshots, TerminalLogs, TerminalRegistry, TerminalSettings,
+};
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
@@ -151,12 +153,17 @@ pub fn run() {
             log::info!("application started version={}", app.package_info().version);
             app.manage(logs);
             let config_dir = app.path().app_config_dir()?;
-            let terminal_output_directory = app
+            let data_dir = app
                 .path()
                 .app_data_dir()
-                .unwrap_or_else(|_| config_dir.clone())
-                .join("terminal-logs");
-            app.manage(TerminalOutputDirectory(terminal_output_directory));
+                .unwrap_or_else(|_| config_dir.clone());
+            // The list of logs the app wrote, wherever they are: retention
+            // removes only these. Local, never in a Backup.
+            let terminal_logs = Arc::new(TerminalLogs::new(data_dir.join("terminal-logs.json")));
+            app.manage(TerminalOutputDirectory {
+                default: data_dir.join("terminal-logs"),
+                logs: Arc::clone(&terminal_logs),
+            });
             // Saved screens: local, private files, never in a Backup.
             let screens_directory = app
                 .path()
@@ -177,6 +184,14 @@ pub fn run() {
             if let Ok(store) = &settings {
                 app.state::<TransfersState>()
                     .apply(&store.section(TransferSettings::SECTION));
+                let retention = store
+                    .section::<TerminalSettings>(TerminalSettings::SECTION)
+                    .log_retention();
+                std::thread::spawn(move || {
+                    if let Err(error) = terminal_logs.prune(retention, SystemTime::now()) {
+                        log::warn!("Could not clean up old Terminal logs: {error}");
+                    }
+                });
             }
             // The system keychain; where there is none (Linux without a
             // Secret Service) nothing is saved and every connect asks.

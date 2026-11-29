@@ -59,9 +59,10 @@ use sshastra_core::terminal::tmux::{
 };
 use sshastra_core::terminal::{
     local_shell_command, local_shells, local_wsl_paths, ConnectionState, InTerminalTransfer,
-    LocalPty, LocalShell, OutputBuffer, OutputClock, OutputKind, OutputStatus,
+    LocalPty, LocalShell, LogOptions, OutputBuffer, OutputClock, OutputKind, OutputStatus,
     SavedTerminalMetadata, ShellCommand, ShellIntegrationEvent, TerminalError, TerminalEvent,
-    TerminalId, TerminalOutput, TerminalRegistry, TerminalSettings, TerminalSize, REPORT_CWD,
+    TerminalId, TerminalLogs, TerminalOutput, TerminalRegistry, TerminalSettings, TerminalSize,
+    REPORT_CWD,
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{Manager, State, Webview, WebviewWindow};
@@ -163,14 +164,30 @@ fn tmux_history_message(pane: PaneId, data: &[u8]) -> TmuxHistoryMessage {
     }
 }
 
-pub struct TerminalOutputDirectory(pub PathBuf);
+/// Where Terminal logs and Recordings go, and the list of logs the app
+/// wrote, which retention cleans up.
+pub struct TerminalOutputDirectory {
+    /// Used when the user chose no directory.
+    pub default: PathBuf,
+    pub logs: Arc<TerminalLogs>,
+}
 
 impl TerminalOutputDirectory {
     fn resolve(&self, settings: &TerminalSettings) -> PathBuf {
         settings
             .log_directory
             .clone()
-            .unwrap_or_else(|| self.0.clone())
+            .unwrap_or_else(|| self.default.clone())
+    }
+
+    fn log_options(&self, settings: &TerminalSettings) -> LogOptions {
+        LogOptions {
+            name_template: settings.log_name_template().to_owned(),
+            timestamps: settings.log_timestamps,
+            logs: Some(Arc::clone(&self.logs)),
+            retention: settings.log_retention(),
+            ..LogOptions::new(self.resolve(settings))
+        }
     }
 }
 
@@ -191,14 +208,15 @@ enum OutputMessage {
 /// [`OutputBuffer`] so a tab move can replay output by offset.
 fn terminal_output(
     host: &str,
+    address: Option<&str>,
     size: TerminalSize,
-    auto_log_directory: Option<PathBuf>,
+    auto_log: Option<LogOptions>,
     delivery: TerminalDelivery,
 ) -> (Arc<TerminalRoute>, Arc<TerminalOutput>) {
     let buffer = OutputBuffer::new();
     let route = TerminalRoute::new(delivery, buffer.clone());
     let notify = route.clone();
-    let output = TerminalOutput::new(host, size, auto_log_directory, move |kind, status| {
+    let mut output = TerminalOutput::new(host, size, auto_log, move |kind, status| {
         let message = match kind {
             OutputKind::Log => OutputMessage::TerminalLog(status),
             OutputKind::Recording => OutputMessage::Recording(status),
@@ -206,6 +224,9 @@ fn terminal_output(
         send_routed_json(&notify, &message);
     })
     .with_buffer(buffer);
+    if let Some(address) = address {
+        output = output.with_address(address);
+    }
     (route, Arc::new(output))
 }
 
@@ -400,10 +421,11 @@ pub async fn local_terminal_open(
     let settings = terminal_settings(&settings);
     let (route, output) = terminal_output(
         "Local",
+        None,
         size,
         settings
             .auto_log
-            .then(|| output_directory.resolve(&settings)),
+            .then(|| output_directory.log_options(&settings)),
         TerminalDelivery {
             webview: window.label().into(),
             events: on_event,
@@ -495,8 +517,9 @@ pub async fn remote_terminal_open(
     let settings = terminal_settings(&settings);
     let (channel_route, output) = terminal_output(
         &host.name,
+        Some(&host.address),
         size,
-        (saved_host && settings.auto_log).then(|| output_directory.resolve(&settings)),
+        (saved_host && settings.auto_log).then(|| output_directory.log_options(&settings)),
         TerminalDelivery {
             webview: webview.label().into(),
             events: on_event,
@@ -938,7 +961,10 @@ pub async fn terminal_log_start(
     id: TerminalId,
 ) -> CommandResult<()> {
     with_terminal(&window, id, || {
-        registry.start_log(id, &output_directory.resolve(&terminal_settings(&settings)))?;
+        registry.start_log(
+            id,
+            output_directory.log_options(&terminal_settings(&settings)),
+        )?;
         Ok(())
     })
 }

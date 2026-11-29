@@ -5,17 +5,63 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex, MutexGuard,
 };
-use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::log_name::{log_file_name, LogNameContext, DEFAULT_LOG_NAME_TEMPLATE};
+use super::log_retention::{LogRetention, OpenLog, TerminalLogs};
 use super::recording::RecordingWriter;
 use super::tmux::{ControlEvent, TmuxEvent};
 use super::{
     OutputBuffer, OutputFlow, Result, TerminalError, TerminalEvent, TerminalLogText, TerminalSize,
 };
+
+/// How a Terminal log is written: where, under which name, and whether each
+/// line starts with its time.
+#[derive(Debug, Clone)]
+pub struct LogOptions {
+    /// An absolute directory, made if missing.
+    pub directory: PathBuf,
+    /// The file name template ([`log_file_name`]); `.log` is added.
+    pub name_template: String,
+    /// Start every line with `[YYYY-MM-DD HH:MM:SS.mmm] `, the local time
+    /// its first output arrived.
+    pub timestamps: bool,
+    /// The app's list of logs: the new log is added to it, and closing the
+    /// log cleans up by `retention`. Without one the log is never removed.
+    pub logs: Option<Arc<TerminalLogs>>,
+    pub retention: LogRetention,
+}
+
+impl LogOptions {
+    /// A log in `directory` with the default name and no timestamps.
+    pub fn new(directory: impl Into<PathBuf>) -> Self {
+        Self {
+            directory: directory.into(),
+            name_template: DEFAULT_LOG_NAME_TEMPLATE.into(),
+            timestamps: false,
+            logs: None,
+            retention: LogRetention::default(),
+        }
+    }
+}
+
+impl From<&Path> for LogOptions {
+    fn from(directory: &Path) -> Self {
+        Self::new(directory)
+    }
+}
+
+impl From<PathBuf> for LogOptions {
+    fn from(directory: PathBuf) -> Self {
+        Self::new(directory)
+    }
+}
+
+/// The local wall clock a log names its file and stamps its lines by.
+type LogClock = Arc<dyn Fn() -> DateTime<FixedOffset> + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {
@@ -35,6 +81,8 @@ pub enum OutputStatus {
 /// The output sideband for one Terminal across its lifetime, including reconnects.
 pub struct TerminalOutput {
     host: String,
+    address: Option<String>,
+    clock: LogClock,
     notify: Box<dyn Fn(OutputKind, OutputStatus) + Send + Sync>,
     state: Mutex<OutputState>,
     // An idle Terminal does not lock, parse, copy or allocate per output chunk.
@@ -44,7 +92,7 @@ pub struct TerminalOutput {
 }
 
 struct OutputState {
-    auto_directory: Option<PathBuf>,
+    auto_log: Option<LogOptions>,
     log: Option<Box<LogWriter>>,
     recording: Option<Box<RecordingWriter>>,
     size: TerminalSize,
@@ -55,15 +103,17 @@ impl TerminalOutput {
     pub fn new(
         host: impl Into<String>,
         size: TerminalSize,
-        auto_directory: Option<PathBuf>,
+        auto_log: Option<LogOptions>,
         notify: impl Fn(OutputKind, OutputStatus) + Send + Sync + 'static,
     ) -> Self {
-        let capturing = AtomicBool::new(auto_directory.is_some());
+        let capturing = AtomicBool::new(auto_log.is_some());
         Self {
             host: host.into(),
+            address: None,
+            clock: Arc::new(|| chrono::Local::now().fixed_offset()),
             notify: Box::new(notify),
             state: Mutex::new(OutputState {
-                auto_directory,
+                auto_log,
                 log: None,
                 recording: None,
                 size,
@@ -73,6 +123,21 @@ impl TerminalOutput {
             flow: OutputFlow::new(),
             buffer: OutputBuffer::new(),
         }
+    }
+
+    /// The Host's address, for log file name templates (`{address}`).
+    pub fn with_address(mut self, address: impl Into<String>) -> Self {
+        self.address = Some(address.into());
+        self
+    }
+
+    /// Names and stamps logs by `clock` instead of the local system clock.
+    pub fn with_clock(
+        mut self,
+        clock: impl Fn() -> DateTime<FixedOffset> + Send + Sync + 'static,
+    ) -> Self {
+        self.clock = Arc::new(clock);
+        self
     }
 
     /// Keeps this Terminal's output in `buffer` instead of a buffer of its own.
@@ -124,27 +189,32 @@ impl TerminalOutput {
         self.start_pending(&mut self.lock());
     }
 
-    pub(super) fn start(&self, kind: OutputKind, directory: &Path) -> Result<PathBuf> {
+    pub(super) fn start_log(&self, options: &LogOptions) -> Result<PathBuf> {
+        let mut state = self.started()?;
+        Ok(self.open_log(&mut state, options)?)
+    }
+
+    pub(super) fn start_recording(&self, directory: &Path) -> Result<PathBuf> {
+        let mut state = self.started()?;
+        if let Some(writer) = &state.recording {
+            return Ok(writer.path.clone());
+        }
+        let writer = RecordingWriter::new(directory, &self.host, state.size)
+            .map_err(TerminalError::Recording)?;
+        let path = writer.path.clone();
+        state.recording = Some(Box::new(writer));
+        self.capturing.store(true, Ordering::Release);
+        (self.notify)(OutputKind::Recording, OutputStatus::Active);
+        Ok(path)
+    }
+
+    fn started(&self) -> Result<MutexGuard<'_, OutputState>> {
         let mut state = self.lock();
         if state.ended {
             return Err(TerminalError::Io("the Terminal has ended".into()));
         }
         self.start_pending(&mut state);
-        match kind {
-            OutputKind::Log => Ok(self.start_log(&mut state, directory)?),
-            OutputKind::Recording => {
-                if let Some(writer) = &state.recording {
-                    return Ok(writer.path.clone());
-                }
-                let writer = RecordingWriter::new(directory, &self.host, state.size)
-                    .map_err(TerminalError::Recording)?;
-                let path = writer.path.clone();
-                state.recording = Some(Box::new(writer));
-                self.capturing.store(true, Ordering::Release);
-                (self.notify)(kind, OutputStatus::Active);
-                Ok(path)
-            }
-        }
+        Ok(state)
     }
 
     pub(super) fn stop(&self, kind: OutputKind) -> Result<()> {
@@ -219,19 +289,24 @@ impl TerminalOutput {
     }
 
     fn start_pending(&self, state: &mut OutputState) {
-        if let Some(directory) = state.auto_directory.take() {
-            if let Err(error) = self.start_log(state, &directory) {
+        if let Some(options) = state.auto_log.take() {
+            if let Err(error) = self.open_log(state, &options) {
                 self.refresh_capturing(state);
                 self.report_failure(OutputKind::Log, &error);
             }
         }
     }
 
-    fn start_log(&self, state: &mut OutputState, directory: &Path) -> io::Result<PathBuf> {
+    fn open_log(&self, state: &mut OutputState, options: &LogOptions) -> io::Result<PathBuf> {
         if let Some(writer) = &state.log {
             return Ok(writer.path.clone());
         }
-        let writer = LogWriter::new(directory, &self.host)?;
+        let writer = LogWriter::new(
+            options,
+            &self.host,
+            self.address.as_deref(),
+            Arc::clone(&self.clock),
+        )?;
         let path = writer.path.clone();
         state.log = Some(Box::new(writer));
         self.capturing.store(true, Ordering::Release);
@@ -282,13 +357,7 @@ pub(super) fn create_output_file(
     timestamp: DateTime<Utc>,
     extension: &str,
 ) -> io::Result<(PathBuf, File)> {
-    if !directory.is_absolute() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the Terminal output directory must be an absolute path",
-        ));
-    }
-    fs::create_dir_all(directory)?;
+    check_output_directory(directory)?;
     let host: String = host
         .chars()
         .take(40)
@@ -307,6 +376,22 @@ pub(super) fn create_output_file(
         "{host}-{timestamp}-{}.{extension}",
         Uuid::new_v4().simple()
     ));
+    let file = create_private_file(&path)?;
+    Ok((path, file))
+}
+
+fn check_output_directory(directory: &Path) -> io::Result<()> {
+    if !directory.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the Terminal output directory must be an absolute path",
+        ));
+    }
+    fs::create_dir_all(directory)
+}
+
+/// A new file only its owner can read; fails if `path` exists.
+fn create_private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -314,8 +399,40 @@ pub(super) fn create_output_file(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let file = options.open(&path)?;
-    Ok((path, file))
+    options.open(path)
+}
+
+/// How many taken names a new log tries before giving up.
+const MAX_LOG_NAME_TRIES: u32 = 1000;
+
+/// Creates the log file named by `options`' template, counting `{seq}` up
+/// while a name is taken.
+fn create_log_file(
+    options: &LogOptions,
+    host: &str,
+    address: Option<&str>,
+    time: DateTime<FixedOffset>,
+) -> io::Result<(PathBuf, File)> {
+    check_output_directory(&options.directory)?;
+    for seq in 1..=MAX_LOG_NAME_TRIES {
+        let context = LogNameContext {
+            host,
+            address,
+            time,
+            seq,
+        };
+        let name = log_file_name(&options.name_template, &context);
+        let path = options.directory.join(format!("{name}.log"));
+        match create_private_file(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "every log file name the template gives is taken",
+    ))
 }
 
 struct LogWriter {
@@ -323,39 +440,92 @@ struct LogWriter {
     file: File,
     text: TerminalLogText,
     ready: String,
+    /// Set when lines start with their time.
+    clock: Option<LogClock>,
+    /// When the first output of the line still pending in `text` arrived.
+    pending_since: Option<DateTime<FixedOffset>>,
+    /// Whether the next text written starts a line.
+    at_line_start: bool,
+    stamped: String,
+    // Declared after `file`, so the file is closed before cleaning up.
+    _listed: Option<OpenLog>,
 }
 
 impl LogWriter {
-    fn new(directory: &Path, host: &str) -> io::Result<Self> {
-        let (path, file) = create_output_file(directory, host, SystemTime::now().into(), "log")?;
+    fn new(
+        options: &LogOptions,
+        host: &str,
+        address: Option<&str>,
+        clock: LogClock,
+    ) -> io::Result<Self> {
+        let (path, file) = create_log_file(options, host, address, clock())?;
+        let listed = options
+            .logs
+            .as_ref()
+            .map(|logs| logs.opened(&path, options.retention));
         Ok(Self {
             path,
             file,
             text: TerminalLogText::default(),
             ready: String::new(),
+            clock: options.timestamps.then_some(clock),
+            pending_since: None,
+            at_line_start: true,
+            stamped: String::new(),
+            _listed: listed,
         })
     }
 
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let now = self.now();
         // Bound the scratch buffer even when a producer hands us a large burst.
         for chunk in bytes.chunks(MAX_OUTPUT_CHUNK) {
             self.text.feed(chunk, &mut self.ready);
-            self.flush_ready()?;
+            self.flush_ready(now)?;
         }
         Ok(())
     }
 
     fn finish_line(&mut self, newline: bool) -> io::Result<()> {
+        let now = self.now();
         self.text.finish(&mut self.ready);
         if newline && !self.ready.is_empty() {
             self.ready.push('\n');
         }
-        self.flush_ready()
+        self.flush_ready(now)
     }
 
-    fn flush_ready(&mut self) -> io::Result<()> {
-        self.file.write_all(self.ready.as_bytes())?;
+    fn now(&self) -> Option<DateTime<FixedOffset>> {
+        self.clock.as_ref().map(|clock| clock())
+    }
+
+    /// Writes the completed text; with timestamps, each line starts with the
+    /// time its first output arrived: the pending line's, then `now` for
+    /// lines that started in this chunk.
+    fn flush_ready(&mut self, now: Option<DateTime<FixedOffset>>) -> io::Result<()> {
+        let Some(now) = now else {
+            self.file.write_all(self.ready.as_bytes())?;
+            self.ready.clear();
+            return Ok(());
+        };
+        let mut stamp = self.pending_since.unwrap_or(now);
+        self.stamped.clear();
+        for segment in self.ready.split_inclusive('\n') {
+            if self.at_line_start {
+                let time = stamp.format("[%Y-%m-%d %H:%M:%S%.3f]");
+                self.stamped.push_str(&time.to_string());
+                if segment != "\n" {
+                    self.stamped.push(' ');
+                }
+            }
+            self.stamped.push_str(segment);
+            self.at_line_start = segment.ends_with('\n');
+            if self.at_line_start {
+                stamp = now;
+            }
+        }
         self.ready.clear();
-        Ok(())
+        self.pending_since = self.text.has_pending().then_some(stamp);
+        self.file.write_all(self.stamped.as_bytes())
     }
 }
