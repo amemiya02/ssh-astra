@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createShellIntegrationState } from "./shellIntegration";
+import en from "@/i18n/locales/en.json";
+import { createShellIntegrationState, shellIntegrationUnavailable } from "./shellIntegration";
 
 describe("Shell integration state", () => {
   it("only reports an empty prompt after the shell marks a new prompt", () => {
@@ -67,5 +68,31 @@ describe("Shell integration state", () => {
     terminals.event("pane-a", { type: "availability", status: "unsupported" });
     terminals.event("pane-a", { type: "promptStart", promptId: 1 });
     expect(terminals.get("pane-a")).toEqual({ status: "unsupported", atEmptyPrompt: false });
+  });
+});
+
+describe("Why Shell integration is unavailable", () => {
+  it("names a reason for every status that leaves it off, in the UI copy", () => {
+    for (const status of ["disabled", "unsupported", "restricted", "multiplexer", "noPrompt", "timedOut"] as const) {
+      const key = shellIntegrationUnavailable(status);
+      expect(key, status).toBe(`terminal.shellIntegration.${status}`);
+      const copy = (en.terminal.shellIntegration as Record<string, string>)[status];
+      expect(copy, status).toMatch(/\S/);
+    }
+  });
+
+  it("names none while it works, starts or waits for a Connection", () => {
+    for (const status of ["available", "starting", "disconnected"] as const) {
+      expect(shellIntegrationUnavailable(status)).toBeNull();
+    }
+  });
+
+  it("says that nothing was typed where the shell got nothing", () => {
+    const copy = en.terminal.shellIntegration as Record<string, string>;
+    expect(copy.multiplexer).toMatch(/tmux/);
+    expect(copy.restricted).toMatch(/restricted/);
+    for (const status of ["restricted", "multiplexer", "noPrompt"]) {
+      expect(copy[status], status).toMatch(/nothing was typed/);
+    }
   });
 });

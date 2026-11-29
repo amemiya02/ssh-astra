@@ -1658,6 +1658,9 @@
     "shellIntegration": {
       "disabled": "设置中已关闭 Shell 集成。",
       "unsupported": "当前 Shell 不支持集成。请使用启用了提示符展开的 bash 4.4 或更高版本、zsh 或 fish 3.0 及以上版本。",
+      "restricted": "受限 shell 中无法使用 Shell 集成，因此没有向它输入任何内容。",
+      "multiplexer": "在 tmux、screen 或其他全屏程序中无法使用 Shell 集成，因此没有向 shell 输入任何内容。",
+      "noPrompt": "Shell 没有及时显示提示符，Shell 集成不可用，因此没有向它输入任何内容。",
       "timedOut": "Shell 未响应，集成功能不可用。"
     },
     "starting": "正在启动 shell…",
