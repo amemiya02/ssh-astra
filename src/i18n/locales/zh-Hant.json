@@ -2868,7 +2868,8 @@
     "notice": "同步失敗：{{reason}}",
     "target": {
       "folder": "資料夾：{{path}}",
-      "webdav": "WebDAV：{{url}}"
+      "webdav": "WebDAV：{{url}}",
+      "git": "Git：{{url}}（{{branch}}）"
     },
     "status": {
       "off": "同步已關閉。",
@@ -2900,7 +2901,10 @@
       "folder": "資料夾…",
       "folderHint": "由雲端硬碟等檔案同步服務在多台電腦間共用的資料夾。",
       "webdav": "WebDAV…",
-      "webdavHint": "WebDAV 伺服器上的資料夾，例如 Nextcloud 或 NAS。"
+      "webdavHint": "WebDAV 伺服器上的資料夾，例如 Nextcloud 或 NAS。",
+      "git": "Git 儲存庫…",
+      "gitHint": "git 儲存庫的一個分支，使用本機自己的 git 設定登入（SSH 金鑰、認證輔助程式）。",
+      "gitMissing": "需要 git，但本機沒有安裝。請安裝 git 後重新設定同步。"
     },
     "unlock": {
       "action": "輸入密碼片語…",
@@ -2915,6 +2919,12 @@
       "password": "密碼",
       "insecure": "使用 http:// 時密碼以明文傳輸。伺服器支援時請使用 https://。",
       "hint": "密碼儲存在本機的鑰匙圈裡。"
+    },
+    "git": {
+      "description": "儲存庫的 URL，以及存放加密同步檔案的分支。分支上的其他檔案保持不變。",
+      "url": "儲存庫 URL",
+      "branch": "分支",
+      "hint": "SSH Astra 呼叫本機的 git，不儲存它的任何密碼。git 必須能不經詢問就推送到該儲存庫，例如使用 SSH 金鑰或認證輔助程式。"
     },
     "password": {
       "action": "輸入密碼…",
@@ -2947,6 +2957,14 @@
       "local": "無法在本機儲存同步的資料。",
       "busy": "同步期間資料一直在變動，稍後會再試。",
       "invalidUrl": "請輸入以 https:// 或 http:// 開頭的位址，位址中不要包含使用者名稱或密碼。",
+      "invalidGitUrl": "請輸入儲存庫的 URL 或路徑，例如 git@example.com:me/sync.git。",
+      "invalidBranch": "請輸入分支名稱，不要包含空格或 ~ ^ : ? * [ 等字元。",
+      "git": {
+        "unauthorized": "儲存庫拒絕了存取。請確認本機的 git 能不經詢問就推送到該儲存庫，例如使用 SSH 金鑰或認證輔助程式。",
+        "notFound": "儲存庫不存在，或本機的 git 無權存取它。",
+        "unavailable": "本機沒有安裝 git，或無法執行 git。",
+        "certificate": "儲存庫的主機金鑰或憑證不受信任。請先在本機用 git 或 ssh 連線一次，核對並信任它。"
+      },
       "unknown": "發生問題。"
     }
   }

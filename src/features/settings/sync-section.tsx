@@ -21,7 +21,7 @@ function syncStatusText(status: SyncStatus, t: typeof i18n.t): string {
     case "conflicts": return t("sync.status.conflicts", { count: phase.count });
     case "locked": return t("sync.status.locked");
     case "needsUpdate": return t("sync.status.needsUpdate");
-    case "failed": return t("sync.status.failed", { reason: t(syncFailureKey(phase.kind)) });
+    case "failed": return t("sync.status.failed", { reason: t(syncFailureKey(phase.kind, status.target?.kind)) });
   }
 }
 
@@ -69,7 +69,8 @@ export function SyncSettings() {
       <SettingRow setting={settingRows.syncTarget}
         description={!target ? t("settings.sync.target.description")
           : target.kind === "folder" ? t("sync.target.folder", { path: target.path })
-            : t("sync.target.webdav", { url: target.url })}>
+            : target.kind === "webdav" ? t("sync.target.webdav", { url: target.url })
+              : t("sync.target.git", { url: target.url, branch: target.branch })}>
         {on
           ? <Button variant="outline" size="sm" onClick={() => void disableSync()}>{t("sync.turnOff")}</Button>
           : (

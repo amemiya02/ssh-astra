@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RestorePreview } from "@/lib/ipc/backup";
 import type { SyncPhase, SyncStatus, SyncTargetConfig, TargetPreview } from "@/lib/ipc/sync";
-import { createSyncStore, webDavUrlProblem, type SyncApi } from "./sync-store";
+import { createSyncStore, gitUrlProblem, syncFailureKey, targetLabel, webDavUrlProblem, type SyncApi } from "./sync-store";
 
 const folder = { kind: "folder", path: "/Users/me/Dropbox/astra" } satisfies SyncTargetConfig;
 
@@ -27,6 +27,7 @@ function fakeApi(overrides: Partial<SyncApi> = {}) {
     enableSync: vi.fn(async () => {}),
     unlockSync: vi.fn(async () => {}),
     setSyncPassword: vi.fn(async () => {}),
+    gitAvailable: vi.fn(async () => true),
     ...overrides,
   };
   return { api, push: (next: SyncStatus) => push(next) };
@@ -175,5 +176,70 @@ describe("WebDAV addresses", () => {
     for (const url of ["", "dav.example/sync", "ftp://dav.example/", "https://me:pw@dav.example/sync"]) {
       expect(webDavUrlProblem(url)).toBe("invalidUrl");
     }
+  });
+});
+
+describe("a git repository target", () => {
+  const git: SyncTargetConfig = { kind: "git", url: "git@example.com:me/astra-sync.git", branch: "main" };
+
+  it("joins a repository on the main branch unless another is named, with no password", async () => {
+    const { api } = fakeApi();
+    const store = createSyncStore(api, () => {});
+    store.getState().startSetup();
+    await vi.waitFor(() => expect(store.getState().git).toBe(true));
+    store.getState().chooseGit();
+    expect(store.getState().setup).toEqual({ type: "git", busy: false, error: null });
+
+    await store.getState().openGit(" git@example.com:me/astra-sync.git ", " ");
+    expect(api.previewSyncTarget).toHaveBeenCalledWith(git, null, null);
+    expect(store.getState().setup).toMatchObject({ type: "join", target: git, password: null });
+    await store.getState().join("a long passphrase");
+    expect(await store.getState().confirm()).toBe(true);
+    expect(api.enableSync).toHaveBeenCalledWith(git, "a long passphrase", null);
+
+    store.getState().startSetup();
+    store.getState().chooseGit();
+    await store.getState().openGit("/srv/sync.git", "astra");
+    expect(api.previewSyncTarget).toHaveBeenLastCalledWith({ kind: "git", url: "/srv/sync.git", branch: "astra" }, null, null);
+  });
+
+  it("cannot be chosen without git on this computer", async () => {
+    const { api } = fakeApi({ gitAvailable: vi.fn(async () => false) });
+    const store = createSyncStore(api, () => {});
+    store.getState().startSetup();
+    await vi.waitFor(() => expect(store.getState().git).toBe(false));
+    store.getState().chooseGit();
+    expect(store.getState().setup).toEqual({ type: "choose" });
+  });
+
+  it("keeps the git step open with the reason the repository was refused", async () => {
+    const { api } = fakeApi({ previewSyncTarget: vi.fn(async () => { throw { kind: "notFound", message: "gone" }; }) });
+    const store = createSyncStore(api, () => {});
+    store.getState().startSetup();
+    await vi.waitFor(() => expect(store.getState().git).toBe(true));
+    store.getState().chooseGit();
+    await store.getState().openGit("git@example.com:me/gone.git", "main");
+    expect(store.getState().setup).toMatchObject({ type: "git", busy: false, error: "notFound" });
+    await store.getState().openGit("--upload-pack=x", "main");
+    expect(store.getState().setup).toMatchObject({ type: "git", error: "invalidGitUrl" });
+    await store.getState().openGit("/srv/sync.git", "no spaces");
+    expect(store.getState().setup).toMatchObject({ type: "git", error: "invalidBranch" });
+    expect(api.previewSyncTarget).toHaveBeenCalledTimes(1);
+  });
+
+  it("words failures for git, and shows the repository with its branch", () => {
+    expect(syncFailureKey("unauthorized", "git")).toBe("sync.errors.git.unauthorized");
+    expect(syncFailureKey("unauthorized", "webdav")).toBe("sync.errors.unauthorized");
+    expect(syncFailureKey("conflict", "git")).toBe("sync.errors.conflict");
+    expect(targetLabel(git)).toBe("git@example.com:me/astra-sync.git (main)");
+  });
+});
+
+describe("git repository URLs", () => {
+  it("takes SSH, HTTPS and local paths, and nothing that looks like an option", () => {
+    for (const url of ["git@github.com:me/sync.git", "https://example.com/me/sync.git", "/srv/sync.git", "ssh://git@nas/sync"]) {
+      expect(gitUrlProblem(url)).toBeNull();
+    }
+    for (const url of ["", "  ", "-c", "--upload-pack=x", "a\nb"]) expect(gitUrlProblem(url)).toBe("invalidGitUrl");
   });
 });

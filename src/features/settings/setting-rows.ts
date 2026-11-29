@@ -377,7 +377,7 @@ export const settingRows = {
     "settings.backup.restore.description",
   ),
   syncTarget: row("backup", "settings.sync.target.label",
-    { en: "sync synchronize folder WebDAV Nextcloud NAS share computers Dropbox iCloud OneDrive passphrase", zh: "同步 文件夹 WebDAV Nextcloud NAS 共享 多台电脑 网盘 口令", "zh-Hant": "同步 資料夾 WebDAV Nextcloud NAS 共用 多台電腦 雲端硬碟 密碼片語" },
+    { en: "sync synchronize folder WebDAV Nextcloud NAS share computers Dropbox iCloud OneDrive passphrase git repository GitHub GitLab branch", zh: "同步 文件夹 WebDAV Nextcloud NAS 共享 多台电脑 网盘 口令 git 仓库 GitHub GitLab 分支", "zh-Hant": "同步 資料夾 WebDAV Nextcloud NAS 共用 多台電腦 雲端硬碟 密碼片語 git 儲存庫 GitHub GitLab 分支" },
     "settings.sync.target.description",
   ),
   syncNow: row("backup", "settings.sync.now.label",
