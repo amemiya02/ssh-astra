@@ -11,7 +11,7 @@ const draft = (name: string): HostDraft => ({
   auth: { type: "password" },
   jumpHost: null,
 });
-const host = (id: string, groupId: string | null = null): Host => ({ ...draft(id), id, groupId, forwards: [] });
+const host = (id: string, groupId: string | null = null): Host => ({ ...draft(id), port: 22, id, groupId, forwards: [] });
 const group = (id: string, parentId: string | null = null): Group => ({ id, name: id, parentId });
 
 /** An API whose every call resolves with a canned answer; override per test. */
@@ -19,8 +19,9 @@ function fakeApi(initial: HostTree, overrides: Partial<HostsApi> = {}): HostsApi
   let forwards = 0;
   return {
     loadHostTree: vi.fn(() => Promise.resolve(initial)),
-    saveHost: vi.fn((d: HostDraft, id?: string) => Promise.resolve({ ...d, id: id ?? "new", groupId: null, forwards: [] })),
-    saveTemporaryHost: vi.fn((id: string, d: HostDraft) => Promise.resolve({ ...d, id, groupId: null, forwards: [] })),
+    saveHost: vi.fn((d: HostDraft, id?: string, groupId?: string | null) =>
+      Promise.resolve({ ...d, port: d.port ?? 22, id: id ?? "new", groupId: groupId ?? null, forwards: [] })),
+    saveTemporaryHost: vi.fn((id: string, d: HostDraft) => Promise.resolve({ ...d, port: d.port ?? 22, id, groupId: null, forwards: [] })),
     addBookmark: vi.fn((_hostId: string, path: string) => Promise.resolve({ path })),
     renameBookmark: vi.fn((_hostId: string, path: string, name: string) => Promise.resolve({ path, name })),
     deleteBookmark: vi.fn(() => Promise.resolve()),
@@ -34,6 +35,7 @@ function fakeApi(initial: HostTree, overrides: Partial<HostsApi> = {}): HostsApi
     createGroup: vi.fn((name: string, parentId: string | null) => Promise.resolve({ id: "g-new", name, parentId })),
     renameGroup: vi.fn((id: string, name: string) => Promise.resolve({ ...initial.groups.find((g) => g.id === id)!, name })),
     deleteGroup: vi.fn(() => Promise.resolve(initial)),
+    setGroupDefaults: vi.fn(() => Promise.resolve(initial)),
     saveForward: vi.fn((_host: string, d: ForwardDraft, id?: string) => Promise.resolve({ ...d, id: id ?? `f${++forwards}` })),
     deleteForward: vi.fn(() => Promise.resolve()),
     importHostSource: vi.fn(() => Promise.resolve({ tree: initial, report: { imported: [], skipped: [], issues: [], proxyCommands: [] } })),
@@ -104,8 +106,28 @@ describe("hosts store", () => {
     await store.getState().saveHost(draft("c"));
     await store.getState().saveHost(draft("a2"), "a");
 
-    expect(api.saveHost).toHaveBeenLastCalledWith(draft("a2"), "a");
+    expect(api.saveHost).toHaveBeenLastCalledWith(draft("a2"), "a", undefined);
     expect(ids(store.getState().tree).hosts).toEqual(["a2", "b", "c"]);
+  });
+
+  it("saves a new Host straight into a Group", async () => {
+    const { store, api } = await loaded({ groups: [group("prod")], hosts: [] });
+    await store.getState().saveHost(draft("c"), undefined, "prod");
+    expect(api.saveHost).toHaveBeenLastCalledWith(draft("c"), undefined, "prod");
+  });
+
+  it("shows every Host as the HostStore resolved it after a Group's defaults change", async () => {
+    const after: HostTree = {
+      groups: [{ ...group("prod"), defaults: { user: "ops" } }],
+      hosts: [{ ...host("a", "prod"), user: "ops", inherited: { user: "prod" } }],
+    };
+    const { store, api } = await loaded(
+      { groups: [group("prod")], hosts: [host("a", "prod")] },
+      { setGroupDefaults: vi.fn(() => Promise.resolve(after)) },
+    );
+    await store.getState().setGroupDefaults("prod", { user: "ops" });
+    expect(api.setGroupDefaults).toHaveBeenCalledWith("prod", { user: "ops" });
+    expect(store.getState().tree).toEqual(after);
   });
 
   it("keeps a Bookmark when an earlier Host save reply arrives after it", async () => {

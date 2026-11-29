@@ -85,13 +85,13 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
       if (command === "take_launches") return launchRequests.splice(0);
       if (command === "temporary_host_save") {
         if (saveTemporaryError) throw saveTemporaryError;
-        const saved = { ...args!.draft!, id: args!.hostId!, groupId: null, forwards: [] };
+        const saved = { ...args!.draft!, port: args!.draft!.port ?? 22, id: args!.hostId!, groupId: null, forwards: [] };
         savedHosts.push(saved);
         return saved;
       }
       if (command === "host_save") {
         const previous = savedHosts.find((candidate) => candidate.id === args!.id)!;
-        const saved = { ...args!.draft!, id: previous.id, groupId: previous.groupId, forwards: previous.forwards };
+        const saved = { ...args!.draft!, port: args!.draft!.port ?? 22, id: previous.id, groupId: previous.groupId, forwards: previous.forwards };
         savedHosts = savedHosts.map((candidate) => candidate.id === saved.id ? saved : candidate);
         return saved;
       }

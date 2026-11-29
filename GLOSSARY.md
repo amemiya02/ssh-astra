@@ -21,6 +21,10 @@ _Avoid_: Ad-hoc connection, session
 A user-defined folder that organizes Hosts in the host list.
 _Avoid_: Folder, category
 
+**Group defaults**:
+The user, port, Jump host, proxy, keepalive, colour scheme and Tags a Group gives the Hosts inside it, at any depth. A Host that leaves one of these blank inherits it from the nearest Group that sets it, else from the global setting.
+_Avoid_: Group settings, template
+
 **Tag**:
 A user-defined label used to find and filter Hosts. A Host can have up to ten Tags and can share Tags with Hosts in any Group.
 

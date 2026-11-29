@@ -535,6 +535,21 @@
       "cleared": "Removed {{dir}} from {{host}}.",
       "failed": "Could not look on the Host: {{message}}",
       "clearFailed": "Could not clear the app files: {{message}}"
+    },
+    "inherited": {
+      "from": "From Group “{{group}}”",
+      "fromValue": "From Group “{{group}}”: {{value}}",
+      "overrides": "Replaces the value from Group “{{group}}”",
+      "reset": "Use Group value"
+    },
+    "groupDefaults": {
+      "action": "Group defaults…",
+      "title": "Defaults for “{{name}}”",
+      "description": "Hosts in this Group, and in the Groups inside it, use these values where they leave a field blank. A blank field here leaves it to an outer Group or the global setting.",
+      "noJumpHost": "None from this Group",
+      "terminalScheme": "Not set by this Group",
+      "proxyHint": "A proxy applies only when the Host is the first hop.",
+      "saveFailed": "Could not save the Group defaults: {{message}}"
     }
   },
   "sftp": {

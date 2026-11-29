@@ -4,7 +4,7 @@ import { readCommandError } from "@/lib/ipc/connect";
 import * as forwardsIpc from "@/lib/ipc/forwards";
 import type { ForwardDraft, ForwardId, PortForward } from "@/lib/ipc/forwards";
 import * as hostsIpc from "@/lib/ipc/hosts";
-import type { Bookmark, Group, GroupId, Host, HostBatchEdit, HostDraft, HostId, HostImportSource, HostOsChange, HostTree, HostTreeChange, ImportReport, ImportSummary } from "@/lib/ipc/hosts";
+import type { Bookmark, Group, GroupDefaults, GroupId, Host, HostBatchEdit, HostDraft, HostId, HostImportSource, HostOsChange, HostTree, HostTreeChange, ImportReport, ImportSummary } from "@/lib/ipc/hosts";
 import { createSnapshotWatch } from "@/lib/ipc/watchSnapshot";
 import type { MoveOp } from "./hostTree";
 
@@ -27,6 +27,7 @@ export type HostsApi = Pick<
   | "createGroup"
   | "renameGroup"
   | "deleteGroup"
+  | "setGroupDefaults"
   | "saveForward"
   | "deleteForward"
   | "importHostSource"
@@ -40,8 +41,8 @@ export interface HostsState {
   /** Why the Host list could not be loaded (e.g. a damaged file). */
   error: string | null;
   load(): Promise<void>;
-  /** Adds a Host (no `id`) at the top level, or saves edits to the Host with `id`. */
-  saveHost(draft: HostDraft, id?: HostId): Promise<Host>;
+  /** Adds a Host (no `id`) as the last one in `groupId` (absent: the top level), or saves edits to the Host with `id`. */
+  saveHost(draft: HostDraft, id?: HostId, groupId?: GroupId | null): Promise<Host>;
   saveTemporaryHost(id: HostId, draft: HostDraft): Promise<Host>;
   addBookmark(hostId: HostId, path: string): Promise<void>;
   renameBookmark(hostId: HostId, path: string, name: string): Promise<void>;
@@ -56,6 +57,8 @@ export interface HostsState {
   renameGroup(id: GroupId, name: string): Promise<Group>;
   /** Deletes a Group; its contents move up into its parent. */
   deleteGroup(id: GroupId): Promise<void>;
+  /** Replaces what a Group gives the Hosts inside it; every Host is shown resolved again. */
+  setGroupDefaults(id: GroupId, defaults: GroupDefaults): Promise<void>;
   /** Adds a Port forward rule to a Host (no `id`), or saves edits to its rule `id`. */
   saveForward(hostId: HostId, draft: ForwardDraft, id?: ForwardId): Promise<PortForward>;
   /** Stops and deletes a Host's Port forward rule. */
@@ -165,8 +168,8 @@ export function createHostsStore(api: HostsApi): StoreApi<HostsState> {
         }
       },
 
-      async saveHost(draft, id) {
-        return publishHost(await api.saveHost(draft, id));
+      async saveHost(draft, id, groupId) {
+        return publishHost(await api.saveHost(draft, id, groupId));
       },
 
       async saveTemporaryHost(id, draft) {
@@ -228,6 +231,10 @@ export function createHostsStore(api: HostsApi): StoreApi<HostsState> {
 
       async deleteGroup(id) {
         replaceTree(await api.deleteGroup(id));
+      },
+
+      async setGroupDefaults(id, defaults) {
+        replaceTree(await api.setGroupDefaults(id, defaults));
       },
 
       async saveForward(hostId, draft, id) {
