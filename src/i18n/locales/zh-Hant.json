@@ -335,7 +335,8 @@
       "terminalType": "TERM",
       "environment": "環境變數",
       "terminalDelete": "Delete 鍵傳送",
-      "altKey": "Option 鍵"
+      "altKey": "Option 鍵",
+      "idleKeepalive": "閒置保活"
     },
     "noJumpHost": "無（直接連線）",
     "icons": {
@@ -412,7 +413,8 @@
       "loginDelay": "請輸入 0 到 60 秒之間的延遲",
       "terminalDirectory": "請輸入以 /、~ 或 ~/ 開頭的路徑",
       "terminalType": "只能使用字母、數字和 . _ + -",
-      "environment": "名稱由字母、數字和 _ 組成，不能以數字開頭，且不能重複"
+      "environment": "名稱由字母、數字和 _ 組成，不能以數字開頭，且不能重複",
+      "idleKeepaliveSeconds": "請輸入 10 到 3600 之間的整數秒"
     },
     "save": "儲存",
     "connectionTest": {
@@ -736,6 +738,12 @@
       "setting": "與設定相同",
       "meta": "作為 Meta 鍵",
       "characters": "輸入特殊字元"
+    },
+    "idleKeepaliveHint": "Terminal 在空提示字元處等待這麼久時，悄悄送出一個空行，免得 shell 的閒置逾時（TMOUT）把你登出。輸入了內容、全螢幕程式或密碼提問顯示時，以及在 tmux 裡都不送出。{{min}} 到 {{max}} 秒；需要 Shell 整合。",
+    "idleKeepalive": {
+      "after": "閒置",
+      "seconds": "秒後",
+      "shellIntegrationOff": "閒置保活需要 Shell 整合，而它在 Terminal 設定裡已關閉。"
     }
   },
   "sftp": {
@@ -1857,7 +1865,8 @@
       "restricted": "受限 shell 中無法使用 Shell 整合，因此沒有向它輸入任何內容。",
       "multiplexer": "在 tmux、screen 或其他全螢幕程式中無法使用 Shell 整合，因此沒有向 shell 輸入任何內容。",
       "noPrompt": "Shell 沒有及時顯示提示字元，無法使用 Shell 整合，因此沒有向它輸入任何內容。",
-      "timedOut": "Shell 未回應，無法使用整合功能。"
+      "timedOut": "Shell 未回應，無法使用整合功能。",
+      "idleKeepaliveOff": "此 Terminal 中閒置保活不生效。"
     },
     "starting": "正在啟動 shell…",
     "exited": "程序已結束，結束代碼 {{code}}",

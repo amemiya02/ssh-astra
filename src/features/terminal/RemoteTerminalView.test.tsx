@@ -23,6 +23,7 @@ import { getSetting, setSetting, startSettings } from "@/lib/storage";
 import { appThemes } from "@/theme/themes";
 import { RemoteTerminalView } from "./RemoteTerminalView";
 import { XtermView } from "./XtermView";
+import { browseModes } from "./browse-mode";
 import { terminalSetting } from "./terminal-prefs";
 import { OUTPUT_MERGE_MS } from "./output-merge";
 import { LIST_WINDOWS, tmuxViews, type TmuxWorkspaceChange } from "@/features/tmux/tmux-view";
@@ -274,6 +275,40 @@ it("tells the core while Broadcast types into it, and leaves Broadcast while its
 
     act(() => broadcast.stop());
     expect(told()).toEqual([{ id: 7, on: true }, { id: 7, on: false }]);
+  } finally {
+    act(() => {
+      detach?.();
+      terminal.dispose();
+      root.unmount();
+    });
+  }
+});
+
+it("tells the core while Browse mode is on, and says idle keepalive is off where Shell integration is", async () => {
+  const paneId = "keepalive-pane";
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const terminal = new Terminal({ allowProposedApi: true });
+  const ipc = vi.mocked(invoke);
+  const told = () => ipc.mock.calls.filter(([command]) => command === "terminal_set_browsing").map(([, args]) => args);
+
+  act(() => root.render(<RemoteTerminalView paneId={paneId} host={{ ...host, idleKeepaliveSeconds: 60 }} onEditHost={() => {}} onClose={() => {}} />));
+  let detach: (() => void) | undefined;
+  try {
+    await act(async () => { detach = vi.mocked(XtermView).mock.lastCall![0].attach(terminal, { hover() {} }, notBrowsing, () => {}); });
+    expect(told()).toEqual([]);
+    act(() => browseModes.set(paneId, () => {}));
+    expect(told()).toEqual([{ id: 7, on: true }]);
+    act(() => browseModes.set(paneId, null));
+    expect(told()).toEqual([{ id: 7, on: true }, { id: 7, on: false }]);
+
+    const { onEvent } = ipc.mock.calls.filter(([command]) => command === "remote_terminal_open").at(-1)![1] as {
+      onEvent: { onmessage: (message: TerminalMessage) => void };
+    };
+    act(() => onEvent.onmessage({ shellIntegration: { type: "availability", status: "multiplexer" } }));
+    expect(container.textContent).toContain("Idle keepalive is off in this Terminal.");
+    act(() => onEvent.onmessage({ shellIntegration: { type: "availability", status: "available" } }));
+    expect(container.textContent).not.toContain("Idle keepalive");
   } finally {
     act(() => {
       detach?.();

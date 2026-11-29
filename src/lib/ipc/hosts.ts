@@ -118,6 +118,12 @@ export interface HostDraft {
   terminalDelete?: TerminalDelete;
   /** How the Alt (Option) key types; absent follows the `optionAsMeta` setting (macOS only). */
   altKey?: AltKey;
+  /**
+   * Idle keepalive: an invisible empty line typed at an idle empty prompt after this many quiet seconds
+   * (`minIdleKeepaliveSeconds`–`maxIdleKeepaliveSeconds`), so the shell's own idle timeout does not end it.
+   * Needs Shell integration. Off when absent.
+   */
+  idleKeepaliveSeconds?: number;
 }
 
 /**

@@ -94,6 +94,7 @@ const advancedFieldIds = {
   terminalDirectory: "host-form-terminal-directory",
   terminalType: "host-form-terminal-type",
   environment: "host-form-environment-0-name",
+  idleKeepaliveSeconds: "host-form-idle-keepalive-seconds",
   proxyAddress: "host-form-proxy-address",
   proxyPort: "host-form-proxy-port",
   proxyUsername: "host-form-proxy-username",

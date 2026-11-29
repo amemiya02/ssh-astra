@@ -40,6 +40,10 @@ _Avoid_: Session, link
 How a live Connection's server answers: normal, slow (an answer took 500 ms or more, a request has waited that long, or typed characters echo that late) or unresponsive (a request has waited 3 s with no answer while the transport has not failed). Only shown, never acted on: the keepalive limit decides when a Connection drops. Past that limit a Connection is suspected lost and probed for a grace period (10 s); an answer keeps the original Connection and its shells, otherwise it is dropped and its Terminals reconnect.
 _Avoid_: Connection quality, link status
 
+**Idle keepalive**:
+A Host option for shells that log out when left idle (`TMOUT`): after a quiet interval at an empty prompt Shell integration found, the app types an empty line whose echo and repeated prompt it hides, so the screen and history stay as they were. Never while something is typed, a full-screen program or a password question shows, or tmux view, Broadcast, Browse mode or an In-terminal transfer has the shell.
+_Avoid_: Keepalive (that is the Connection's own SSH keepalive), anti-idle
+
 **Connection details**:
 The timed record of a remote Terminal's current Connection: each step of each hop with its result, the questions asked and how they were answered (never what was typed), state changes and the final error. Kept in memory only and started over when the Connection drops; addresses show their stand-ins in privacy mode.
 _Avoid_: Connection log, debug log
