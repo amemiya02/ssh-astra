@@ -27,6 +27,8 @@ mod sudo_save;
 mod tar;
 mod transfer;
 
+pub(crate) use archive::probe_archive_tools;
+pub use archive::ArchiveTools;
 pub use auto_upload::{
     run_auto_upload, watch_events, AutoUpload, AutoUploadReport, AutoUploadStop, AutoUploadTarget,
     DiskKinds, LocalKinds, Plan as AutoUploadPlan, Planner as AutoUploadPlanner, QueueTarget,
@@ -471,7 +473,8 @@ pub trait RemoteFs: Send + Sync {
         Box::pin(async move { Err(FsError::Protocol(format!("{link}: cannot create links"))) })
     }
 
-    /// Packs direct children of the absolute directory into a new `.tar.gz`.
+    /// Packs direct children of the absolute directory into a new `.tar.gz`
+    /// or `.zip` (by the archive's extension).
     /// Both the selected entries and the output are leaf names in that directory.
     fn compress<'a>(
         &'a self,
@@ -482,8 +485,15 @@ pub trait RemoteFs: Send + Sync {
         Box::pin(async { Err(FsError::ArchiveUnavailable) })
     }
 
-    /// Expands a named archive in the absolute directory into a new sibling
-    /// directory named for the archive without its extension.
+    /// Which archive tools the Host has, for the File panel to disable the
+    /// formats it cannot make or expand. Asked once per Connection.
+    fn archive_tools(&self) -> BoxFuture<'_, FsResult<ArchiveTools>> {
+        Box::pin(async { Err(FsError::ArchiveUnavailable) })
+    }
+
+    /// Expands a named archive in the absolute directory: a tar or zip into a
+    /// new sibling directory named for the archive without its extension, a
+    /// single `.gz` / `.bz2` / `.xz` / `.zst` file into a new sibling file.
     fn extract_archive<'a>(
         &'a self,
         _directory: &'a str,

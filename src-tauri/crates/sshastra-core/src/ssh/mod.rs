@@ -1212,6 +1212,7 @@ impl ConnectionManager {
             reconnect_failure_reported: Arc::default(),
             sftp_refused: AtomicBool::new(false),
             durable: Default::default(),
+            archive_tools: Default::default(),
             _proxy_command: None,
             _via: via,
         })
@@ -1333,6 +1334,9 @@ pub struct Connection {
     /// The Durable Terminal helper on this Host, once set up, and which
     /// channel reaches it.
     durable: durable::ConnectionDurable,
+    /// Which archive tools the Host has, probed once on first use
+    /// ([`Self::archive_tools`]).
+    archive_tools: tokio::sync::OnceCell<crate::files::ArchiveTools>,
     /// The Jump host's Connection this one is tunnelled through, kept open
     /// for as long as this one is.
     _via: Option<Arc<Connection>>,
@@ -1348,6 +1352,14 @@ impl std::fmt::Debug for Connection {
 }
 
 impl Connection {
+    /// Which archive tools the Host has. Probed with one command the first
+    /// time and kept until this Connection ends; a failed probe is not kept.
+    pub async fn archive_tools(&self) -> Result<&crate::files::ArchiveTools, ExecError> {
+        self.archive_tools
+            .get_or_try_init(|| crate::files::probe_archive_tools(self))
+            .await
+    }
+
     /// Compares the requested destination with the settings used to authenticate this transport.
     pub fn matches_target(&self, target: &QuickConnectTarget) -> bool {
         target.matches(
