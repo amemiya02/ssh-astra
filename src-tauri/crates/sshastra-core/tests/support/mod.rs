@@ -314,6 +314,29 @@ impl OutboundProxy {
     }
 }
 
+/// The WebDAV server (`webdav` in `tests/sshd/docker-compose.yml`): a
+/// collection `/dav/` behind Basic auth ([`USER`] / [`PASSWORD`]).
+pub struct WebDav {
+    /// `http://127.0.0.1:<port>/dav`
+    pub http: String,
+    /// The same over HTTPS with an untrusted self-signed certificate.
+    pub https: String,
+}
+
+pub fn webdav() -> Option<WebDav> {
+    if !services_started() {
+        return None;
+    }
+    let url = |scheme: &str, port: u16| {
+        let (host, port) = published_port("webdav", port);
+        format!("{scheme}://{host}:{port}/dav")
+    };
+    Some(WebDav {
+        http: url("http", 80),
+        https: url("https", 443),
+    })
+}
+
 fn compose_up() -> Result<(), String> {
     compose(&["up", "--detach", "--build", "--wait", "--quiet-pull"]).map(drop)
 }

@@ -1,8 +1,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { BackupItemKind, RestorePreview } from "./backup";
 
-/** Where the sync file lives (`TargetConfig` in `commands/sync.rs`). */
-export type SyncTargetConfig = { kind: "folder"; path: string };
+/**
+ * Where the sync file lives (`TargetConfig` in `commands/sync.rs`). A WebDAV target's password is kept
+ * in the keychain, never here.
+ */
+export type SyncTargetConfig =
+  | { kind: "folder"; path: string }
+  | { kind: "webdav"; url: string; username: string };
 
 /** Why a round failed (`SyncError::kind` in the core). */
 export type SyncFailure =
@@ -59,13 +64,23 @@ export function syncNow(): Promise<void> {
   return invoke("sync_now");
 }
 
-/** Whether `target` holds a sync file and, with its passphrase, what joining it would do. */
-export function previewSyncTarget(target: SyncTargetConfig, passphrase: string | null): Promise<TargetPreview> {
-  return invoke("sync_preview", { target, passphrase });
+/**
+ * Whether `target` holds a sync file and, with its passphrase, what joining it would do. `password` is a
+ * WebDAV target's.
+ */
+export function previewSyncTarget(
+  target: SyncTargetConfig, passphrase: string | null, password: string | null,
+): Promise<TargetPreview> {
+  return invoke("sync_preview", { target, passphrase, password });
 }
 
-export function enableSync(target: SyncTargetConfig, passphrase: string): Promise<void> {
-  return invoke("sync_enable", { target, passphrase });
+export function enableSync(target: SyncTargetConfig, passphrase: string, password: string | null): Promise<void> {
+  return invoke("sync_enable", { target, passphrase, password });
+}
+
+/** A new password for the WebDAV target (it changed, or there is no keychain). */
+export function setSyncPassword(password: string): Promise<void> {
+  return invoke("sync_set_password", { password });
 }
 
 export function disableSync(): Promise<void> {

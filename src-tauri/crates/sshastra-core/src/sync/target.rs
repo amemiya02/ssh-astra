@@ -3,12 +3,14 @@
 //! file only if it is still at the revision the writer read.
 
 mod folder;
+mod webdav;
 
 use std::io;
 
 use serde::{Deserialize, Serialize};
 
 pub use folder::FolderTarget;
+pub use webdav::WebDavTarget;
 
 use crate::ssh::BoxFuture;
 

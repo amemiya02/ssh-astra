@@ -27,6 +27,10 @@ md5 = "0.8"
 notify = "8"
 portable-pty = "0.9"
 regex = "1"
+# The WebDAV Sync target (ADR 0003): the updater's HTTP and TLS stack (rustls
+# with the platform verifier, `ring` as its crypto provider).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # `ring` instead of the default aws-lc-rs: no cmake/NASM needed on any platform.
 russh = { version = "=0.65.2", default-features = false, features = ["ring", "rsa", "flate2"] }
 russh-sftp = "3"

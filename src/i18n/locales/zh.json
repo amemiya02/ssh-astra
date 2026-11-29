@@ -2664,7 +2664,7 @@
     "sync": {
       "target": {
         "label": "Sync target",
-        "description": "本机与你的其他电脑共用的一个文件夹，例如由网盘同步。Host、Group、Snippet、Trigger 和可移植的设置在每台电脑上保持一致。密码和密钥口令不会离开本机。"
+        "description": "本机与你的其他电脑共用的一个文件夹或 WebDAV 地址。Host、Group、Snippet、Trigger 和可移植的设置在每台电脑上保持一致。密码和密钥口令不会离开本机。"
       },
       "now": {
         "label": "同步状态"
@@ -2858,7 +2858,8 @@
     "never": "尚未同步。",
     "notice": "同步失败：{{reason}}",
     "target": {
-      "folder": "文件夹：{{path}}"
+      "folder": "文件夹：{{path}}",
+      "webdav": "WebDAV：{{url}}"
     },
     "status": {
       "off": "同步已关闭。",
@@ -2874,8 +2875,8 @@
       "action": "设置同步…",
       "title": "设置同步",
       "pickFolder": "选择 Sync target 文件夹",
-      "joinDescription": "这个文件夹里已有同步的数据。请输入设置时使用的口令。",
-      "createDescription": "这个文件夹里还没有同步的数据。请设置一个口令，其他电脑加入时需要它。",
+      "joinDescription": "这个 Sync target 里已有同步的数据。请输入设置时使用的口令。",
+      "createDescription": "这个 Sync target 里还没有同步的数据。请设置一个口令，其他电脑加入时需要它。",
       "confirmDescription": "加入后，同步的数据与本机的数据合并，不会删除任何内容。",
       "passphrase": "同步口令",
       "confirm": "再次输入口令",
@@ -2885,13 +2886,31 @@
       "added": "本机新增：{{count}}",
       "conflicts": "两边不同、需要选择：{{count}}",
       "settings": "将改变的可移植设置：{{count}}",
-      "joinHint": "设置不同时使用同步的值。本机路径、Agent access 以及只属于本机的设置保持不变。"
+      "joinHint": "设置不同时使用同步的值。本机路径、Agent access 以及只属于本机的设置保持不变。",
+      "chooseDescription": "选择存放加密同步文件的位置。你的每台电脑都使用同一个位置。",
+      "folder": "文件夹…",
+      "folderHint": "由网盘等文件同步服务在多台电脑间共享的文件夹。",
+      "webdav": "WebDAV…",
+      "webdavHint": "WebDAV 服务器上的文件夹，例如 Nextcloud 或 NAS。"
     },
     "unlock": {
       "action": "输入口令…",
       "title": "同步口令",
       "description": "请输入 Sync target 的口令。它可能已在另一台电脑上更改。",
       "submit": "同步"
+    },
+    "webdav": {
+      "description": "WebDAV 文件夹的地址。同步文件加密后存放在其中。",
+      "url": "地址",
+      "username": "用户名",
+      "password": "密码",
+      "insecure": "使用 http:// 时密码以明文传输。服务器支持时请使用 https://。",
+      "hint": "密码保存在本机的钥匙串里。"
+    },
+    "password": {
+      "action": "输入密码…",
+      "title": "WebDAV 密码",
+      "description": "请输入 WebDAV Sync target 的密码。它可能已在服务器上更改。"
     },
     "conflict": {
       "title": "两边都改过",
@@ -2905,8 +2924,8 @@
     },
     "errors": {
       "conflict": "另一台电脑同时写入了。请重试。",
-      "unauthorized": "Sync target 拒绝了登录。",
-      "certificate": "Sync target 的证书不受信任。",
+      "unauthorized": "Sync target 拒绝了登录。请检查用户名和密码。",
+      "certificate": "Sync target 的证书不受信任。请检查地址，或在本机信任该证书。",
       "notFound": "Sync target 文件夹不存在或无法访问。",
       "unavailable": "这个 Sync target 无法在本机使用。",
       "unreachable": "无法连接 Sync target。",
@@ -2918,6 +2937,7 @@
       "mismatch": "两次输入的口令不一致。",
       "local": "无法在本机保存同步的数据。",
       "busy": "同步期间数据一直在变化，稍后会再试。",
+      "invalidUrl": "请输入以 https:// 或 http:// 开头的地址，地址中不要包含用户名或密码。",
       "unknown": "出了点问题。"
     }
   }
