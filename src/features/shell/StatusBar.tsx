@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { agentAccessSetting, setAgentAccess } from "@/features/agent/agent-access";
+import { useConnectionHealths } from "@/features/connect/connection-health";
 import { formatSize } from "@/features/files/fileList";
 import { forwardsSegment } from "@/features/forwards/status";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
@@ -84,6 +85,7 @@ export function StatusBar({
   const settingsShortcut = shortcutLabel("settings", useResolvedShortcuts());
   const [privacyMode] = useSetting(privacyModeSetting);
   const [{ showLatency }] = useSetting(terminalSetting);
+  const healths = useConnectionHealths();
   const { connected, reconnecting, forwards, waitingForwards = [], transfers, activeRemote, activeTerminal, terminalSize, saveTemporaryHost, broadcast, browse, shortcutSequence, updateNotice } = info;
   const forwardsShown = forwardsSegment(forwards, waitingForwards, t);
   const transferStatus = transfers.bytesPerSecond > 0
@@ -97,10 +99,21 @@ export function StatusBar({
         {connected.length === 0 && reconnecting.length === 0 && <Segment>{t("status.noConnections")}</Segment>}
         {connected.map((host) => {
           const name = workspaceHostName(host, privacyMode);
+          const health = healths.host(host.id);
+          const healthText = health === "normal" ? undefined : t(`status.health.${health}`);
           return (
-            <Segment key={host.id} title={t("status.connectedTo", { hosts: name })}>
-              <span aria-hidden className="bg-success size-1.5 shrink-0 rounded-full" />
+            <Segment
+              key={host.id}
+              title={healthText ? `${t("status.connectedTo", { hosts: name })} · ${healthText}` : t("status.connectedTo", { hosts: name })}
+            >
+              <span aria-hidden data-health={health} className={cn(
+                "size-1.5 shrink-0 rounded-full",
+                health === "normal" ? "bg-success" : health === "slow" ? "bg-warning" : "bg-destructive motion-safe:animate-pulse",
+              )} />
               <span className="truncate">{name}</span>
+              {healthText && (
+                <span className={cn("shrink-0", health === "slow" ? "text-warning" : "text-destructive")}>{healthText}</span>
+              )}
             </Segment>
           );
         })}

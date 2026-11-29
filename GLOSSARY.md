@@ -36,6 +36,10 @@ _Avoid_: Bastion, proxy, gateway
 One live, authenticated SSH transport to a Host; it carries every Terminal and File panel opened on that Host.
 _Avoid_: Session, link
 
+**Connection health**:
+How a live Connection's server answers: normal, slow (an answer took 500 ms or more, a request has waited that long, or typed characters echo that late) or unresponsive (a request has waited 3 s with no answer while the transport has not failed). Only shown, never acted on: the keepalive limit decides when a Connection drops.
+_Avoid_: Connection quality, link status
+
 **Connection details**:
 The timed record of a remote Terminal's current Connection: each step of each hop with its result, the questions asked and how they were answered (never what was typed), state changes and the final error. Kept in memory only and started over when the Connection drops; addresses show their stand-ins in privacy mode.
 _Avoid_: Connection log, debug log

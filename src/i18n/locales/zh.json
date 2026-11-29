@@ -802,7 +802,11 @@
       "ended": "Durable Terminal 已结束"
     },
     "durableEndFailed": "无法结束 {{host}} 上的 Durable Terminal，它仍在运行：{{message}}。请在 Host 菜单的“Durable Terminal”里结束它。",
-    "tmuxWindow": "tmux 窗口"
+    "tmuxWindow": "tmux 窗口",
+    "health": {
+      "slow": "连接变慢",
+      "unresponsive": "无响应"
+    }
   },
   "palette": {
     "title": "命令面板",
@@ -1533,7 +1537,11 @@
     "browse": "只读浏览",
     "browseStop": "退出只读浏览模式",
     "shortcutWaiting": "{{keys}} …",
-    "shortcutWaitingLabel": "正在等待 {{keys}} 之后的下一个键，按 Esc 取消。"
+    "shortcutWaitingLabel": "正在等待 {{keys}} 之后的下一个键，按 Esc 取消。",
+    "health": {
+      "slow": "变慢",
+      "unresponsive": "无响应"
+    }
   },
   "theme": {
     "menuLabel": "外观：{{current}}",
@@ -2073,6 +2081,13 @@
       "retry": "sudo 未接受该密码，请重试。",
       "neverSaved": "不会保存：每次开始提权文件访问时 SSH Astra 都会询问。",
       "submit": "继续"
+    },
+    "health": {
+      "slow": "连接变慢",
+      "slowBody": "Host 的应答需要半秒或更久。",
+      "unresponsive": "无响应",
+      "unresponsiveBody": "Host 已经 3 秒没有应答，按键会等它恢复后再送达。",
+      "disconnect": "断开"
     }
   },
   "settings": {

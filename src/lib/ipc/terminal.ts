@@ -161,12 +161,21 @@ export interface TmuxReply {
   lines: string[];
 }
 
+/**
+ * How a remote Terminal's live Connection answers (`ssh::ConnectionHealth` in core): `slow` once
+ * an answer took 500 ms or a request has waited that long, `unresponsive` once a request has waited
+ * 3 s while the transport has not failed. Nothing disconnects on it.
+ */
+export type ConnectionHealth = "normal" | "slow" | "unresponsive";
+
 export type TerminalEvent =
   | { type: "output"; data: Uint8Array }
   /** When the output after it arrived (epoch ms), for the time column; at most one every 100 ms. */
   | { type: "outputTime"; at: number }
   /** Remote Terminals only. */
   | { type: "connection"; state: ConnectionState }
+  /** Remote Terminals only: the Connection's health changed (sent while it is up). */
+  | { type: "health"; health: ConnectionHealth }
   /** A Durable Terminal's output the Host dropped before the app received it. */
   | { type: "outputGap"; missing: number }
   /** The remote Terminal's shell is this Durable Terminal. */
@@ -201,6 +210,7 @@ export type TerminalMessage =
   | number[]
   | { outputTime: number }
   | { connection: ConnectionState }
+  | { health: ConnectionHealth }
   | { outputGap: number }
   | { durable: DurableTerminalRef }
   | { replaying: boolean }
@@ -227,6 +237,7 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if (Array.isArray(message)) return { type: "output", data: Uint8Array.from(message) };
   if ("outputTime" in message) return { type: "outputTime", at: message.outputTime };
   if ("connection" in message) return { type: "connection", state: message.connection };
+  if ("health" in message) return { type: "health", health: message.health };
   if ("outputGap" in message) return { type: "outputGap", missing: message.outputGap };
   if ("durable" in message) return { type: "durable", durable: message.durable };
   if ("replaying" in message) return { type: "replaying", replaying: message.replaying };
@@ -273,6 +284,11 @@ export async function openLocalTerminal(
 /** Resolves file paths and the login shell within the selected WSL distribution. */
 export function resolveWslPaths(distribution: string, paths: string[]): Promise<{ shellProgram: string; paths: string[] } | null> {
   return invoke("local_terminal_wsl_paths", { distribution, paths });
+}
+
+/** Ends the Connection under remote Terminal `id` now; everything on it sees it drop. */
+export function disconnectTerminal(id: TerminalId): Promise<void> {
+  return invoke("terminal_disconnect", { id });
 }
 
 const pendingWrites = new Map<TerminalId, Set<Promise<void>>>();

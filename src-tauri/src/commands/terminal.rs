@@ -236,6 +236,11 @@ struct ConnectionMessage {
 }
 
 #[derive(Serialize)]
+struct HealthMessage {
+    health: sshastra_core::ssh::ConnectionHealth,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 enum DurableMessage {
     OutputGap(u64),
@@ -295,6 +300,7 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
             TerminalEvent::Connection(connection) => {
                 send_routed_json(&route, &ConnectionMessage { connection });
             }
+            TerminalEvent::Health(health) => send_routed_json(&route, &HealthMessage { health }),
             TerminalEvent::Cwd(cwd) => send_routed_json(&route, &CwdMessage { cwd }),
             TerminalEvent::ShellIntegration(shell_integration) => {
                 send_routed_json(&route, &ShellIntegrationMessage { shell_integration });
@@ -910,6 +916,24 @@ pub fn terminal_latency_stop(
             route.lock().stop_latency(subscription);
         }
     })
+}
+
+/// Ends the Connection under this Window's remote Terminal `id` now (the
+/// user gave up on an unresponsive one); everything on that Connection sees
+/// it drop as any other drop.
+#[tauri::command]
+pub async fn terminal_disconnect(
+    window: WebviewWindow,
+    registry: State<'_, TerminalRegistry>,
+    id: TerminalId,
+) -> CommandResult<()> {
+    let connection = with_terminal(&window, id, || {
+        Ok(registry.connection(id)?.map(|(_, connection)| connection))
+    })?;
+    if let Some(connection) = connection {
+        connection.disconnect_now().await;
+    }
+    Ok(())
 }
 
 /// Closes Terminal `id`. With `detach`, a Durable Terminal keeps running on

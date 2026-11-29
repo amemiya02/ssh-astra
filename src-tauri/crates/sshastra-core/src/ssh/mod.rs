@@ -27,6 +27,7 @@ pub mod durable;
 mod elevated;
 mod exec;
 mod handshake;
+mod health;
 mod held;
 mod host_keys;
 pub mod host_run;
@@ -43,6 +44,7 @@ pub use elevated::Visudo;
 pub(crate) use exec::ExecChannel;
 pub(crate) use exec::ExecStream;
 pub use exec::{shell_quote, ExecError, ExecLimits, ExecOutput};
+pub use health::{ConnectionHealth, SLOW_REPLY, UNRESPONSIVE_AFTER};
 pub use held::{HeldConnections, HeldEvent};
 pub use host_keys::HostKeyRecord;
 pub use outbound_proxy::ProxyError;
@@ -1037,6 +1039,8 @@ impl ConnectionManager {
             .keepalive_interval
             .map(|_| watch::channel(None))
             .unzip();
+        let (health, health_stop) =
+            health::HealthMonitor::start(config.keepalive_interval.is_some());
         let agent = self.agent.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let agent_forwarding = (matches!(purpose, ConnectionPurpose::Shared)
             && host.forward_agent
@@ -1051,6 +1055,7 @@ impl ConnectionManager {
         let handler = ClientHandler {
             routes: routes.clone(),
             keepalive_samples,
+            health: Arc::clone(&health),
             agent_forwarding: agent_forwarding.clone(),
             endpoint: Arc::clone(&endpoint),
             host_keys: match purpose {
@@ -1108,6 +1113,8 @@ impl ConnectionManager {
         Ok(Connection {
             handle,
             keepalive_rtt,
+            health,
+            _health_stop: health_stop,
             endpoint,
             routes,
             agent_forwarding,
@@ -1162,6 +1169,9 @@ async fn open_tcp(host: &Host) -> Result<TcpStream, ConnectError> {
 pub struct Connection {
     handle: Handle<ClientHandler>,
     keepalive_rtt: Option<watch::Receiver<Option<Duration>>>,
+    health: Arc<health::HealthMonitor>,
+    /// Ends the health monitor's timer with the Connection.
+    _health_stop: tokio::sync::oneshot::Sender<()>,
     endpoint: Arc<Endpoint>,
     authenticated_user: String,
     file_namespace: String,
@@ -1203,6 +1213,42 @@ impl Connection {
     /// Returns no stream when keepalives are disabled for this Connection.
     pub fn watch_keepalive_rtt(&self) -> Option<watch::Receiver<Option<Duration>>> {
         self.keepalive_rtt.clone()
+    }
+
+    /// This Connection's health and its changes (`ssh::health`).
+    pub fn watch_health(&self) -> watch::Receiver<ConnectionHealth> {
+        self.health.watch()
+    }
+
+    /// Typed input has waited a while for its echo: sends the next
+    /// keepalive now rather than after a quiet keepalive interval, so a
+    /// Connection that stopped answering shows as unresponsive sooner. Does
+    /// nothing with keepalives off, while a request waits for its answer, or
+    /// within `PROBE_GAP` of the last early probe.
+    pub fn probe_early(self: &Arc<Self>) {
+        if !self.health.take_probe() {
+            return;
+        }
+        let connection = Arc::clone(self);
+        tokio::spawn(async move {
+            // Answered in order with the keepalives, or never: the reply
+            // channel goes with the session, so this ends with it.
+            if connection.handle.send_ping().await.is_ok() && !connection.is_closed() {
+                connection.health.answered();
+            }
+        });
+    }
+
+    /// Ends this Connection now, for everything on it, instead of waiting
+    /// for the keepalive limit (the user gave up on an unresponsive one).
+    /// Its Terminals see it drop as any other drop.
+    pub async fn disconnect_now(&self) {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            self.handle
+                .disconnect(russh::Disconnect::ByApplication, "", "en"),
+        )
+        .await;
     }
 
     pub(crate) fn file_namespace(&self) -> &str {
@@ -1357,6 +1403,7 @@ impl Connection {
 struct ClientHandler {
     routes: Routes,
     keepalive_samples: Option<watch::Sender<Option<Duration>>>,
+    health: Arc<health::HealthMonitor>,
     agent_forwarding: Option<Arc<AgentForwarding>>,
     endpoint: Arc<Endpoint>,
     host_keys: Arc<HostKeys>,
@@ -1369,9 +1416,14 @@ impl client::Handler for ClientHandler {
     type Error = russh::Error;
 
     fn keepalive_rtt(&mut self, rtt: Duration) {
+        self.health.answered();
         if let Some(samples) = &self.keepalive_samples {
             samples.send_replace(Some(rtt));
         }
+    }
+
+    fn keepalive_sent(&mut self) {
+        self.health.sent();
     }
 
     async fn check_server_key(
