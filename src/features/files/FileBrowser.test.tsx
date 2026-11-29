@@ -56,6 +56,7 @@ const listings: Record<string, Listing> = {
   },
   "/big/sub": { path: "/big/sub", entries: [entry("inner.txt")] },
   "/archive": { path: "/archive", entries: [entry("a.txt"), entry("b.zip")] },
+  "/formats": { path: "/formats", entries: [entry("a.txt"), entry("app.log.gz"), entry("logs.tar.xz")] },
   "/counts": { path: "/counts", entries: [entry(".env"), entry("a.txt"), entry("b.txt")] },
   "/move": { path: "/move", entries: [entry("sub", "dir"), entry("a.txt"), entry("b.txt"), entry("c.txt")] },
   "/move/sub": { path: "/move/sub", entries: [] },
@@ -313,6 +314,47 @@ describe("FileBrowser", () => {
     expect(api.extractArchive).toHaveBeenCalledExactlyOnceWith(1, "/archive", "b.zip");
     expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain("unzip is missing");
     expect(store.getState().error).toBeNull();
+  });
+
+  it("compresses to zip and disables what the Host has no tool for, saying which", async () => {
+    const tools = { tar: true, gzip: true, zip: true, unzip: true, bzip2: true, xz: false, zstd: true, mktemp: true, link: true };
+    const { rows } = await render({ startPath: "/formats", files: { ...api, archiveTools: vi.fn(() => Promise.resolve(tools)) } });
+    const menuItems = async (row: Element) => {
+      await act(async () => row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    };
+    const [text, gz, xz] = rows();
+
+    const extractXz = (await menuItems(xz!)).find((item) => item.textContent?.startsWith("Extract…"))!;
+    expect(extractXz.getAttribute("aria-disabled")).toBe("true");
+    expect(extractXz.textContent).toContain("Needs xz on the server");
+    await act(async () => xz!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+    await act(async () => gz!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => (await menuItems(gz!)).find((item) => item.textContent === "Extract…")!.click());
+    expect(dialog()?.textContent).toContain("a new file named “app.log”");
+    await act(async () => button("Cancel").click());
+
+    await act(async () => text!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => (await menuItems(text!)).find((item) => item.textContent === "Compress…")!.click());
+    const zip = [...dialog()!.querySelectorAll<HTMLElement>('[role="radio"]')].find((radio) => radio.textContent === ".zip")!;
+    await act(async () => zip.click());
+    expect(zip.getAttribute("aria-checked")).toBe("true");
+    await act(async () => type(dialog()!.querySelector<HTMLInputElement>('input[aria-label="Archive name"]')!, "backup"));
+    await act(async () => button("Compress").click());
+    expect(api.compressFiles).toHaveBeenCalledExactlyOnceWith(1, "/formats", ["a.txt"], "backup.zip");
+  });
+
+  it("offers only the archive formats the Host can make", async () => {
+    const tools = { tar: true, gzip: true, zip: false, unzip: true, bzip2: true, xz: true, zstd: true, mktemp: true, link: true };
+    const { rows } = await render({ startPath: "/formats", files: { ...api, archiveTools: vi.fn(() => Promise.resolve(tools)) } });
+    const [text] = rows();
+    await act(async () => text!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    const compress = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Compress…")!;
+    await act(async () => compress.click());
+    const zip = [...dialog()!.querySelectorAll<HTMLElement>('[role="radio"]')].find((radio) => radio.textContent === ".zip")!;
+    expect(zip.hasAttribute("disabled")).toBe(true);
+    expect(dialog()?.textContent).toContain("Needs zip on the server");
   });
 
   it("creates a symbolic link to a row, its target and name filled in and editable", async () => {

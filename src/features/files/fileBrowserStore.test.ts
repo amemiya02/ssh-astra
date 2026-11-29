@@ -127,6 +127,31 @@ describe("fileBrowserStore", () => {
     });
   });
 
+  it("learns the Host's archive tools once open, and forgets them when the session closes", async () => {
+    const tools = {
+      tar: true, gzip: true, zip: false, unzip: true, bzip2: true, xz: true, zstd: false, mktemp: true, link: true,
+    };
+    const { api, store } = await connected({ archiveTools: vi.fn(() => Promise.resolve(tools)) });
+    await vi.waitFor(() => expect(store.getState().archiveTools).toEqual(tools));
+    expect(api.archiveTools).toHaveBeenCalledWith(7);
+    store.getState().disconnect();
+    expect(store.getState().archiveTools).toBeNull();
+
+    // Unknown when the probe fails or the file system runs no commands.
+    const failing = await connected({ archiveTools: vi.fn(() => Promise.reject(new Error("exec failed"))) });
+    await vi.waitFor(() => expect(failing.api.archiveTools).toHaveBeenCalled());
+    expect(failing.store.getState().archiveTools).toBeNull();
+    const archiveTools = vi.fn(() => Promise.resolve(tools));
+    const limited = await connected({
+      archiveTools,
+      fileCapabilities: vi.fn(() => Promise.resolve({
+        rename: false, permissions: false, search: false, archive: false, resume: false, packed: false, environment: false,
+      })),
+    });
+    expect(archiveTools).not.toHaveBeenCalled();
+    expect(limited.store.getState().archiveTools).toBeNull();
+  });
+
   it("asks the open session for owner names and free space, and shows them unknown when it cannot say", async () => {
     const fileProperties = vi.fn(() => Promise.resolve({ owner: "root", group: "staff", disk: { total: 100, available: 40 } }));
     const { store } = await connected({ fileProperties });

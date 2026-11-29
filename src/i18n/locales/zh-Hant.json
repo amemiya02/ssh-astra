@@ -1305,12 +1305,15 @@
       "compressAction": "壓縮…",
       "extractAction": "解壓縮…",
       "compressTitle": "壓縮所選項目",
-      "compressDescription": "將在目前資料夾內建立擴展名為 .tar.gz 的壓縮檔。",
+      "compressDescription": "將在目前資料夾內建立 .tar.gz 或 .zip 壓縮檔。",
       "name": "壓縮檔名稱",
       "compress": "壓縮",
       "extractTitle": "解壓縮「{{name}}」",
       "extractDescription": "內容將解壓縮到名為「{{folder}}」的新資料夾。",
-      "extract": "解壓縮"
+      "extract": "解壓縮",
+      "extractFileDescription": "將解壓縮為名為「{{file}}」的新檔案。",
+      "format": "壓縮格式",
+      "needsTool": "伺服器上缺少 {{tool}}"
     },
     "nameProblem": {
       "slash": "名稱不能包含「/」。",

@@ -496,6 +496,7 @@ pub fn run() {
             commands::files::files_create_symlink,
             commands::files::files_compress,
             commands::files::files_extract_archive,
+            commands::files::files_archive_tools,
             commands::files::files_count,
             commands::files::files_folder_size,
             commands::files::files_checksum,

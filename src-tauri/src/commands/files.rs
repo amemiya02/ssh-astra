@@ -341,7 +341,18 @@ pub async fn files_create_symlink(
     Ok(fs.create_symlink(&target, &link).await?)
 }
 
-/// Archives direct children of a remote directory into a new tar.gz file.
+/// Which archive tools the Host behind an open file system has (probed once
+/// per Connection), so the File panel can disable what it cannot do.
+#[tauri::command]
+pub async fn files_archive_tools(
+    registry: State<'_, FsRegistry>,
+    id: FsId,
+) -> CommandResult<sshastra_core::files::ArchiveTools> {
+    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
+    Ok(fs.archive_tools().await?)
+}
+
+/// Archives direct children of a remote directory into a new tar.gz or zip file.
 #[tauri::command]
 pub async fn files_compress(
     registry: State<'_, FsRegistry>,

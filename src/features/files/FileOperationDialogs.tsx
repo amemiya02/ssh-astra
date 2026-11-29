@@ -20,7 +20,9 @@ import { ElevatedNote } from "./elevated";
 import { FilePropertiesDialog } from "./FilePropertiesDialog";
 import { useElevatedHost } from "./elevated-host";
 import { operationErrorText } from "./fileErrors";
-import { archiveFolderName, nameProblem, octalMode, parseOctalMode } from "./fileList";
+import { compressFormats, compressTools, extractTarget, missingTool, type CompressFormat } from "./archive-formats";
+import { nameProblem, octalMode, parseOctalMode } from "./fileList";
+import { cn } from "@/lib/utils";
 
 /** A file operation waiting for the user in a dialog. Names are entries of the directory shown. */
 export type FileOperation =
@@ -64,12 +66,8 @@ export function FileOperationDialog({
     }
     case "compress":
       return (
-        <NameDialog
-          title={t("files.archive.compressTitle")}
-          description={t("files.archive.compressDescription")}
-          label={t("files.archive.name")}
-          confirmLabel={t("files.archive.compress")}
-          suffix=".tar.gz"
+        <CompressDialog
+          store={store}
           existing={path === operation.directory ? names : []}
           onSubmit={(name) => store.getState().compress(operation.directory, operation.names, name)}
           onClose={onClose}
@@ -219,6 +217,8 @@ function NameDialog({
   confirmLabel,
   suffix,
   existing,
+  extra,
+  blocked = false,
   onSubmit,
   onClose,
 }: {
@@ -228,6 +228,10 @@ function NameDialog({
   confirmLabel?: string;
   suffix?: string;
   existing: readonly string[];
+  /** Shown under the name field. */
+  extra?: ReactNode;
+  /** Keeps the confirm button disabled whatever the name. */
+  blocked?: boolean;
   onSubmit(name: string): Promise<CommandError | null>;
   onClose(): void;
 }) {
@@ -239,7 +243,7 @@ function NameDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (problem === null) void run(() => onSubmit(output));
+    if (problem === null && !blocked) void run(() => onSubmit(output));
   };
 
   return (
@@ -258,12 +262,13 @@ function NameDialog({
         {problem !== null && problem !== "empty" && (
           <p className="text-destructive text-xs">{t(`files.nameProblem.${problem}`, { name: problem === "taken" ? output : name })}</p>
         )}
+        {extra}
         <Failure error={failure} />
         <DialogFooter>
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClose}>
             {t("files.cancel")}
           </Button>
-          <Button type="submit" size="sm" disabled={problem !== null || busy}>
+          <Button type="submit" size="sm" disabled={problem !== null || busy || blocked}>
             {confirmLabel ?? t("files.create")}
           </Button>
         </DialogFooter>
@@ -321,15 +326,65 @@ function SymlinkDialog({
   );
 }
 
+/** Names a new archive and picks its format; a format whose program the Host lacks is disabled with the reason. */
+function CompressDialog({ store, existing, onSubmit, onClose }: {
+  store: FileBrowserStore;
+  existing: readonly string[];
+  onSubmit(name: string): Promise<CommandError | null>;
+  onClose(): void;
+}) {
+  const { t } = useTranslation();
+  const tools = useStore(store, (s) => s.archiveTools);
+  const missing = (format: CompressFormat) => missingTool(compressTools(format), tools);
+  const [chosen, setFormat] = useState<CompressFormat | null>(null);
+  const format = chosen ?? compressFormats.find((choice) => missing(choice) === null) ?? compressFormats[0];
+  const unavailable = compressFormats.filter((choice) => missing(choice) !== null);
+  return (
+    <NameDialog
+      title={t("files.archive.compressTitle")}
+      description={t("files.archive.compressDescription")}
+      label={t("files.archive.name")}
+      confirmLabel={t("files.archive.compress")}
+      suffix={`.${format}`}
+      existing={existing}
+      blocked={missing(format) !== null}
+      extra={(
+        <div className="flex flex-col gap-1.5 text-xs">
+          <div className="flex items-center gap-1" role="radiogroup" aria-label={t("files.archive.format")}>
+            {compressFormats.map((choice) => (
+              <Button key={choice} type="button" variant="outline" size="sm" role="radio" aria-checked={format === choice}
+                disabled={missing(choice) !== null}
+                className={cn("h-7 px-2.5 font-mono text-xs", format === choice ? "bg-accent text-foreground" : "text-muted-foreground")}
+                onClick={() => setFormat(choice)}>
+                .{choice}
+              </Button>
+            ))}
+          </div>
+          {unavailable.map((choice) => (
+            <p key={choice} className="text-muted-foreground">
+              <span className="font-mono">.{choice}</span>: {t("files.archive.needsTool", { tool: missing(choice) })}
+            </p>
+          ))}
+        </div>
+      )}
+      onSubmit={onSubmit}
+      onClose={onClose}
+    />
+  );
+}
+
 function ExtractDialog({
   archive, onSubmit, onClose,
 }: { archive: string; onSubmit(): Promise<CommandError | null>; onClose(): void }) {
   const { t } = useTranslation();
   const { busy, failure, run } = useOperation(onClose);
+  const target = extractTarget(archive);
   return (
     <OperationDialog
       title={t("files.archive.extractTitle", { name: archive })}
-      description={t("files.archive.extractDescription", { folder: archiveFolderName(archive) })}
+      description={target?.kind === "file"
+        ? t("files.archive.extractFileDescription", { file: target.name })
+        : t("files.archive.extractDescription", { folder: target?.name ?? "" })}
       onClose={() => { if (!busy) onClose(); }}
     >
       <Failure error={failure} />

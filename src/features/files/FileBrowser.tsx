@@ -64,7 +64,7 @@ import {
 import { getResolvedShortcuts, useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { matchFileHistoryShortcut, matchFileClipboardShortcut, matchFilePreviewShortcut, matchFileTerminalShortcut, shortcutAriaLabel, shortcutLabel, type ResolvedShortcuts } from "@/features/workspace/shortcuts";
 import type { CommandError } from "@/lib/ipc/connect";
-import type { FileEntry, FilePromise, FsCapabilities } from "@/lib/ipc/files";
+import type { ArchiveTools, FileEntry, FilePromise, FsCapabilities } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import type { TransferHost } from "@/lib/ipc/transfers";
 import { copyTextWithToast } from "@/features/toasts/copyFeedback";
@@ -86,8 +86,8 @@ import { filesSetting } from "./file-prefs";
 import { recentDirectories, recentDirectoriesSetting } from "./recent-directories";
 import type { FileTerminal } from "./terminalPaths";
 import { useNativeFileDrag, type DragOutSource } from "./useNativeFileDrag";
+import { compressFormats, compressTools, extractTarget, missingTool, type ArchiveTool } from "./archive-formats";
 import {
-  archiveFolderName,
   childPath,
   fileIconKind,
   formatPermissions,
@@ -561,6 +561,7 @@ function FileTable({
   const moving = useStore(store, (s) => s.moving);
   const copying = useStore(store, (s) => s.copying);
   const folderSizes = useStore(store, (s) => s.folderSizes);
+  const archiveTools = useStore(store, (s) => s.archiveTools);
   const revealed = useStore(store, (s) =>
     s.revealedName !== null && s.selection.has(s.revealedName) ? s.revealedName : null);
   const canStartMove = enableMove && !moving;
@@ -952,7 +953,8 @@ function FileTable({
                               if (!selection.has(entry.name)) select(entry.name, "only");
                             }}
                             capabilities={capabilities}
-                            canExtract={names.length === 1 && isFileLike(entry) && archiveFolderName(entry.name) !== null}
+                            archiveTools={archiveTools}
+                            canExtract={names.length === 1 && isFileLike(entry) && extractTarget(entry.name) !== null}
                             onOperation={(kind) => {
                               if (kind === "rename") beginRename(entry.name, index);
                               else if (kind === "permissions" || kind === "properties") onOperation({ kind, entry, directory: path });
@@ -1079,6 +1081,7 @@ function FileRow({
   onContextMenu,
   onOperation,
   capabilities,
+  archiveTools,
   canExtract,
   onDownload,
   exchange,
@@ -1114,6 +1117,8 @@ function FileRow({
   onContextMenu(): void;
   onOperation(kind: FileOperation["kind"] | "rename"): void;
   capabilities: FsCapabilities;
+  /** The Host's archive programs; `null` while unknown. */
+  archiveTools: ArchiveTools | null;
   canExtract: boolean;
   onDownload?: () => void;
   exchange?: FileExchange;
@@ -1309,15 +1314,21 @@ function FileRow({
         <ContextMenuSeparator />
         {exchange?.side !== "local" && capabilities.archive && (
           <>
-            <ContextMenuItem onSelect={() => onOperation("compress")}>
-              <FileArchive />
-              {t("files.archive.compressAction")}
-            </ContextMenuItem>
+            <ArchiveMenuItem
+              icon={<FileArchive />}
+              label={t("files.archive.compressAction")}
+              // Unavailable only when no format can be made; the dialog names what each one lacks.
+              missing={compressFormats.every((format) => missingTool(compressTools(format), archiveTools) !== null)
+                ? missingTool(compressTools(compressFormats[0]), archiveTools) : null}
+              onSelect={() => onOperation("compress")}
+            />
             {canExtract && (
-              <ContextMenuItem onSelect={() => onOperation("extract")}>
-                <FolderOpen />
-                {t("files.archive.extractAction")}
-              </ContextMenuItem>
+              <ArchiveMenuItem
+                icon={<FolderOpen />}
+                label={t("files.archive.extractAction")}
+                missing={missingTool(extractTarget(entry.name)?.tools ?? [], archiveTools)}
+                onSelect={() => onOperation("extract")}
+              />
             )}
           </>
         )}
@@ -1408,5 +1419,24 @@ function RecentDirectories({ hostId, path, onNavigate }: { hostId: HostId; path:
           ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** An archive operation in the row menu, disabled with the program the Host lacks for it. */
+function ArchiveMenuItem({ icon, label, missing, onSelect }: {
+  icon: ReactNode;
+  label: string;
+  missing: ArchiveTool | null;
+  onSelect(): void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ContextMenuItem disabled={missing !== null} onSelect={onSelect}>
+      {icon}
+      {label}
+      {missing !== null && (
+        <span className="ml-auto pl-3 text-muted-foreground text-xs">{t("files.archive.needsTool", { tool: missing })}</span>
+      )}
+    </ContextMenuItem>
   );
 }

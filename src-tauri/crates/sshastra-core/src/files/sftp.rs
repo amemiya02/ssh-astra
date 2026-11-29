@@ -16,13 +16,13 @@ use tokio::sync::{oneshot, OnceCell};
 use tokio::task::JoinSet;
 
 use super::{
-    cancellable_scan, join, properties, publish_by_plain_rename, sum_folder, DiskSpace,
-    FileChecksum, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities, FsError,
-    FsResult, KeptMetadata, NameMatch, NameSearchMode, NameSearchResult, OwnerNames, PackedKeep,
-    PackedRead, PackedWrite, RemoteFs, SftpMux,
+    cancellable_scan, join, properties, publish_by_plain_rename, sum_folder, ArchiveTools,
+    DiskSpace, FileChecksum, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities,
+    FsError, FsResult, KeptMetadata, NameMatch, NameSearchMode, NameSearchResult, OwnerNames,
+    PackedKeep, PackedRead, PackedWrite, RemoteFs, SftpMux,
 };
 use crate::agent::{CurrentFile, DirectoryRead, FILE_BYTE_LIMIT, PREVIEW_BYTE_LIMIT};
-use crate::ssh::{BoxFuture, Connection};
+use crate::ssh::{BoxFuture, Connection, ExecError};
 
 /// Seconds to wait for each SFTP reply; slow links list big directories.
 const REQUEST_TIMEOUT_SECS: u64 = 30;
@@ -1108,6 +1108,22 @@ impl RemoteFs for SftpFs {
             names,
             archive,
         ))
+    }
+
+    fn archive_tools(&self) -> BoxFuture<'_, FsResult<ArchiveTools>> {
+        if self.is_elevated() {
+            return Box::pin(async { Err(FsError::ArchiveUnavailable) });
+        }
+        Box::pin(async move {
+            self.connection
+                .archive_tools()
+                .await
+                .copied()
+                .map_err(|error| match error {
+                    ExecError::TimedOut => FsError::CommandTimedOut,
+                    error => FsError::ArchiveFailed(error.to_string()),
+                })
+        })
     }
 
     fn extract_archive<'a>(
