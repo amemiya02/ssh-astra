@@ -4,7 +4,8 @@
 //! Each [`Transfer`] is one item the user dropped or picked. At most
 //! [`TransferQueue::set_concurrency`] transfers run at once (the rest wait,
 //! in line; [`TransferQueue::move_queued`] reorders the line). Inside a folder's transfer, up to that many of its files copy
-//! at once, fewer when the server limits open handles.
+//! at once, fewer when the server limits open handles. Every byte they move
+//! draws on one shared speed limit ([`TransferQueue::set_speed_limit`]).
 //! Every change goes to the listener as a whole [`Transfer`]; byte progress
 //! is throttled to one update per transfer every [`PROGRESS_INTERVAL`].
 
@@ -30,6 +31,9 @@ use crate::{
 };
 
 mod packed;
+mod speed_limit;
+
+use speed_limit::SpeedLimit;
 
 /// The most often a running transfer reports its byte progress.
 pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -73,6 +77,9 @@ pub struct TransferSettings {
     /// What to do with a file that already exists at the destination
     /// without asking.
     pub conflict_answer: ConflictDefault,
+    /// The most bytes per second all running transfers move together; 0 is
+    /// no limit.
+    pub speed_limit: u64,
 }
 
 impl Default for TransferSettings {
@@ -84,6 +91,7 @@ impl Default for TransferSettings {
             keep_metadata: true,
             skip_identical: true,
             conflict_answer: ConflictDefault::Ask,
+            speed_limit: 0,
         }
     }
 }
@@ -447,6 +455,8 @@ struct Inner {
     /// Held while a conflict question is open, so the user gets one at a time.
     asking: tokio::sync::Mutex<()>,
     stages: StageSlots,
+    /// [`TransferSettings::speed_limit`], shared by every running transfer.
+    limit: SpeedLimit,
     /// The runtime of the latest enqueue call.
     runtime: Mutex<Option<tokio::runtime::Handle>>,
     /// Hears the [`AfterQueue`] action once it is due ([`TransferQueue::on_after_queue`]).
@@ -691,6 +701,7 @@ impl TransferQueue {
                 }),
                 asking: tokio::sync::Mutex::new(()),
                 stages: StageSlots::default(),
+                limit: SpeedLimit::new(),
                 runtime: Mutex::new(None),
                 after_queue: Mutex::new(None),
             }),
@@ -762,6 +773,12 @@ impl TransferQueue {
     pub fn set_concurrency(&self, n: usize) {
         self.inner.lock().concurrency = n.max(1);
         self.inner.pump();
+    }
+
+    /// The most bytes per second all running transfers move together; 0 is
+    /// no limit. Applies to running transfers at once.
+    pub fn set_speed_limit(&self, bytes_per_second: u64) {
+        self.inner.limit.set(bytes_per_second);
     }
 
     /// Whether a folder with many files may move as one archive stream.
@@ -1914,6 +1931,7 @@ impl Inner {
                 let want = remaining.min(CHUNK as u64) as usize;
                 // An in-place overwrite has no staging file. Once started,
                 // finish that file before honoring a pause.
+                let want = self.limit.step(want);
                 let n = interruptible(control, !unprotected, async {
                     reader
                         .read(&mut buf[..want])
@@ -1925,6 +1943,7 @@ impl Inner {
                     break;
                 }
                 remaining -= n as u64;
+                self.throttle(id, control, !unprotected, n).await?;
                 interruptible(control, false, async {
                     writer
                         .write_all(&buf[..n])
@@ -2069,6 +2088,27 @@ impl Inner {
         if changed {
             self.publish();
         }
+    }
+
+    /// Waits until the speed limit has paid for `bytes` transfer `id` read
+    /// (at most [`SpeedLimit::step`] at a time) before they are written on.
+    /// Waiting for the limit is no stall.
+    async fn throttle(
+        &self,
+        id: TransferId,
+        control: &mut watch::Receiver<Control>,
+        pausable: bool,
+        bytes: usize,
+    ) -> Result<(), Stop> {
+        if !self.limit.limited() {
+            return Ok(());
+        }
+        let _waiting = self.quiet(id);
+        interruptible(control, pausable, async {
+            self.limit.acquire(bytes).await;
+            Ok::<_, FsError>(())
+        })
+        .await
     }
 
     /// Marks a wait that moves nothing and is no stall (another transfer's

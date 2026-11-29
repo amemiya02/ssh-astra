@@ -282,9 +282,10 @@ impl Inner {
                 let mut contents = reader.contents(size);
                 let mut copied = 0;
                 loop {
+                    let want = self.limit.step(CHUNK);
                     let n = interruptible(control, true, async {
                         contents
-                            .read(&mut buf)
+                            .read(&mut buf[..want])
                             .await
                             .map_err(|e| FsError::ArchiveFailed(e.to_string()))
                     })
@@ -292,6 +293,7 @@ impl Inner {
                     if n == 0 {
                         break;
                     }
+                    self.throttle(id, control, true, n).await?;
                     interruptible(control, true, async {
                         writer
                             .write_all(&buf[..n])
@@ -430,6 +432,7 @@ impl Inner {
             let mut remaining = stat.size;
             while remaining > 0 {
                 let want = remaining.min(CHUNK as u64) as usize;
+                let want = self.limit.step(want);
                 let n = interruptible(control, true, async {
                     reader
                         .read(&mut buf[..want])
@@ -445,6 +448,7 @@ impl Inner {
                     ))
                     .into());
                 }
+                self.throttle(id, control, true, n).await?;
                 interruptible(control, true, put(&mut archive, &buf[..n])).await?;
                 remaining -= n as u64;
                 self.progress(id, &item.rel, n as u64);
