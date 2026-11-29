@@ -5,7 +5,7 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
-use sshastra_core::files::{self, FsError, RemoteFs, SftpFs};
+use sshastra_core::files::{self, FsError, FsRegistry, RemoteFs, SftpFs};
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::ssh::{
@@ -123,9 +123,7 @@ async fn elevated(
     };
     let prompter = Answers::new(login, answers);
     let (connection, dir) = connect(sshd, user, Arc::clone(&prompter)).await;
-    let fs = connection
-        .open_elevated_sftp("elevated", prompter.as_ref())
-        .await;
+    let fs = connection.open_elevated_sftp(prompter.as_ref()).await;
     (fs, prompter, connection, dir)
 }
 
@@ -306,4 +304,25 @@ async fn agent_access_never_uses_an_open_elevated_session() {
         sshd.run_as_root("test -e /root/agent.txt || echo absent"),
         "absent\n"
     );
+}
+
+/// Only a session the File panel opened elevated is handed out as one, so
+/// nothing (a transfer, an edit) can claim elevation it does not hold.
+#[tokio::test]
+async fn the_registry_hands_out_only_elevated_sessions_as_elevated() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, _prompter, connection, _dir) = elevated(&sshd, NOPASSWD_USER, &[]).await;
+    let registry = FsRegistry::default();
+    let plain = registry.insert(Arc::new(connection.open_sftp().await.unwrap()));
+    let sudo = registry.insert_elevated(Arc::new(fs.unwrap()));
+    assert!(registry.elevated(plain).is_none());
+    let session = registry.elevated(sudo).expect("the elevated session");
+    assert_eq!(
+        read(session.as_ref(), "/root/secret.txt").await,
+        "root only\n"
+    );
+    registry.remove(sudo);
+    assert!(registry.elevated(sudo).is_none());
 }

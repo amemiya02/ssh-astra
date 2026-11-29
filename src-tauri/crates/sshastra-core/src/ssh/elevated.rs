@@ -163,9 +163,9 @@ impl Connection {
     /// ConnectionManager: it belongs to its caller alone.
     pub async fn open_elevated_sftp(
         self: &Arc<Self>,
-        host: &str,
         prompter: &dyn Prompter,
     ) -> Result<SftpFs, FsError> {
+        let host = self.endpoint.address.as_str();
         let probe = self.probe_elevation().await;
         log::info!(
             "elevated files step=probe result={}",

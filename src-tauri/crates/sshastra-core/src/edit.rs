@@ -40,6 +40,9 @@ pub struct EditId(u64);
 pub struct OpenEditOptions<'a> {
     pub allow_binary: bool,
     pub application: Option<&'a Path>,
+    /// Opened from an elevated File panel and uploading through its session
+    /// (ADR 0005): a separate edit from an ordinary one of the same path.
+    pub elevated: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -203,6 +206,7 @@ struct EditTarget {
     fs: Arc<dyn RemoteFs>,
     host_id: HostId,
     remote_path: String,
+    elevated: bool,
     /// Serializes revision checks and writes by edits of the same path. The count also
     /// detects sibling uploads that fall within the server's timestamp resolution.
     writes: AsyncMutex<u64>,
@@ -290,15 +294,19 @@ fn find_open<'a>(
     edits: &'a HashMap<EditId, Edit>,
     host_id: &HostId,
     remote_path: &str,
+    elevated: bool,
 ) -> Option<(EditId, &'a Edit)> {
     edits
         .iter()
-        .find(|(_, edit)| {
-            edit.primary
-                && &edit.target.host_id == host_id
-                && edit.target.remote_path == remote_path
-        })
+        .find(|(_, edit)| edit.primary && edit.target.is(host_id, remote_path, elevated))
         .map(|(id, edit)| (*id, edit))
+}
+
+impl EditTarget {
+    /// The edit's identity: Host, path and whether it runs elevated.
+    fn is(&self, host_id: &HostId, remote_path: &str, elevated: bool) -> bool {
+        &self.host_id == host_id && self.remote_path == remote_path && self.elevated == elevated
+    }
 }
 
 /// Every open remote edit.
@@ -430,7 +438,7 @@ impl RemoteEditor {
         {
             let edits = self.lock();
             subscription.ensure_open()?;
-            if let Some((id, edit)) = find_open(&edits, host_id, remote_path) {
+            if let Some((id, edit)) = find_open(&edits, host_id, remote_path, options.elevated) {
                 return self.reopen(id, edit, options.application, subscription);
             }
         }
@@ -440,13 +448,14 @@ impl RemoteEditor {
         let target = self
             .lock()
             .values()
-            .find(|edit| &edit.target.host_id == host_id && edit.target.remote_path == remote_path)
+            .find(|edit| edit.target.is(host_id, remote_path, options.elevated))
             .map(|edit| Arc::clone(&edit.target))
             .unwrap_or_else(|| {
                 Arc::new(EditTarget {
                     fs,
                     host_id: host_id.clone(),
                     remote_path: remote_path.to_owned(),
+                    elevated: options.elevated,
                     writes: AsyncMutex::new(0),
                 })
             });
@@ -455,7 +464,7 @@ impl RemoteEditor {
         // Another Window may have finished opening the same file while this one was downloading it.
         let mut edits = self.lock();
         subscription.ensure_open()?;
-        if let Some((id, edit)) = find_open(&edits, host_id, remote_path) {
+        if let Some((id, edit)) = find_open(&edits, host_id, remote_path, options.elevated) {
             return self.reopen(id, edit, options.application, subscription);
         }
         self.register(
@@ -524,6 +533,7 @@ impl RemoteEditor {
         let options = OpenEditOptions {
             allow_binary,
             application,
+            elevated: target.elevated,
         };
         self.register(
             &mut edits,

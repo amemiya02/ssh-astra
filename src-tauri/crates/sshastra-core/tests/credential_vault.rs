@@ -657,7 +657,7 @@ async fn a_sudo_password_reaches_no_file_and_no_vault_entry() {
     let manager = fx.manager(&vault);
     let connection = manager.connect(&host, prompter.clone()).await.unwrap();
     let elevated = connection
-        .open_elevated_sftp(&host.name, prompter.as_ref())
+        .open_elevated_sftp(prompter.as_ref())
         .await
         .unwrap();
     assert!(browse(&elevated, "/root").await.is_ok());

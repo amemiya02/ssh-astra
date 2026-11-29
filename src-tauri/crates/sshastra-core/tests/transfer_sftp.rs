@@ -155,6 +155,7 @@ async fn clipboard_png_is_published_privately_and_never_replaces_an_existing_fil
             id: host.id,
             name: host.name,
             temporary: false,
+            elevated_fs: None,
         },
         open: {
             let remote: Arc<dyn RemoteFs> = fs.clone();
@@ -398,6 +399,7 @@ async fn reconnect_automatically_resumes_an_upload_from_its_partial() {
             id: host.id.clone(),
             name: host.name.clone(),
             temporary: false,
+            elevated_fs: None,
         },
         open,
     };

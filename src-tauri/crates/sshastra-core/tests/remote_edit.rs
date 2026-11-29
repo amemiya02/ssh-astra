@@ -302,6 +302,45 @@ async fn opening_downloads_the_file_and_opens_it_in_the_editor() {
     assert_eq!(*s.opener.opened.lock().unwrap(), [local]);
 }
 
+/// An edit through an elevated File panel's session and an ordinary edit of
+/// the same path are two edits, each uploading through its own session.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_elevated_edit_is_separate_from_an_ordinary_edit_of_the_same_path() {
+    let s = setup();
+    let ordinary = FakeFs::with("/etc/hosts", "user view\n");
+    let elevated = FakeFs::with("/etc/hosts", "root view\n");
+    let host = host();
+    let open = |fs: Arc<FakeFs>, elevated: bool| {
+        s.editor.open_with(
+            fs,
+            &host,
+            "/etc/hosts",
+            OpenEditOptions {
+                elevated,
+                ..OpenEditOptions::default()
+            },
+            |_| {},
+        )
+    };
+    let plain = open(ordinary.clone(), false).await.unwrap().id;
+    let sudo = open(elevated.clone(), true).await.unwrap().id;
+    assert_ne!(plain, sudo);
+    assert_eq!(open(elevated.clone(), true).await.unwrap().id, sudo);
+    assert_eq!(open(ordinary, false).await.unwrap().id, plain);
+    let local = s.editor.local_path(sudo).unwrap();
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), "root view\n");
+    assert_ne!(local, s.editor.local_path(plain).unwrap());
+
+    save(&local, "edited as root\n").await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while elevated.contents("/etc/hosts") != "edited as root\n" {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the elevated edit uploads through its own session");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn opening_and_reopening_use_the_chosen_application_and_keep_one_temp_file() {
     let s = setup();
