@@ -655,6 +655,38 @@ async fn a_wrong_guess_of_the_servers_symlink_order_still_makes_the_right_link()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_refused_symlink_never_leaves_a_link_at_the_target() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (_manager, _host, connection, _dir) = connect(&sshd).await;
+    let fs = connection.open_sftp().await.unwrap();
+    let root = format!("/home/tester/limited-{}", uuid::Uuid::new_v4());
+    fs.create_dir(&root).await.unwrap();
+    let existing = files::join(&root, "target.txt");
+    fs.write_file(&existing, b"x").await.unwrap();
+    let missing = files::join(&root, "job");
+    // The link's folder is missing, so the server refuses either order.
+    let link = files::join(&root, "nodir/x");
+    for order in [SymlinkOrder::TargetFirst, SymlinkOrder::LinkFirst] {
+        for target in [missing.as_str(), existing.as_str()] {
+            assert!(
+                fs.create_symlink_in_order(order, target, &link)
+                    .await
+                    .is_err(),
+                "{order:?} {target}"
+            );
+        }
+    }
+    assert_eq!(
+        names(&fs.list_dir(&root).await.unwrap()),
+        ["target.txt"],
+        "nothing made at either target"
+    );
+    assert_eq!(fs.read_file(&existing).await.unwrap(), b"x");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn renaming_moves_an_entry_but_never_over_another() {
     let Some(backends) = backends().await else {
         return;
