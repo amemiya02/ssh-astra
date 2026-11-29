@@ -16,10 +16,12 @@ use sshastra_core::files::browse;
 use sshastra_core::hosts::{Host, HostAuth, HostDraft, HostId, HostStore};
 use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::settings::SettingsStore;
+use sshastra_core::snippets::SnippetStore;
 use sshastra_core::ssh::{
     BoxFuture, ConnectError, ConnectionManager, HostKeyDecision, HostKeyPrompt, PassphrasePrompt,
     PasswordPrompt, Prompter, QuickConnectTarget, Secret,
 };
+use sshastra_core::sync::{container, Snapshot, Stamp, SyncDocument};
 use support::{Service, Sshd};
 
 /// Trusts host keys and answers password / passphrase prompts from a script,
@@ -522,13 +524,43 @@ async fn saved_credentials_never_reach_sshastras_own_files() {
         .set("appearance", serde_json::json!({ "theme": "dark" }))
         .unwrap();
 
+    // A Backup of everything, written next to the stores, and its decrypted payload.
+    let snippets = SnippetStore::open(fx.path().join("snippets.json")).unwrap();
+    let document = SyncDocument::build(
+        Snapshot {
+            groups: store.groups(),
+            hosts: store.list(),
+            snippets: snippets.list(),
+            settings: settings.sections(),
+        },
+        &Stamp {
+            at: 1,
+            by: "test".into(),
+        },
+    );
+    let backup_passphrase = "the Backup passphrase";
+    let backup = container::seal(backup_passphrase, &document.to_json()).unwrap();
+    std::fs::write(fx.path().join("all.sshastra-backup"), &backup).unwrap();
+    let payload = container::open(backup_passphrase, &backup).unwrap();
+    let payload = String::from_utf8_lossy(&payload);
+    assert!(
+        payload.contains(&password_host.name),
+        "the Backup holds the Hosts"
+    );
+    for secret in [sshd.password, support::KEY_PASSPHRASE, backup_passphrase] {
+        assert!(
+            !payload.contains(secret),
+            "the Backup contains a credential"
+        );
+    }
+
     let files = files_under(&fx.path());
-    for name in ["hosts.json", "settings.json"] {
+    for name in ["hosts.json", "settings.json", "all.sshastra-backup"] {
         assert!(files.iter().any(|f| f.ends_with(name)), "{files:?}");
     }
     for file in files {
         let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
-        for secret in [sshd.password, support::KEY_PASSPHRASE] {
+        for secret in [sshd.password, support::KEY_PASSPHRASE, backup_passphrase] {
             assert!(
                 !text.contains(secret),
                 "{} contains a credential",

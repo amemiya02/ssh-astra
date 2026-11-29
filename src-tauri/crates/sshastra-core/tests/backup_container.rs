@@ -85,7 +85,14 @@ fn a_changed_salt_or_nonce_fails_authentication() {
 fn changed_key_derivation_parameters_are_refused_before_deriving() {
     // Memory, iterations and lanes; a smaller value would be cheaper to attack,
     // a larger one would make the reader spend unbounded memory or time.
-    for (offset, value) in [(11, 1024u32), (11, u32::MAX), (15, 1), (15, 1000), (19, 1), (19, 64)] {
+    for (offset, value) in [
+        (11, 1024u32),
+        (11, u32::MAX),
+        (15, 1),
+        (15, 1000),
+        (19, 1),
+        (19, 64),
+    ] {
         let mut file = sealed(b"x");
         file[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         assert!(

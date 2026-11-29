@@ -3,3 +3,14 @@
 //! portable, and restoring a Backup.
 
 pub mod container;
+pub mod document;
+pub mod merge;
+pub mod portability;
+pub mod restore;
+
+pub use document::{
+    DocumentError, Item, ItemKey, ItemKind, Snapshot, Stamp, SyncDocument, SyncedData, Tombstone,
+};
+pub use merge::{merge, Base, Conflict, ConflictReason, MergeOutcome, Notice, RepairProblem};
+pub use portability::Portability;
+pub use restore::{NameClash, RestoreChoices, RestoreMode, RestorePreview};
