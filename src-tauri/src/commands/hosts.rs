@@ -12,8 +12,9 @@ use sshastra_core::host_import::{
 };
 use sshastra_core::hosts::{
     Bookmark, Group, GroupDefaults, GroupId, Host, HostDraft, HostId, HostStore, HostTagChange,
-    HostTreeView, ImportReport, ImportSummary, ResolvedHost,
+    HostTreeView, ImportChoices, ImportPreview, ImportReport, ImportSummary, ResolvedHost,
 };
+use sshastra_core::ssh_config::UserConfig;
 use sshastra_core::terminal::{CommandHistory, TerminalRegistry};
 use tauri::{ipc::Channel, State, WebviewWindow};
 use tokio::sync::watch;
@@ -36,6 +37,20 @@ pub struct HostsState {
     open_ssh: Arc<OpenSshSync>,
     approvals: Arc<Mutex<HashMap<HostId, watch::Sender<()>>>>,
     sync: SyncTouch,
+    imports: Arc<Mutex<PendingImports>>,
+}
+
+/// Each Window's import preview waiting for the user's choices: the parsed
+/// source, so that the commit saves exactly what the preview showed.
+#[derive(Default)]
+struct PendingImports {
+    next: u64,
+    by_window: HashMap<String, (u64, ParsedSource)>,
+}
+
+enum ParsedSource {
+    Parsed(ParsedConfig),
+    OpenSsh(UserConfig),
 }
 
 #[derive(Clone, Serialize)]
@@ -58,6 +73,7 @@ impl HostsState {
             open_ssh: Arc::new(open_ssh),
             approvals: Arc::default(),
             sync: SyncTouch::default(),
+            imports: Arc::default(),
         }
     }
 
@@ -135,6 +151,7 @@ impl HostsState {
     }
 
     pub(crate) fn unwatch(&self, label: &str) {
+        self.forget_import(label);
         self.changes.unsubscribe(label);
         self.open_ssh.forget_preview(label);
     }
@@ -439,35 +456,89 @@ pub enum HostImportSource {
     Securecrt { path: PathBuf },
 }
 
-/// Reads the selected source, then saves its parsed Hosts in one import.
-#[tauri::command]
-pub async fn hosts_import_source(
-    hosts: State<'_, HostsState>,
-    source: HostImportSource,
-) -> CommandResult<SourceImportResult> {
-    let state = hosts.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || import_source(&state, source))
-        .await
-        .map_err(std::io::Error::other)?
+/// A parsed import source waiting for the user's choices.
+#[derive(Serialize)]
+pub struct SourcePreview {
+    /// Names this preview to [`hosts_import_commit`].
+    id: u64,
+    #[serde(flatten)]
+    preview: ImportPreview,
 }
 
-fn import_source(
-    hosts: &HostsState,
-    source: HostImportSource,
-) -> CommandResult<SourceImportResult> {
-    if matches!(source, HostImportSource::SshConfig) {
-        let config = hosts.open_ssh().read_user_config()?;
-        return hosts.edit(|store| {
-            let report = store.import_open_ssh(config)?;
-            Ok(SourceImportResult {
-                tree: store.view(),
-                report,
+impl HostsState {
+    fn hold_import(&self, window: &str, parsed: ParsedSource) -> CommandResult<SourcePreview> {
+        let preview = self.with(|store| {
+            Ok(match &parsed {
+                ParsedSource::Parsed(parsed) => store.preview_import(parsed),
+                ParsedSource::OpenSsh(user) => store.preview_open_ssh(user),
             })
-        });
+        })?;
+        let mut imports = self.imports.lock().unwrap_or_else(|p| p.into_inner());
+        imports.next += 1;
+        let id = imports.next;
+        imports.by_window.insert(window.to_owned(), (id, parsed));
+        Ok(SourcePreview { id, preview })
     }
-    let parsed = read_import_source(source)?;
+
+    fn take_import(&self, window: &str, id: u64) -> CommandResult<ParsedSource> {
+        let mut imports = self.imports.lock().unwrap_or_else(|p| p.into_inner());
+        match imports.by_window.remove(window) {
+            Some((held, parsed)) if held == id => Ok(parsed),
+            Some(other) => {
+                imports.by_window.insert(window.to_owned(), other);
+                Err(CommandError::import_preview_expired())
+            }
+            None => Err(CommandError::import_preview_expired()),
+        }
+    }
+
+    fn forget_import(&self, window: &str) {
+        self.imports
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .by_window
+            .remove(window);
+    }
+}
+
+/// Reads and parses the selected source and returns what it offers. Nothing
+/// is saved until [`hosts_import_commit`]; a newer preview in the same Window
+/// replaces this one.
+#[tauri::command]
+pub async fn hosts_import_preview(
+    window: WebviewWindow,
+    hosts: State<'_, HostsState>,
+    source: HostImportSource,
+) -> CommandResult<SourcePreview> {
+    let state = hosts.inner().clone();
+    let label = window.label().to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let parsed = match source {
+            HostImportSource::SshConfig => {
+                ParsedSource::OpenSsh(state.open_ssh().read_user_config()?)
+            }
+            source => ParsedSource::Parsed(read_import_source(source)?),
+        };
+        state.hold_import(&label, parsed)
+    })
+    .await
+    .map_err(std::io::Error::other)?
+}
+
+/// Saves the entries of preview `id` that `choices` checks, in one import.
+#[tauri::command]
+pub fn hosts_import_commit(
+    window: WebviewWindow,
+    hosts: State<'_, HostsState>,
+    id: u64,
+    choices: ImportChoices,
+) -> CommandResult<SourceImportResult> {
+    let parsed = hosts.take_import(window.label(), id)?;
     hosts.edit(|store| {
-        let report = store.import_config(parsed)?;
+        let report = match parsed {
+            ParsedSource::Parsed(parsed) => store.import_chosen(parsed, &choices)?,
+            ParsedSource::OpenSsh(user) => store.import_open_ssh_chosen(user, &choices)?,
+        };
         Ok(SourceImportResult {
             tree: store.view(),
             report,
@@ -475,9 +546,15 @@ fn import_source(
     })
 }
 
+/// Drops the Window's import preview without saving anything.
+#[tauri::command]
+pub fn hosts_import_cancel(window: WebviewWindow, hosts: State<'_, HostsState>) {
+    hosts.forget_import(window.label());
+}
+
 fn read_import_source(source: HostImportSource) -> std::io::Result<ParsedConfig> {
     match source {
-        HostImportSource::SshConfig => unreachable!("handled by the user config import"),
+        HostImportSource::SshConfig => unreachable!("read as the user config"),
         HostImportSource::Csv { path } => {
             std::fs::read_to_string(path).map(|text| parse_csv(&text))
         }
@@ -554,6 +631,49 @@ pub(super) fn local_username() -> String {
 mod source_import_tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_window_commits_only_its_latest_preview_and_only_once() {
+        use super::super::ssh_config_export::OpenSshSettings;
+        use sshastra_core::ssh::ConnectionSettings;
+
+        let home = tempfile::tempdir().unwrap();
+        let sync = OpenSshSync::new(
+            None,
+            OpenSshSettings::default(),
+            ConnectionSettings::default(),
+            Arc::default(),
+        );
+        let path = home.path().join("hosts.json");
+        let hosts = HostsState::new(Ok(HostStore::open(&path).unwrap()), sync);
+        let csv = |name: &str| {
+            parse_csv(&format!(
+                "Name,Address,Username\n{name},a.example.test,ops\n"
+            ))
+        };
+        let first = hosts
+            .hold_import("main", ParsedSource::Parsed(csv("first")))
+            .unwrap();
+        let other = hosts
+            .hold_import("other", ParsedSource::Parsed(csv("other")))
+            .unwrap();
+        let second = hosts
+            .hold_import("main", ParsedSource::Parsed(csv("second")))
+            .unwrap();
+        assert_eq!(second.preview.hosts[0].name, "second");
+
+        let expired = |result: CommandResult<ParsedSource>| {
+            serde_json::to_value(result.err().unwrap()).unwrap()["kind"] == "importPreviewExpired"
+        };
+        assert!(expired(hosts.take_import("main", first.id)));
+        assert!(expired(hosts.take_import("main", other.id)));
+        assert!(hosts.take_import("main", second.id).is_ok());
+        assert!(expired(hosts.take_import("main", second.id)));
+
+        hosts.unwatch("other");
+        assert!(expired(hosts.take_import("other", other.id)));
+        assert!(hosts.with(|store| Ok(store.list().is_empty())).unwrap());
+    }
 
     #[test]
     #[cfg(unix)]

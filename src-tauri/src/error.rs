@@ -79,6 +79,11 @@ impl CommandError {
         Self::new("configChanged", "the OpenSSH Include approval has expired")
     }
 
+    /// The import preview being committed is no longer the Window's latest.
+    pub fn import_preview_expired() -> Self {
+        Self::new("importPreviewExpired", "the import preview has expired")
+    }
+
     pub fn open_ssh_read_changed() -> Self {
         Self::new("readReviewChanged", "the OpenSSH import review has changed")
     }
