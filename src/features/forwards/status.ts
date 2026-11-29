@@ -13,6 +13,23 @@ export function forwardStatusText(rule: PortForward, t: TFunction, privacyMode =
   return t(forwardKind(rule.type).status, { from, to: to ?? "" });
 }
 
+/**
+ * The status bar's Port forwards segment: running and waiting (on-demand, no Connection) rules
+ * counted apart, each worded in the title; `null` when there are none.
+ */
+export function forwardsSegment(running: string[], waiting: string[], t: TFunction): { text: string; title: string } | null {
+  if (running.length === 0 && waiting.length === 0) return null;
+  const text = [
+    running.length > 0 ? t("status.forwardsCount", { count: running.length }) : null,
+    waiting.length > 0 ? t("status.forwardsWaitingCount", { count: waiting.length }) : null,
+  ].filter((part) => part !== null).join(" · ");
+  const title = [
+    running.length > 0 ? t("status.forwards", { list: running.join(", ") }) : null,
+    waiting.length > 0 ? t("status.forwardsWaiting", { list: waiting.join(", ") }) : null,
+  ].filter((part) => part !== null).join("\n");
+  return { text, title };
+}
+
 /** A running Port forward with the Host and saved rule it belongs to, and the port it listens on. */
 export interface RunningRule {
   host: Host;
@@ -20,12 +37,12 @@ export interface RunningRule {
   port: number;
 }
 
-/** Running forwards whose Host and rule are still saved, in the order given. */
+/** Running (or waiting) forwards whose Host and rule are still saved, in the order given. */
 export function runningRules(running: ForwardEvent[], hosts: Host[]): RunningRule[] {
   return running.flatMap((event) => {
     const host = hosts.find((h) => h.id === event.hostId);
     const rule = host?.forwards.find((f) => f.id === event.forwardId);
-    const port = event.status.state === "running" ? event.status.port : rule?.bindPort;
+    const port = event.status.state === "running" || event.status.state === "waiting" ? event.status.port : rule?.bindPort;
     return host && rule && port !== undefined ? [{ host, rule, port }] : [];
   });
 }

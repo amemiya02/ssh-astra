@@ -247,6 +247,7 @@ fn tunnels(value: Option<&Value>) -> (Vec<ForwardDraft>, bool) {
                     .unwrap_or_default()
                     .to_owned(),
                 auto_start: true,
+                on_demand: false,
                 kind,
             }),
             None => unmapped = true,

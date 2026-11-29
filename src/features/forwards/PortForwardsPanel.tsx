@@ -17,6 +17,7 @@ import type { ForwardId, ForwardStatus, ListeningPort, PortForward } from "@/lib
 import type { Host } from "@/lib/ipc/hosts";
 import { cn } from "@/lib/utils";
 import {
+  canBeOnDemand,
   defaultBindAddress,
   describeForward,
   emptyForwardForm,
@@ -254,8 +255,8 @@ interface ForwardRowProps {
 function ForwardRow({ rule, status, starting, startError, onStart, onStop, onEdit, onDelete }: ForwardRowProps) {
   const { t } = useTranslation();
   const privacy = usePrivacy();
-  // While it runs, the port it listens on (an automatic one's actual port); copied unhidden.
-  const runningPort = status.state === "running" ? status.port : undefined;
+  // While it listens (running, or waiting on demand), its port (an automatic one's actual port); copied unhidden.
+  const runningPort = status.state === "running" || status.state === "waiting" ? status.port : undefined;
   const { from, to } = describeForward(rule, privacy.privacyMode, listenPortText(rule, t, runningPort));
   const listening = runningPort === undefined ? null : hostPort(shownBindAddress(rule.bindAddress), runningPort);
   const label = privacy.text(rule.label);
@@ -267,6 +268,9 @@ function ForwardRow({ rule, status, starting, startError, onStart, onStop, onEdi
     { type: "item", label: t("forwards.delete"), icon: <Trash2 />, destructive: true, onSelect: onDelete },
   ];
   const failure = status.state === "failed" ? privacy.text(failureText(t, status.reason, startError)) : null;
+  const waitingError = status.state === "waiting" && status.lastError
+    ? privacy.text(t("forwards.waitingError", { reason: status.lastError }))
+    : null;
 
   return (
     <RowContextMenu entries={entries}>
@@ -277,6 +281,7 @@ function ForwardRow({ rule, status, starting, startError, onStart, onStop, onEdi
             <div className="flex items-baseline gap-2">
               <span className="truncate font-medium">{label || t(`forwards.kinds.${rule.type}`)}</span>
               <span className="text-muted-foreground shrink-0 text-xs">{t(`forwards.status.${state}`)}</span>
+              {rule.onDemand && <span className="text-muted-foreground shrink-0 text-xs">{t("forwards.onDemandBadge")}</span>}
               {rule.autoStart && <span className="text-muted-foreground shrink-0 text-xs">{t("forwards.autoStartBadge")}</span>}
             </div>
             <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
@@ -299,7 +304,7 @@ function ForwardRow({ rule, status, starting, startError, onStart, onStop, onEdi
               )}
             </div>
           </div>
-          {status.state === "running" ? (
+          {status.state === "running" || status.state === "waiting" ? (
             <Button variant="outline" size="xs" onClick={onStop}>
               {t("forwards.stop")}
             </Button>
@@ -310,6 +315,9 @@ function ForwardRow({ rule, status, starting, startError, onStart, onStop, onEdi
           )}
           <RowMoreMenu entries={entries} label={t("forwards.moreActions", { name })} />
         </div>
+        {waitingError && (
+          <p className="text-muted-foreground mt-1.5 pl-5 text-xs break-words">{waitingError}</p>
+        )}
         {failure && (
           <div role="alert" className="mt-1.5 flex items-start gap-2 pl-5">
             <p className="text-destructive min-w-0 flex-1 text-xs break-words">{failure}</p>
@@ -331,7 +339,10 @@ function failureText(t: TFunction, reason: string, error?: CommandError): string
   return reason;
 }
 
-/** Green while running (it holds a live Connection), red when failed, hollow when stopped. */
+/**
+ * Green while running (it holds a live Connection), a green ring while waiting on demand (listening,
+ * no Connection), red when failed, hollow when stopped.
+ */
 function StateDot({ state }: { state: ForwardStatus["state"] | "starting" }) {
   return (
     <span
@@ -339,6 +350,7 @@ function StateDot({ state }: { state: ForwardStatus["state"] | "starting" }) {
       className={cn(
         "size-2 shrink-0 rounded-full",
         state === "running" && "bg-success",
+        state === "waiting" && "border-success border",
         state === "starting" && "bg-warning",
         state === "failed" && "bg-destructive",
         state === "stopped" && "border-muted-foreground/50 border",
@@ -375,6 +387,7 @@ function ForwardForm({ initial, isNew = false, running = false, onSave, onCancel
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const { type } = values;
+  const onDemand = values.onDemand && canBeOnDemand(type);
 
   return (
     <form
@@ -480,6 +493,22 @@ function ForwardForm({ initial, isNew = false, running = false, onSave, onCancel
       <p data-forward-description aria-live="polite" className="text-muted-foreground text-xs text-pretty">
         {describeForwardRule(values, t, privacy.privacyMode)}
       </p>
+      {canBeOnDemand(type) && (
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id="forward-form-onDemand"
+            checked={values.onDemand}
+            onCheckedChange={(checked) => setValues((v) => ({ ...v, onDemand: checked === true }))}
+            className="mt-0.5"
+          />
+          <div className="grid gap-0.5">
+            <Label htmlFor="forward-form-onDemand" className="text-xs">
+              {t("forwards.fields.onDemand")}
+            </Label>
+            <p className="text-muted-foreground text-xs">{t("forwards.onDemandHint")}</p>
+          </div>
+        </div>
+      )}
       <div className="flex items-start gap-2">
         <Checkbox
           id="forward-form-autoStart"
@@ -489,9 +518,11 @@ function ForwardForm({ initial, isNew = false, running = false, onSave, onCancel
         />
         <div className="grid gap-0.5">
           <Label htmlFor="forward-form-autoStart" className="text-xs">
-            {t("forwards.fields.autoStart")}
+            {onDemand ? t("forwards.fields.autoStartOnDemand") : t("forwards.fields.autoStart")}
           </Label>
-          <p className="text-muted-foreground text-xs">{t("forwards.autoStartHint")}</p>
+          <p className="text-muted-foreground text-xs">
+            {onDemand ? t("forwards.autoStartOnDemandHint") : t("forwards.autoStartHint")}
+          </p>
         </div>
       </div>
       {running && <p className="text-muted-foreground text-xs">{t("forwards.restartHint")}</p>}

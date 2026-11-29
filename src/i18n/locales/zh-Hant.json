@@ -1289,7 +1289,9 @@
     "fields": {
       "label": "名稱",
       "type": "類型",
-      "autoStart": "連線時自動啟動"
+      "autoStart": "連線時自動啟動",
+      "onDemand": "按需連線",
+      "autoStartOnDemand": "SSH Astra 開啟時啟動"
     },
     "labelPlaceholder": "可選",
     "automaticPort": "自動",
@@ -1314,6 +1316,7 @@
       "stopped": "已停止",
       "starting": "啟動中",
       "running": "執行中",
+      "waiting": "等待中",
       "failed": "出錯"
     },
     "restartHint": "修改將在下次啟動時生效。",
@@ -1398,6 +1401,10 @@
     },
     "autoStartHint": "開啟終端機、啟動其他連接埠轉送，或選取「僅連線」時，會自動啟動此規則。",
     "autoStartBadge": "自動",
+    "onDemandHint": "持續監聽，但只在有程式連線到這裡時才連線 Host，沒有程式使用一分鐘後中斷連線。",
+    "autoStartOnDemandHint": "SSH Astra 開啟時開始監聽；只在有程式需要時才連線 Host。",
+    "onDemandBadge": "按需",
+    "waitingError": "上次為程式連線失敗：{{reason}}",
     "listening": {
       "title": "監聽連接埠",
       "lead": "{{host}} 正在監聽的 TCP 連接埠，分頁顯示時每隔幾秒檢查一次。",
@@ -1519,6 +1526,8 @@
     "forwards": "連接埠轉送：{{list}}",
     "forwardsCount_one": "{{count}} 個連接埠轉送",
     "forwardsCount_other": "{{count}} 個連接埠轉送",
+    "forwardsWaitingCount": "{{count}} 個等待中",
+    "forwardsWaiting": "等待程式連線：{{list}}",
     "forwardsLocal": "{{from}} → {{to}}",
     "forwardsRemote": "Host 上 {{from}} → {{to}}",
     "forwardsDynamic": "SOCKS {{from}}",

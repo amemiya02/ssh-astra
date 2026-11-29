@@ -46,7 +46,7 @@ it("lists an HTTP CONNECT rule and offers only its listening end in the editor",
 
     const form = container.querySelector("form");
     const labels = [...form!.querySelectorAll("label")].map((label) => label.textContent);
-    expect(labels).toEqual(["Name", "Local port", "Automatic", "Listen address", "Start when connected"]);
+    expect(labels).toEqual(["Name", "Local port", "Automatic", "Listen address", "Connect on demand", "Start when connected"]);
     expect(form?.textContent).toContain("HTTP CONNECT");
   } finally {
     act(() => root.unmount());
@@ -219,6 +219,95 @@ it("offers Automatic for the listening port in the editor", () => {
     expect(container.querySelector("[data-forward-description]")?.textContent).toMatch(
       /^Connections to localhost:auto on this computer .* This computer chooses the port each time it starts\./,
     );
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("tells a rule waiting for a program from a running one, with the last connect error", () => {
+  startI18n();
+  const host: Host = {
+    id: "lazy",
+    name: "Lazy",
+    address: "lazy.example.test",
+    port: 22,
+    user: "dev",
+    auth: { type: "password" },
+    jumpHost: null,
+    groupId: null,
+    forwards: [{
+      id: "pg", type: "local", label: "", autoStart: false, onDemand: true,
+      bindAddress: "127.0.0.1", bindPort: 15432, remoteHost: "db", remotePort: 5432,
+    }],
+  };
+  hostsStore.setState({ tree: { hosts: [host], groups: [] }, status: "ready" });
+  forwardsStore.setState({
+    states: { pg: { hostId: "lazy", forwardId: "pg", status: { state: "waiting", port: 15432, lastError: "Authentication failed" } } },
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+
+  try {
+    act(() => root.render(<TooltipProvider><PortForwardsPanel host={host} /></TooltipProvider>));
+    const row = () => container.querySelector("li")!;
+    expect(row().textContent).toContain("Waiting");
+    expect(row().textContent).toContain("On demand");
+    expect(row().textContent).toContain("Authentication failed");
+    expect(row().querySelector('button[aria-label="Copy localhost:15432"]')).not.toBeNull();
+    expect([...row().querySelectorAll("button")].some((button) => button.textContent === "Stop")).toBe(true);
+
+    act(() => forwardsStore.setState({
+      states: { pg: { hostId: "lazy", forwardId: "pg", status: { state: "running", port: 15432 } } },
+    }));
+    expect(row().textContent).toContain("Running");
+    expect(row().textContent).not.toContain("Waiting");
+    expect(row().textContent).not.toContain("Authentication failed");
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    forwardsStore.setState({ states: {} });
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers on demand only for rules that listen on this computer", () => {
+  startI18n();
+  const host: Host = {
+    id: "app3",
+    name: "App",
+    address: "app.example.test",
+    port: 22,
+    user: "dev",
+    auth: { type: "password" },
+    jumpHost: null,
+    groupId: null,
+    forwards: [],
+  };
+  hostsStore.setState({ tree: { hosts: [host], groups: [] }, status: "ready" });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+
+  try {
+    act(() => root.render(<TooltipProvider><PortForwardsPanel host={host} /></TooltipProvider>));
+    const add = [...container.querySelectorAll("button")].find((button) => button.textContent === "Add Port forward");
+    act(() => add!.click());
+    const onDemand = container.querySelector<HTMLButtonElement>("#forward-form-onDemand")!;
+    expect(onDemand).not.toBeNull();
+    act(() => onDemand.click());
+    // Starting "with the connect" means little for it: it starts with the app.
+    expect(container.querySelector("form")?.textContent).toContain("Start when SSH Astra opens");
+
+    const remote = [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+      .find((button) => button.textContent === "Remote");
+    act(() => remote!.click());
+    expect(container.querySelector("#forward-form-onDemand")).toBeNull();
+    expect(container.querySelector("form")?.textContent).toContain("Start when connected");
   } finally {
     act(() => root.unmount());
     container.remove();

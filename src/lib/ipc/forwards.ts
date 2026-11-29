@@ -49,8 +49,16 @@ export type ForwardType = ForwardKind["type"];
 /** A rule's editable fields (`sshastra_core::forward::ForwardDraft`). */
 export type ForwardDraft = {
   label: string;
-  /** Start the rule whenever the Host connects. */
+  /**
+   * Start the rule whenever the Host connects; for an on-demand rule, when the app opens (the
+   * first Window registers `watchForwardPrompts`).
+   */
   autoStart: boolean;
+  /**
+   * On demand: it listens with no Connection and connects when a program arrives, letting the
+   * Connection go once idle. Only for kinds listening here (not `remote`); absent means off.
+   */
+  onDemand?: boolean;
 } & ForwardKind;
 
 /** A saved Port forward rule on a Host (`sshastra_core::forward::PortForward`). */
@@ -60,7 +68,12 @@ export type PortForward = { id: ForwardId } & ForwardDraft;
  * A rule's state (`sshastra_core::forward::ForwardStatus`). A running rule says the port it
  * listens on: its own, or the one chosen for an automatic port (`bindPort` 0).
  */
-export type ForwardStatus = { state: "stopped" } | { state: "running"; port: number } | { state: "failed"; reason: string };
+export type ForwardStatus =
+  | { state: "stopped" }
+  /** An on-demand rule listening on `port` with no Connection; `lastError` is why the last connect failed. */
+  | { state: "waiting"; port: number; lastError?: string }
+  | { state: "running"; port: number }
+  | { state: "failed"; reason: string };
 
 /** A rule's state changed (`sshastra_core::forward::ForwardEvent`). */
 export interface ForwardEvent {
@@ -99,6 +112,15 @@ export function startForward(
 ): Promise<void> {
   const onPrompt = connectPromptChannel(ask);
   return invoke("forward_start", { hostId, id, onPrompt });
+}
+
+/**
+ * Sends this Window's share of the questions on-demand rules ask when a program makes them connect
+ * (to the Window that started the rule while it is open, else the latest to register) to `ask`.
+ * The first Window to call it also starts the on-demand rules set to start with the app.
+ */
+export function watchForwardPrompts(ask: (prompt: ConnectPrompt) => Promise<PromptAnswer>): Promise<void> {
+  return invoke("forwards_prompts", { onPrompt: connectPromptChannel(ask) });
 }
 
 export function stopForward(id: ForwardId): Promise<void> {

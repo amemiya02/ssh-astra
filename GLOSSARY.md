@@ -197,7 +197,7 @@ How the File panel, transfers and Remote edit reach a Host whose server has no S
 _Avoid_: SCP mode, fallback mode
 
 **Port forward**:
-A saved rule on a Host that tunnels traffic through its Connection. The available kinds are local, remote, SOCKS5, and HTTP CONNECT. A rule marked "start when connected" (auto-start) runs whenever its Host connects. Its listening port may be an automatic port (saved as 0): this computer, or the server for a remote rule, chooses one each time it starts.
+A saved rule on a Host that tunnels traffic through its Connection. The available kinds are local, remote, SOCKS5, and HTTP CONNECT. A rule marked "start when connected" (auto-start) runs whenever its Host connects. Its listening port may be an automatic port (saved as 0): this computer, or the server for a remote rule, chooses one each time it starts. An on-demand rule (not remote) listens with no Connection ("waiting") and connects when a program arrives, letting the Connection go once idle; its auto-start means it starts when the app opens.
 _Avoid_: Tunnel, port mapping
 
 **Connect only**:

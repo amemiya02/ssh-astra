@@ -35,7 +35,7 @@ pub use transfer::{ImportSummary, EXPORT_FORMAT};
 /// The file format version this build writes, to the store and to export
 /// files. Bump it together with a migration step in [`migrate`], which reads
 /// both.
-pub(crate) const CURRENT_VERSION: u32 = 28;
+pub(crate) const CURRENT_VERSION: u32 = 29;
 
 /// The port a Host uses when neither it nor any of its Groups sets one.
 pub const DEFAULT_PORT: u16 = 22;
@@ -1524,9 +1524,10 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         // v25 adds the kept answer for In-terminal downloads, ask by default.
         // v26 adds Group defaults; older Groups have none, and every older
         // Host sets its own user and port. v27 adds Host notes, empty when absent.
-        // v28 adds Elevated file access, off by default.
+        // v28 adds Elevated file access, off by default. v29 adds on-demand
+        // Port forwards, off by default.
         2 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21
-        | 22 | 23 | 24 | 25 | 26 | 27 | CURRENT_VERSION => {
+        | 22 | 23 | 24 | 25 | 26 | 27 | 28 | CURRENT_VERSION => {
             let FileV2 { groups, hosts } = serde_json::from_str(text).map_err(corrupt)?;
             Ok(Library { groups, hosts })
         }
@@ -1587,6 +1588,11 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         // Nor ask for sudo on the user's behalf.
         if version < 28 {
             host.elevated_files = false;
+        }
+        if version < 29 {
+            for rule in &mut host.forwards {
+                rule.on_demand = false;
+            }
         }
         host.tags = normalize_tags(&host.tags);
         bookmarks::retain_valid(&mut host.bookmarks);

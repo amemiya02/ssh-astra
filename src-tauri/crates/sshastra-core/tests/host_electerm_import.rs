@@ -25,6 +25,7 @@ fn maps_the_key_file_agent_forwarding_proxy_command_and_tunnels() {
             ForwardDraft {
                 label: "Database".into(),
                 auto_start: true,
+                on_demand: false,
                 kind: ForwardKind::Local {
                     bind_address: "127.0.0.1".into(),
                     bind_port: 15432,
@@ -35,6 +36,7 @@ fn maps_the_key_file_agent_forwarding_proxy_command_and_tunnels() {
             ForwardDraft {
                 label: String::new(),
                 auto_start: true,
+                on_demand: false,
                 kind: ForwardKind::Remote {
                     bind_address: "127.0.0.1".into(),
                     bind_port: 9000,
@@ -45,6 +47,7 @@ fn maps_the_key_file_agent_forwarding_proxy_command_and_tunnels() {
             ForwardDraft {
                 label: String::new(),
                 auto_start: true,
+                on_demand: false,
                 kind: ForwardKind::Dynamic {
                     bind_address: "127.0.0.1".into(),
                     bind_port: 1080,
