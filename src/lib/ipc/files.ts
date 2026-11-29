@@ -227,12 +227,30 @@ export function createSymlink(id: FsId, target: string, link: string): Promise<v
   return invoke("files_create_symlink", { id, target, link });
 }
 
-/** Creates a new tar.gz on the Host from entries in one directory. */
+/** Mirrors `sshastra_core::files::ArchiveTools`: which archive programs the Host has. */
+export interface ArchiveTools {
+  tar: boolean;
+  gzip: boolean;
+  zip: boolean;
+  unzip: boolean;
+  bzip2: boolean;
+  xz: boolean;
+  zstd: boolean;
+  mktemp: boolean;
+  link: boolean;
+}
+
+/** Which archive programs the Host behind `id` has (probed once per Connection). */
+export function archiveTools(id: FsId): Promise<ArchiveTools> {
+  return invoke<ArchiveTools>("files_archive_tools", { id });
+}
+
+/** Creates a new tar.gz or zip (by `archive`'s extension) on the Host from entries in one directory. */
 export function compressFiles(id: FsId, directory: string, names: readonly string[], archive: string): Promise<void> {
   return invoke("files_compress", { id, directory, names, archive });
 }
 
-/** Expands one archive on the Host into a new sibling folder. */
+/** Expands one archive on the Host into a new sibling folder (a single compressed file: a new sibling file). */
 export function extractArchive(id: FsId, directory: string, archive: string): Promise<void> {
   return invoke("files_extract_archive", { id, directory, archive });
 }

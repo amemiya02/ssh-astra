@@ -3,7 +3,7 @@ import type { ConnectionStatus } from "@/features/workspace/tabs";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { maxEditSize } from "@/lib/ipc/edit";
 import * as ipc from "@/lib/ipc/files";
-import type { AutoUploadId, AutoUploadReport, AutoUploadStop, FileEntry, FilePromise, FolderComparison, FsCapabilities, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
+import type { ArchiveTools, AutoUploadId, AutoUploadReport, AutoUploadStop, FileEntry, FilePromise, FolderComparison, FsCapabilities, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import type { TransferHost } from "@/lib/ipc/transfers";
 import {
@@ -13,15 +13,16 @@ import {
   type RemoteEditItem,
   type RemoteEditKey,
 } from "./sharedRemoteEdits";
+import { extractTarget } from "./archive-formats";
 import { failedPreview, maxPreviewSize, previewOf, previewTarget, type FilePreview } from "./filePreview";
-import { archiveFolderName, baseName, childPath, expandPathVariables, freeName, isDirLike, isFileLike, parentPath, pathVariables } from "./fileList";
+import { baseName, childPath, expandPathVariables, freeName, isDirLike, isFileLike, parentPath, pathVariables } from "./fileList";
 
 /** The SFTP, file operation and remote edit commands a File panel uses (`@/lib/ipc/files`, `@/lib/ipc/edit`); a fake in tests. */
 export type FilesApi = Pick<
   typeof ipc,
   "openFiles" | "listFiles" | "closeFiles" | "createDir" | "createEmptyFile" | "renameFile" | "countFiles" | "deleteFiles" | "chmodFile"
   | "folderSize" | "searchNames" | "compressFiles" | "extractArchive"
-> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile" | "copyEntry" | "createSymlink" | "openElevatedFiles" | "compareFolders" | "startAutoUpload" | "stopAutoUpload">> & EditCommands;
+> & Partial<Pick<typeof ipc, "fileCapabilities" | "archiveTools" | "environmentVariable" | "readFile" | "copyEntry" | "createSymlink" | "openElevatedFiles" | "compareFolders" | "startAutoUpload" | "stopAutoUpload">> & EditCommands;
 
 /**
  * A file `open` did not open in the editor without asking: over the size limit (offer a download)
@@ -95,6 +96,11 @@ export interface FileBrowserState {
    * `fileCapabilities`); the rest are refused here and hidden by the view.
    */
   capabilities: FsCapabilities;
+  /**
+   * Which archive programs the Host has, once its Connection answered (asked when the panel opens
+   * with `capabilities.archive`); `null` while unknown, in which case nothing is disabled for it.
+   */
+  archiveTools: ArchiveTools | null;
   /** Selected entry names in `path`. File operations and transfers act on these. */
   selection: ReadonlySet<string>;
   filePromise(directory: string, names: readonly string[]): FilePromise | null;
@@ -189,9 +195,9 @@ export interface FileBrowserState {
   rename(name: string, newName: string): Promise<CommandError | null>;
   /** Creates the symlink `name` in the folder shown, pointing to `target` (stored as typed), and selects it. */
   createSymlink(target: string, name: string): Promise<CommandError | null>;
-  /** Packs selected entries into a new tar.gz in the directory where the dialog opened. */
+  /** Packs selected entries into a new tar.gz or zip (by `archive`'s extension) in the directory where the dialog opened. */
   compress(directory: string, names: readonly string[], archive: string): Promise<CommandError | null>;
-  /** Expands a single archive into a new sibling folder. */
+  /** Expands a single archive into a new sibling folder (one compressed file: a new sibling file). */
   extractArchive(directory: string, archive: string): Promise<CommandError | null>;
   /** This panel's cut entries, kept while browsing elsewhere on its Host. */
   cut: FileMove | null;
@@ -631,6 +637,7 @@ export function createFileBrowserStore(
       elevationFailed: false,
       sudoPrompt: null,
       capabilities: allCapabilities,
+      archiveTools: null,
       edits: [],
       editQuestion: null,
       path: null,
@@ -699,7 +706,13 @@ export function createFileBrowserStore(
               return;
             }
             fsId = id;
-            set({ phase: "open", capabilities, elevatedFs: elevate ? id : null });
+            set({ phase: "open", capabilities, archiveTools: null, elevatedFs: elevate ? id : null });
+            if (capabilities.archive && api.archiveTools) {
+              void api.archiveTools(id).then(
+                (archiveTools) => { if (mine === openGeneration) set({ archiveTools }); },
+                () => {},
+              );
+            }
             const first = get().path === null;
             const target = located;
             located = null;
@@ -868,7 +881,7 @@ export function createFileBrowserStore(
       extractArchive: async (directory, archive) => !get().capabilities.archive ? unsupported("archive") :
         operate((id, dir) => api.extractArchive(id, dir, archive), {
           directory,
-          select: archiveFolderName(archive) ?? undefined,
+          select: extractTarget(archive)?.name,
         }),
       cutEntries(names) {
         const { path, moving } = get();
@@ -1038,7 +1051,7 @@ export function createFileBrowserStore(
         const prompt = get().sudoPrompt;
         if (prompt) get().answerSudoPrompt(refusal(prompt));
         if (get().moveQuestion) get().answerMoveQuestion(false);
-        set({ phase: "closed", loading: false, folderSizes, search: null, revealedName: null, elevatedFs: null });
+        set({ phase: "closed", loading: false, folderSizes, search: null, revealedName: null, elevatedFs: null, archiveTools: null });
       },
 
       dispose() {

@@ -1305,12 +1305,15 @@
       "compressAction": "Compress…",
       "extractAction": "Extract…",
       "compressTitle": "Compress selection",
-      "compressDescription": "The archive will be created in this folder with a .tar.gz extension.",
+      "compressDescription": "The archive will be created in this folder, as .tar.gz or .zip.",
       "name": "Archive name",
       "compress": "Compress",
       "extractTitle": "Extract “{{name}}”",
       "extractDescription": "The contents will go into a new folder named “{{folder}}”.",
-      "extract": "Extract"
+      "extract": "Extract",
+      "extractFileDescription": "It will be decompressed into a new file named “{{file}}”.",
+      "format": "Archive format",
+      "needsTool": "Needs {{tool}} on the server"
     },
     "nameProblem": {
       "slash": "A name cannot contain “/”.",
