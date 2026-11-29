@@ -328,6 +328,7 @@ pub fn run() {
             commands::sync::sync_watch,
             commands::sync::sync_now,
             commands::sync::sync_preview,
+            commands::sync::sync_git_available,
             commands::sync::sync_enable,
             commands::sync::sync_disable,
             commands::sync::sync_unlock,

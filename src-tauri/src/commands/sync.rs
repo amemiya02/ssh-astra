@@ -7,7 +7,7 @@
 //! `sync-state.json`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -20,7 +20,10 @@ use sshastra_core::sync::container::MIN_PASSPHRASE_CHARS;
 use sshastra_core::sync::restore::{self, RestoreMode, RestorePreview};
 use sshastra_core::sync::round::{self, Choice, Generations, Keys, LocalData};
 use sshastra_core::sync::state::{SyncState, STATE_FILE};
-use sshastra_core::sync::target::{FolderTarget, SyncTarget, SyncTargetError, WebDavTarget};
+use sshastra_core::sync::target::{
+    git_available, FolderTarget, GitTarget, SyncTarget, SyncTargetError, WebDavTarget,
+    DEFAULT_BRANCH,
+};
 use sshastra_core::sync::{
     Conflict, ConflictReason, ItemKey, ItemKind, Portability, Snapshot, Stamp, Store, SyncDocument,
     SyncError,
@@ -46,8 +49,7 @@ const CHANGE_DELAY: Duration = Duration::from_secs(5);
 /// Rounds also run this often, so other computers' changes show up.
 const PERIOD: Duration = Duration::from_secs(15 * 60);
 
-/// Where the sync file lives. WebDAV and git add their variants here, each
-/// opened by [`TargetConfig::open`].
+/// Where the sync file lives, each kind opened by [`TargetConfig::open`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TargetConfig {
@@ -61,14 +63,31 @@ pub enum TargetConfig {
         url: String,
         username: String,
     },
+    /// A branch of a git repository, reached with the user's own `git`
+    /// setup (keys, credential helpers); the app keeps no credential for it.
+    Git {
+        url: String,
+        #[serde(default = "default_branch")]
+        branch: String,
+    },
+}
+
+fn default_branch() -> String {
+    DEFAULT_BRANCH.to_owned()
 }
 
 impl TargetConfig {
-    /// `password` is used only by targets that sign in.
-    fn open(&self, password: Option<&str>) -> Result<Box<dyn SyncTarget>, SyncTargetError> {
+    /// `password` is used only by targets that sign in; `git_mirror` is
+    /// where a git target keeps its bare mirror.
+    fn open(
+        &self,
+        password: Option<&str>,
+        git_mirror: &Path,
+    ) -> Result<Box<dyn SyncTarget>, SyncTargetError> {
         Ok(match self {
             Self::Folder { path } => Box::new(FolderTarget::new(path)),
             Self::WebDav { url, username } => Box::new(WebDavTarget::new(url, username, password)?),
+            Self::Git { url, branch } => Box::new(GitTarget::new(url, branch, git_mirror)?),
         })
     }
 
@@ -204,6 +223,8 @@ struct Session {
 pub struct SyncService {
     app: AppHandle,
     state_path: PathBuf,
+    /// A git target's bare mirror, `<app config>/sync/git`.
+    git_mirror: PathBuf,
     touch: SyncTouch,
     status: Mutex<SyncStatus>,
     watches: Watcher<SyncStatus>,
@@ -221,6 +242,7 @@ impl SyncService {
         let service = Arc::new(Self {
             app: app.clone(),
             state_path,
+            git_mirror: config_dir.join("sync").join("git"),
             status: Mutex::new(SyncStatus {
                 phase: SyncPhase::Off,
                 target: None,
@@ -352,7 +374,7 @@ impl SyncService {
         } else {
             None
         };
-        let target = match config.open(password.as_deref().map(String::as_str)) {
+        let target = match config.open(password.as_deref().map(String::as_str), &self.git_mirror) {
             Ok(target) => target,
             Err(error) => {
                 self.update(|status| {
@@ -467,6 +489,10 @@ impl SyncService {
         session.keys = None;
         session.choices.clear();
         session.password = None;
+        // The mirror only caches the target; no round runs while the
+        // session is held.
+        let mirror = self.git_mirror.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || std::fs::remove_dir_all(mirror)).await;
     }
 
     fn save_settings(&self, settings: &SyncSettings) -> CommandResult<()> {
@@ -677,6 +703,7 @@ pub struct TargetPreview {
 /// joining it would add and which items differ. Nothing changes.
 #[tauri::command]
 pub async fn sync_preview(
+    sync: State<'_, Arc<SyncService>>,
     hosts: State<'_, HostsState>,
     snippets: State<'_, SnippetsState>,
     settings: State<'_, SettingsState>,
@@ -686,7 +713,7 @@ pub async fn sync_preview(
 ) -> CommandResult<TargetPreview> {
     let password = password.map(Zeroizing::new);
     let opened = target
-        .open(password.as_deref().map(String::as_str))
+        .open(password.as_deref().map(String::as_str), &sync.git_mirror)
         .map_err(|e| sync_error(e.into()))?;
     let file = opened.read().await.map_err(|e| sync_error(e.into()))?;
     let (Some(file), Some(passphrase)) = (file.as_ref(), passphrase) else {
@@ -741,6 +768,12 @@ pub async fn sync_enable(
     })?;
     sync.touch.now();
     Ok(())
+}
+
+/// Whether this computer has `git`, so a git repository can be a target.
+#[tauri::command]
+pub async fn sync_git_available() -> bool {
+    git_available().await
 }
 
 /// Turns sync off: forgets the base and the passphrase, keeps the data.
@@ -834,8 +867,28 @@ mod tests {
             }
         );
         assert!(target.signs_in());
-        assert!(target.open(Some("secret")).is_ok());
+        assert!(target
+            .open(Some("secret"), Path::new("/tmp/mirror"))
+            .is_ok());
         let saved = serde_json::to_value(&settings).unwrap();
         assert_eq!(saved["target"]["kind"], "webdav");
+    }
+
+    #[test]
+    fn the_sync_section_names_a_git_target_on_main_by_default() {
+        let target: TargetConfig = serde_json::from_value(serde_json::json!({
+            "kind": "git", "url": "git@example.com:me/sync.git",
+        }))
+        .unwrap();
+        assert_eq!(
+            target,
+            TargetConfig::Git {
+                url: "git@example.com:me/sync.git".into(),
+                branch: "main".into(),
+            }
+        );
+        assert!(!target.signs_in());
+        assert!(target.open(None, Path::new("/tmp/mirror")).is_ok());
+        assert_eq!(serde_json::to_value(&target).unwrap()["kind"], "git");
     }
 }
