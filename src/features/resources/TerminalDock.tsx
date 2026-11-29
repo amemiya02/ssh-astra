@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { Tabs } from "radix-ui";
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { usePaletteActions, type PaletteAction } from "@/features/palette/palette-actions";
@@ -8,16 +8,11 @@ import { FilePanelDockContext, useFilePanelDock } from "@/features/shell/file-pa
 import { CommandOutline } from "@/features/terminal/CommandOutline";
 import type { TerminalDockView } from "@/features/workspace/tabs";
 import type { TerminalId } from "@/lib/ipc/terminal";
+import { usePageVisible } from "@/lib/page-visibility";
 import { ResourcePanel } from "./ResourcePanel";
 import type { ResourceHistories } from "./resource-history";
 
 const tabStyle = "h-full border-b-2 border-transparent px-2 pt-0.5 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[state=active]:border-primary data-[state=active]:text-foreground";
-
-const pageVisible = () => document.visibilityState === "visible";
-function subscribePageVisibility(changed: () => void) {
-  document.addEventListener("visibilitychange", changed);
-  return () => document.removeEventListener("visibilitychange", changed);
-}
 
 export type { TerminalDockView };
 
@@ -41,7 +36,7 @@ export function TerminalDock({ paneId, terminalId, generation = 0, histories, vi
   const { t } = useTranslation();
   const dock = useFilePanelDock();
   const { collapse, collapsed, expand } = dock;
-  const visible = useSyncExternalStore(subscribePageVisibility, pageVisible);
+  const visible = usePageVisible();
   const resources = view === "resources";
   // The palette runs the latest callbacks without re-registering on every render.
   const showOutline = useRef(() => {});

@@ -99,3 +99,25 @@ export function startForward(
 export function stopForward(id: ForwardId): Promise<void> {
   return invoke("forward_stop", { id });
 }
+
+/** A TCP port the Host listens on (`sshastra_core::forward::ListeningPort`). */
+export interface ListeningPort {
+  port: number;
+  /** Where it listens: `0.0.0.0` / `::` / `*` (every address), a loopback or an interface address. */
+  addresses: string[];
+  /** The programs that own it, when the Host's tools could tell. */
+  processes: string[];
+  /** The address a local forward reaches it at, as the server sees it. */
+  target: string;
+}
+
+/** What a probe found (`sshastra_core::forward::PortDiscovery`). */
+export type PortDiscovery = { state: "ports"; ports: ListeningPort[] } | { state: "unavailable" };
+
+/**
+ * Probes the ports the Host listens on over its live Connection. Never connects: rejects with
+ * `kind: "notConnected"` when the Host has none.
+ */
+export function listeningPorts(hostId: HostId): Promise<PortDiscovery> {
+  return invoke<PortDiscovery>("forwards_listening_ports", { hostId });
+}

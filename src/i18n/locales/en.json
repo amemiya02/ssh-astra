@@ -1385,6 +1385,20 @@
     },
     "autoStartHint": "Runs whenever this Host connects: opening a Terminal, starting another Port forward, or Connect only.",
     "autoStartBadge": "Auto",
+    "listening": {
+      "title": "Listening ports",
+      "lead": "TCP ports {{host}} listens on, checked every few seconds while this tab is shown.",
+      "checking": "Looking for listening ports…",
+      "notConnected": "Connect to {{host}} to see the ports it listens on.",
+      "unavailable": "Not available: {{host}} has none of the tools that list listening ports (ss, netstat, sockstat or lsof).",
+      "failed": "Could not list the listening ports: {{message}}",
+      "none": "Nothing listens on a TCP port.",
+      "unknownProgram": "Unknown program",
+      "forward": "Forward",
+      "forwardLabel": "Forward port {{port}} to the same port on this computer",
+      "forwarded": "Forwarded to localhost:{{port}}",
+      "listLabel": "Ports {{host}} listens on"
+    },
     "sidebar": {
       "emptyTitle": "No Host has Port forwards",
       "emptyBody": "Open a Host's menu in the Host list, choose Port forwards, and add a rule. Hosts with rules are listed here with how many are running.",

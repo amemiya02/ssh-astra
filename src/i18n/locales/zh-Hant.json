@@ -1385,6 +1385,20 @@
     },
     "autoStartHint": "開啟終端機、啟動其他連接埠轉送，或選取「僅連線」時，會自動啟動此規則。",
     "autoStartBadge": "自動",
+    "listening": {
+      "title": "監聽連接埠",
+      "lead": "{{host}} 正在監聽的 TCP 連接埠，分頁顯示時每隔幾秒檢查一次。",
+      "checking": "正在尋找監聽連接埠…",
+      "notConnected": "連線到 {{host}} 後可以看到它監聽的連接埠。",
+      "unavailable": "無法使用：{{host}} 上沒有能列出監聽連接埠的工具（ss、netstat、sockstat 或 lsof）。",
+      "failed": "無法列出監聽連接埠：{{message}}",
+      "none": "沒有程式監聽 TCP 連接埠。",
+      "unknownProgram": "未知程式",
+      "forward": "轉送",
+      "forwardLabel": "把連接埠 {{port}} 轉送到本機的同號連接埠",
+      "forwarded": "已轉送到 localhost:{{port}}",
+      "listLabel": "{{host}} 監聽的連接埠"
+    },
     "sidebar": {
       "emptyTitle": "還沒有 Host 設定連接埠轉送",
       "emptyBody": "在 Host 清單中開啟某個 Host 的選單，選擇「連接埠轉送」並新增規則。有規則的 Host 會列在此，並顯示執行中的數量。",
