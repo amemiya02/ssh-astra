@@ -13,6 +13,14 @@ export type LaunchRequest =
   | { kind: "openHost"; host: string }
   | { kind: "runSnippet"; snippet: string; host: string | null };
 
+/**
+ * Reads an `ssh://` link with the parser launched links use (`launch/ssh_link.rs`): only the
+ * destination, the password dropped, the local user when none is given. null when it is not one.
+ */
+export function parseSshLink(link: string): Promise<SshLinkTarget | null> {
+  return invoke<SshLinkTarget | null>("ssh_link_parse", { link });
+}
+
 export function watchLaunches(receive: (requests: LaunchRequest[]) => void): () => void {
   let active = true;
   let reading = false;

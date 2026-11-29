@@ -3075,6 +3075,18 @@
       "run": "Run"
     }
   },
+  "sshCommand": {
+    "field": "Fill from an ssh command",
+    "placeholder": "ssh -p 2222 -J bastion user@host",
+    "unreadable": "SSH Astra cannot read this as an ssh command.",
+    "forwards": "Port forwards, saved with the Host and started when it connects:",
+    "unmatchedJump": "Jump host “{{jump}}” matches no saved Host. Save it first, or choose one under Jump host.",
+    "unsupported": "Left out, not supported here:",
+    "forwardsFailed": "{{host}} was saved, but Port forwards from the command could not be saved: {{count}}.",
+    "newHost": "New Host from this command",
+    "paletteNewHost": "New Host from ssh command: {{target}}",
+    "leavesOut": "leaves out {{list}}"
+  },
   "quickConnect": {
     "connectTo": "Connect to {{target}}",
     "saveAsHost": "Save as Host",

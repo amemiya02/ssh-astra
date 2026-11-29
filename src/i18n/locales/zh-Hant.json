@@ -3075,6 +3075,18 @@
       "run": "執行"
     }
   },
+  "sshCommand": {
+    "field": "從 ssh 命令填寫",
+    "placeholder": "ssh -p 2222 -J bastion user@host",
+    "unreadable": "SSH Astra 無法把這段文字讀作 ssh 命令。",
+    "forwards": "連接埠轉送，隨 Host 一起儲存，連線時啟動：",
+    "unmatchedJump": "跳板主機「{{jump}}」與已儲存的 Host 都對不上。請先儲存它，或在「跳板主機」中選擇一個。",
+    "unsupported": "未支援、已略去的參數：",
+    "forwardsFailed": "{{host}} 已儲存，但命令中有 {{count}} 條連接埠轉送未能儲存。",
+    "newHost": "用這條命令新增 Host",
+    "paletteNewHost": "用 ssh 命令新增 Host：{{target}}",
+    "leavesOut": "略去 {{list}}"
+  },
   "quickConnect": {
     "connectTo": "連線到 {{target}}",
     "saveAsHost": "儲存為 Host",

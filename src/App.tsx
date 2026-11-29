@@ -1059,6 +1059,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
         commandsHostId={focusedPane?.kind === "remote-terminal" ? focusedPane.host.id : undefined}
         onOpenHost={openRemoteTerminal}
         onQuickConnect={openQuickConnect}
+        onNewHostFrom={hostsController.newHostFrom}
         onActivateTab={activateTab}
         onFocusPane={focusPane}
       />
