@@ -389,7 +389,7 @@
     "connectFailed": "无法连接到 {{name}}：{{message}}",
     "import": {
       "action": "导入 Host…",
-      "keywords": "ssh config openssh csv 导入 putty mobaxterm mxtsessions xshell xsh securecrt ini 文件 文件夹 识别",
+      "keywords": "ssh config openssh csv 导入 putty mobaxterm mxtsessions xshell xsh securecrt ini windterm user.sessions 文件 文件夹 识别",
       "pickerTitle": "导入 Host",
       "chooseSource": "选择要从哪里导入 Host。",
       "file": {
@@ -431,6 +431,13 @@
         "title": "从 SecureCRT 导入",
         "nothing": "SecureCRT 文件夹中没有可导入的主机。",
         "error": "无法导入 SecureCRT 文件夹：{{message}}"
+      },
+      "windterm": {
+        "name": "WindTerm",
+        "help": "WindTerm 的 user.sessions 文件，位于其配置目录的 terminal 文件夹中。Work>Production 这样的分组将导入为嵌套分组。",
+        "title": "从 WindTerm 导入",
+        "nothing": "WindTerm 会话文件中没有可导入的主机。",
+        "error": "无法导入 WindTerm 会话文件：{{message}}"
       },
       "mobaxterm": {
         "name": "MobaXterm",
@@ -498,7 +505,16 @@
         "securecrtKeyPath": "请在主机编辑器中选择可访问的私钥。",
         "securecrtUnsupportedSettings": "部分 SecureCRT 设置无法导入。",
         "securecrtUnsupportedFirewall": "无法导入此 SecureCRT 会话的防火墙设置。",
-        "securecrtJumpHostUnavailable": "SecureCRT 跳板机缺失、无法唯一确定，或其连接路径无效。"
+        "securecrtJumpHostUnavailable": "SecureCRT 跳板机缺失、无法唯一确定，或其连接路径无效。",
+        "windtermFile": "请选择 WindTerm 会话文件（user.sessions）。",
+        "windtermSession": "此 WindTerm 会话无效，或其名称、地址或用户名无效。",
+        "windtermUnsupportedSession": "此 WindTerm 会话使用的协议不是 SSH。",
+        "windtermInvalidPort": "端口必须是 1 到 65535 之间的整数。",
+        "windtermInvalidGroup": "WindTerm 分组路径无效。",
+        "windtermCredentials": "已略过保存的凭据。",
+        "windtermDefaultUser": "WindTerm 未保存用户名，已使用本地用户名。",
+        "windtermKeyPath": "请在主机编辑器中选择可访问的私钥。",
+        "windtermUnsupportedSettings": "已略过 WindTerm 设置：{{settings}}。"
       },
       "preview": {
         "description": "勾选要导入的 Host。选择“导入”之前不会保存任何内容。",

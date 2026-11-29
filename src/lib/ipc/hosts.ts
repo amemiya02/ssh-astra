@@ -325,7 +325,10 @@ export type ImportProblem =
     | "xshellUnsupportedProxy" | "xshellInvalidJumpHost" }
   | { kind: "securecrtCredentials" | "securecrtFile" | "securecrtFolderLimit" | "securecrtInvalidPort"
     | "securecrtUnsupportedSession" | "securecrtDefaultUser" | "securecrtKeyPath" | "securecrtUnsupportedSettings"
-    | "securecrtUnsupportedFirewall" | "securecrtJumpHostUnavailable" };
+    | "securecrtUnsupportedFirewall" | "securecrtJumpHostUnavailable" }
+  | { kind: "windtermFile" | "windtermSession" | "windtermUnsupportedSession" | "windtermInvalidPort"
+    | "windtermInvalidGroup" | "windtermCredentials" | "windtermDefaultUser" | "windtermKeyPath" }
+  | { kind: "windtermUnsupportedSettings"; settings: string };
 
 /** One thing an import left out (`sshastra_core::host_import::ImportIssue`). */
 export interface ImportIssue {
@@ -395,7 +398,8 @@ export type HostImportSource =
   | { kind: "putty"; path: string }
   | { kind: "mobaxterm"; path: string }
   | { kind: "xshell"; path: string }
-  | { kind: "securecrt"; path: string };
+  | { kind: "securecrt"; path: string }
+  | { kind: "windterm"; path: string };
 
 /** An app whose Hosts import from a file or folder (`sshastra_core::host_import::ImportFormat`). */
 export type ImportFormat = Exclude<HostImportSource["kind"], "sshConfig">;

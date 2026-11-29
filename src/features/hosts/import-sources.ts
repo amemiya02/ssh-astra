@@ -11,6 +11,7 @@ export const importFormats: readonly { kind: ImportFormat; layout: SourceLayout 
   { kind: "csv", layout: "file" },
   { kind: "putty", layout: "file" },
   { kind: "mobaxterm", layout: "file" },
+  { kind: "windterm", layout: "file" },
   { kind: "xshell", layout: "folder" },
   { kind: "securecrt", layout: "folder" },
 ];

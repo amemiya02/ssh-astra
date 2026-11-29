@@ -38,6 +38,7 @@ fn sample(format: ImportFormat) -> Sample {
                 include_bytes!("fixtures/securecrt-gateway.ini"),
             ),
         ]),
+        ImportFormat::Windterm => Sample::File(include_bytes!("fixtures/windterm-user.sessions")),
     }
 }
 
@@ -102,6 +103,8 @@ fn does_not_recognize_other_content() {
         b"Windows Registry Editor Version 5.00\n\n[HKEY_CURRENT_USER\\Software\\Other]\n\"a\"=\"b\"\n",
         b"Name,Address\nweb,web.example.test\n",
         b"[Settings]\nFont=Consolas\n",
+        b"[]",
+        b"[{\"name\": \"web\", \"host\": \"web.example.test\"}]",
         &[0x00, 0x01, 0x02, 0xff, 0x00],
     ] {
         assert_eq!(recognize_file(bytes), None, "{:?}", String::from_utf8_lossy(bytes));
