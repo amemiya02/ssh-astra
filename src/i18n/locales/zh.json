@@ -2859,7 +2859,8 @@
     "notice": "同步失败：{{reason}}",
     "target": {
       "folder": "文件夹：{{path}}",
-      "webdav": "WebDAV：{{url}}"
+      "webdav": "WebDAV：{{url}}",
+      "git": "Git：{{url}}（{{branch}}）"
     },
     "status": {
       "off": "同步已关闭。",
@@ -2891,7 +2892,10 @@
       "folder": "文件夹…",
       "folderHint": "由网盘等文件同步服务在多台电脑间共享的文件夹。",
       "webdav": "WebDAV…",
-      "webdavHint": "WebDAV 服务器上的文件夹，例如 Nextcloud 或 NAS。"
+      "webdavHint": "WebDAV 服务器上的文件夹，例如 Nextcloud 或 NAS。",
+      "git": "Git 仓库…",
+      "gitHint": "git 仓库的一个分支，使用本机自己的 git 设置登录（SSH 密钥、凭据助手）。",
+      "gitMissing": "需要 git，但本机没有安装。请安装 git 后重新设置同步。"
     },
     "unlock": {
       "action": "输入口令…",
@@ -2906,6 +2910,12 @@
       "password": "密码",
       "insecure": "使用 http:// 时密码以明文传输。服务器支持时请使用 https://。",
       "hint": "密码保存在本机的钥匙串里。"
+    },
+    "git": {
+      "description": "仓库的 URL，以及存放加密同步文件的分支。分支上的其他文件保持不变。",
+      "url": "仓库 URL",
+      "branch": "分支",
+      "hint": "SSH Astra 调用本机的 git，不保存它的任何密码。git 必须能不经询问就推送到该仓库，例如使用 SSH 密钥或凭据助手。"
     },
     "password": {
       "action": "输入密码…",
@@ -2938,6 +2948,14 @@
       "local": "无法在本机保存同步的数据。",
       "busy": "同步期间数据一直在变化，稍后会再试。",
       "invalidUrl": "请输入以 https:// 或 http:// 开头的地址，地址中不要包含用户名或密码。",
+      "invalidGitUrl": "请输入仓库的 URL 或路径，例如 git@example.com:me/sync.git。",
+      "invalidBranch": "请输入分支名，不要包含空格或 ~ ^ : ? * [ 等字符。",
+      "git": {
+        "unauthorized": "仓库拒绝了访问。请确认本机的 git 能不经询问就推送到该仓库，例如使用 SSH 密钥或凭据助手。",
+        "notFound": "仓库不存在，或本机的 git 无权访问它。",
+        "unavailable": "本机没有安装 git，或无法运行 git。",
+        "certificate": "仓库的主机密钥或证书不受信任。请先在本机用 git 或 ssh 连接一次，核对并信任它。"
+      },
       "unknown": "出了点问题。"
     }
   }

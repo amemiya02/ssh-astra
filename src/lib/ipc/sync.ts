@@ -3,11 +3,12 @@ import type { BackupItemKind, RestorePreview } from "./backup";
 
 /**
  * Where the sync file lives (`TargetConfig` in `commands/sync.rs`). A WebDAV target's password is kept
- * in the keychain, never here.
+ * in the keychain, never here; a git repository signs in with the user's own git setup.
  */
 export type SyncTargetConfig =
   | { kind: "folder"; path: string }
-  | { kind: "webdav"; url: string; username: string };
+  | { kind: "webdav"; url: string; username: string }
+  | { kind: "git"; url: string; branch: string };
 
 /** Why a round failed (`SyncError::kind` in the core). */
 export type SyncFailure =
@@ -81,6 +82,11 @@ export function enableSync(target: SyncTargetConfig, passphrase: string, passwor
 /** A new password for the WebDAV target (it changed, or there is no keychain). */
 export function setSyncPassword(password: string): Promise<void> {
   return invoke("sync_set_password", { password });
+}
+
+/** Whether this computer has `git`, so a git repository can be a Sync target. */
+export function gitAvailable(): Promise<boolean> {
+  return invoke("sync_git_available");
 }
 
 export function disableSync(): Promise<void> {

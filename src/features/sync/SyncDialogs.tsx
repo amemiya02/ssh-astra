@@ -8,14 +8,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { usePaletteActions } from "@/features/palette/palette-actions";
 import { syncNow } from "@/lib/ipc/sync";
+import type { SyncTargetConfig } from "@/lib/ipc/sync";
 import {
-  sendsPasswordInClear, syncFailureKey, targetLabel, useSync, type SyncSetup, type SyncState,
+  defaultGitBranch, sendsPasswordInClear, syncFailureKey, targetLabel, useSync, type SyncSetup, type SyncState,
 } from "./sync-store";
 
-function ErrorText({ kind }: { kind: string | null }) {
+function ErrorText({ kind, target }: { kind: string | null; target?: SyncTargetConfig["kind"] }) {
   const { t } = useTranslation();
   if (!kind) return null;
-  return <p role="alert" className="text-destructive text-xs">{t(syncFailureKey(kind))}</p>;
+  return <p role="alert" className="text-destructive text-xs">{t(syncFailureKey(kind, target))}</p>;
 }
 
 function PassphraseField({ id, label, value, onChange, autoFocus, autoComplete, type = "password" }: {
@@ -37,9 +38,10 @@ function PassphraseField({ id, label, value, onChange, autoFocus, autoComplete, 
   );
 }
 
-/** Where the sync file goes: a folder (picked next) or a WebDAV address. */
+/** Where the sync file goes: a folder (picked next), a WebDAV address or a git repository. */
 function ChooseTarget({ sync }: { sync: SyncState }) {
   const { t } = useTranslation();
+  const noGit = sync.git === false;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-2">
@@ -51,6 +53,13 @@ function ChooseTarget({ sync }: { sync: SyncState }) {
           {t("sync.setup.webdav")}
         </Button>
         <p className="text-muted-foreground text-xs">{t("sync.setup.webdavHint")}</p>
+        <Button variant="outline" className="justify-start" disabled={sync.git !== true}
+          aria-describedby={noGit ? "sync-git-missing" : undefined} onClick={() => sync.chooseGit()}>
+          {t("sync.setup.git")}
+        </Button>
+        <p id={noGit ? "sync-git-missing" : undefined} className="text-muted-foreground text-xs">
+          {noGit ? t("sync.setup.gitMissing") : t("sync.setup.gitHint")}
+        </p>
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
@@ -85,6 +94,34 @@ function WebDavTarget({ step, sync }: { step: Extract<SyncSetup, { type: "webdav
         onChange={setPassword} autoComplete="current-password" />
       <p className="text-muted-foreground text-xs">{t("sync.webdav.hint")}</p>
       <ErrorText kind={step.error} />
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
+        <Button type="submit" disabled={step.busy || !url.trim()}>{t("sync.setup.open")}</Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/** A git repository's URL and branch; it signs in with this computer's own git setup. */
+function GitTarget({ step, sync }: { step: Extract<SyncSetup, { type: "git" }>; sync: SyncState }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [url, setUrl] = useState("");
+  const [branch, setBranch] = useState("");
+  return (
+    <form className="flex flex-col gap-3" onSubmit={(event) => {
+      event.preventDefault();
+      void sync.openGit(url, branch);
+    }}>
+      <PassphraseField id={`${id}-url`} type="text" label={t("sync.git.url")} value={url} onChange={setUrl}
+        autoFocus autoComplete="off" />
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${id}-branch`}>{t("sync.git.branch")}</Label>
+        <Input id={`${id}-branch`} autoComplete="off" spellCheck={false} placeholder={defaultGitBranch} value={branch}
+          onChange={(event) => setBranch(event.target.value)} />
+      </div>
+      <p className="text-muted-foreground text-xs">{t("sync.git.hint")}</p>
+      <ErrorText kind={step.error} target="git" />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
         <Button type="submit" disabled={step.busy || !url.trim()}>{t("sync.setup.open")}</Button>
@@ -134,7 +171,7 @@ function OnePassphrase({ step, sync, submit, action }: {
       {step.type === "join" && (
         <p className="text-muted-foreground truncate text-xs" title={targetLabel(step.target)}>{targetLabel(step.target)}</p>
       )}
-      <ErrorText kind={step.error} />
+      <ErrorText kind={step.error} target={step.type === "join" ? step.target.kind : sync.status?.target?.kind} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
         <Button type="submit" disabled={step.busy || !passphrase}>{action}</Button>
@@ -160,7 +197,7 @@ function CreatePassphrase({ step, sync }: { step: Extract<SyncSetup, { type: "cr
         onChange={setConfirmation} autoComplete="new-password" />
       <p className="text-muted-foreground text-xs">{t("sync.setup.hint")}</p>
       <p className="text-muted-foreground truncate text-xs" title={targetLabel(step.target)}>{targetLabel(step.target)}</p>
-      <ErrorText kind={step.error} />
+      <ErrorText kind={step.error} target={step.target.kind} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
         <Button type="submit" disabled={step.busy}>{t("sync.setup.turnOn")}</Button>
@@ -194,7 +231,7 @@ function ConfirmJoin({ step, sync }: { step: Extract<SyncSetup, { type: "confirm
         </ul>
       )}
       <p className="text-muted-foreground text-xs">{t("sync.setup.joinHint")}</p>
-      <ErrorText kind={step.error} />
+      <ErrorText kind={step.error} target={step.target.kind} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
         <Button type="submit" disabled={step.busy}>{t("sync.setup.turnOn")}</Button>
@@ -215,6 +252,7 @@ export function SyncDialogs() {
     idle: null,
     choose: t("sync.setup.chooseDescription"),
     webdav: t("sync.webdav.description"),
+    git: t("sync.git.description"),
     password: t("sync.password.description"),
     join: t("sync.setup.joinDescription"),
     create: t("sync.setup.createDescription"),
@@ -236,6 +274,7 @@ export function SyncDialogs() {
         )}
         {setup.type === "choose" && <ChooseTarget sync={sync} />}
         {setup.type === "webdav" && <WebDavTarget step={setup} sync={sync} />}
+        {setup.type === "git" && <GitTarget step={setup} sync={sync} />}
         {setup.type === "password" && <TargetPassword step={setup} sync={sync} />}
         {setup.type === "create" && <CreatePassphrase step={setup} sync={sync} />}
         {setup.type === "confirm" && <ConfirmJoin step={setup} sync={sync} />}
