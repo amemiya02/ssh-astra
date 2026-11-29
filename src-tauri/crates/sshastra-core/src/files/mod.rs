@@ -10,6 +10,7 @@
 mod archive;
 mod compare;
 mod environment;
+mod exclude;
 mod limited;
 mod live;
 mod local;
@@ -24,6 +25,7 @@ mod transfer;
 
 pub use compare::{compare, Comparison};
 pub use environment::is_variable_name;
+pub use exclude::{ExcludeRules, DEFAULT_UPLOAD_EXCLUDE};
 pub use limited::LimitedFs;
 pub use live::LiveHostFs;
 pub use local::{DiskBrowser, DiskFs, LocalFs};

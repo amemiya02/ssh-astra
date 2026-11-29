@@ -199,6 +199,7 @@ mod tests {
             bytes_total: bytes_done,
             files_done: 0,
             files_total: 1,
+            excluded: 0,
         }
     }
 

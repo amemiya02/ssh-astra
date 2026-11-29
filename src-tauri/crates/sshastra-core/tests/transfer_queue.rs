@@ -215,6 +215,7 @@ impl MemoryFs {
     }
 
     async fn list_gated(&self, path: &str) -> FsResult<Vec<FileEntry>> {
+        self.count("list_dir");
         let gate = self.list_gate.lock().unwrap().clone();
         if let Some(gate) = gate {
             gate.acquire().await.unwrap().forget();
@@ -2980,6 +2981,121 @@ async fn a_folder_is_calculating_with_the_files_found_until_its_walk_ends() {
     let done = h.transfer(id);
     assert_eq!((done.files_done, done.files_total), (4, 4));
     assert_eq!(h.remote.read("/up/sub/d"), Some(b"sub/d".to_vec()));
+}
+
+fn project_with_dependencies(fs: &MemoryFs) {
+    fs.dir("/up");
+    fs.file("/up/a.txt", "a");
+    fs.dir("/up/src");
+    fs.file("/up/src/b.txt", "b");
+    fs.file("/up/src/debug.log", "log");
+    fs.dir("/up/node_modules");
+    fs.dir("/up/node_modules/pkg");
+    fs.file("/up/node_modules/pkg/index.js", "js");
+    fs.dir("/up/.git");
+    fs.file("/up/.git/HEAD", "ref");
+}
+
+#[tokio::test]
+async fn an_upload_neither_walks_nor_counts_nor_copies_excluded_entries() {
+    let h = Harness::new();
+    project_with_dependencies(&h.local);
+    h.queue
+        .set_upload_exclude(&["node_modules".to_owned(), "*.log".to_owned()]);
+
+    let id = h.upload("/up", "/");
+    h.until_state(id, TransferState::Done).await;
+
+    let t = h.transfer(id);
+    // The patterns replace the defaults, so `.git` is copied this time.
+    assert_eq!(t.excluded, 2);
+    assert_eq!((t.files_done, t.files_total), (3, 3));
+    assert_eq!((t.bytes_done, t.bytes_total), (5, 5));
+    assert!(h
+        .events_for(id)
+        .iter()
+        .all(|t| !matches!(t.state, TransferState::Calculating { files } if files > 3)));
+    // Never the excluded `node_modules`.
+    assert_eq!(h.local.calls("list_dir"), 3);
+    assert_eq!(
+        h.remote.tree("/up"),
+        vec![
+            (".git".into(), Node::Dir),
+            (".git/HEAD".into(), Node::File(b"ref".to_vec(), 0o644)),
+            ("a.txt".into(), Node::File(b"a".to_vec(), 0o644)),
+            ("src".into(), Node::Dir),
+            ("src/b.txt".into(), Node::File(b"b".to_vec(), 0o644)),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn by_default_an_upload_skips_version_control_and_dependency_folders() {
+    let h = Harness::new();
+    project_with_dependencies(&h.local);
+    let id = h.upload("/up", "/");
+    h.until_state(id, TransferState::Done).await;
+    let t = h.transfer(id);
+    assert_eq!(t.excluded, 2);
+    assert_eq!(t.files_total, 3);
+    assert!(h.remote.read("/up/.git/HEAD").is_none());
+    assert!(h.remote.read("/up/node_modules/pkg/index.js").is_none());
+    assert_eq!(h.remote.read("/up/src/debug.log"), Some(b"log".to_vec()));
+}
+
+#[tokio::test]
+async fn with_no_patterns_an_upload_copies_everything() {
+    let h = Harness::new();
+    project_with_dependencies(&h.local);
+    h.queue.set_upload_exclude(&[]);
+    let id = h.upload("/up", "/");
+    h.until_state(id, TransferState::Done).await;
+    let t = h.transfer(id);
+    assert_eq!((t.excluded, t.files_total), (0, 5));
+    assert_eq!(h.remote.tree("/up"), h.local.tree("/up"));
+}
+
+#[tokio::test]
+async fn a_download_copies_what_upload_patterns_exclude() {
+    let h = Harness::new();
+    project_with_dependencies(&h.remote);
+    h.local.dir("/dl");
+    let id = h.download("/up", "/dl");
+    h.until_state(id, TransferState::Done).await;
+    assert_eq!(h.transfer(id).excluded, 0);
+    assert_eq!(h.local.tree("/dl/up"), h.remote.tree("/up"));
+}
+
+#[tokio::test]
+async fn excluded_entries_never_enter_a_packed_upload() {
+    let h = Harness::new();
+    let placed = Arc::new(Notify::new());
+    placed.notify_one();
+    *h.remote.packed_publish.lock().unwrap() = Some(placed);
+    h.local.dir("/many");
+    for i in 0..40 {
+        h.local.file(&format!("/many/{i}"), vec![7; 10]);
+    }
+    h.local.dir("/many/node_modules");
+    for i in 0..40 {
+        h.local
+            .file(&format!("/many/node_modules/{i}"), vec![9; 1000]);
+    }
+
+    let id = h.upload("/many", "/");
+    h.until_state(id, TransferState::Done).await;
+    let t = h.transfer(id);
+    assert_eq!((t.files_done, t.files_total, t.excluded), (40, 40, 1));
+    assert_eq!(h.local.read_bytes.load(Ordering::SeqCst), 400);
+}
+
+#[test]
+fn upload_exclude_patterns_default_to_version_control_and_dependency_folders() {
+    let settings: TransferSettings = serde_json::from_str("{}").unwrap();
+    assert!(settings.upload_exclude.contains(&".git".to_owned()));
+    assert!(settings.upload_exclude.contains(&"node_modules".to_owned()));
+    let none: TransferSettings = serde_json::from_str(r#"{"uploadExclude":[]}"#).unwrap();
+    assert!(none.upload_exclude.is_empty());
 }
 
 #[tokio::test]
