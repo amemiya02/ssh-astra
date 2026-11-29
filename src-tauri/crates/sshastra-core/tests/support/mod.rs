@@ -29,6 +29,8 @@ pub const USER: &str = "tester";
 pub const PASSWORD: &str = "testpass";
 /// A user whose login shell is zsh (same password), for ShellIntegration tests.
 pub const ZSH_USER: &str = "zester";
+/// A user whose login shell is fish (same password), for ShellIntegration tests.
+pub const FISH_USER: &str = "fester";
 /// May run anything through `sudo` after typing its password
 /// ([`SUDO_PASSWORD`]), for Elevated file access.
 pub const SUDO_USER: &str = "sudoer";

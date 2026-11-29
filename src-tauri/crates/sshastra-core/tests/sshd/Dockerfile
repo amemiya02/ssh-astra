@@ -4,7 +4,7 @@
 FROM debian:bookworm-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openssh-server openssh-client socat zsh iproute2 tmux lrzsz \
+ && apt-get install -y --no-install-recommends openssh-server openssh-client socat zsh fish iproute2 tmux lrzsz \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /run/sshd \
  && rm -f /etc/ssh/ssh_host_*
@@ -39,6 +39,15 @@ RUN useradd -m -s /bin/bash logtester && echo 'logtester:test-password-log-marke
 RUN useradd -m -s /usr/bin/zsh zester && echo 'zester:testpass' | chpasswd \
  && printf "PROMPT='%%n@%%m:%%~%%# '\n" > /home/zester/.zshrc \
  && chown zester:zester /home/zester/.zshrc
+
+# A fish user for the ShellIntegration tests: fester / testpass, with a plain
+# prompt and no greeting.
+RUN useradd -m -s /usr/bin/fish fester && echo 'fester:testpass' | chpasswd \
+ && mkdir -p /home/fester/.config/fish \
+ && printf '%s\n' 'set -g fish_greeting' 'set -g fish_prompt_pwd_dir_length 0' \
+      'function fish_prompt; printf "%s@%s:%s> " $USER (prompt_hostname) (prompt_pwd); end' \
+      > /home/fester/.config/fish/config.fish \
+ && chown -R fester:fester /home/fester/.config
 
 # Elevated file access: `sudoer` / test-sudo-password-marker (a marker the
 # secret exclusion tests look for) may run anything through sudo after
