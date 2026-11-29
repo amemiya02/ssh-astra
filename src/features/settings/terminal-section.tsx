@@ -5,6 +5,7 @@ import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
 import {
   cursorStyles,
   normalizeCommandNames,
+  normalizeLogNameTemplate,
   terminalBellModes,
   terminalExitBehaviors,
   terminalTimeColumns,
@@ -33,7 +34,7 @@ import { TerminalHighlightingSettings } from "./terminal-highlighting-settings";
 import { TerminalSchemeSettings } from "./terminal-scheme-settings";
 import { TitleTemplateSetting } from "./title-template-setting";
 
-type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "optionAsMeta" | "ctrlCCopies" | "confirmMultilinePaste" | "confirmDangerousCommands" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex" | "sizeOverlay" | "hidePointerWhileTyping";
+type BooleanPref = "ligatures" | "cursorBlink" | "copyOnSelect" | "optionAsMeta" | "ctrlCCopies" | "confirmMultilinePaste" | "confirmDangerousCommands" | "pasteImages" | "shellIntegration" | "commandHistory" | "inlineSuggestions" | "completionList" | "commandDecorations" | "commandRange" | "commandFixes" | "stickyCommand" | "autoLog" | "logTimestamps" | "inlineImages" | "showLatency" | "searchCaseSensitive" | "searchWholeWord" | "searchRegex" | "sizeOverlay" | "hidePointerWhileTyping";
 
 export function TerminalSection() {
   const { t } = useTranslation();
@@ -278,6 +279,18 @@ export function TerminalSection() {
           )}
         </div>
       </SettingRow>
+      <SettingRow setting={settingRows.logNameTemplate}>
+        <CommitField
+          id="settings-terminal-log-name-template"
+          label={t(settingRows.logNameTemplate.title)}
+          value={prefs.logNameTemplate}
+          onCommit={(raw) => updatePrefs({ logNameTemplate: normalizeLogNameTemplate(raw) })}
+          className="h-8 w-56 font-mono"
+        />
+      </SettingRow>
+      {toggle("logTimestamps")}
+      {numberField("logRetentionDays")}
+      {numberField("logRetentionMiB")}
       {toggle("inlineImages")}
       <TerminalHighlightingSettings config={prefs.highlighting} updatePrefs={updatePrefs} />
     </>

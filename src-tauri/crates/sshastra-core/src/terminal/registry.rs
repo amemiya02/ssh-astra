@@ -11,8 +11,8 @@ use crate::hosts::HostId;
 use crate::ssh::BoxFuture;
 
 use super::{
-    ConnectionState, IdlePrompt, OutputKind, OutputSince, Result, Terminal, TerminalError,
-    TerminalEvent, TerminalOutput, TerminalSize,
+    ConnectionState, IdlePrompt, LogOptions, OutputKind, OutputSince, Result, Terminal,
+    TerminalError, TerminalEvent, TerminalOutput, TerminalSize,
 };
 
 /// Identifies an open Terminal across the IPC boundary.
@@ -196,8 +196,9 @@ impl TerminalRegistry {
         id
     }
 
-    pub fn start_log(&self, id: TerminalId, directory: &Path) -> Result<PathBuf> {
-        self.output(id)?.start(OutputKind::Log, directory)
+    /// Starts this Terminal's log, or returns the path of the one running.
+    pub fn start_log(&self, id: TerminalId, options: impl Into<LogOptions>) -> Result<PathBuf> {
+        self.output(id)?.start_log(&options.into())
     }
 
     pub fn stop_log(&self, id: TerminalId) -> Result<()> {
@@ -205,7 +206,7 @@ impl TerminalRegistry {
     }
 
     pub fn start_recording(&self, id: TerminalId, directory: &Path) -> Result<PathBuf> {
-        self.output(id)?.start(OutputKind::Recording, directory)
+        self.output(id)?.start_recording(directory)
     }
 
     pub fn stop_recording(&self, id: TerminalId) -> Result<()> {

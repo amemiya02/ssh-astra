@@ -137,7 +137,7 @@ A Terminal running a shell on the user's own machine, with no Connection.
 _Avoid_: Local session
 
 **Terminal log**:
-A local plain-text file of a Terminal's output while logging is active. The same file continues across a remote Terminal's reconnections.
+A local plain-text file of a Terminal's output while logging is active. The same file continues across a remote Terminal's reconnections. Its name comes from a template, its lines may start with their time, and the app deletes its own logs past the kept days or total size.
 _Avoid_: Session log
 
 **Output offset**:

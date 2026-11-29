@@ -43,6 +43,11 @@ impl TerminalLogText {
         self.decode(bytes, output, false);
     }
 
+    /// Whether a line has text that is not complete yet.
+    pub fn has_pending(&self) -> bool {
+        !self.line.is_empty()
+    }
+
     /// Appends the pending line and resets the parser for a fresh shell.
     pub fn finish(&mut self, output: &mut String) {
         self.decode(&[], output, true);

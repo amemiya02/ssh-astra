@@ -39,6 +39,10 @@ describe("terminal preferences", () => {
     expect(prefs.autoLog).toBe(false);
     expect(prefs.showLatency).toBe(false);
     expect(prefs.logDirectory).toBeNull();
+    expect(prefs.logNameTemplate).toBe("{host}-{date}-{time}");
+    expect(prefs.logTimestamps).toBe(false);
+    expect(prefs.logRetentionDays).toBe(0);
+    expect(prefs.logRetentionMiB).toBe(0);
     expect(prefs.confirmMultilinePaste).toBe(true);
     expect(prefs.confirmDangerousCommands).toBe(true);
     expect(prefs.commandDecorations).toBe(true);
@@ -168,6 +172,10 @@ describe("terminal preferences", () => {
       autoLog: true,
       showLatency: true,
       logDirectory: "/tmp/my Terminal logs",
+      logNameTemplate: "{address} {date}-{seq}",
+      logTimestamps: true,
+      logRetentionDays: 30,
+      logRetentionMiB: 2048,
       confirmMultilinePaste: false,
       confirmDangerousCommands: false,
       commandDecorations: false,
@@ -189,6 +197,21 @@ describe("terminal preferences", () => {
     (await openSettings(backend)).set(terminalSetting, changed);
     expect(backend.file.terminal).toEqual(changed);
     expect((await openSettings(backend)).get(terminalSetting)).toEqual(changed);
+  });
+
+  it("repairs log naming and retention to what the core reads", () => {
+    const repaired = normalizeTerminalPrefs({
+      logNameTemplate: "  ",
+      logTimestamps: "yes",
+      logRetentionDays: -3,
+      logRetentionMiB: 12.6,
+    });
+    expect(repaired.logNameTemplate).toBe("{host}-{date}-{time}");
+    expect(repaired.logTimestamps).toBe(false);
+    expect(repaired.logRetentionDays).toBe(0);
+    expect(repaired.logRetentionMiB).toBe(13);
+    expect(normalizeTerminalPrefs({ logNameTemplate: "{host}\n{seq}", logRetentionDays: 99999 }))
+      .toMatchObject({ logNameTemplate: "{host}{seq}", logRetentionDays: 3650 });
   });
 
   it("repairs invalid appearance preferences while preserving valid separator spaces and typography", () => {

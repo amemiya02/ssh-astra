@@ -83,6 +83,17 @@ export interface TerminalPrefs {
   showLatency: boolean;
   /** A user-selected directory for Terminal logs and Recordings. Null uses the app directory. */
   logDirectory: string | null;
+  /**
+   * The log file name template, evaluated by the core where the log is written (`log_file_name`):
+   * `{host}`, `{address}`, `{date}`, `{time}`, `{seq}`, the same brace syntax as `titleTemplate`.
+   */
+  logNameTemplate: string;
+  /** Start every log line with the time its output arrived. Read by the core. */
+  logTimestamps: boolean;
+  /** Remove logs last written more than this many days ago; 0 keeps them. Read by the core. */
+  logRetentionDays: number;
+  /** Remove the oldest logs while all together exceed this many MiB; 0 means no limit. Read by the core. */
+  logRetentionMiB: number;
   /** Ask before pasting more than one line (`PasteConfirmDialog`), since a shell runs each as it arrives. */
   confirmMultilinePaste: boolean;
   /**
@@ -167,6 +178,16 @@ export function normalizeTitleTemplate(raw: unknown): string {
   return template.trim() ? template : defaultTitleTemplate;
 }
 
+/** The core's `DEFAULT_LOG_NAME_TEMPLATE`. */
+export const defaultLogNameTemplate = "{host}-{date}-{time}";
+
+/** One line of at most 200 characters without control characters; blank gives the default. */
+export function normalizeLogNameTemplate(raw: unknown): string {
+  if (typeof raw !== "string") return defaultLogNameTemplate;
+  const template = raw.replace(/\p{Cc}/gu, "").slice(0, maxTitleTemplateLength);
+  return template.trim() ? template : defaultLogNameTemplate;
+}
+
 /** Programs that draw their own screen or leave nothing worth pinning. */
 export const defaultStickyCommandExclude: readonly string[] = [
   "clear", "reset", "exit", "history", "less", "more", "most", "man", "top", "htop", "btop", "watch",
@@ -190,6 +211,8 @@ export const terminalNumberFields = {
   lineHeight: { min: 1, max: 2.5, step: 0.01 },
   letterSpacing: { min: 0, max: 5, step: 1 },
   commandHistoryDays: { min: 1, max: 3650, step: 1 },
+  logRetentionDays: { min: 0, max: 3650, step: 1 },
+  logRetentionMiB: { min: 0, max: 1_048_576, step: 1 },
 } as const;
 
 export const defaultTerminalPrefs: TerminalPrefs = {
@@ -226,6 +249,10 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   autoLog: false,
   showLatency: false,
   logDirectory: null,
+  logNameTemplate: defaultLogNameTemplate,
+  logTimestamps: false,
+  logRetentionDays: 0,
+  logRetentionMiB: 0,
   confirmMultilinePaste: true,
   confirmDangerousCommands: true,
   commandDecorations: true,
@@ -315,6 +342,10 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs |
     autoLog: bool(raw.autoLog, d.autoLog),
     showLatency: bool(raw.showLatency, d.showLatency),
     logDirectory: typeof raw.logDirectory === "string" && raw.logDirectory.trim() ? raw.logDirectory : null,
+    logNameTemplate: normalizeLogNameTemplate(raw.logNameTemplate),
+    logTimestamps: bool(raw.logTimestamps, d.logTimestamps),
+    logRetentionDays: Math.round(bounded("logRetentionDays")),
+    logRetentionMiB: Math.round(bounded("logRetentionMiB")),
     confirmMultilinePaste: bool(raw.confirmMultilinePaste, d.confirmMultilinePaste),
     confirmDangerousCommands: bool(raw.confirmDangerousCommands, d.confirmDangerousCommands),
     commandDecorations: bool(raw.commandDecorations, d.commandDecorations),

@@ -289,7 +289,7 @@ async fn a_durable_terminal_runs_under_the_helper_with_shell_integration_logs_an
     let output = Arc::new(TerminalOutput::new(
         "durable",
         SIZE,
-        Some(logs.path().to_owned()),
+        Some(logs.path().into()),
         |_, _| {},
     ));
     let mut shell = Durable::open(&sshd, Some(Arc::clone(&output)), OutputFlow::unlimited()).await;
