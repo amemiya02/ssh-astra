@@ -43,9 +43,9 @@ const MAX_CHUNK: usize = 32 * 1024 * 1024;
 /// How long to wait for the program before the transfer's own timeout is known.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20);
 /// After a failure, output is dropped until it pauses this long.
-const QUIET_AFTER_FAILURE: Duration = Duration::from_millis(100);
+pub(super) const QUIET_AFTER_FAILURE: Duration = Duration::from_millis(100);
 /// After a stop, output is dropped until it pauses this long (at least).
-const QUIET_AFTER_STOP: Duration = Duration::from_millis(500);
+pub(super) const QUIET_AFTER_STOP: Duration = Duration::from_millis(500);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 /// The first chunk an upload sends; each fast one doubles the next.
 const FIRST_UPLOAD_CHUNK: usize = 4 * 1024;
@@ -56,7 +56,7 @@ const FAST_CHUNK: Duration = Duration::from_millis(500);
 
 /// Why a transfer did not end with `EXIT`.
 #[derive(Debug)]
-enum Failure {
+pub(super) enum Failure {
     /// Something failed here; the program is told why.
     Local(TransferFailure),
     /// The user stopped it.
@@ -69,7 +69,7 @@ enum Failure {
     Closed,
 }
 
-type Outcome<T> = Result<T, Failure>;
+pub(super) type Outcome<T> = Result<T, Failure>;
 
 impl From<FsError> for Failure {
     fn from(error: FsError) -> Self {
@@ -121,9 +121,9 @@ pub(super) struct Session {
 }
 
 /// A file being received, staged beside its destination.
-struct Staged {
-    path: PathBuf,
-    writer: FileWriter,
+pub(super) struct Staged {
+    pub(super) path: PathBuf,
+    pub(super) writer: FileWriter,
 }
 
 impl Session {
@@ -217,7 +217,11 @@ impl Session {
                 Some(line("fail", &encode(message.as_bytes())))
             }
         };
-        let _ = self.actions.send(Action::Finish(last));
+        let _ = self.actions.send(Action::Finish {
+            screen: Vec::new(),
+            input: last,
+            output: Vec::new(),
+        });
     }
 
     /// Receives the files `tsz` sends; the `EXIT` line to end with, or the
@@ -637,7 +641,7 @@ fn find_last(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 /// The chosen folder, checked to be an absolute path to a directory.
-async fn check_folder(fs: &dyn LocalFs, folder: PathBuf) -> Outcome<PathBuf> {
+pub(super) async fn check_folder(fs: &dyn LocalFs, folder: PathBuf) -> Outcome<PathBuf> {
     let path = folder.display().to_string();
     if !folder.is_absolute() {
         return Err(Failure::Local(TransferFailure::NotAbsolute { path }));
@@ -696,7 +700,7 @@ pub(super) fn clean_name(name: &str) -> String {
 
 /// `name`, or `name (1)`, `name (2)`, ... before the extension: the first
 /// that is not taken in `folder`.
-async fn free_name(fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<String> {
+pub(super) async fn free_name(fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<String> {
     for n in 0..1000 {
         let candidate = crate::files::numbered_name(name, n);
         match fs.lstat(&folder.join(&candidate)).await {
@@ -710,7 +714,11 @@ async fn free_name(fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<Strin
     }))
 }
 
-async fn stage(fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<(PathBuf, FileWriter)> {
+pub(super) async fn stage(
+    fs: &dyn LocalFs,
+    folder: &Path,
+    name: &str,
+) -> Outcome<(PathBuf, FileWriter)> {
     let path = folder.join(format!(".{name}.{}.part", uuid::Uuid::new_v4().simple()));
     let writer = fs.create_new(&path, false).await?;
     Ok((path, writer))
@@ -719,7 +727,12 @@ async fn stage(fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<(PathBuf,
 impl Staged {
     /// Moves the finished file to the first free name for `name`, never
     /// replacing a file; returns the name it got.
-    async fn publish(mut self, fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<String> {
+    pub(super) async fn publish(
+        mut self,
+        fs: &dyn LocalFs,
+        folder: &Path,
+        name: &str,
+    ) -> Outcome<String> {
         if let Err(error) = self.writer.shutdown().await {
             self.discard(fs).await;
             return Err(error.into());
@@ -752,7 +765,7 @@ impl Staged {
         }))
     }
 
-    async fn discard(mut self, fs: &dyn LocalFs) {
+    pub(super) async fn discard(mut self, fs: &dyn LocalFs) {
         let _ = self.writer.shutdown().await;
         drop(self.writer);
         if let Err(error) = fs.remove_file(&self.path).await {
@@ -762,7 +775,7 @@ impl Staged {
 }
 
 /// `header`, then each name on a line of its own.
-fn with_names(mut message: String, names: &[String]) -> String {
+pub(super) fn with_names(mut message: String, names: &[String]) -> String {
     for name in names {
         message.push_str("\r\n- ");
         message.push_str(name);
@@ -771,7 +784,10 @@ fn with_names(mut message: String, names: &[String]) -> String {
 }
 
 /// Reads until `buffer` is full or the file ends; what was read.
-async fn read_full<'a>(reader: &mut FileReader, buffer: &'a mut [u8]) -> Outcome<&'a [u8]> {
+pub(super) async fn read_full<'a>(
+    reader: &mut FileReader,
+    buffer: &'a mut [u8],
+) -> Outcome<&'a [u8]> {
     use tokio::io::AsyncReadExt;
     let mut filled = 0;
     while filled < buffer.len() {
@@ -786,21 +802,25 @@ async fn read_full<'a>(reader: &mut FileReader, buffer: &'a mut [u8]) -> Outcome
 
 /// One file or folder an upload sends.
 #[derive(Debug, PartialEq, Eq)]
-struct Source {
+pub(super) struct Source {
     /// The picked path it belongs to, by index.
     path_id: usize,
     /// Its path from that picked path's folder: the picked name first.
-    names: Vec<String>,
+    pub(super) names: Vec<String>,
     is_dir: bool,
-    size: u64,
-    path: PathBuf,
+    pub(super) size: u64,
+    pub(super) path: PathBuf,
 }
 
 /// What uploading `picked` sends: each file, or (`folders`) each folder
 /// before its contents, sorted by name. Symlinks to files are sent as
 /// files; symlinks to folders are not followed, nor are sockets, devices
 /// and FIFOs inside a folder. Only `picked` and what is inside them is read.
-async fn sources(fs: &dyn LocalFs, picked: &[PathBuf], folders: bool) -> Outcome<Vec<Source>> {
+pub(super) async fn sources(
+    fs: &dyn LocalFs,
+    picked: &[PathBuf],
+    folders: bool,
+) -> Outcome<Vec<Source>> {
     let mut sources = Vec::new();
     for (path_id, path) in picked.iter().enumerate() {
         let shown = path.display().to_string();
@@ -872,7 +892,7 @@ async fn sources(fs: &dyn LocalFs, picked: &[PathBuf], folders: bool) -> Outcome
 }
 
 /// One file's progress line.
-struct Progress {
+pub(super) struct Progress {
     name: String,
     size: u64,
     started: Instant,
@@ -880,7 +900,7 @@ struct Progress {
 }
 
 impl Progress {
-    fn new(name: &str, size: u64) -> Self {
+    pub(super) fn new(name: &str, size: u64) -> Self {
         Self {
             name: name.to_owned(),
             size,
@@ -890,7 +910,7 @@ impl Progress {
     }
 
     /// The line to draw now, if it is time to draw one.
-    fn line(
+    pub(super) fn line(
         &mut self,
         received: u64,
         done: bool,

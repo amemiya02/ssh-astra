@@ -1,9 +1,13 @@
 //! In-terminal transfer: files moved through a Terminal's own byte stream by
-//! a program on the Host (`tsz` sends files to this app, `trz` receives
-//! them), not over SFTP.
+//! a program on the Host (`tsz` / `sz` send files to this app, `trz` / `rz`
+//! receive them), not over SFTP.
 //!
 //! [`TransferFilter`] is a stage on a remote Terminal's output path, after
-//! Shell integration and before the screen. It passes output on unchanged
+//! Shell integration and before the screen, for `trz` / `tsz`. `rz` / `sz`
+//! speak binary ZMODEM (`zmodem.rs`, ADR 0007), so they are found earlier,
+//! in the shell's raw bytes ([`TransferFilter::raw`]), before charset
+//! decoding, tmux view and Shell integration; while one runs it takes the
+//! raw bytes. Either way the stage passes output on unchanged
 //! until a transfer program prints its trigger line; from there until the
 //! transfer ends or is stopped it takes the Terminal's output and input:
 //! protocol bytes go to the transfer, never to the screen, and the screen
@@ -33,6 +37,8 @@
 mod text;
 mod trigger;
 mod trzsz;
+mod zmodem;
+mod zmodem_frames;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -48,6 +54,7 @@ use crate::ssh::BoxFuture;
 pub use text::{TransferFailure, TransferText};
 use tokio::time::Instant;
 use trigger::{Detected, Detector, Mode};
+use zmodem_frames::{Direction, RawDetected, ZmodemDetector};
 
 /// Whether to take the files a program on the Host offers to send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,9 +153,14 @@ pub(crate) enum Action {
     Shell(Vec<u8>),
     /// Text for the screen.
     Screen(Vec<u8>),
-    /// The transfer is over: write these last bytes to the shell, and pass
-    /// output to the screen again.
-    Finish(Option<Vec<u8>>),
+    /// The transfer is over: show `screen` (its last words), write `input`
+    /// to the shell, and pass output to the screen again, starting with
+    /// `output` (what came after the transfer in what it took).
+    Finish {
+        screen: Vec<u8>,
+        input: Option<Vec<u8>>,
+        output: Vec<u8>,
+    },
 }
 
 /// What the Terminal does next for a running transfer.
@@ -163,9 +175,15 @@ pub(crate) enum Step {
     /// what the transfer was handed before it answered the program: a
     /// program sends nothing before its answer, so that output was never
     /// protocol (a trigger line shown by `cat`, and what followed it).
+    /// With `raw`, `output` is raw shell output (a ZMODEM transfer's) for
+    /// the whole output path, else screen output for the screen. `screen`
+    /// goes to the screen first, in the same step, so keys typed once it
+    /// shows reach the shell.
     Finish {
+        screen: Vec<u8>,
         input: Option<Vec<u8>>,
         output: Vec<u8>,
+        raw: bool,
     },
 }
 
@@ -229,6 +247,8 @@ impl Backlog {
 pub(crate) struct TransferFilter {
     end: Arc<dyn LocalEnd>,
     detector: Detector,
+    /// Finds `rz` / `sz` in the raw shell output ([`raw`](Self::raw)).
+    zmodem: ZmodemDetector,
     active: Option<Active>,
     /// The Terminal's width, for progress lines.
     cols: Arc<AtomicU16>,
@@ -244,6 +264,8 @@ struct Active {
     /// program, for the screen should it end without answering it (it was
     /// turned down); `None` once it has.
     unanswered: Option<Vec<u8>>,
+    /// A ZMODEM transfer, which takes raw shell output.
+    raw: bool,
 }
 
 impl TransferFilter {
@@ -251,6 +273,7 @@ impl TransferFilter {
         Self {
             end,
             detector: Detector::default(),
+            zmodem: ZmodemDetector::default(),
             active: None,
             cols: Arc::new(AtomicU16::new(80)),
             broadcasting: false,
@@ -293,6 +316,10 @@ impl TransferFilter {
     /// Terminal) never starts a transfer: its program is long gone.
     pub(crate) fn output(&mut self, bytes: Vec<u8>, replaying: bool) -> Vec<u8> {
         if let Some(active) = &mut self.active {
+            // A ZMODEM transfer has the raw output; this is from before it.
+            if active.raw {
+                return bytes;
+            }
             active.send_output(bytes);
             return Vec::new();
         }
@@ -317,6 +344,39 @@ impl TransferFilter {
     /// shell's output stops here (it ended, or its Connection dropped).
     pub(crate) fn take_held(&mut self) -> Vec<u8> {
         self.detector.take_held()
+    }
+
+    /// Takes the shell's next raw output, before it is decoded or reaches
+    /// tmux view, and returns what of it goes on that way: everything,
+    /// unless `rz` / `sz` start a ZMODEM transfer, which takes the raw
+    /// bytes from its first header until it ends. `replaying` output never
+    /// starts one (its framing is dropped), and in `tmux` view none starts.
+    pub(crate) fn raw(&mut self, bytes: Vec<u8>, replaying: bool, tmux: bool) -> Vec<u8> {
+        if let Some(active) = &mut self.active {
+            if active.raw {
+                active.send_output(bytes);
+                return Vec::new();
+            }
+            return bytes;
+        }
+        match self.zmodem.feed(bytes, replaying, !tmux) {
+            RawDetected::Plain(bytes) => bytes,
+            RawDetected::Start {
+                before,
+                direction,
+                header,
+                after,
+            } => {
+                self.start_zmodem(direction, header, after);
+                before
+            }
+        }
+    }
+
+    /// Raw output held back as a possible ZMODEM header, for the output
+    /// path: the shell's output stops here.
+    pub(crate) fn take_raw_held(&mut self) -> Vec<u8> {
+        self.zmodem.take_held()
     }
 
     /// A transfer has the Terminal's input and output.
@@ -349,7 +409,11 @@ impl TransferFilter {
         tokio::pin!(drained);
         drained.as_mut().enable();
         let action = tokio::select! {
-            action = active.actions.recv() => action.unwrap_or(Action::Finish(None)),
+            action = active.actions.recv() => action.unwrap_or(Action::Finish {
+                screen: Vec::new(),
+                input: None,
+                output: Vec::new(),
+            }),
             () = drained => return None,
         };
         Some(match action {
@@ -359,14 +423,28 @@ impl TransferFilter {
                 Step::Shell(input)
             }
             Action::Screen(text) => Step::Screen(text),
-            Action::Finish(input) => {
-                let output = self
-                    .active
-                    .take()
-                    .and_then(|active| active.unanswered)
-                    .unwrap_or_default();
+            Action::Finish {
+                screen,
+                input,
+                output,
+            } => {
+                let active = self.active.take().expect("a transfer runs");
+                let raw = active.raw;
+                let mut unanswered = active.unanswered.unwrap_or_default();
+                if raw {
+                    // What the program sent while it waited, less the
+                    // headers it repeated, which would start it again.
+                    unanswered = zmodem_frames::without_start_headers(&unanswered);
+                    self.zmodem.ended();
+                }
+                unanswered.extend(output);
                 self.end.running(false);
-                Step::Finish { input, output }
+                Step::Finish {
+                    screen,
+                    input,
+                    output: unanswered,
+                    raw,
+                }
             }
         })
     }
@@ -389,6 +467,7 @@ impl TransferFilter {
                 self.end.running(false);
             }
             self.detector = Detector::default();
+            self.zmodem = ZmodemDetector::default();
         }
     }
 
@@ -415,6 +494,7 @@ impl TransferFilter {
             actions,
             backlog: Arc::default(),
             unanswered: Some(Vec::new()),
+            raw: false,
         };
         if !after.is_empty() {
             active.send_output(after);
@@ -428,6 +508,36 @@ impl TransferFilter {
             Arc::clone(&self.end),
         );
         tokio::spawn(session.run(trigger, plan));
+        self.active = Some(active);
+        self.end.running(true);
+    }
+
+    fn start_zmodem(&mut self, direction: Direction, header: Vec<u8>, after: Vec<u8>) {
+        let (input, inputs) = mpsc::unbounded_channel();
+        let (actions_tx, actions) = mpsc::unbounded_channel();
+        let mut active = Active {
+            input,
+            actions,
+            backlog: Arc::default(),
+            unanswered: Some(Vec::new()),
+            raw: true,
+        };
+        if !after.is_empty() {
+            active.send_output(after);
+        }
+        let plan = self.plan(match direction {
+            Direction::Download => Mode::Send,
+            Direction::Upload => Mode::Receive,
+        });
+        let session = zmodem::Session::new(
+            inputs,
+            actions_tx,
+            Arc::clone(&active.backlog),
+            Arc::clone(&self.cols),
+            Arc::clone(&self.end),
+            header,
+        );
+        tokio::spawn(session.run(direction, plan));
         self.active = Some(active);
         self.end.running(true);
     }
@@ -498,7 +608,7 @@ mod tests {
     async fn finish(filter: &mut TransferFilter) -> (Option<Vec<u8>>, Vec<u8>) {
         loop {
             match filter.next().await {
-                Some(Step::Finish { input, output }) => return (input, output),
+                Some(Step::Finish { input, output, .. }) => return (input, output),
                 Some(step) => panic!("a declined download sends nothing: {step:?}"),
                 None => {}
             }
@@ -520,6 +630,63 @@ mod tests {
         assert_eq!(output, b"shown-42\r\n$ ");
         assert!(!filter.is_active());
         assert_eq!(filter.output(b"next".to_vec(), false), b"next");
+    }
+
+    /// The header `sz` starts with.
+    fn zrqinit() -> Vec<u8> {
+        let mut sender = zmodem2::Sender::new().unwrap();
+        match sender.poll() {
+            zmodem2::Action::WriteWire(bytes) => bytes.to_vec(),
+            action => panic!("{action:?}"),
+        }
+    }
+
+    async fn finish_raw(filter: &mut TransferFilter) -> (Vec<u8>, Option<Vec<u8>>, Vec<u8>, bool) {
+        loop {
+            match filter.next().await {
+                Some(Step::Finish {
+                    screen,
+                    input,
+                    output,
+                    raw,
+                }) => return (screen, input, output, raw),
+                Some(Step::Screen(_)) | None => {}
+                Some(step) => panic!("a declined download answers nothing: {step:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_declined_sz_cancels_it_and_gives_back_its_output_without_headers() {
+        let (mut filter, answer) = asking();
+        let chunk = [b"$ sz a\r\nrz\r".as_slice(), &zrqinit(), b"waited "].concat();
+        assert_eq!(filter.raw(chunk, false, false), b"$ sz a\r\n");
+        assert!(filter.is_active());
+        // The program sends its header again while the user decides.
+        let again = [zrqinit().as_slice(), b"$ "].concat();
+        assert!(filter.raw(again, false, false).is_empty());
+
+        answer.send(DownloadAnswer::Decline).unwrap();
+        let (screen, input, output, raw) = finish_raw(&mut filter).await;
+
+        assert_eq!(screen, b"Cancelled\r\n");
+
+        assert_eq!(input.as_deref(), Some(zmodem_frames::ABORT.as_slice()));
+        assert_eq!(output, b"waited $ ");
+        assert!(raw);
+        // A header it sent before it read the cancel starts nothing.
+        let late = [zrqinit().as_slice(), b"next"].concat();
+        assert_eq!(filter.raw(late, false, false), b"next");
+        assert!(!filter.is_active());
+    }
+
+    #[tokio::test]
+    async fn no_zmodem_transfer_starts_in_tmux_view_or_from_replayed_output() {
+        let (mut filter, _answer) = asking();
+        let chunk = [b"rz\r".as_slice(), &zrqinit()].concat();
+        assert_eq!(filter.raw(chunk.clone(), false, true), chunk);
+        assert!(filter.raw(chunk, true, false).is_empty());
+        assert!(!filter.is_active());
     }
 
     #[tokio::test]

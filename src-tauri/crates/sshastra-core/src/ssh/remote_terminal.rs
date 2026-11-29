@@ -26,6 +26,7 @@
 //! helper, it runs as an ordinary Terminal and [`RemoteTerminal::durable`]
 //! says why.
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -342,6 +343,7 @@ impl RemoteTerminal {
             announce: None,
             replay_until: None,
             transfer,
+            given_back: VecDeque::new(),
             tmux: TmuxView::new(),
             // A Durable Terminal attached to again still runs tmux.
             tmux_client: TmuxClient::new(
@@ -920,6 +922,9 @@ struct Runner {
     /// The In-terminal transfer stage between Shell integration and the
     /// screen ([`RemoteTerminalOptions::in_terminal_transfer`]).
     transfer: Option<TransferFilter>,
+    /// Raw output a ZMODEM transfer gave back (it ended without taking it),
+    /// taken before any newer shell event. Its raw offsets are counted.
+    given_back: VecDeque<Vec<u8>>,
     /// The tmux view stage, before the In-terminal transfer stage: in tmux
     /// view, output goes to tmux events instead of the screen.
     tmux: TmuxView,
@@ -1111,18 +1116,29 @@ impl Runner {
                     .as_ref()
                     .is_some_and(TransferFilter::is_backlogged);
             let transferring = self.transferring();
+            let given_back = !self.given_back.is_empty();
             tokio::select! {
                 // Shell events first: output that arrived before a close is shown.
                 biased;
-                event = self.shell_events.recv(), if !paused => match event {
+                event = next_shell_event(&mut self.given_back, &mut self.shell_events), if !paused => match event {
                     Some(ShellEvent::Output(bytes)) => {
                         if let Startup::Waiting(waiting) = &mut startup {
                             waiting.saw(&bytes);
                         }
                         let at = self.raw;
-                        if self.durable.is_some() {
+                        if self.durable.is_some() && !given_back {
                             self.raw += bytes.len() as u64;
                         }
+                        // ZMODEM (`rz` / `sz`) takes raw bytes, before
+                        // anything decodes them.
+                        let bytes = match &mut self.transfer {
+                            Some(transfer) => transfer.raw(
+                                bytes,
+                                self.replay_until.is_some(),
+                                self.tmux.is_active(),
+                            ),
+                            None => bytes,
+                        };
                         // Reports also come from `REPORT_CWD` typed in without the hook.
                         let shown = output.feed(&bytes);
                         if let Some(ready_at) = shown.ready_at {
@@ -1203,6 +1219,7 @@ impl Runner {
                         }
                     }
                     Some(ShellEvent::Exit { code }) => {
+                        self.show_raw_held(output, decoder);
                         self.show(decoder.decode(output.reveal(), true));
                         self.show_held();
                         (self.sink)(TerminalEvent::Exit { code });
@@ -1212,6 +1229,7 @@ impl Runner {
                         // A Durable Terminal's output goes on where it stopped.
                         let same_shell = self.durable.is_some();
                         if !same_shell {
+                            self.show_raw_held(output, decoder);
                             self.show(decoder.decode(Vec::new(), true));
                             self.show_held();
                         }
@@ -1238,13 +1256,20 @@ impl Runner {
                         Some(TransferStep::Screen(text)) => {
                             (self.sink)(TerminalEvent::Output(text));
                         }
-                        Some(TransferStep::Finish { input, output }) => {
+                        Some(TransferStep::Finish { screen, input, output, raw }) => {
+                            if !screen.is_empty() {
+                                (self.sink)(TerminalEvent::Output(screen));
+                            }
                             if let Some(input) = input {
                                 let _ = shell.write(&input);
                             }
                             // Output the transfer never took as protocol.
                             if !output.is_empty() {
-                                self.show_screen(output);
+                                if raw {
+                                    self.given_back.push_back(output);
+                                } else {
+                                    self.show_screen(output);
+                                }
                             }
                         }
                         // The transfer took the output it was behind on.
@@ -1506,6 +1531,20 @@ impl Runner {
         self.show_transfer_held();
     }
 
+    /// The shell's output stopped: what the ZMODEM stage held back as a
+    /// possible header goes the usual way.
+    fn show_raw_held(&mut self, output: &mut ShellOutput, decoder: &mut OutputDecoder) {
+        let held = self
+            .transfer
+            .as_mut()
+            .map(TransferFilter::take_raw_held)
+            .unwrap_or_default();
+        if !held.is_empty() {
+            let shown = output.feed(&held);
+            self.show(decoder.decode(shown.output, false));
+        }
+    }
+
     fn show_transfer_held(&mut self) {
         if let Some(held) = self.transfer.as_mut().map(TransferFilter::take_held) {
             if !held.is_empty() {
@@ -1681,6 +1720,17 @@ impl Runner {
                 .send_replace(Some((self.generation, Arc::downgrade(&connection))));
         }
         Ok(shell)
+    }
+}
+
+/// Raw output given back by a transfer first, then the shell's next event.
+async fn next_shell_event(
+    given_back: &mut VecDeque<Vec<u8>>,
+    events: &mut mpsc::Receiver<ShellEvent>,
+) -> Option<ShellEvent> {
+    match given_back.pop_front() {
+        Some(bytes) => Some(ShellEvent::Output(bytes)),
+        None => events.recv().await,
     }
 }
 
