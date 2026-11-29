@@ -394,7 +394,7 @@
       "chooseSource": "Choose where to import Hosts from.",
       "sshConfig": {
         "action": "Import ~/.ssh/config",
-        "title": "Imported ~/.ssh/config",
+        "title": "Import ~/.ssh/config",
         "nothing": "~/.ssh/config has no Hosts to import.",
         "error": "Could not import ~/.ssh/config: {{message}}"
       },
@@ -403,7 +403,7 @@
         "help": "Use the headers Name, Address, and Username. Port and Group are optional. Port defaults to 22. Use / for nested Groups, such as Work/Production.",
         "chooseFile": "Choose a CSV file to import",
         "fileType": "CSV file",
-        "title": "CSV import results",
+        "title": "Import from a CSV file",
         "nothing": "The CSV file has no Hosts to import.",
         "error": "Could not import the CSV file: {{message}}"
       },
@@ -411,7 +411,7 @@
         "action": "Xshell session folder…",
         "help": "Choose a folder containing .xsh files. Subfolders become Groups.",
         "chooseFolder": "Choose an Xshell session folder",
-        "title": "Xshell import results",
+        "title": "Import from Xshell",
         "nothing": "The Xshell folder has no Hosts to import.",
         "error": "Could not import the Xshell folder: {{message}}"
       },
@@ -419,7 +419,7 @@
         "action": "SecureCRT session folder…",
         "help": "Choose the SecureCRT Sessions folder containing .ini files. Subfolders become Groups.",
         "chooseFolder": "Choose a SecureCRT session folder",
-        "title": "SecureCRT import results",
+        "title": "Import from SecureCRT",
         "nothing": "The SecureCRT folder has no Hosts to import.",
         "error": "Could not import the SecureCRT folder: {{message}}"
       },
@@ -428,7 +428,7 @@
         "help": "Choose a session folder export (.mxtsessions) or a single session export (.moba).",
         "chooseFile": "Choose a MobaXterm session export",
         "fileType": "MobaXterm session export",
-        "title": "MobaXterm import results",
+        "title": "Import from MobaXterm",
         "nothing": "The MobaXterm file has no Hosts to import.",
         "error": "Could not import the MobaXterm file: {{message}}"
       },
@@ -437,18 +437,14 @@
         "help": "Choose a .reg file exported from PuTTY’s Sessions registry key.",
         "chooseFile": "Choose a PuTTY registry export",
         "fileType": "PuTTY registry export",
-        "title": "PuTTY import results",
+        "title": "Import from PuTTY",
         "nothing": "The PuTTY registry export has no Hosts to import.",
         "error": "Could not import the PuTTY registry export: {{message}}"
       },
       "summary": "Imported {{imported}}, skipped {{skipped}}, could not import {{failed}}.",
-      "imported": "Imported",
-      "skipped": "Skipped: a Host with this name already exists",
       "failed": "Not imported",
-      "partial": "Imported without some settings",
       "line": "Line {{line}}",
-      "close": "Close",
-      "proxyCommands": "Imported ProxyCommands",
+      "proxyCommands": "ProxyCommands",
       "proxyCommandHint": "These commands run locally when you connect to the listed Hosts.",
       "problems": {
         "invalidValue": "{{directive}} {{value}} is not understood",
@@ -498,6 +494,34 @@
         "securecrtUnsupportedSettings": "Some SecureCRT settings could not be imported.",
         "securecrtUnsupportedFirewall": "The firewall configured for this SecureCRT session could not be imported.",
         "securecrtJumpHostUnavailable": "The SecureCRT Jump host is missing, ambiguous, or part of an invalid route."
+      },
+      "preview": {
+        "description": "Check the Hosts to import. Nothing is saved until you choose Import.",
+        "filter": "Filter Hosts",
+        "list": "Hosts in the source",
+        "checkShown": "Check all shown Hosts",
+        "checked": "{{checked}} of {{total}} checked",
+        "noMatch": "No Hosts match.",
+        "status": {
+          "nameTaken": "Name already used here",
+          "duplicate": "Same name as an earlier entry: not imported",
+          "linked": "Already imported from this config"
+        },
+        "neededBy": "Jump host of {{name}}",
+        "group": "Group {{path}}",
+        "jumpHost": "Through {{name}}",
+        "forwards_one": "{{count}} Port forward",
+        "forwards_other": "{{count}} Port forwards",
+        "proxyCommand": "Runs a ProxyCommand",
+        "clash": "Hosts with a name already used",
+        "skip": "Skip",
+        "rename": "Keep both",
+        "skipHint": "Checked Hosts whose name is already used here are left out. A Jump host of that name is the Host here.",
+        "renameHint": "Checked Hosts whose name is already used here are added under a numbered name, such as web (2).",
+        "omitted": "Settings not imported",
+        "outcome": "To import: {{imported}} · To skip: {{skipped}}",
+        "submit": "Import",
+        "error": "Could not import: {{message}}"
       }
     },
     "transfer": {

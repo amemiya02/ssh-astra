@@ -394,7 +394,7 @@
       "chooseSource": "选择要从哪里导入 Host。",
       "sshConfig": {
         "action": "导入 ~/.ssh/config",
-        "title": "已导入 ~/.ssh/config",
+        "title": "导入 ~/.ssh/config",
         "nothing": "~/.ssh/config 中没有可导入的 Host。",
         "error": "无法导入 ~/.ssh/config：{{message}}"
       },
@@ -403,7 +403,7 @@
         "help": "表头需包含 Name、Address 和 Username。Port 和 Group 可省略，Port 默认是 22。用 / 分隔嵌套的 Group，例如 工作/生产。",
         "chooseFile": "选择要导入的 CSV 文件",
         "fileType": "CSV 文件",
-        "title": "CSV 导入结果",
+        "title": "从 CSV 文件导入",
         "nothing": "CSV 文件中没有可导入的 Host。",
         "error": "无法导入 CSV 文件：{{message}}"
       },
@@ -411,7 +411,7 @@
         "action": "Xshell 会话文件夹…",
         "help": "选择包含 .xsh 文件的文件夹。子文件夹将导入为分组。",
         "chooseFolder": "选择 Xshell 会话文件夹",
-        "title": "Xshell 导入结果",
+        "title": "从 Xshell 导入",
         "nothing": "Xshell 文件夹中没有可导入的主机。",
         "error": "无法导入 Xshell 文件夹：{{message}}"
       },
@@ -419,7 +419,7 @@
         "action": "SecureCRT 会话文件夹…",
         "help": "选择包含 .ini 文件的 SecureCRT Sessions 文件夹。子文件夹将成为分组。",
         "chooseFolder": "选择 SecureCRT 会话文件夹",
-        "title": "SecureCRT 导入结果",
+        "title": "从 SecureCRT 导入",
         "nothing": "SecureCRT 文件夹中没有可导入的主机。",
         "error": "无法导入 SecureCRT 文件夹：{{message}}"
       },
@@ -428,7 +428,7 @@
         "help": "选择会话文件夹导出文件（.mxtsessions）或单个会话导出文件（.moba）。",
         "chooseFile": "选择 MobaXterm 会话导出文件",
         "fileType": "MobaXterm 会话导出文件",
-        "title": "MobaXterm 导入结果",
+        "title": "从 MobaXterm 导入",
         "nothing": "MobaXterm 文件中没有可导入的 Host。",
         "error": "无法导入 MobaXterm 文件：{{message}}"
       },
@@ -437,18 +437,14 @@
         "help": "选择从 PuTTY 的 Sessions 注册表项导出的 .reg 文件。",
         "chooseFile": "选择 PuTTY 注册表导出文件",
         "fileType": "PuTTY 注册表导出文件",
-        "title": "PuTTY 导入结果",
+        "title": "从 PuTTY 导入",
         "nothing": "PuTTY 注册表导出文件中没有可导入的主机。",
         "error": "无法导入 PuTTY 注册表导出文件：{{message}}"
       },
       "summary": "导入 {{imported}} 个，跳过 {{skipped}} 个，无法导入 {{failed}} 个。",
-      "imported": "已导入",
-      "skipped": "已跳过：已有同名 Host",
       "failed": "未导入",
-      "partial": "已导入，但缺少部分设置",
       "line": "第 {{line}} 行",
-      "close": "关闭",
-      "proxyCommands": "已导入的 ProxyCommand",
+      "proxyCommands": "ProxyCommand",
       "proxyCommandHint": "连接下面列出的 Host 时，这些命令会在本机运行。",
       "problems": {
         "invalidValue": "无法识别 {{directive}} {{value}}",
@@ -498,6 +494,34 @@
         "securecrtUnsupportedSettings": "部分 SecureCRT 设置无法导入。",
         "securecrtUnsupportedFirewall": "无法导入此 SecureCRT 会话的防火墙设置。",
         "securecrtJumpHostUnavailable": "SecureCRT 跳板机缺失、无法唯一确定，或其连接路径无效。"
+      },
+      "preview": {
+        "description": "勾选要导入的 Host。选择“导入”之前不会保存任何内容。",
+        "filter": "筛选 Host",
+        "list": "来源中的 Host",
+        "checkShown": "勾选显示的全部 Host",
+        "checked": "已勾选 {{checked}} / {{total}}",
+        "noMatch": "没有匹配的 Host。",
+        "status": {
+          "nameTaken": "这里已有同名 Host",
+          "duplicate": "与前面的条目同名：不导入",
+          "linked": "已从此配置导入"
+        },
+        "neededBy": "{{name}} 的 Jump host",
+        "group": "Group {{path}}",
+        "jumpHost": "经由 {{name}}",
+        "forwards_one": "{{count}} 条 Port forward",
+        "forwards_other": "{{count}} 条 Port forward",
+        "proxyCommand": "使用 ProxyCommand",
+        "clash": "重名的 Host",
+        "skip": "跳过",
+        "rename": "两个都保留",
+        "skipHint": "已勾选但这里已有同名 Host 的条目不导入。以该名称作 Jump host 的，使用这里的 Host。",
+        "renameHint": "已勾选但这里已有同名 Host 的条目以加序号的名称导入，例如 web (2)。",
+        "omitted": "未导入的设置",
+        "outcome": "将导入：{{imported}} · 将跳过：{{skipped}}",
+        "submit": "导入",
+        "error": "无法导入：{{message}}"
       }
     },
     "transfer": {

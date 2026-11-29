@@ -51,6 +51,7 @@ function folderSource(kind: "xshell" | "securecrt"): ImportOption {
 }
 
 export function HostImportDialogContent({ onImport, onClose }: {
+  /** Reads the source and shows its preview; closing this dialog meanwhile drops what it read. */
   onImport(source: HostImportSource): Promise<void>;
   onClose(): void;
 }) {
@@ -75,8 +76,6 @@ export function HostImportDialogContent({ onImport, onClose }: {
     <DialogContent
       showCloseButton={false}
       className="max-h-[calc(100vh-2rem)] max-w-[calc(100%-2rem)] overflow-y-auto p-5 sm:max-w-120"
-      onEscapeKeyDown={(event) => { if (busy) event.preventDefault(); }}
-      onPointerDownOutside={(event) => { if (busy) event.preventDefault(); }}
     >
       <DialogHeader>
         <DialogTitle>{t("hosts.import.pickerTitle")}</DialogTitle>
@@ -106,7 +105,7 @@ export function HostImportDialogContent({ onImport, onClose }: {
       </div>
       {error && <p role="alert" className="text-destructive text-xs">{error}</p>}
       <DialogFooter>
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onClose}>
+        <Button type="button" size="sm" variant="outline" onClick={onClose}>
           {t("hosts.cancel")}
         </Button>
       </DialogFooter>
