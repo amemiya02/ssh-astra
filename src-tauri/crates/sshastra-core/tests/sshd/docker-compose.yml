@@ -22,6 +22,8 @@
 #   kbdint    published: keyboard-interactive (PAM asks for the password)
 #             instead of the password method, either alone or as the second
 #             step after a public key ("partial success").
+#   nosftp    published: no SFTP subsystem (its sshd_config drops the
+#             `Subsystem` line), for Limited file access over `ls` and `scp`.
 #   nostreamlocal  published: refuses direct-streamlocal channels
 #             (`AllowStreamLocalForwarding no`), so Durable Terminals attach
 #             through the helper's exec fallback.
@@ -190,6 +192,12 @@ services:
       - KbdInteractiveAuthentication=yes
       - -o
       - AuthenticationMethods=publickey,keyboard-interactive keyboard-interactive
+  nosftp:
+    <<: *sshd
+    hostname: nosftp
+    ports: ["127.0.0.1::22"]
+    networks: [public]
+    command: [sh, -ec, "grep -v '^Subsystem' /etc/ssh/sshd_config > /etc/ssh/sshd_config.nosftp; exec /usr/sbin/sshd -D -e -f /etc/ssh/sshd_config.nosftp"]
   nostreamlocal:
     <<: *sshd
     hostname: nostreamlocal

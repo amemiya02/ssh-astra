@@ -199,6 +199,24 @@ describe("FileBrowser", () => {
     expect(store.getState().cut).toBeNull();
   });
 
+  it("says when the server has no SFTP and files move by Limited file access", async () => {
+    const files: FilesApi = {
+      ...api,
+      fileCapabilities: vi.fn(() => Promise.resolve({
+        rename: true, permissions: true, search: false, archive: false, resume: false, packed: false, environment: true,
+        limited: true,
+      })),
+    };
+    await render({ files, startPath: "/archive" });
+
+    expect(container.querySelector('[role="note"]')?.textContent).toBe(
+      "Limited file access: web-1 has no SFTP, so files are listed with ls and copied with scp. " +
+      "A stopped transfer starts over, and Remote edit may miss changes made on the server within the same minute. " +
+      "Not available with this server's file access: Find by name, Compress and extract, and Packed folder transfers.",
+    );
+    expect(pathButton("Find by name")).toBeNull();
+  });
+
   it("says nothing about capabilities when every entry works", async () => {
     await render({ startPath: "/archive" });
     expect(container.querySelector('[role="note"]')).toBeNull();

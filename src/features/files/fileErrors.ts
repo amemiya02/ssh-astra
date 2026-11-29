@@ -25,6 +25,10 @@ export function errorText(
       return t("files.operationErrors.commandTimedOut");
     case "environmentUnavailable":
       return t("files.errors.environmentUnavailable", { host: hostName, message: error.message });
+    case "sftpUnavailable":
+      return t("files.errors.sftpUnavailable", { host: hostName });
+    case "toolMissing":
+      return t("files.operationErrors.toolMissing", { tool: String(error.details?.tool ?? "") });
     case "sudoUnavailable":
     case "sftpServerNotFound":
     case "sudoPasswordIncorrect":
@@ -56,6 +60,8 @@ export function operationErrorText(t: TFunction, error: CommandError): string {
       return t("files.operationErrors.alreadyExists", { path });
     case "archiveToolMissing":
       return t("files.operationErrors.archiveToolMissing", { tool: String(error.details?.tool ?? "") });
+    case "toolMissing":
+      return t("files.operationErrors.toolMissing", { tool: String(error.details?.tool ?? "") });
     case "archiveUnsupported":
       return t("files.operationErrors.archiveUnsupported", { path });
     case "archiveNotAFile":

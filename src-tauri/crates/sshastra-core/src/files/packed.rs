@@ -246,16 +246,23 @@ echo "$moved"
 }
 
 /// Fails a read or write that makes no progress for [`STALL_TIMEOUT`].
-struct Stalling<T> {
+pub(super) struct Stalling<T> {
     inner: T,
     deadline: Pin<Box<Sleep>>,
+    what: &'static str,
 }
 
 impl<T> Stalling<T> {
     fn new(inner: T) -> Self {
+        Self::named(inner, "the archive")
+    }
+
+    /// Says `what` stopped moving when it does.
+    pub(super) fn named(inner: T, what: &'static str) -> Self {
         Self {
             inner,
             deadline: Box::pin(sleep(STALL_TIMEOUT)),
+            what,
         }
     }
 
@@ -267,7 +274,7 @@ impl<T> Stalling<T> {
         if self.deadline.as_mut().poll(cx).is_ready() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "the archive stopped moving",
+                format!("{} stopped moving", self.what),
             ));
         }
         Ok(())

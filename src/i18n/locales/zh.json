@@ -1056,7 +1056,8 @@
       "timedOut": "服务器没有及时响应。",
       "other": "无法列出文件夹：{{message}}",
       "undefinedVariable": "{{host}} 上没有设置 {{name}}。",
-      "environmentUnavailable": "无法读取 {{host}} 上的环境变量：{{message}}"
+      "environmentUnavailable": "无法读取 {{host}} 上的环境变量：{{message}}",
+      "sftpUnavailable": "{{host}} 没有 SFTP。"
     },
     "newFile": "新建文件",
     "newFolder": "新建文件夹",
@@ -1125,6 +1126,7 @@
       "ownershipUnavailable": "无法获取 {{path}} 的当前属主或属组 ID。请同时输入两个 ID。",
       "alreadyExists": "已存在：{{path}}",
       "archiveToolMissing": "此主机缺少所需工具 {{tool}}。",
+      "toolMissing": "此主机没有安装 {{tool}}。",
       "archiveUnsupported": "不支持「{{path}}」的压缩包格式。",
       "archiveNotAFile": "压缩包不存在或不是文件。",
       "archiveUnavailable": "压缩和解压需要 SSH 连接。",
@@ -1147,6 +1149,7 @@
     "dropHere": "松开即可上传到 {{path}}",
     "capabilities": {
       "unavailable": "此服务器的文件访问不支持：{{operations}}。",
+      "limited": "受限文件访问：{{host}} 没有 SFTP，文件用 ls 列出、用 scp 复制。停止的传输会从头开始，Remote edit 可能察觉不到服务器上同一分钟内的改动。",
       "rename": "重命名和移动",
       "permissions": "权限",
       "search": "按名称查找",
