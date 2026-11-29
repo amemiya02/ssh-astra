@@ -802,7 +802,11 @@
       "ended": "Durable Terminal ended"
     },
     "durableEndFailed": "The Durable Terminal on {{host}} could not be ended and keeps running: {{message}}. End it from the Host's menu, under Durable Terminals.",
-    "tmuxWindow": "tmux window"
+    "tmuxWindow": "tmux window",
+    "health": {
+      "slow": "Slow connection",
+      "unresponsive": "Not responding"
+    }
   },
   "palette": {
     "title": "Command palette",
@@ -1515,7 +1519,11 @@
     "browse": "Browse mode",
     "browseStop": "Leave browse mode",
     "shortcutWaiting": "{{keys}} …",
-    "shortcutWaitingLabel": "Waiting for the next key of {{keys}}. Esc cancels."
+    "shortcutWaitingLabel": "Waiting for the next key of {{keys}}. Esc cancels.",
+    "health": {
+      "slow": "Slow",
+      "unresponsive": "Not responding"
+    }
   },
   "theme": {
     "menuLabel": "Appearance: {{current}}",
@@ -2055,6 +2063,13 @@
       "retry": "sudo did not accept the password. Try again.",
       "neverSaved": "Never saved: SSH Astra asks each time Elevated file access starts.",
       "submit": "Continue"
+    },
+    "health": {
+      "slow": "Slow connection",
+      "slowBody": "The Host takes half a second or more to answer.",
+      "unresponsive": "Not responding",
+      "unresponsiveBody": "The Host has not answered for 3 seconds. Keystrokes wait until it does.",
+      "disconnect": "Disconnect"
     }
   },
   "settings": {

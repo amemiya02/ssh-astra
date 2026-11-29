@@ -13,6 +13,7 @@ import { useStore } from "zustand";
 import { IconButton } from "@/components/IconButton";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { agentAccessSetting } from "@/features/agent/agent-access";
+import { useConnectionHealths, worstHealth, type ConnectionHealth } from "@/features/connect/connection-health";
 import { HostMonogram } from "@/features/hosts/HostMonogram";
 import { hueClasses } from "@/features/hosts/hostHue";
 import { LocalShellMenu } from "@/features/terminal/LocalShellMenu";
@@ -101,6 +102,17 @@ const statusDot: Record<ConnectionStatus, string> = {
   disconnected: "bg-destructive",
 };
 
+/** A connected tab's dot while its Connection is slow or does not answer. */
+const healthDot: Record<Exclude<ConnectionHealth, "normal">, string> = {
+  slow: "bg-warning",
+  unresponsive: "bg-destructive motion-safe:animate-pulse",
+};
+
+/** The Connection dot's colour: its status, or its health while connected. */
+function connectionDot(status: ConnectionStatus, health: ConnectionHealth): string {
+  return status === "connected" && health !== "normal" ? healthDot[health] : statusDot[status];
+}
+
 /** Where a dragged tab would land: before or after the tab under the pointer. */
 interface DropTarget {
   id: string;
@@ -156,6 +168,8 @@ export function TabStrip({
   const outputs = useStore(terminalOutputs.store);
   const [{ enabled: agentEnabled }] = useSetting(agentAccessSetting);
   const [privacyMode] = useSetting(privacyModeSetting);
+  const healths = useConnectionHealths();
+  const healthOf = (panes: readonly { id: string }[]) => worstHealth(panes.map(({ id }) => healths.pane(id)));
   const [{ tabOrientation, verticalTabsCompact, groupTabsByHost: grouping }] = useSetting(workspaceSetting);
   const vertical = tabOrientation === "vertical";
   const compact = vertical && verticalTabsCompact;
@@ -284,6 +298,7 @@ export function TabStrip({
       ? undefined
       : { template: titleTemplate, live: paneTitleLive(paneStatuses.get(pane.id)) });
     const status = tabStatus(tab);
+    const health = healthOf(tabPanes(tab));
     const durable = tabDurableState(tab);
     const commandStatus = statusOf(tab);
     const bellRang = flashing.has(tab.id);
@@ -293,6 +308,7 @@ export function TabStrip({
     const agentShared = sharesTerminal(tab);
     const details = [
       status && t(`tabs.status.${status}`),
+      status === "connected" && health !== "normal" && t(`tabs.health.${health}`),
       durable && t(`tabs.durable.${durable}`),
       tab.locked && t("tabs.locked"),
       tab.tmux && t("tabs.tmuxWindow"),
@@ -369,10 +385,11 @@ export function TabStrip({
             <HostMonogram host={{ ...host, name: workspaceHostName(host, privacyMode) }}>
               {status && <span
                 data-status={status}
+                data-health={health}
                 className={cn(
                   "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1",
                   active ? "ring-surface" : "ring-background",
-                  statusDot[status],
+                  connectionDot(status, health),
                   status === "connecting" && "motion-safe:animate-pulse",
                 )}
               />}
@@ -495,9 +512,11 @@ export function TabStrip({
             : (["connected", "connecting", "disconnected"] as const)
               .find((status) => panes.some((pane) => pane.status === status));
           const title = t("tabs.hostGroup", { name });
+          const health = healthOf(panes);
           const label = [
             title,
             status && t(`tabs.status.${status}`),
+            status === "connected" && health !== "normal" && t(`tabs.health.${health}`),
             ...tabStatusLabels(commandStatus, t),
             bellRang && t("tabs.terminalBell"),
             agentShared && t("agentAccess.sharedTerminal"),
@@ -523,10 +542,11 @@ export function TabStrip({
                 {status && <span
                   aria-hidden
                   data-status={status}
+                  data-health={health}
                   className={cn(
                     "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1",
                     current ? "ring-surface" : "ring-background",
-                    statusDot[status],
+                    connectionDot(status, health),
                     status === "connecting" && "motion-safe:animate-pulse",
                   )}
                 />}

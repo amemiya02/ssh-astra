@@ -9,6 +9,8 @@ import { notifySystem } from "@/features/notifications/system-notifications";
 import { addConnectionDetail, formatConnectionDetails, promptAnswered, type ConnectionDetail } from "@/features/connect/connection-details";
 import { ConnectionView, type ObservedProgress } from "@/features/connect/ConnectionView";
 import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
+import { ConnectionHealthBanner } from "@/features/connect/ConnectionHealthBanner";
+import { connectionHealths, usePaneHealth } from "@/features/connect/connection-health";
 import { DisconnectedOverlay } from "@/features/connect/DisconnectedOverlay";
 import { fileBrowsers } from "@/features/files/fileBrowsers";
 import { hostsStore } from "@/features/hosts/hostsStore";
@@ -31,6 +33,7 @@ import { remoteHomeDirectory } from "@/lib/ipc/files";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/launches";
 import {
+  disconnectTerminal,
   inTerminalUploadAvailable,
   isUp,
   reconnectTerminal,
@@ -276,7 +279,9 @@ export function RemoteTerminalView({
         if (signal.aborted) return;
         if (event.type === "cwd") onCwdRef.current?.(event.path);
         if (event.type === "durable") onDurableRef.current?.(event.durable);
+        if (event.type === "health") connectionHealths.report(paneId, host.id, event.health);
         if (event.type === "exit") {
+          connectionHealths.clear(paneId);
           exited = true;
           // Its shell is gone: the pane starts a new one next time.
           onDurableRef.current?.(undefined, true);
@@ -284,6 +289,9 @@ export function RemoteTerminalView({
         onEvent(event);
         if (event.type !== "connection") return;
         const state = event.state;
+        // A new or resumed Connection starts out normal; its health follows.
+        if (isUp(state)) connectionHealths.report(paneId, host.id, "normal");
+        else connectionHealths.clear(paneId);
         setConnected(isUp(state));
         // A new Connection may reach a Host set up differently: ask again.
         if (!isUp(state)) trzCheck.current = null;
@@ -368,6 +376,11 @@ export function RemoteTerminalView({
   const reconnect = useCallback(() => {
     if (terminalId.current !== null) void reconnectTerminal(terminalId.current);
   }, []);
+  const health = usePaneHealth(paneId);
+  useEffect(() => () => connectionHealths.clear(paneId), [paneId]);
+  const disconnect = useCallback(() => {
+    if (terminalId.current !== null) void disconnectTerminal(terminalId.current).catch(() => undefined);
+  }, []);
   const onOpenError = useCallback(
     (e: unknown) => {
       const error = readCommandError(e);
@@ -413,10 +426,12 @@ export function RemoteTerminalView({
               }
               setOpened(true);
               setConnected(true);
+              connectionHealths.report(paneId, host.id, "normal");
               onStatusChange?.("connected");
             }}
             onExit={(code) => {
               onEndedRef.current?.({ type: "exit", code });
+              connectionHealths.clear(paneId);
               terminalId.current = null;
               setOpened(true);
               setConnected(false);
@@ -457,6 +472,9 @@ export function RemoteTerminalView({
       {!opened && (
         <ConnectionView host={displayHost} steps={steps} error={error} onRetry={retry} onEditHost={temporary ? undefined : onEditHost} onClose={onClose}
           details={connectionDetails} addresses={[host.address]} />
+      )}
+      {opened && !recovery && connected && health !== "normal" && (
+        <ConnectionHealthBanner health={health} onDisconnect={disconnect} />
       )}
       {opened && recovery && (
         <DisconnectedOverlay host={displayHost} state={recovery.state} steps={recovery.steps} onReconnect={reconnect}
