@@ -1465,17 +1465,19 @@
     },
     "commandHistory": {
       "title": "命令歷史",
-      "description": "搜尋這部主機的歷史命令。按 Enter 將選取的命令貼到 Shell 提示符。",
+      "description": "搜尋這部主機的歷史命令，常用和最近用過的排在前面。按 Enter 將選取的命令貼到 Shell 提示符；按 Shift+Delete 從歷史中刪除它。",
       "search": "搜尋命令",
       "loading": "正在讀取命令歷史…",
       "empty": "這部主機沒有命令歷史。",
       "noMatches": "沒有符合的命令。",
       "loadFailed": "無法讀取這部主機的命令歷史。",
       "clearFailed": "無法清除這部主機的命令歷史。",
+      "removeFailed": "無法從歷史中刪除這個命令。",
       "promptUnavailable": "請等待已啟用 Shell 整合的 Shell 回到閒置提示符。",
       "unsafePaste": "無法安全地貼上這個命令。換行與定位字元需要括號貼上模式。",
       "clear": "清除這部主機的命令歷史",
       "confirmClear": "確認清除",
+      "remove": "從歷史中刪除",
       "cancel": "取消"
     },
     "completion": {
@@ -2345,6 +2347,10 @@
         "label": "確認危險命令",
         "description": "Snippet 或定時傳送要輸入刪除、格式化或關機一類命令時，先詢問。傳送給多個 Terminal 的文字一律會檢查。"
       },
+      "commandHistoryDays": {
+        "label": "命令歷史保留天數",
+        "description": "以天為單位，從 {{min}} 到 {{max}}。超過這段時間未使用的命令會被刪除。"
+      },
       "commandHistory": {
         "label": "命令歷史",
         "description": "已儲存主機的命令列會以純文字保存在這部裝置。需要遠端 zsh 或啟用提示符展開的 bash 4.4+ 提供 Shell 整合。",
@@ -2356,7 +2362,7 @@
       },
       "inlineSuggestions": {
         "label": "行內命令建議",
-        "description": "在 shell 提示符處顯示命令歷史中的相符項目。按向右鍵或 End 插入建議。需要開啟命令歷史和 Shell 整合。"
+        "description": "在 shell 提示符處顯示命令歷史中最常用、最近用過的相符命令。按向右鍵或 End 插入；按 Enter 只執行已輸入的內容。刪除、格式化、關機一類的命令從不建議。需要開啟命令歷史和 Shell 整合。"
       },
       "pasteImages": {
         "label": "將剪貼簿圖片貼上為路徑",

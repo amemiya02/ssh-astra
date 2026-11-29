@@ -278,7 +278,7 @@ it("right-clicks straight into the same paste path when direct paste is selected
 
 it("fuzzy searches the focused Host and pastes the chosen command without Enter or Broadcast", async () => {
   const { terminal, input, inTab, otherTab, cleanup } = broadcastFixture("saved-host");
-  vi.mocked(invoke).mockResolvedValue(["git status", "cargo test"]);
+  vi.mocked(invoke).mockResolvedValue(historyEntries("git status", "cargo test"));
   try {
     await openHistory(terminal);
     expect(invoke).toHaveBeenCalledExactlyOnceWith("command_history_list", { hostId: "saved-host" });
@@ -301,7 +301,7 @@ it("fuzzy searches the focused Host and pastes the chosen command without Enter 
 
 it("keeps line breaks in a bracketed paste and rejects unbracketed or escaped commands", async () => {
   const { terminal, input, inTab, cleanup } = broadcastFixture("saved-host");
-  vi.mocked(invoke).mockResolvedValue(["echo one\necho two\n", "echo three\x1b[201~\necho four"]);
+  vi.mocked(invoke).mockResolvedValue(historyEntries("echo one\necho two\n", "echo three\x1b[201~\necho four"));
   try {
     await openHistory(terminal);
     const search = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
@@ -328,7 +328,7 @@ it("keeps line breaks in a bracketed paste and rejects unbracketed or escaped co
 
 it("clears the focused Host's history after confirmation", async () => {
   const { terminal, cleanup } = mountTerminal(undefined, undefined, "saved-host");
-  vi.mocked(invoke).mockResolvedValueOnce(["git status"]).mockResolvedValueOnce(undefined);
+  vi.mocked(invoke).mockResolvedValueOnce(historyEntries("git status")).mockResolvedValueOnce(undefined);
   try {
     await openHistory(terminal);
     const button = (label: string) => [...document.querySelectorAll("button")].find((item) => item.textContent === label)!;
@@ -343,6 +343,71 @@ it("clears the focused Host's history after confirmation", async () => {
     vi.mocked(invoke).mockReset();
   }
 });
+
+it("ranks the focused Host's commands and removes one with its button or Shift+Delete", async () => {
+  const { terminal, cleanup } = mountTerminal(undefined, undefined, "saved-host");
+  const now = Date.now();
+  let saved = [
+    { command: "git status", count: 1, lastUsed: now },
+    { command: "sudo git pull", count: 30, lastUsed: now - 60_000 },
+    { command: "git log", count: 9, lastUsed: now - 120_000 },
+  ];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "command_history_list") return saved;
+    if (command === "command_history_remove") {
+      saved = saved.filter((entry) => entry.command !== (args as { command: string }).command);
+    }
+  });
+  const options = () => [...document.querySelectorAll('[role="option"]')].map((item) => item.textContent);
+  try {
+    await openHistory(terminal);
+    const search = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "git");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    // Commands starting with the search come first, the more used of them before the newer.
+    expect(options()).toEqual(["git log", "git status", "sudo git pull"]);
+
+    const remove = document.querySelectorAll<HTMLButtonElement>('[role="option"] button[aria-label="Remove from history"]')[1]!;
+    await act(async () => remove.click());
+    expect(invoke).toHaveBeenLastCalledWith("command_history_remove", { hostId: "saved-host", command: "git status" });
+    expect(options()).toEqual(["git log", "sudo git pull"]);
+
+    await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", shiftKey: true, bubbles: true, cancelable: true })));
+    expect(invoke).toHaveBeenLastCalledWith("command_history_remove", { hostId: "saved-host", command: "git log" });
+    expect(options()).toEqual(["sudo git pull"]);
+    expect(search).toBe(document.activeElement);
+  } finally {
+    cleanup();
+    vi.mocked(invoke).mockReset();
+  }
+});
+
+it("shows stand-in addresses in the history list in privacy mode and pastes the real command", async () => {
+  const { terminal, input, cleanup } = broadcastFixture("saved-host");
+  vi.mocked(invoke).mockResolvedValue(historyEntries("ssh ops@10.20.30.40"));
+  setSetting(privacyModeSetting, true);
+  try {
+    await openHistory(terminal);
+    const option = document.querySelector('[role="option"]')!;
+    expect(option.textContent).not.toContain("10.20.30.40");
+    expect(option.textContent).toMatch(/^ssh ops@/);
+    const search = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    expect(input).toEqual(["ssh ops@10.20.30.40"]);
+  } finally {
+    setSetting(privacyModeSetting, false);
+    cleanup();
+    vi.mocked(invoke).mockReset();
+  }
+});
+
+/** Command history entries used once each, newest first. */
+function historyEntries(...commands: string[]) {
+  const now = Date.now();
+  return commands.map((command, index) => ({ command, count: 1, lastUsed: now - index * 1000 }));
+}
 
 async function openHistory(terminal: Terminal) {
   const mac = currentPlatform() === "mac";

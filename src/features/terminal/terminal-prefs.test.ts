@@ -161,6 +161,7 @@ describe("terminal preferences", () => {
       remoteFileDrop: "path" as const,
       shellIntegration: false,
       commandHistory: true,
+      commandHistoryDays: 90,
       inlineSuggestions: false,
       completionList: true,
       localShell: "/bin/zsh",
@@ -226,6 +227,14 @@ describe("terminal preferences", () => {
       letterSpacing: NaN,
       wordSeparator: "",
     })).toEqual(defaultTerminalPrefs);
+  });
+
+  it("keeps Command history a whole number of days within its bounds, a year by default", () => {
+    expect(defaultTerminalPrefs.commandHistoryDays).toBe(365);
+    expect(normalizeTerminalPrefs({ commandHistoryDays: 30.4 }).commandHistoryDays).toBe(30);
+    expect(normalizeTerminalPrefs({ commandHistoryDays: 0 }).commandHistoryDays).toBe(1);
+    expect(normalizeTerminalPrefs({ commandHistoryDays: 100_000 }).commandHistoryDays).toBe(3650);
+    expect(normalizeTerminalPrefs({ commandHistoryDays: "forever" }).commandHistoryDays).toBe(365);
   });
 
   it("keeps the valid parts of a damaged or older saved value and defaults the rest", async () => {
