@@ -2128,6 +2128,8 @@
       "title": "已中斷",
       "reconnecting": "正在重新連線…第 {{attempt}} 次，共 {{attempts}} 次",
       "failed": "無法重新連線。",
+      "serverClosed": "伺服器主動中斷了連線，因此沒有自動重新連線。",
+      "serverClosedWith": "伺服器主動中斷了連線，因此沒有自動重新連線：{{message}}",
       "reconnect": "重新連線",
       "newShell": "重新連線會啟動新的 shell，先前執行的程式無法復原。"
     },

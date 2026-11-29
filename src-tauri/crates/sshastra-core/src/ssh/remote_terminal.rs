@@ -47,7 +47,7 @@ use super::progress::HopProgress;
 use super::shell::ShellEvent;
 use super::{
     health::EchoWait, shell_quote, BoxFuture, ConnectError, ConnectStage, Connection,
-    ConnectionHealth, ExecLimits, Prompter, RemoteShell,
+    ConnectionHealth, ExecLimits, Prompter, RemoteShell, ServerParting,
 };
 use crate::hosts::Host;
 use crate::terminal::tmux::client::{ResumeStart, TmuxClient};
@@ -71,13 +71,51 @@ pub struct ReconnectPolicy {
 }
 
 impl Default for ReconnectPolicy {
-    /// Three tries, after 1 s, 2 s and 4 s.
+    /// Three tries, after about 1 s, 2 s and 4 s.
     fn default() -> Self {
         Self {
             attempts: 3,
             first_delay: Duration::from_secs(1),
         }
     }
+}
+
+/// How long a dropped Connection's end may take to say whether the server
+/// ended it on purpose (its disconnect message is read as the transport
+/// ends, so this is a bound, not a delay).
+const PARTING_WAIT: Duration = Duration::from_millis(500);
+
+/// The longest wait before one automatic reconnect try.
+pub const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(60);
+
+impl ReconnectPolicy {
+    /// The wait before automatic try `attempt` (from 1): `first_delay`
+    /// doubled for each earlier try, capped at [`MAX_RECONNECT_DELAY`], then
+    /// spread up to a quarter either way by `random` (0 to 1; 0.5 is the
+    /// middle), so Terminals that lost their Connections together do not all
+    /// knock on the server at the same moment.
+    pub fn delay(&self, attempt: u32, random: f64) -> Duration {
+        let doublings = attempt.saturating_sub(1).min(31);
+        let base = self
+            .first_delay
+            .saturating_mul(1 << doublings)
+            .min(MAX_RECONNECT_DELAY);
+        let random = if random.is_nan() {
+            0.5
+        } else {
+            random.clamp(0.0, 1.0)
+        };
+        base.mul_f64(0.75 + random / 2.0)
+    }
+}
+
+/// A random number from 0 to 1 for [`ReconnectPolicy::delay`].
+fn jitter() -> f64 {
+    let mut bytes = [0; 4];
+    if getrandom::fill(&mut bytes).is_err() {
+        return 0.5;
+    }
+    f64::from(u32::from_le_bytes(bytes)) / f64::from(u32::MAX)
 }
 
 /// How a [`RemoteTerminal`] runs its shells.
@@ -1128,6 +1166,8 @@ impl Runner {
                     OutputDecoder::new(self.charset),
                 )
             });
+            // Kept to read why it ended, if the server said.
+            let connection = self.connection();
             let ended = self.serve(&mut shell, cwd, fresh, output, decoder).await;
             if self.replay_until.is_some() {
                 self.reveal_replay(output, decoder);
@@ -1142,13 +1182,17 @@ impl Runner {
             log::warn!("remote Terminal Connection lost");
             let reported = shell.reconnect_failure_reported();
             drop(shell);
+            let parting = match connection {
+                Some(connection) => connection.server_parting(PARTING_WAIT).await,
+                None => None,
+            };
             // A Durable Terminal's shell is still the same one, and its
             // output continues where it stopped.
             fresh = self.durable.is_none();
             if fresh {
                 parsers = None;
             }
-            shell = match self.recover(&reported).await {
+            shell = match self.recover(&reported, parting).await {
                 Ok(shell) => {
                     if !fresh {
                         if let Some(transfer) = &mut self.transfer {
@@ -1883,16 +1927,43 @@ impl Runner {
         ));
     }
 
-    /// A new shell on a new Connection: automatic tries with growing delays,
-    /// then single tries on request.
-    async fn recover(&mut self, reported: &AtomicBool) -> std::result::Result<Shell, Stop> {
-        let (mut attempts, mut delay) = (self.policy.attempts.max(1), self.policy.first_delay);
+    /// A new shell on a new Connection: automatic tries with growing,
+    /// jittered delays, then single tries on request. A Connection the
+    /// server ended on purpose (`parting`) gets only the tries on request.
+    async fn recover(
+        &mut self,
+        reported: &AtomicBool,
+        parting: Option<ServerParting>,
+    ) -> std::result::Result<Shell, Stop> {
+        // A try the user asked for (or a focus or wake) goes at once.
+        let on_request = ReconnectPolicy {
+            attempts: 1,
+            first_delay: Duration::ZERO,
+        };
+        let mut policy = ReconnectPolicy {
+            attempts: self.policy.attempts.max(1),
+            ..self.policy
+        };
+        if let Some(parting) = parting.filter(ServerParting::on_purpose) {
+            log::info!(
+                "remote Terminal not reconnecting: the server ended the Connection code={}",
+                parting.code
+            );
+            self.report(ConnectionState::Disconnected {
+                reason: parting.message,
+                kind: Some("serverClosed"),
+                report_reconnect_failure: false,
+            });
+            self.wait_for_reconnect(false).await?;
+            policy = on_request;
+        }
         loop {
+            let attempts = policy.attempts;
             let mut failure = None;
             for attempt in 1..=attempts {
                 log::info!("remote Terminal reconnect attempt={attempt} maxAttempts={attempts}");
                 self.report(ConnectionState::Reconnecting { attempt, attempts });
-                self.wait(delay).await?;
+                self.wait(policy.delay(attempt, jitter())).await?;
                 match self.try_connect().await? {
                     Ok(shell) => {
                         log::info!("remote Terminal reconnect result=success");
@@ -1912,7 +1983,6 @@ impl Runner {
                         }
                     }
                 }
-                delay = delay.saturating_mul(2);
             }
             let (reason, kind, connection_failed, eligible) = failure.map_or_else(
                 || (String::new(), None, false, false),
@@ -1932,7 +2002,7 @@ impl Runner {
             });
             self.wait_for_reconnect(eligible).await?;
             self.retry_on_focus_or_wake.send_replace(false);
-            (attempts, delay) = (1, Duration::ZERO);
+            policy = on_request;
         }
     }
 
@@ -2067,6 +2137,43 @@ fn is_transient(error: &ConnectError) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn reconnect_delays_double_from_the_first_with_a_quarter_either_way() {
+        let policy = ReconnectPolicy::default();
+        // Middle of the spread: exactly 1 s, 2 s, 4 s.
+        assert_eq!(policy.delay(1, 0.5), ms(1000));
+        assert_eq!(policy.delay(2, 0.5), ms(2000));
+        assert_eq!(policy.delay(3, 0.5), ms(4000));
+        // The ends of the spread.
+        assert_eq!(policy.delay(1, 0.0), ms(750));
+        assert_eq!(policy.delay(2, 0.0), ms(1500));
+        assert_eq!(policy.delay(3, 1.0), ms(5000));
+    }
+
+    #[test]
+    fn reconnect_delays_stay_sane_at_the_edges() {
+        let policy = ReconnectPolicy {
+            attempts: 100,
+            first_delay: Duration::from_secs(1),
+        };
+        // Out-of-range randomness is clamped.
+        assert_eq!(policy.delay(1, -3.0), ms(750));
+        assert_eq!(policy.delay(1, 7.0), ms(1250));
+        assert_eq!(policy.delay(1, f64::NAN), ms(1000));
+        // Doubling stops at the ceiling instead of overflowing.
+        assert_eq!(policy.delay(100, 0.5), MAX_RECONNECT_DELAY);
+        // A zero first delay retries at once.
+        let now = ReconnectPolicy {
+            attempts: 3,
+            first_delay: Duration::ZERO,
+        };
+        assert_eq!(now.delay(3, 0.9), Duration::ZERO);
+    }
 
     #[test]
     fn fish_gets_directories_as_byte_escapes_in_one_word() {

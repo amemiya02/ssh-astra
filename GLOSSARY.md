@@ -37,7 +37,7 @@ One live, authenticated SSH transport to a Host; it carries every Terminal and F
 _Avoid_: Session, link
 
 **Connection health**:
-How a live Connection's server answers: normal, slow (an answer took 500 ms or more, a request has waited that long, or typed characters echo that late) or unresponsive (a request has waited 3 s with no answer while the transport has not failed). Only shown, never acted on: the keepalive limit decides when a Connection drops.
+How a live Connection's server answers: normal, slow (an answer took 500 ms or more, a request has waited that long, or typed characters echo that late) or unresponsive (a request has waited 3 s with no answer while the transport has not failed). Only shown, never acted on: the keepalive limit decides when a Connection drops. Past that limit a Connection is suspected lost and probed for a grace period (10 s); an answer keeps the original Connection and its shells, otherwise it is dropped and its Terminals reconnect.
 _Avoid_: Connection quality, link status
 
 **Connection details**:
