@@ -15,7 +15,7 @@ use crate::forward::{ForwardDraft, ForwardId, ForwardKind, PortForward};
 use crate::fs_util::write_atomically;
 use crate::host_import::{ImportIssue, ParsedConfig};
 use crate::proxy::HostProxy;
-use crate::terminal::{TerminalBackspace, TerminalCharset};
+use crate::terminal::{normalize_login_commands, LoginCommand, TerminalBackspace, TerminalCharset};
 
 mod batch;
 mod bookmarks;
@@ -35,7 +35,7 @@ pub use transfer::{ImportSummary, EXPORT_FORMAT};
 /// The file format version this build writes, to the store and to export
 /// files. Bump it together with a migration step in [`migrate`], which reads
 /// both.
-pub(crate) const CURRENT_VERSION: u32 = 29;
+pub(crate) const CURRENT_VERSION: u32 = 30;
 
 /// The port a Host uses when neither it nor any of its Groups sets one.
 pub const DEFAULT_PORT: u16 = 22;
@@ -292,9 +292,11 @@ pub struct Host {
     /// Seconds between keepalives; `None` follows the global setting, `Some(0)` turns them off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keepalive_seconds: Option<u32>,
-    /// Command typed into every new Terminal shell once it is ready.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub post_login_command: Option<String>,
+    /// Commands typed into every new Terminal shell once it is ready, in
+    /// order (`terminal::LoginCommand`). Version 30 made the single command
+    /// of older files the first item.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub post_login_commands: Vec<LoginCommand>,
     /// Character set for Terminal input and output; absent uses UTF-8.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_charset: Option<TerminalCharset>,
@@ -426,9 +428,11 @@ pub struct HostDraft {
     /// Seconds between keepalives; `None` follows the global setting, `Some(0)` turns them off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keepalive_seconds: Option<u32>,
-    /// Command typed into every new Terminal shell once it is ready.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub post_login_command: Option<String>,
+    /// Commands typed into every new Terminal shell once it is ready, in
+    /// order (`terminal::LoginCommand`). Version 30 made the single command
+    /// of older files the first item.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub post_login_commands: Vec<LoginCommand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_charset: Option<TerminalCharset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -497,7 +501,7 @@ impl HostDraft {
             agent_access: self.agent_access,
             proxy: self.proxy.normalize().map_err(HostStoreError::Invalid)?,
             keepalive_seconds: self.keepalive_seconds,
-            post_login_command: self.post_login_command.filter(|s| !s.trim().is_empty()),
+            post_login_commands: normalize_login_commands(self.post_login_commands),
             terminal_charset: self.terminal_charset,
             terminal_backspace: self.terminal_backspace,
             jump_host: self.jump_host,
@@ -1246,7 +1250,7 @@ impl HostStore {
                     .map(HostProxy::ProxyCommand)
                     .unwrap_or_default(),
                 keepalive_seconds: entry.keepalive_seconds,
-                post_login_command: None,
+                post_login_commands: Vec::new(),
                 terminal_charset: None,
                 terminal_backspace: None,
                 jump_host,
@@ -1527,7 +1531,28 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         // v28 adds Elevated file access, off by default. v29 adds on-demand
         // Port forwards, off by default.
         2 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21
-        | 22 | 23 | 24 | 25 | 26 | 27 | 28 | CURRENT_VERSION => {
+        | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 => {
+            let FileV3 { groups, mut hosts } = serde_json::from_str(text).map_err(corrupt)?;
+            for host in hosts.iter_mut().filter_map(|host| host.as_object_mut()) {
+                // v10 added one post-login command; v30 made it a list. An
+                // extra field in an older file was never configured to run.
+                host.remove("postLoginCommands");
+                let command = host.remove("postLoginCommand");
+                let command = command
+                    .as_ref()
+                    .and_then(|c| c.as_str())
+                    .filter(|_| version >= 10);
+                if let Some(command) = command {
+                    host.insert(
+                        "postLoginCommands".into(),
+                        serde_json::json!([{ "command": command }]),
+                    );
+                }
+            }
+            let hosts = serde_json::from_value(hosts.into()).map_err(corrupt)?;
+            Ok(Library { groups, hosts })
+        }
+        CURRENT_VERSION => {
             let FileV2 { groups, hosts } = serde_json::from_str(text).map_err(corrupt)?;
             Ok(Library { groups, hosts })
         }
@@ -1542,7 +1567,7 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
     if version < 10 {
         // An extra field in an older file was never configured to run.
         for host in &mut library.hosts {
-            host.post_login_command = None;
+            host.post_login_commands.clear();
         }
     }
     if version < 13 {
@@ -1595,6 +1620,8 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
             }
         }
         host.tags = normalize_tags(&host.tags);
+        host.post_login_commands =
+            normalize_login_commands(std::mem::take(&mut host.post_login_commands));
         bookmarks::retain_valid(&mut host.bookmarks);
     }
     for group in &mut library.groups {

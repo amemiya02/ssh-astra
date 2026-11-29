@@ -299,7 +299,7 @@
       "durableTerminal": "Durable Terminal",
       "openOnStartup": "啟動時開啟",
       "keepaliveSeconds": "保活間隔（秒）",
-      "postLoginCommand": "登入後指令",
+      "postLoginCommands": "登入後指令",
       "terminalCharset": "終端機字元集",
       "terminalBackspace": "Backspace 鍵傳送",
       "terminalScheme": "終端機配色",
@@ -365,11 +365,22 @@
     },
     "forwardAgentHint": "連線期間，遠端主機可透過本機的 SSH agent 使用您的 SSH 金鑰。變更後請重新連線。",
     "keepaliveHint": "留空可沿用全域設定，輸入 0 可停用保活。變更後請重新連線。",
-    "postLoginCommandHint": "每次開啟新的 shell 並就緒後執行一次，重新連線時也會執行。",
+    "postLoginCommandsHint": "每次開啟新的 shell 並就緒後依序輸入，重新連線時也會執行。每條在上一條之後等待其延遲，若設定了文字，再等到該文字出現（最多 30 秒，否則不再輸入後面的指令）。",
+    "loginCommands": {
+      "command": "指令 {{n}}",
+      "delay": "延遲（秒）",
+      "waitFor": "等待此輸出",
+      "waitForPlaceholder": "要等待的文字",
+      "add": "新增指令",
+      "remove": "刪除指令 {{n}}",
+      "moveUp": "上移指令 {{n}}",
+      "moveDown": "下移指令 {{n}}"
+    },
     "errors": {
       "required": "必填",
       "port": "請輸入 1 到 65535 之間的連接埠",
-      "keepaliveSeconds": "請輸入 0 到 4,294,967,295 之間的整數"
+      "keepaliveSeconds": "請輸入 0 到 4,294,967,295 之間的整數",
+      "loginDelay": "請輸入 0 到 60 秒之間的延遲"
     },
     "save": "儲存",
     "connectionTest": {
@@ -1761,6 +1772,7 @@
     "exited": "程序已結束，結束代碼 {{code}}",
     "exitedUnknown": "程序已結束",
     "outputMissing": "此處缺少部分輸出：SSH Astra 未接入期間，主機只保留了最近的輸出",
+    "loginCommandsStopped": "登入後指令已停止：30 秒內未出現「{{text}}」",
     "restoredScreen": "以上內容還原自上次執行",
     "failedToStart": "shell 無法啟動。",
     "failureDetail": "詳情：{{message}}",

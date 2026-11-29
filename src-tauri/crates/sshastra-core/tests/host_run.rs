@@ -166,7 +166,7 @@ fn host(name: &str, address: &str, port: u16) -> Host {
         agent_access: Default::default(),
         proxy: Default::default(),
         keepalive_seconds: None,
-        post_login_command: None,
+        post_login_commands: Vec::new(),
         terminal_charset: None,
         terminal_backspace: None,
         default_directory: None,

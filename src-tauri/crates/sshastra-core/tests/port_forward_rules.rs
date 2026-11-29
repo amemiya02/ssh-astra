@@ -31,7 +31,7 @@ fn draft(name: &str) -> HostDraft {
         agent_access: Default::default(),
         proxy: Default::default(),
         keepalive_seconds: None,
-        post_login_command: None,
+        post_login_commands: Vec::new(),
         terminal_charset: None,
         terminal_backspace: None,
         default_directory: None,
@@ -220,7 +220,7 @@ fn hosts_saved_before_port_forwards_existed_have_none() {
     store.upsert(None, draft("new")).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 29);
+    assert_eq!(json["version"], 30);
     assert_eq!(json["hosts"][0]["forwards"], serde_json::json!([]));
 }
 
@@ -416,7 +416,7 @@ fn rules_saved_before_auto_start_existed_do_not_auto_start() {
     store.upsert(None, draft("new")).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 29);
+    assert_eq!(json["version"], 30);
     assert_eq!(json["hosts"][0]["forwards"][0]["autoStart"], false);
 }
 

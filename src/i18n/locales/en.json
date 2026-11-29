@@ -299,7 +299,7 @@
       "durableTerminal": "Durable Terminal",
       "openOnStartup": "Open at startup",
       "keepaliveSeconds": "Keepalive interval (seconds)",
-      "postLoginCommand": "Post-login command",
+      "postLoginCommands": "Post-login commands",
       "terminalCharset": "Terminal character set",
       "terminalBackspace": "Backspace sends",
       "terminalScheme": "Terminal colours",
@@ -365,11 +365,22 @@
     },
     "forwardAgentHint": "While connected, the remote host can use your SSH keys through your local agent. Reconnect to apply changes.",
     "keepaliveHint": "Leave blank to follow the global setting. Enter 0 to turn keepalives off. Reconnect to apply changes.",
-    "postLoginCommandHint": "Runs once when each new shell is ready, including after reconnecting.",
+    "postLoginCommandsHint": "Typed in order when each new shell is ready, including after reconnecting. Each waits its delay after the one before, then, if set, until its text appears (at most 30 seconds; otherwise the rest are not typed).",
+    "loginCommands": {
+      "command": "Command {{n}}",
+      "delay": "Delay (s)",
+      "waitFor": "Wait for output",
+      "waitForPlaceholder": "Text to wait for",
+      "add": "Add command",
+      "remove": "Remove command {{n}}",
+      "moveUp": "Move command {{n}} up",
+      "moveDown": "Move command {{n}} down"
+    },
     "errors": {
       "required": "Required",
       "port": "Enter a port from 1 to 65535",
-      "keepaliveSeconds": "Enter a whole number from 0 to 4,294,967,295"
+      "keepaliveSeconds": "Enter a whole number from 0 to 4,294,967,295",
+      "loginDelay": "Enter a delay from 0 to 60 seconds"
     },
     "save": "Save",
     "connectionTest": {
@@ -1761,6 +1772,7 @@
     "exited": "Process exited with code {{code}}",
     "exitedUnknown": "Process exited",
     "outputMissing": "Some output is missing here: the Host kept only its most recent output while SSH Astra was not attached",
+    "loginCommandsStopped": "Post-login commands stopped: “{{text}}” did not appear within 30 seconds",
     "restoredScreen": "Restored from the previous session",
     "failedToStart": "The shell could not start.",
     "failureDetail": "Details: {{message}}",

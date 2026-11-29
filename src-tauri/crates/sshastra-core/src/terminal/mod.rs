@@ -13,6 +13,7 @@ mod local_shells;
 mod log_name;
 mod log_retention;
 mod log_text;
+mod login_commands;
 mod output;
 mod output_buffer;
 mod output_time;
@@ -36,6 +37,12 @@ pub use local_shells::{local_shell_command, local_shells, local_wsl_paths, Local
 pub use log_name::{log_file_name, LogNameContext, DEFAULT_LOG_NAME_TEMPLATE, LOG_NAME_VARIABLES};
 pub use log_retention::{LogRetention, TerminalLogs};
 pub use log_text::TerminalLogText;
+pub(crate) use login_commands::{
+    normalize as normalize_login_commands, split as split_login_commands, LoginRun, LoginStep,
+};
+pub use login_commands::{
+    LoginCommand, LOGIN_WAIT_TIMEOUT, MAX_LOGIN_COMMANDS, MAX_LOGIN_DELAY_MS,
+};
 pub use output::{LogOptions, OutputKind, OutputStatus, TerminalOutput};
 pub use output_buffer::{OutputBuffer, OutputSince};
 pub use output_time::OutputClock;
@@ -161,6 +168,10 @@ pub enum TerminalEvent {
     /// The Terminal entered or left tmux view, or tmux said something in it
     /// ([`tmux`]). Remote Terminals only.
     Tmux(tmux::TmuxEvent),
+    /// A post-login command waited for `wait_for` in vain
+    /// ([`LOGIN_WAIT_TIMEOUT`]): it and the commands after it were not
+    /// typed. Remote Terminals only.
+    LoginCommandsStopped { wait_for: String },
     /// The shell ended. `code` is `None` when it was not available.
     Exit { code: Option<u32> },
 }

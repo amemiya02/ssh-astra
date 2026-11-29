@@ -10,6 +10,7 @@ use sshastra_core::forward::{ForwardDraft, ForwardKind};
 use sshastra_core::hosts::{
     GroupId, HostAuth, HostColor, HostDraft, HostIcon, HostId, HostStore, HostStoreError, HostTree,
 };
+use sshastra_core::terminal::LoginCommand;
 
 fn store() -> (tempfile::TempDir, HostStore) {
     let dir = tempfile::tempdir().unwrap();
@@ -94,7 +95,7 @@ fn draft(name: &str) -> HostDraft {
         agent_access: Default::default(),
         proxy: Default::default(),
         keepalive_seconds: None,
-        post_login_command: None,
+        post_login_commands: Vec::new(),
         terminal_charset: None,
         terminal_backspace: None,
         default_directory: None,
@@ -143,7 +144,19 @@ fn populated() -> (tempfile::TempDir, HostStore) {
                 allow_legacy_algorithms: false,
                 proxy: Default::default(),
                 keepalive_seconds: None,
-                post_login_command: None,
+                // An ordered list with delays and a text to wait for.
+                post_login_commands: vec![
+                    LoginCommand {
+                        command: "cd /srv/www".into(),
+                        delay_ms: 0,
+                        wait_for: None,
+                    },
+                    LoginCommand {
+                        command: "sudo -i".into(),
+                        delay_ms: 1500,
+                        wait_for: Some("$ ".into()),
+                    },
+                ],
                 terminal_charset: None,
                 terminal_backspace: None,
                 default_directory: Some("/srv/www".into()),
@@ -326,6 +339,15 @@ fn exporting_then_importing_into_an_empty_store_gives_the_same_host_list() {
     assert_eq!(web.tags, ["Production", "East Coast"]);
     assert_eq!(web.icon, Some(HostIcon::Server));
     assert_eq!(web.color, Some(HostColor::Magenta));
+    let commands: Vec<_> = web
+        .post_login_commands
+        .iter()
+        .map(|c| (c.command.as_str(), c.delay_ms, c.wait_for.as_deref()))
+        .collect();
+    assert_eq!(
+        commands,
+        [("cd /srv/www", 0, None), ("sudo -i", 1500, Some("$ "))]
+    );
     let exported: serde_json::Value = serde_json::from_str(&file).unwrap();
     let exported_web = exported["hosts"]
         .as_array()
@@ -337,7 +359,7 @@ fn exporting_then_importing_into_an_empty_store_gives_the_same_host_list() {
         exported_web["tags"],
         serde_json::json!(["Production", "East Coast"])
     );
-    assert_eq!(exported["version"], 29);
+    assert_eq!(exported["version"], 30);
     assert_eq!(exported_web["icon"], "server");
     assert_eq!(exported_web["color"], "magenta");
     assert_eq!(renamed(&source.tree(), &imported), imported);
