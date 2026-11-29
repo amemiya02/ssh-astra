@@ -7,12 +7,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { notifySystem } from "@/features/notifications/system-notifications";
 import { addConnectionDetail, formatConnectionDetails, promptAnswered, type ConnectionDetail } from "@/features/connect/connection-details";
+import type { ConnectErrorFixes } from "@/features/connect/ConnectErrorPanel";
 import { ConnectionView, type ObservedProgress } from "@/features/connect/ConnectionView";
 import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
 import { ConnectionHealthBanner } from "@/features/connect/ConnectionHealthBanner";
 import { connectionHealths, usePaneHealth } from "@/features/connect/connection-health";
 import { DisconnectedOverlay } from "@/features/connect/DisconnectedOverlay";
 import { fileBrowsers } from "@/features/files/fileBrowsers";
+import type { HostEditorFocus } from "@/features/hosts/hostForm";
 import { hostsStore } from "@/features/hosts/hostsStore";
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { showToast } from "@/features/toasts/toastStore";
@@ -99,7 +101,8 @@ interface RemoteTerminalViewProps {
   active?: boolean;
   /** Non-focused splits in the shown tab can also receive dropped files. */
   visible?: boolean;
-  onEditHost(): void;
+  /** Opens the Host editor, at the key for `"key"`, for this Host or a Jump host on its way. */
+  onEditHost(host?: Host, focus?: HostEditorFocus): void;
   onClose(): void;
   /** Startup restoration can ask sign-in questions before this pane is focused. */
   showPrompts?: boolean;
@@ -407,6 +410,17 @@ export function RemoteTerminalView({
     onStatusChange?.("connecting");
   };
 
+  // A connect error's fixes change the saved Host it names (maybe a Jump host); none for a Temporary Host.
+  const fixHost = typeof error?.details?.hostId === "string"
+    ? hostsStore.getState().tree.hosts.find((saved) => saved.id === error.details?.hostId && !isTemporaryHost(saved))
+    : undefined;
+  const fixes: ConnectErrorFixes | undefined = fixHost && {
+    allowLegacyAlgorithms: (id) => {
+      hostsStore.getState().allowLegacyAlgorithms(id).then(retry, (e: unknown) => setError(readCommandError(e)));
+    },
+    chooseKey: () => onEditHost(fixHost, "key"),
+  };
+
   return (
     <div ref={dropTarget} className="relative h-full">
       {!error && (
@@ -470,7 +484,8 @@ export function RemoteTerminalView({
         </div>
       )}
       {!opened && (
-        <ConnectionView host={displayHost} steps={steps} error={error} onRetry={retry} onEditHost={temporary ? undefined : onEditHost} onClose={onClose}
+        <ConnectionView host={displayHost} steps={steps} error={error} onRetry={retry} onEditHost={temporary ? undefined : () => onEditHost()} onClose={onClose}
+          fixes={fixes}
           details={connectionDetails} addresses={[host.address]} />
       )}
       {opened && !recovery && connected && health !== "normal" && (

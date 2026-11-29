@@ -27,6 +27,8 @@ function fakeApi(initial: HostTree, overrides: Partial<HostsApi> = {}): HostsApi
     deleteBookmark: vi.fn(() => Promise.resolve()),
     deleteHost: vi.fn(() => Promise.resolve()),
     editHosts: vi.fn(() => Promise.resolve(initial)),
+    allowLegacyAlgorithms: vi.fn((id: string) =>
+      Promise.resolve({ ...initial.hosts.find((h) => h.id === id)!, allowLegacyAlgorithms: true })),
     duplicateHost: vi.fn((id: string, name: string) =>
       Promise.resolve({ ...initial.hosts.find((h) => h.id === id)!, id: "copy", name }),
     ),
@@ -57,6 +59,14 @@ async function loaded(tree: HostTree, overrides?: Partial<HostsApi>) {
 }
 
 describe("hosts store", () => {
+  it("allows legacy algorithms on a saved Host and shows the saved Host", async () => {
+    const { api, store } = await loaded({ groups: [], hosts: [host("a"), host("b")] });
+    const saved = await store.getState().allowLegacyAlgorithms("b");
+    expect(api.allowLegacyAlgorithms).toHaveBeenCalledWith("b");
+    expect(saved.allowLegacyAlgorithms).toBe(true);
+    expect(store.getState().tree.hosts.map((h) => h.allowLegacyAlgorithms ?? false)).toEqual([false, true]);
+  });
+
   it("loads the Host tree", async () => {
     const { store } = await loaded({ groups: [group("prod")], hosts: [host("a", "prod")] });
     expect(store.getState().status).toBe("ready");

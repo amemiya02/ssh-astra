@@ -37,7 +37,7 @@ import { InheritedNote } from "./InheritedNote";
 import { LoginCommandsField } from "./LoginCommandsField";
 import { inheritedValue } from "./group-defaults";
 import { appendHostTag } from "./host-tags";
-import { emptyHostForm, hostFormFrom, parseHostForm, type HostFormField, type HostFormResult, type HostFormValues } from "./hostForm";
+import { emptyHostForm, hostFormFrom, parseHostForm, type HostEditorFocus, type HostFormField, type HostFormResult, type HostFormValues } from "./hostForm";
 
 export type Removal = { kind: "host"; host: Host } | { kind: "group"; group: Group };
 
@@ -140,6 +140,7 @@ export function HostFormDialogContent({
   durableSupport,
   onSaved,
   onCancel,
+  focus,
 }: {
   host?: Host;
   /** Hosts that can be picked as the Jump host. */
@@ -159,6 +160,8 @@ export function HostFormDialogContent({
   durableSupport?: (id?: HostId) => Promise<DurableSupport>;
   onSaved: (host: Host) => void;
   onCancel: () => void;
+  /** Open at this field (a connect error's fix) instead of the name. */
+  focus?: HostEditorFocus;
 }) {
   const { t } = useTranslation();
   const { prefs: { importedSchemes } } = useTerminalPrefs();
@@ -166,14 +169,15 @@ export function HostFormDialogContent({
   const [values, setValues] = useState<HostFormValues>(() => {
     if (!host) return seed?.form ?? emptyHostForm;
     const initial = hostFormFrom(host, importedSchemes);
-    return temporary ? { ...initial, name: "" } : initial;
+    const focused = focus === "key" ? { ...initial, authType: "key" as const, identitiesOnly: true } : initial;
+    return temporary ? { ...focused, name: "" } : focused;
   });
   const [tagInput, setTagInput] = useState("");
   const [errors, setErrors] = useState<Extract<HostFormResult, { ok: false }>["errors"]>({});
   const [saveError, setSaveError] = useState<{ message: string; field?: keyof typeof advancedFieldIds } | null>(null);
   const [saving, setSaving] = useState(false);
   const [osRequest, setOsRequest] = useState<"idle" | "requesting" | "failed">("idle");
-  const [advancedOpen, setAdvancedOpen] = useState(seed !== undefined && !seed.quick);
+  const [advancedOpen, setAdvancedOpen] = useState((seed !== undefined && !seed.quick) || focus === "key");
   /** A new Host's pasted `ssh` command and what it gave. */
   const [command, setCommand] = useState("");
   const [fromCommand, setFromCommand] = useState(seed);
@@ -380,7 +384,7 @@ export function HostFormDialogContent({
                   value={values[field]}
                   placeholder={inherited ? String(inherited.value) : field === "port" ? "22" : undefined}
                   inputMode={inputMode}
-                  autoFocus={field === "name"}
+                  autoFocus={field === "name" && focus === undefined}
                   autoCapitalize="off"
                   autoCorrect="off"
                   spellCheck={false}
@@ -433,6 +437,7 @@ export function HostFormDialogContent({
               <Input
                 id="host-form-identityFile"
                 className="h-8 font-mono"
+                autoFocus={focus === "key"}
                 value={values.identityFile}
                 placeholder="~/.ssh/id_ed25519"
                 autoCapitalize="off"

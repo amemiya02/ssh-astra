@@ -2089,7 +2089,9 @@
       "keyPassphraseIncorrect": "Wrong passphrase for the private key {{keyPath}}.",
       "keyRejected": "The server rejected the private key {{keyPath}}.",
       "agentKeysRejected": "The server rejected every key in ssh-agent.",
-      "noSupportedMethod": "No usable sign-in method. The server accepts: {{methods}}."
+      "noSupportedMethod": "No usable sign-in method. The server accepts: {{methods}}.",
+      "noCommonAlgorithm": "The server and this Host have no {{algorithm}} algorithm in common. The server offers: {{offered}}.",
+      "tooManyAgentKeys": "The server disconnected after too many sign-in tries: ssh-agent offered {{agentKeys}} keys, and the server counts each one. Choose this Host's key so only that one is offered."
     },
     "atJumpHost": "At jump host {{name}}:",
     "save": {
@@ -2163,6 +2165,18 @@
       "unresponsive": "Not responding",
       "unresponsiveBody": "The Host has not answered for 3 seconds. Keystrokes wait until it does.",
       "disconnect": "Disconnect"
+    },
+    "algorithms": {
+      "kex": "key exchange",
+      "hostKey": "host key",
+      "cipher": "cipher",
+      "mac": "MAC",
+      "compression": "compression"
+    },
+    "fixes": {
+      "allowLegacyAlgorithms": "Allow legacy algorithms for this Host and retry",
+      "allowLegacyAlgorithmsHint": "Older SSH algorithms offer weaker protection. This changes only this Host; turn it off again in the Host editor.",
+      "chooseKey": "Choose a key for this Host"
     }
   },
   "settings": {

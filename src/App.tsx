@@ -906,7 +906,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
               onFocusPane={(paneId) => dispatch({ type: "focusPane", paneId })}
               onSplitPane={(paneId, orientation) => split(orientation, paneId)}
               onClosePane={(paneId) => requestClose({ type: "closePane", paneId })}
-              onEditHost={(host) => hostsController.actions.edit(hosts.find((saved) => saved.id === host.id) ?? host)}
+              onEditHost={(host, focus) => hostsController.actions.edit(hosts.find((saved) => saved.id === host.id) ?? host, focus)}
               onQuickConnect={(target) => void openQuickConnect(target)}
               onConnectRestoredPane={(paneId) => dispatch({ type: "connectRestoredPane", paneId })}
               onTitleChange={retitle}

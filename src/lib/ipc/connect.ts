@@ -68,7 +68,7 @@ export type PromptAnswer =
 export interface CommandError {
   kind: string;
   message: string;
-  details?: Record<string, string | number>;
+  details?: Record<string, string | number | boolean>;
 }
 
 export function readCommandError(error: unknown): CommandError {

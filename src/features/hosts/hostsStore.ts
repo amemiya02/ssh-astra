@@ -22,6 +22,7 @@ export type HostsApi = Pick<
   | "renameBookmark"
   | "deleteBookmark"
   | "duplicateHost"
+  | "allowLegacyAlgorithms"
   | "moveHost"
   | "moveGroup"
   | "createGroup"
@@ -49,6 +50,8 @@ export interface HostsState {
   deleteBookmark(hostId: HostId, path: string): Promise<void>;
   deleteHost(id: HostId): Promise<void>;
   editHosts(ids: readonly HostId[], edit: HostBatchEdit): Promise<void>;
+  /** Offers legacy algorithms to saved Host `id` from its next connect (a connect error's fix). */
+  allowLegacyAlgorithms(id: HostId): Promise<Host>;
   /** Saves a copy as `name` right after the original. */
   duplicateHost(id: HostId, name: string): Promise<Host>;
   /** Moves a Host or Group (drag and drop, "Move to"). */
@@ -200,6 +203,10 @@ export function createHostsStore(api: HostsApi): StoreApi<HostsState> {
           for (const id of ids) osChanges.delete(id);
         }
         replaceTree(tree);
+      },
+
+      async allowLegacyAlgorithms(id) {
+        return publishHost(await api.allowLegacyAlgorithms(id));
       },
 
       async duplicateHost(id, name) {

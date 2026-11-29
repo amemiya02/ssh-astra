@@ -2089,7 +2089,9 @@
       "keyPassphraseIncorrect": "私钥口令错误（{{keyPath}}）。",
       "keyRejected": "服务器拒绝了该私钥（{{keyPath}}）。",
       "agentKeysRejected": "服务器拒绝了 ssh-agent 中的所有密钥。",
-      "noSupportedMethod": "没有可用的认证方式。服务器只接受：{{methods}}。"
+      "noSupportedMethod": "没有可用的认证方式。服务器只接受：{{methods}}。",
+      "noCommonAlgorithm": "服务器与此主机没有共同的{{algorithm}}算法。服务器提供：{{offered}}。",
+      "tooManyAgentKeys": "尝试登录次数过多，服务器断开了连接：ssh-agent 提供了 {{agentKeys}} 把密钥，服务器把每一把都算作一次尝试。为此主机选择密钥后，只会提供那一把。"
     },
     "atJumpHost": "跳板机 {{name}}：",
     "save": {
@@ -2163,6 +2165,18 @@
       "unresponsive": "无响应",
       "unresponsiveBody": "Host 已经 3 秒没有应答，按键会等它恢复后再送达。",
       "disconnect": "断开"
+    },
+    "algorithms": {
+      "kex": "密钥交换",
+      "hostKey": "主机密钥",
+      "cipher": "加密",
+      "mac": "MAC",
+      "compression": "压缩"
+    },
+    "fixes": {
+      "allowLegacyAlgorithms": "为此主机允许旧算法并重试",
+      "allowLegacyAlgorithmsHint": "较旧的 SSH 算法提供的保护较弱。此操作只改动这台主机，可在主机编辑器中重新关闭。",
+      "chooseKey": "为此主机选择密钥"
     }
   },
   "settings": {
