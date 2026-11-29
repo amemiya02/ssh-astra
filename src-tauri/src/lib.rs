@@ -449,6 +449,7 @@ pub fn run() {
             commands::terminal::terminal_latency_start,
             commands::terminal::terminal_latency_stop,
             commands::terminal::terminal_disconnect,
+            commands::terminal::terminal_disconnect_impact,
             commands::resources::terminal_resources_start,
             commands::resources::terminal_resources_set_interval,
             commands::resources::terminal_resources_stop,

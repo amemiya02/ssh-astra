@@ -64,6 +64,7 @@ export function DisconnectedOverlay({ host, state, steps, onReconnect, details, 
 /** Why a Connection stays disconnected; `reason` is the core's text with privacy mode applied. */
 function disconnectedText(state: Extract<ConnectionState, { state: "disconnected" }>, reason: string, t: TFunction): string {
   if (state.kind === "sshLinkTargetChanged") return t("connect.errors.sshLinkTargetChanged");
+  if (state.kind === "userDisconnected") return t("connect.lost.userDisconnected");
   if (state.kind === "serverClosed") {
     return reason ? t("connect.lost.serverClosedWith", { message: reason }) : t("connect.lost.serverClosed");
   }

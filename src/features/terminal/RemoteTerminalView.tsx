@@ -13,6 +13,7 @@ import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
 import { ConnectionHealthBanner } from "@/features/connect/ConnectionHealthBanner";
 import { connectionHealths, usePaneHealth } from "@/features/connect/connection-health";
 import { DisconnectedOverlay } from "@/features/connect/DisconnectedOverlay";
+import { DisconnectQuestion, disconnectDropsMore } from "@/features/connect/DisconnectQuestion";
 import { fileBrowsers } from "@/features/files/fileBrowsers";
 import type { HostEditorFocus } from "@/features/hosts/hostForm";
 import { hostsStore } from "@/features/hosts/hostsStore";
@@ -35,12 +36,14 @@ import { remoteHomeDirectory } from "@/lib/ipc/files";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { SshLinkTarget } from "@/lib/ipc/launches";
 import {
+  disconnectImpact,
   disconnectTerminal,
   inTerminalUploadAvailable,
   isUp,
   reconnectTerminal,
   setTerminalTitle,
   type ConnectionState,
+  type DisconnectImpact,
   type DurableTerminalRef,
   type TerminalId,
   type TmuxSessionRef,
@@ -375,8 +378,15 @@ export function RemoteTerminalView({
   }, []);
   const health = usePaneHealth(paneId);
   useEffect(() => () => connectionHealths.clear(paneId), [paneId]);
+  // Asked first when the Connection carries more than this Terminal.
+  const [disconnectQuestion, setDisconnectQuestion] = useState<{ id: TerminalId; impact: DisconnectImpact } | null>(null);
   const disconnect = useCallback(() => {
-    if (terminalId.current !== null) void disconnectTerminal(terminalId.current).catch(() => undefined);
+    const id = terminalId.current;
+    if (id === null) return;
+    void disconnectImpact(id).then((impact) => {
+      if (disconnectDropsMore(impact)) setDisconnectQuestion({ id, impact });
+      else return disconnectTerminal(id);
+    }).catch(() => undefined);
   }, []);
   const onOpenError = useCallback(
     (e: unknown) => {
@@ -487,6 +497,14 @@ export function RemoteTerminalView({
       )}
       {opened && !recovery && connected && health !== "normal" && (
         <ConnectionHealthBanner health={health} onDisconnect={disconnect} />
+      )}
+      {disconnectQuestion && (
+        <DisconnectQuestion host={displayHost.name} impact={disconnectQuestion.impact}
+          onCancel={() => setDisconnectQuestion(null)}
+          onDisconnect={() => {
+            setDisconnectQuestion(null);
+            void disconnectTerminal(disconnectQuestion.id).catch(() => undefined);
+          }} />
       )}
       {opened && recovery && (
         <DisconnectedOverlay host={displayHost} state={recovery.state} steps={recovery.steps} onReconnect={reconnect}

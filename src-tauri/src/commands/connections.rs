@@ -297,6 +297,11 @@ impl ConnectionsState {
         self.watcher.unsubscribe(label);
     }
 
+    /// Whether "Connect only" holds Host `host` connected.
+    pub fn holds(&self, host: &HostId) -> bool {
+        self.held.list().contains(host)
+    }
+
     /// Lets Host `host`'s held Connection go, if any (e.g. it was deleted).
     pub fn release(&self, host: &HostId) {
         self.held.release(host);

@@ -2343,6 +2343,7 @@
       "failed": "Could not reconnect.",
       "serverClosed": "The server ended the Connection, so it was not reconnected automatically.",
       "serverClosedWith": "The server ended the Connection, so it was not reconnected automatically: {{message}}",
+      "userDisconnected": "You disconnected this Host, so it is not reconnected automatically.",
       "reconnect": "Reconnect",
       "newShell": "Reconnecting starts a new shell; programs running before are gone."
     },
@@ -2390,6 +2391,18 @@
       "unresponsive": "Not responding",
       "unresponsiveBody": "The Host has not answered for 3 seconds. Keystrokes wait until it does.",
       "disconnect": "Disconnect"
+    },
+    "disconnect": {
+      "title": "Disconnect {{host}}?",
+      "description": "The Connection is shared. Disconnecting also drops:",
+      "terminals_one": "{{count}} other Terminal",
+      "terminals_other": "{{count}} other Terminals",
+      "forwards_one": "{{count}} running Port forward",
+      "forwards_other": "{{count}} running Port forwards",
+      "held": "Connect only",
+      "files": "Any File panel and transfer on this Host",
+      "cancel": "Cancel",
+      "confirm": "Disconnect"
     },
     "algorithms": {
       "kex": "key exchange",

@@ -2343,6 +2343,7 @@
       "failed": "无法重新连接。",
       "serverClosed": "服务器主动断开了连接，因此没有自动重新连接。",
       "serverClosedWith": "服务器主动断开了连接，因此没有自动重新连接：{{message}}",
+      "userDisconnected": "你断开了这个 Host，所以不会自动重连。",
       "reconnect": "重新连接",
       "newShell": "重新连接会启动新的 shell，之前运行的程序已无法恢复。"
     },
@@ -2390,6 +2391,18 @@
       "unresponsive": "无响应",
       "unresponsiveBody": "Host 已经 3 秒没有应答，按键会等它恢复后再送达。",
       "disconnect": "断开"
+    },
+    "disconnect": {
+      "title": "断开 {{host}}？",
+      "description": "这个连接是共用的。断开还会断掉：",
+      "terminals_one": "另外 {{count}} 个终端",
+      "terminals_other": "另外 {{count}} 个终端",
+      "forwards_one": "{{count}} 个正在运行的端口转发",
+      "forwards_other": "{{count}} 个正在运行的端口转发",
+      "held": "仅连接",
+      "files": "这个 Host 上的文件面板和传输",
+      "cancel": "取消",
+      "confirm": "断开"
     },
     "algorithms": {
       "kex": "密钥交换",

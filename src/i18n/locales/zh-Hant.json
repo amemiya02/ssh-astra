@@ -2343,6 +2343,7 @@
       "failed": "無法重新連線。",
       "serverClosed": "伺服器主動中斷了連線，因此沒有自動重新連線。",
       "serverClosedWith": "伺服器主動中斷了連線，因此沒有自動重新連線：{{message}}",
+      "userDisconnected": "你中斷了這個 Host，所以不會自動重新連線。",
       "reconnect": "重新連線",
       "newShell": "重新連線會啟動新的 shell，先前執行的程式無法復原。"
     },
@@ -2390,6 +2391,18 @@
       "unresponsive": "無回應",
       "unresponsiveBody": "Host 已經 3 秒沒有回應，按鍵會等它恢復後再送達。",
       "disconnect": "中斷連線"
+    },
+    "disconnect": {
+      "title": "中斷 {{host}}？",
+      "description": "這個連線是共用的。中斷還會斷掉：",
+      "terminals_one": "另外 {{count}} 個終端機",
+      "terminals_other": "另外 {{count}} 個終端機",
+      "forwards_one": "{{count}} 個正在執行的連接埠轉送",
+      "forwards_other": "{{count}} 個正在執行的連接埠轉送",
+      "held": "僅連線",
+      "files": "這個 Host 上的檔案面板和傳輸",
+      "cancel": "取消",
+      "confirm": "中斷"
     },
     "algorithms": {
       "kex": "金鑰交換",

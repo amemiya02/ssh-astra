@@ -960,9 +960,72 @@ pub fn terminal_latency_stop(
     })
 }
 
+/// What else ends with the Connection under remote Terminal `id`: the
+/// other Terminals on it (in every Window), its Host's running Port
+/// forwards, and whether "Connect only" holds it. File panels and transfers
+/// on the Host end too; the question says so without counting them.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisconnectImpact {
+    other_terminals: usize,
+    forwards: usize,
+    held: bool,
+}
+
+#[tauri::command]
+pub fn terminal_disconnect_impact(
+    window: WebviewWindow,
+    registry: State<'_, TerminalRegistry>,
+    forwards: State<'_, crate::commands::forwards::ForwardsState>,
+    connections: State<'_, crate::commands::connections::ConnectionsState>,
+    id: TerminalId,
+) -> CommandResult<DisconnectImpact> {
+    let connection = with_terminal(&window, id, || {
+        Ok(registry.connection(id)?.map(|(_, connection)| connection))
+    })?;
+    let Some((connection, host)) =
+        connection.zip(registry.saved_terminal(id).map(|t| t.host.clone()))
+    else {
+        return Ok(DisconnectImpact {
+            other_terminals: 0,
+            forwards: 0,
+            held: false,
+        });
+    };
+    let other_terminals = registry
+        .saved_terminals()
+        .into_iter()
+        .filter(|(other, _)| *other != id)
+        .filter(|(other, _)| {
+            registry
+                .connection(*other)
+                .ok()
+                .flatten()
+                .is_some_and(|(_, shared)| Arc::ptr_eq(&shared, &connection))
+        })
+        .count();
+    let forwards = forwards
+        .forwarder
+        .list()
+        .iter()
+        .filter(|event| {
+            event.host_id == host
+                && matches!(
+                    event.status,
+                    sshastra_core::forward::ForwardStatus::Running { .. }
+                )
+        })
+        .count();
+    Ok(DisconnectImpact {
+        other_terminals,
+        forwards,
+        held: connections.holds(&host),
+    })
+}
+
 /// Ends the Connection under this Window's remote Terminal `id` now (the
 /// user gave up on an unresponsive one); everything on that Connection sees
-/// it drop as any other drop.
+/// it drop, and its Terminals wait for Reconnect instead of retrying.
 #[tauri::command]
 pub async fn terminal_disconnect(
     window: WebviewWindow,
