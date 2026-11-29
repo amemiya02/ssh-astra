@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { connectPromptChannel, type ConnectPrompt, type PromptAnswer } from "./connect";
 import type { HostId } from "./hosts";
+import type { TransferHost } from "./transfers";
 
 /** Mirrors `sshastra_core::files::FsId`: one open remote file system (a File panel's SFTP session). */
 export type FsId = number;
@@ -308,4 +309,38 @@ export function chmodFile(id: FsId, path: string, change: PermissionChange): Pro
 
 export function closeFiles(id: FsId): Promise<void> {
   return invoke("files_close", { id });
+}
+
+/** Mirrors `sshastra_core::files::AutoUploadStop`: why an auto-upload stopped by itself. */
+export type AutoUploadStop = "connectionLost" | "folderGone" | "watchFailed";
+
+/** Mirrors `sshastra_core::files::AutoUploadReport`: an auto-upload's counts so far. */
+export interface AutoUploadReport {
+  uploaded: number;
+  renamed: number;
+  skippedDeletes: number;
+  /** Why the last batch did not go through, if it did not. */
+  failure?: string;
+  stopped?: AutoUploadStop;
+}
+
+/** An auto-upload's id, for `stopAutoUpload`. */
+export type AutoUploadId = number;
+
+/**
+ * Uploads the changes made in the local folder `localPath` into `remotePath` on `host` until
+ * stopped: changed and new entries are uploaded, renames renamed, deletes left alone. `onReport`
+ * hears the counts after each batch, and why it stopped by itself. Refused (`autoUploadElevated`)
+ * for an elevated session.
+ */
+export function startAutoUpload(
+  host: TransferHost, localPath: string, remotePath: string, onReport: (report: AutoUploadReport) => void,
+): Promise<AutoUploadId> {
+  const onEvent = new Channel<AutoUploadReport>();
+  onEvent.onmessage = onReport;
+  return invoke<AutoUploadId>("auto_upload_start", { host, localPath, remotePath, onEvent });
+}
+
+export function stopAutoUpload(id: AutoUploadId): Promise<void> {
+  return invoke("auto_upload_stop", { id });
 }

@@ -1375,6 +1375,26 @@
         "sudoTimedOut": "{{host}} 上的 sudo 詢問了密碼以外的問題，或未及時回應。",
         "cancelled": "已取消提權檔案存取。"
       }
+    },
+    "autoUpload": {
+      "title": "自動上傳",
+      "start": "自動上傳一個本機資料夾到這裡",
+      "stop": "停止自動上傳",
+      "pickTitle": "選擇要自動上傳到 {{path}} 的本機資料夾",
+      "folders": "{{local}} → {{remote}}",
+      "rules": "變更和新建的檔案會上傳，重新命名會在 Host 上重新命名；刪除不會同步。遵循傳輸的排除規則。",
+      "starting": "正在開啟自動上傳…",
+      "counts": "監聽中 · 已上傳 {{uploaded}} · 已重新命名 {{renamed}} · 未同步的刪除 {{skipped}}",
+      "failure": "上一次上傳失敗：{{message}}",
+      "stopped": {
+        "connectionLost": "已停止：Connection 已中斷。",
+        "folderGone": "已停止：本機資料夾已被刪除或移走。",
+        "watchFailed": "已停止：無法再監聽本機資料夾。"
+      },
+      "restart": "重新開啟",
+      "dismiss": "關閉",
+      "elevated": "以 sudo 開啟的 File panel 不能自動上傳。",
+      "startFailed": "無法開啟自動上傳：{{message}}"
     }
   },
   "transfers": {

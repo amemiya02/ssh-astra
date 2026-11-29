@@ -3,8 +3,9 @@ import type { ConnectionStatus } from "@/features/workspace/tabs";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { maxEditSize } from "@/lib/ipc/edit";
 import * as ipc from "@/lib/ipc/files";
-import type { FileEntry, FilePromise, FolderComparison, FsCapabilities, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
+import type { AutoUploadId, AutoUploadReport, AutoUploadStop, FileEntry, FilePromise, FolderComparison, FsCapabilities, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
+import type { TransferHost } from "@/lib/ipc/transfers";
 import {
   createSharedRemoteEdits,
   type EditCommands,
@@ -20,7 +21,7 @@ export type FilesApi = Pick<
   typeof ipc,
   "openFiles" | "listFiles" | "closeFiles" | "createDir" | "createEmptyFile" | "renameFile" | "countFiles" | "deleteFiles" | "chmodFile"
   | "folderSize" | "searchNames" | "compressFiles" | "extractArchive"
-> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile" | "openElevatedFiles" | "compareFolders">> & EditCommands;
+> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile" | "openElevatedFiles" | "compareFolders" | "startAutoUpload" | "stopAutoUpload">> & EditCommands;
 
 /**
  * A file `open` did not open in the editor without asking: over the size limit (offer a download)
@@ -33,6 +34,16 @@ export interface EditQuestion {
   /** The application chosen with "Open with" (null: the system default), used if the answer opens it. */
   application?: string | null;
 }
+
+/**
+ * The panel's auto-upload: the local folder whose changes go to `remotePath` (the folder shown
+ * when it was turned on). `stopped` is one that ended by itself; it stays off until the user
+ * turns it on again.
+ */
+export type AutoUploadState =
+  | { state: "starting"; localPath: string; remotePath: string }
+  | { state: "on"; localPath: string; remotePath: string; report: AutoUploadReport }
+  | { state: "stopped"; localPath: string; remotePath: string; report: AutoUploadReport; reason: AutoUploadStop };
 
 /** How a click changes the selection: plain, Cmd/Ctrl, Shift. */
 export type SelectMode = "only" | "toggle" | "range";
@@ -235,7 +246,21 @@ export interface FileBrowserState {
    * API cannot compare folders.
    */
   compareFolders(localPath: string, path: string, signal: AbortSignal, onProgress: (compared: number) => void): Promise<FolderComparison | null>;
-  /** Closes the SFTP session (the Connection dropped, or the pane closed); keeps the path for `connect`. Edits stay open. */
+  /** At most one auto-upload per panel; `null` while off. */
+  autoUpload: AutoUploadState | null;
+  /** The API can auto-upload, so it is offered at all. */
+  canAutoUpload: boolean;
+  /**
+   * Turns on auto-upload of the local folder `localPath` into the folder shown, replacing the
+   * one running. Resolves with why it did not start: `notOpen`, or `autoUploadElevated` in a
+   * panel opened with sudo (changes are never written as root unasked).
+   */
+  startAutoUpload(localPath: string, host: TransferHost): Promise<CommandError | null>;
+  /** Turns a stopped auto-upload on again, with the same folders. */
+  restartAutoUpload(host: TransferHost): Promise<CommandError | null>;
+  /** Turns auto-upload off (or forgets a stopped one). */
+  stopAutoUpload(): void;
+  /** Closes the SFTP session (the Connection dropped, or the pane closed); keeps the path for `connect`. Edits stay open. Stops auto-upload. */
   disconnect(): void;
   /** The pane closed: disconnects and closes every edit. */
   dispose(): void;
@@ -292,6 +317,10 @@ export function createFileBrowserStore(
   const history: string[] = [];
   let historyIndex = -1;
 
+  /** The running auto-upload's id once started; a new start or a stop bumps `autoUploadRun`. */
+  let autoUploadId: AutoUploadId | null = null;
+  let autoUploadRun = 0;
+
   /** The file the preview shows or reads, as `path`, size and time; a change reads it again. */
   let previewKey: string | null = null;
 
@@ -324,6 +353,57 @@ export function createFileBrowserStore(
       });
     };
     storeApi.subscribe(followSelection);
+
+    /** Ends the running auto-upload (if any); `stopped` keeps it shown as stopped for that reason. */
+    const endAutoUpload = (stopped?: AutoUploadStop) => {
+      autoUploadRun += 1;
+      if (autoUploadId !== null) void api.stopAutoUpload?.(autoUploadId).catch(() => {});
+      autoUploadId = null;
+      const current = get().autoUpload;
+      if (!current) return;
+      set({
+        autoUpload: stopped && current.state !== "stopped"
+          ? { state: "stopped", localPath: current.localPath, remotePath: current.remotePath, reason: stopped,
+            report: current.state === "on" ? current.report : { uploaded: 0, renamed: 0, skippedDeletes: 0 } }
+          : null,
+      });
+    };
+
+    const beginAutoUpload = async (localPath: string, remotePath: string, host: TransferHost): Promise<CommandError | null> => {
+      const start = api.startAutoUpload;
+      if (!start || fsId === null || get().phase !== "open") return notOpen;
+      if (get().elevatedFs !== null) {
+        return { kind: "autoUploadElevated", message: "auto-upload is not available in a File panel opened with sudo" };
+      }
+      endAutoUpload();
+      const mine = autoUploadRun;
+      set({ autoUpload: { state: "starting", localPath, remotePath } });
+      const report = (report: AutoUploadReport) => {
+        if (mine !== autoUploadRun) return;
+        if (report.stopped) {
+          autoUploadRun += 1;
+          autoUploadId = null;
+          set({ autoUpload: { state: "stopped", localPath, remotePath, report, reason: report.stopped } });
+        } else {
+          set({ autoUpload: { state: "on", localPath, remotePath, report } });
+        }
+      };
+      try {
+        const id = await start(host, localPath, remotePath, report);
+        if (mine !== autoUploadRun) {
+          void api.stopAutoUpload?.(id).catch(() => {});
+          return null;
+        }
+        autoUploadId = id;
+        if (get().autoUpload?.state === "starting") {
+          set({ autoUpload: { state: "on", localPath, remotePath, report: { uploaded: 0, renamed: 0, skippedDeletes: 0 } } });
+        }
+        return null;
+      } catch (failure) {
+        if (mine === autoUploadRun) set({ autoUpload: null });
+        return readCommandError(failure);
+      }
+    };
 
     const stopFolderSize = (name: string) => {
       folderSizeScans.get(name)?.abort();
@@ -874,7 +954,22 @@ export function createFileBrowserStore(
       },
       revealSearchMatch: ({ parent, name }) => list(parent, false, { selectName: name, userNavigation: true }),
 
+      autoUpload: null,
+      canAutoUpload: api.startAutoUpload !== undefined,
+      startAutoUpload(localPath, host) {
+        const path = get().path;
+        return path === null ? Promise.resolve(notOpen) : beginAutoUpload(localPath, path, host);
+      },
+      restartAutoUpload(host) {
+        const current = get().autoUpload;
+        return current ? beginAutoUpload(current.localPath, current.remotePath, host) : Promise.resolve(notOpen);
+      },
+      stopAutoUpload() {
+        endAutoUpload();
+      },
+
       disconnect() {
+        endAutoUpload("connectionLost");
         openGeneration += 1;
         request += 1;
         opening = null;
@@ -891,6 +986,7 @@ export function createFileBrowserStore(
 
       dispose() {
         get().disconnect();
+        set({ autoUpload: null });
         for (const edit of get().edits) get().closeEdit(edit.key);
       },
     };

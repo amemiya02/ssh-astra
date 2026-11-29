@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ConnectPrompt, PromptAnswer } from "@/lib/ipc/connect";
 import type { EditEvent } from "@/lib/ipc/edit";
-import type { FileEntry, Listing } from "@/lib/ipc/files";
+import type { AutoUploadReport, FileEntry, Listing } from "@/lib/ipc/files";
 import { createFileBrowserStore, followConnection, type FilesApi } from "./fileBrowserStore";
 import { createFileBrowsers } from "./fileBrowsers";
 import { createSharedRemoteEdits } from "./sharedRemoteEdits";
@@ -1031,5 +1031,114 @@ describe("goToPath", () => {
     await plain.store.getState().goToPath("$HOME/src");
     expect(plain.api.environmentVariable).not.toHaveBeenCalled();
     expect(plain.api.listFiles).toHaveBeenLastCalledWith(7, "$HOME/src");
+  });
+});
+
+describe("auto-upload", () => {
+  const host = { id: "host-1", name: "web" };
+  function autoUploadApi() {
+    let report: (report: AutoUploadReport) => void = () => {};
+    const startAutoUpload = vi.fn((_host: unknown, _local: string, _remote: string, onReport: (r: AutoUploadReport) => void) => {
+      report = onReport;
+      return Promise.resolve(5);
+    });
+    const stopAutoUpload = vi.fn(() => Promise.resolve());
+    return { startAutoUpload, stopAutoUpload, report: (r: AutoUploadReport) => report(r) };
+  }
+  const counts = { uploaded: 0, renamed: 0, skippedDeletes: 0 };
+
+  it("uploads a local folder into the folder shown and shows its counts", async () => {
+    const fake = autoUploadApi();
+    const { store } = await connected(fake);
+    await store.getState().navigate("/home/me/src");
+    expect(await store.getState().startAutoUpload("/Users/me/proj", host)).toBeNull();
+    expect(fake.startAutoUpload).toHaveBeenCalledWith(host, "/Users/me/proj", "/home/me/src", expect.any(Function));
+    expect(store.getState().autoUpload).toMatchObject({ state: "on", localPath: "/Users/me/proj", remotePath: "/home/me/src" });
+    fake.report({ ...counts, uploaded: 3, skippedDeletes: 1 });
+    expect(store.getState().autoUpload).toMatchObject({ state: "on", report: { uploaded: 3, skippedDeletes: 1 } });
+  });
+
+  it("allows one per panel: starting again replaces the running one", async () => {
+    const fake = autoUploadApi();
+    const { store } = await connected(fake);
+    await store.getState().startAutoUpload("/a", host);
+    await store.getState().startAutoUpload("/b", host);
+    expect(fake.stopAutoUpload).toHaveBeenCalledWith(5);
+    expect(store.getState().autoUpload).toMatchObject({ state: "on", localPath: "/b" });
+  });
+
+  it("stops when the user turns it off", async () => {
+    const fake = autoUploadApi();
+    const { store } = await connected(fake);
+    await store.getState().startAutoUpload("/a", host);
+    store.getState().stopAutoUpload();
+    expect(fake.stopAutoUpload).toHaveBeenCalledWith(5);
+    expect(store.getState().autoUpload).toBeNull();
+  });
+
+  it("stops when the Connection drops and stays off once it is back", async () => {
+    const fake = autoUploadApi();
+    let next = 7;
+    const { api, store } = await connected({ ...fake, openFiles: vi.fn(() => Promise.resolve(next++)) });
+    await store.getState().startAutoUpload("/a", host);
+    followConnection(store, "connecting", true);
+    expect(fake.stopAutoUpload).toHaveBeenCalledWith(5);
+    expect(store.getState().autoUpload).toMatchObject({ state: "stopped", reason: "connectionLost", localPath: "/a" });
+    followConnection(store, "connected", true);
+    await vi.waitFor(() => expect(api.openFiles).toHaveBeenCalledTimes(2));
+    expect(fake.startAutoUpload).toHaveBeenCalledTimes(1);
+    expect(store.getState().autoUpload?.state).toBe("stopped");
+    expect(await store.getState().restartAutoUpload(host)).toBeNull();
+    expect(fake.startAutoUpload).toHaveBeenLastCalledWith(host, "/a", "/home/me", expect.any(Function));
+  });
+
+  it("stops when the panel closes", async () => {
+    const fake = autoUploadApi();
+    const { store } = await connected(fake);
+    await store.getState().startAutoUpload("/a", host);
+    store.getState().dispose();
+    expect(fake.stopAutoUpload).toHaveBeenCalledWith(5);
+    expect(store.getState().autoUpload).toBeNull();
+  });
+
+  it("shows why it stopped by itself", async () => {
+    const fake = autoUploadApi();
+    const { store } = await connected(fake);
+    await store.getState().startAutoUpload("/a", host);
+    fake.report({ ...counts, uploaded: 2, stopped: "folderGone" });
+    expect(store.getState().autoUpload).toMatchObject({ state: "stopped", reason: "folderGone", report: { uploaded: 2 } });
+  });
+
+  it("stopped while it was starting, the started one is stopped at once", async () => {
+    const fake = autoUploadApi();
+    let started: (id: number) => void = () => {};
+    fake.startAutoUpload.mockImplementationOnce(() => new Promise((resolve) => { started = resolve; }));
+    const { store } = await connected(fake);
+    const starting = store.getState().startAutoUpload("/a", host);
+    store.getState().stopAutoUpload();
+    started(9);
+    await starting;
+    expect(fake.stopAutoUpload).toHaveBeenCalledWith(9);
+    expect(store.getState().autoUpload).toBeNull();
+  });
+
+  it("is refused in a panel opened with sudo, and when the panel is not open", async () => {
+    const fake = autoUploadApi();
+    const api = fakeApi({ ...fake, openElevatedFiles: vi.fn(() => Promise.resolve(11)) });
+    const elevated = createFileBrowserStore(api, "host-1", undefined, undefined, undefined, undefined, undefined, () => true);
+    expect((await elevated.getState().startAutoUpload("/a", host))?.kind).toBe("notOpen");
+    await elevated.getState().connect();
+    expect(elevated.getState().elevatedFs).toBe(11);
+    expect((await elevated.getState().startAutoUpload("/a", host))?.kind).toBe("autoUploadElevated");
+    expect(fake.startAutoUpload).not.toHaveBeenCalled();
+    expect(elevated.getState().autoUpload).toBeNull();
+  });
+
+  it("shows a refused start", async () => {
+    const fake = autoUploadApi();
+    fake.startAutoUpload.mockImplementationOnce(() => Promise.reject({ kind: "notADirectory", message: "x", details: { path: "/a" } }));
+    const { store } = await connected(fake);
+    expect((await store.getState().startAutoUpload("/a", host))?.kind).toBe("notADirectory");
+    expect(store.getState().autoUpload).toBeNull();
   });
 });
