@@ -420,7 +420,8 @@ impl Session {
     }
 
     /// Waits for `future`, dropping output meanwhile (the program sends
-    /// nothing before it has an answer).
+    /// nothing before it has an answer, so it is not protocol; should the
+    /// transfer end without answering, the filter shows it).
     async fn while_waiting<T>(
         &mut self,
         future: impl std::future::Future<Output = T>,

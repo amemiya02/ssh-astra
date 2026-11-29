@@ -23,11 +23,11 @@ pub use command_history::CommandHistory;
 pub(crate) use encoding::OutputDecoder;
 pub use encoding::{TerminalBackspace, TerminalCharset};
 pub use flow::OutputFlow;
-pub(crate) use in_terminal_transfer::{Action as TransferAction, TransferFilter};
 pub use in_terminal_transfer::{
     DownloadAnswer, InTerminalTransfer, InTerminalTransferSettings, LocalEnd, TransferFailure,
     TransferText,
 };
+pub(crate) use in_terminal_transfer::{Step as TransferStep, TransferFilter};
 pub use local_pty::{LocalPty, ShellCommand};
 pub use local_shells::{local_shell_command, local_shells, local_wsl_paths, LocalShell};
 pub use log_text::TerminalLogText;

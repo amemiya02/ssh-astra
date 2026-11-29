@@ -21,7 +21,10 @@
 //! under names cleaned of path separators and control characters; a file
 //! already there is never replaced (the new one gets a free name). Each file
 //! is staged beside its destination and published once its checksum
-//! matches, so a stopped or failed transfer leaves no partial file.
+//! matches, so a stopped or failed transfer leaves no partial file. A
+//! transfer that ends before it answered the program (declined, or a
+//! trigger line in a file being shown) gives the output it took back to the
+//! screen ([`Step::Finish`]).
 //!
 //! While Broadcast types into the Terminal
 //! ([`TransferFilter::set_broadcasting`]) no transfer starts: the program
@@ -148,6 +151,24 @@ pub(crate) enum Action {
     Finish(Option<Vec<u8>>),
 }
 
+/// What the Terminal does next for a running transfer.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// Bytes for the shell's input.
+    Shell(Vec<u8>),
+    /// Text for the screen.
+    Screen(Vec<u8>),
+    /// The transfer is over: write `input` to the shell, then pass `output`
+    /// on as screen output again (it may hold another trigger). `output` is
+    /// what the transfer was handed before it answered the program: a
+    /// program sends nothing before its answer, so that output was never
+    /// protocol (a trigger line shown by `cat`, and what followed it).
+    Finish {
+        input: Option<Vec<u8>>,
+        output: Vec<u8>,
+    },
+}
+
 /// Where a transfer's files come from, or why it is turned down.
 enum Plan {
     /// Ask the local end (a picker, or the download folder).
@@ -219,6 +240,10 @@ struct Active {
     input: mpsc::UnboundedSender<Input>,
     actions: mpsc::UnboundedReceiver<Action>,
     backlog: Arc<Backlog>,
+    /// The output handed over while the transfer has not answered the
+    /// program, for the screen should it end without answering it (it was
+    /// turned down); `None` once it has.
+    unanswered: Option<Vec<u8>>,
 }
 
 impl TransferFilter {
@@ -267,7 +292,7 @@ impl TransferFilter {
     /// shows. `replaying` output (a restarted app's replay of a Durable
     /// Terminal) never starts a transfer: its program is long gone.
     pub(crate) fn output(&mut self, bytes: Vec<u8>, replaying: bool) -> Vec<u8> {
-        if let Some(active) = &self.active {
+        if let Some(active) = &mut self.active {
             active.send_output(bytes);
             return Vec::new();
         }
@@ -299,18 +324,23 @@ impl TransferFilter {
         self.active.is_some()
     }
 
-    /// The transfer is behind on the output given to it: stop reading the
-    /// shell until [`drained`](Self::drained).
+    /// The transfer is behind on the output given to it, or holds as much
+    /// as it may while it waits for an answer: stop reading the shell until
+    /// [`next`](Self::next) has more.
     pub(crate) fn is_backlogged(&self) -> bool {
-        self.active
-            .as_ref()
-            .is_some_and(|active| active.backlog.full())
+        self.active.as_ref().is_some_and(|active| {
+            active.backlog.full()
+                || active
+                    .unanswered
+                    .as_ref()
+                    .is_some_and(|held| held.len() > Backlog::LIMIT)
+        })
     }
 
     /// The running transfer's next request, or `None` once a backlog
     /// ([`is_backlogged`](Self::is_backlogged)) has drained. Cancel safe;
     /// never resolves while no transfer runs.
-    pub(crate) async fn next(&mut self) -> Option<Action> {
+    pub(crate) async fn next(&mut self) -> Option<Step> {
         let Some(active) = &mut self.active else {
             return std::future::pending().await;
         };
@@ -322,11 +352,23 @@ impl TransferFilter {
             action = active.actions.recv() => action.unwrap_or(Action::Finish(None)),
             () = drained => return None,
         };
-        if matches!(action, Action::Finish(_)) {
-            self.active = None;
-            self.end.running(false);
-        }
-        Some(action)
+        Some(match action {
+            Action::Shell(input) => {
+                // The program is answered: what it was handed is protocol.
+                active.unanswered = None;
+                Step::Shell(input)
+            }
+            Action::Screen(text) => Step::Screen(text),
+            Action::Finish(input) => {
+                let output = self
+                    .active
+                    .take()
+                    .and_then(|active| active.unanswered)
+                    .unwrap_or_default();
+                self.end.running(false);
+                Step::Finish { input, output }
+            }
+        })
     }
 
     /// Keys the user typed while a transfer runs: Ctrl-C stops it, the rest
@@ -368,10 +410,11 @@ impl TransferFilter {
     fn start(&mut self, trigger: trigger::Trigger, after: Vec<u8>) {
         let (input, inputs) = mpsc::unbounded_channel();
         let (actions_tx, actions) = mpsc::unbounded_channel();
-        let active = Active {
+        let mut active = Active {
             input,
             actions,
             backlog: Arc::default(),
+            unanswered: Some(Vec::new()),
         };
         if !after.is_empty() {
             active.send_output(after);
@@ -408,11 +451,89 @@ impl TransferFilter {
 }
 
 impl Active {
-    fn send_output(&self, bytes: Vec<u8>) {
+    fn send_output(&mut self, bytes: Vec<u8>) {
+        if let Some(held) = &mut self.unanswered {
+            held.extend_from_slice(&bytes);
+        }
         self.backlog.add(bytes.len());
         if self.input.send(Input::Output(bytes)).is_err() {
             // The transfer has ended; its Finish is on the way.
             self.backlog.bytes.store(0, Ordering::Release);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use tokio::sync::oneshot;
+
+    /// Answers the download question when the test says so.
+    struct Asking(Mutex<Option<oneshot::Receiver<DownloadAnswer>>>);
+
+    impl LocalEnd for Asking {
+        fn fs(&self) -> Arc<dyn LocalFs> {
+            Arc::new(crate::files::DiskFs)
+        }
+
+        fn accept_download(&self) -> BoxFuture<'static, DownloadAnswer> {
+            let answer = self.0.lock().unwrap().take().expect("asked once");
+            Box::pin(async move { answer.await.unwrap_or(DownloadAnswer::Decline) })
+        }
+
+        fn download_directory(&self) -> BoxFuture<'static, Option<PathBuf>> {
+            panic!("no folder is asked for a declined download")
+        }
+    }
+
+    fn asking() -> (TransferFilter, oneshot::Sender<DownloadAnswer>) {
+        let (answer, asked) = oneshot::channel();
+        let end = Arc::new(Asking(Mutex::new(Some(asked))));
+        (TransferFilter::new(end), answer)
+    }
+
+    const TRIGGER: &[u8] = b"::TRZSZ:TRANSFER:S:1.2.0:1764380000000:0\r\n";
+
+    async fn finish(filter: &mut TransferFilter) -> (Option<Vec<u8>>, Vec<u8>) {
+        loop {
+            match filter.next().await {
+                Some(Step::Finish { input, output }) => return (input, output),
+                Some(step) => panic!("a declined download sends nothing: {step:?}"),
+                None => {}
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_declined_download_shows_the_output_it_was_handed() {
+        let (mut filter, answer) = asking();
+        // A trigger line shown by `cat`, with what the shell printed after it.
+        let shown = filter.output([b"before\r\n", TRIGGER, b"shown-42\r\n"].concat(), false);
+        assert_eq!(shown, b"before\r\n");
+        assert!(filter.output(b"$ ".to_vec(), false).is_empty());
+
+        answer.send(DownloadAnswer::Decline).unwrap();
+        let (input, output) = finish(&mut filter).await;
+
+        assert!(input.is_some_and(|input| input.starts_with(b"#ACT:")));
+        assert_eq!(output, b"shown-42\r\n$ ");
+        assert!(!filter.is_active());
+        assert_eq!(filter.output(b"next".to_vec(), false), b"next");
+    }
+
+    #[tokio::test]
+    async fn output_after_the_answer_but_before_the_finish_is_shown_too() {
+        let (mut filter, answer) = asking();
+        assert!(filter.output(TRIGGER.to_vec(), false).is_empty());
+        answer.send(DownloadAnswer::Decline).unwrap();
+        // The transfer has sent its Finish (or is about to) and takes no
+        // more output; the Terminal has not handled that Finish yet.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(filter.output(b"late".to_vec(), false).is_empty());
+
+        let (_, output) = finish(&mut filter).await;
+
+        assert_eq!(output, b"late");
     }
 }
