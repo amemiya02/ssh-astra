@@ -152,6 +152,15 @@ impl TerminalRegistry {
         self.insert_open(terminal, Some(output), saved)
     }
 
+    /// How many Terminals are open.
+    pub fn open_count(&self) -> usize {
+        self.0
+            .terminals
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .len()
+    }
+
     pub fn saved_terminals(&self) -> Vec<(TerminalId, Arc<SavedTerminalMetadata>)> {
         self.lock()
             .iter()

@@ -306,6 +306,7 @@ pub fn run() {
             quit::quit_menu_localize,
             #[cfg(desktop)]
             quit::quit_live_connection_count,
+            quit::quit_open_terminal_count,
             commands::home::home_first_paint,
             commands::snippets::snippets_list,
             commands::snippets::snippet_save,
@@ -463,6 +464,9 @@ pub fn run() {
             commands::transfers::transfer_resume,
             commands::transfers::transfer_retry,
             commands::transfers::transfer_answer,
+            commands::transfers::transfer_move,
+            commands::transfers::transfers_after_queue,
+            commands::transfers::transfers_after_queue_set,
             commands::transfers::transfers_remove,
             commands::transfers::transfer_reveal_download,
         ])

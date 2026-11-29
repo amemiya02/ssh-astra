@@ -26,9 +26,9 @@ pub use registry::{FsId, FsRegistry};
 pub use sftp::SftpFs;
 pub use staged_write::StagedRemoteWrite;
 pub use transfer::{
-    ConflictAction, ConflictAnswer, ConflictDefault, ConflictSide, OpenRemote, RemoteTransfer,
-    Transfer, TransferDirection, TransferHost, TransferId, TransferQueue, TransferSettings,
-    TransferState, STALL_AFTER,
+    AfterQueue, ConflictAction, ConflictAnswer, ConflictDefault, ConflictSide, OpenRemote,
+    QueueMove, RemoteTransfer, Transfer, TransferDirection, TransferHost, TransferId,
+    TransferQueue, TransferSettings, TransferState, STALL_AFTER,
 };
 
 use std::future::Future;

@@ -108,6 +108,11 @@ pub(super) fn show_in_background(window: WebviewWindow, title: String, body: Str
     }
 }
 
+/// Shows a notification the user asked for, whether or not a Window has focus.
+pub(super) fn show_now(window: WebviewWindow, title: String, body: String) {
+    show_notification(window, title, body, None);
+}
+
 fn show_notification(window: WebviewWindow, title: String, body: String, tab: Option<String>) {
     // Never put notifications on a desktop running the automated E2E smoke tests.
     if cfg!(feature = "e2e") {
@@ -226,6 +231,18 @@ impl NotificationLocale {
             .replace("{{cancelled}}", &cancelled.to_string());
         (title.to_owned(), body)
     }
+
+    /// The notification of [`sshastra_core::files::AfterQueue::Notify`].
+    pub(super) fn transfer_queue_done(self) -> (String, String) {
+        let localized = &self.messages()["notifications"]["transferQueue"];
+        let text = |key: &str| {
+            localized[key]
+                .as_str()
+                .expect("transfer queue notification")
+                .to_owned()
+        };
+        (text("title"), text("body"))
+    }
 }
 
 fn locale(source: &str) -> Value {
@@ -236,6 +253,19 @@ fn locale(source: &str) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_transfer_queue_notification_has_copy_in_every_language() {
+        assert_eq!(
+            NotificationLocale::English.transfer_queue_done(),
+            (
+                "Transfers finished".to_owned(),
+                "Every transfer in the queue has finished.".to_owned()
+            )
+        );
+        NotificationLocale::SimplifiedChinese.transfer_queue_done();
+        NotificationLocale::TraditionalChinese.transfer_queue_done();
+    }
 
     #[test]
     fn reads_the_tab_a_notification_points_at() {

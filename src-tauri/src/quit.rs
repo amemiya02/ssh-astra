@@ -1,4 +1,5 @@
 use sshastra_core::ssh::ConnectionManager;
+use sshastra_core::terminal::TerminalRegistry;
 use tauri::menu::{Menu, MenuEvent, MenuItem, MenuItemKind, Submenu};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewWindow};
 
@@ -72,6 +73,12 @@ pub fn quit_menu_localize(
 #[tauri::command]
 pub fn quit_live_connection_count(connections: State<'_, ConnectionManager>) -> usize {
     connections.live_count()
+}
+
+/// Terminals open in any Window, local and remote.
+#[tauri::command]
+pub fn quit_open_terminal_count(terminals: State<'_, TerminalRegistry>) -> usize {
+    terminals.open_count()
 }
 
 #[tauri::command]

@@ -3,7 +3,7 @@
 //!
 //! Each [`Transfer`] is one item the user dropped or picked. At most
 //! [`TransferQueue::set_concurrency`] transfers run at once (the rest wait,
-//! in order). Inside a folder's transfer, up to that many of its files copy
+//! in line; [`TransferQueue::move_queued`] reorders the line). Inside a folder's transfer, up to that many of its files copy
 //! at once, fewer when the server limits open handles.
 //! Every change goes to the listener as a whole [`Transfer`]; byte progress
 //! is throttled to one update per transfer every [`PROGRESS_INTERVAL`].
@@ -187,6 +187,10 @@ pub struct Transfer {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_host: Option<TransferHost>,
     pub state: TransferState,
+    /// Where a queued transfer stands in line: a lower one starts first.
+    /// `None` unless [`TransferState::Queued`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_order: Option<i64>,
     /// The caller owns a private temporary source that is released on completion.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub private_source: bool,
@@ -197,6 +201,89 @@ pub struct Transfer {
     pub bytes_total: u64,
     pub files_done: u64,
     pub files_total: u64,
+}
+
+/// Where [`TransferQueue::move_queued`] moves a queued transfer in line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QueueMove {
+    First,
+    Last,
+    Up,
+    Down,
+}
+
+/// What to do once every transfer is finished ([`TransferQueue::set_after_queue`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AfterQueue {
+    /// Post a desktop notification.
+    Notify,
+    /// Quit the app (after a countdown the user can cancel).
+    Quit,
+}
+
+/// The queued transfers in the order they start, each with its
+/// [`Transfer::queue_order`].
+#[derive(Default)]
+struct Line {
+    queued: VecDeque<(TransferId, i64)>,
+    /// The order the last transfer put first got.
+    front: i64,
+    /// The order the last transfer put last got.
+    back: i64,
+}
+
+impl Line {
+    fn push_back(&mut self, id: TransferId) -> i64 {
+        self.back += 1;
+        self.queued.push_back((id, self.back));
+        self.back
+    }
+
+    fn push_front(&mut self, id: TransferId) -> i64 {
+        self.front -= 1;
+        self.queued.push_front((id, self.front));
+        self.front
+    }
+
+    fn pop_front(&mut self) -> Option<TransferId> {
+        self.queued.pop_front().map(|(id, _)| id)
+    }
+
+    fn remove(&mut self, id: TransferId) {
+        self.queued.retain(|(queued, _)| *queued != id);
+    }
+
+    /// Moves queued `id`; returns each transfer whose order changed, with
+    /// its new order. Nothing moves past either end.
+    fn shift(&mut self, id: TransferId, to: QueueMove) -> Vec<(TransferId, i64)> {
+        let Some(at) = self.queued.iter().position(|(queued, _)| *queued == id) else {
+            return Vec::new();
+        };
+        let last = self.queued.len() - 1;
+        match to {
+            QueueMove::First if at > 0 => {
+                self.queued.remove(at);
+                vec![(id, self.push_front(id))]
+            }
+            QueueMove::Last if at < last => {
+                self.queued.remove(at);
+                vec![(id, self.push_back(id))]
+            }
+            QueueMove::Up if at > 0 => self.swap(at - 1, at),
+            QueueMove::Down if at < last => self.swap(at, at + 1),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Swaps the transfers at `a` and `b`, which keep the orders of their places.
+    fn swap(&mut self, a: usize, b: usize) -> Vec<(TransferId, i64)> {
+        let (first, second) = (self.queued[a], self.queued[b]);
+        self.queued[a] = (second.0, first.1);
+        self.queued[b] = (first.0, second.1);
+        vec![self.queued[a], self.queued[b]]
+    }
 }
 
 /// One file of a conflict as the question shows it.
@@ -349,13 +436,19 @@ struct Inner {
     stages: StageSlots,
     /// The runtime of the latest enqueue call.
     runtime: Mutex<Option<tokio::runtime::Handle>>,
+    /// Hears the [`AfterQueue`] action once it is due ([`TransferQueue::on_after_queue`]).
+    after_queue: Mutex<Option<Box<AfterQueueListener>>>,
 }
+
+type AfterQueueListener = dyn Fn(AfterQueue) + Send + Sync;
 
 struct State {
     next_id: u64,
     concurrency: usize,
     running: usize,
-    pending: VecDeque<TransferId>,
+    pending: Line,
+    /// [`TransferQueue::set_after_queue`]: taken once every transfer is finished.
+    after_queue: Option<AfterQueue>,
     entries: BTreeMap<TransferId, Entry>,
     connections: HashMap<HostId, ConnectionAvailability>,
     /// The last batch handed out.
@@ -525,8 +618,32 @@ impl State {
     fn requeue(&mut self, id: TransferId) {
         let entry = self.entries.get_mut(&id).expect("a transfer is listed");
         entry.info.state = TransferState::Queued;
-        self.pending.push_back(id);
+        entry.info.queue_order = Some(self.pending.push_back(id));
         self.events.push_back(entry.info.clone());
+    }
+
+    /// Takes the transfer out of line.
+    fn unqueue(&mut self, id: TransferId) {
+        self.pending.remove(id);
+        if let Some(entry) = self.entries.get_mut(&id) {
+            entry.info.queue_order = None;
+        }
+    }
+
+    /// Whether every transfer is finished (none waiting to retry, either).
+    fn all_finished(&self) -> bool {
+        self.entries
+            .values()
+            .all(|entry| entry.info.state.is_finished() && entry.auto_retry != AutoRetry::Waiting)
+    }
+
+    /// The [`AfterQueue`] action, taken if it is due now.
+    fn take_after_queue(&mut self) -> Option<AfterQueue> {
+        if self.after_queue.is_some() && self.all_finished() {
+            self.after_queue.take()
+        } else {
+            None
+        }
     }
 }
 
@@ -545,7 +662,8 @@ impl TransferQueue {
                     next_id: 0,
                     concurrency: TransferSettings::default().concurrency(),
                     running: 0,
-                    pending: VecDeque::new(),
+                    pending: Line::default(),
+                    after_queue: None,
                     entries: BTreeMap::new(),
                     connections: HashMap::new(),
                     next_batch: 0,
@@ -561,6 +679,7 @@ impl TransferQueue {
                 asking: tokio::sync::Mutex::new(()),
                 stages: StageSlots::default(),
                 runtime: Mutex::new(None),
+                after_queue: Mutex::new(None),
             }),
             batch: None,
         }
@@ -576,6 +695,48 @@ impl TransferQueue {
             inner: Arc::clone(&self.inner),
             batch: Some(st.next_batch),
         }
+    }
+
+    /// Moves queued transfer `id` in line; a transfer not queued stays put.
+    pub fn move_queued(&self, id: TransferId, to: QueueMove) {
+        let mut st = self.inner.lock();
+        let moved = st.pending.shift(id, to);
+        for (id, order) in moved {
+            let entry = st
+                .entries
+                .get_mut(&id)
+                .expect("a queued transfer is listed");
+            entry.info.queue_order = Some(order);
+            let snapshot = entry.info.clone();
+            st.events.push_back(snapshot);
+        }
+        drop(st);
+        self.inner.publish();
+    }
+
+    /// Sets what to do once every transfer is finished, one time: the
+    /// action is cleared when it is handed to [`Self::on_after_queue`].
+    /// With every transfer already finished there is nothing to wait for
+    /// and nothing is set. Returns the action now set.
+    pub fn set_after_queue(&self, action: Option<AfterQueue>) -> Option<AfterQueue> {
+        let mut st = self.inner.lock();
+        st.after_queue = action.filter(|_| !st.all_finished());
+        st.after_queue
+    }
+
+    /// The action [`Self::set_after_queue`] set, until it is due.
+    pub fn after_queue(&self) -> Option<AfterQueue> {
+        self.inner.lock().after_queue
+    }
+
+    /// Hands `run` the [`AfterQueue`] action once it is due (after the
+    /// listener heard the last transfer finish).
+    pub fn on_after_queue(&self, run: impl Fn(AfterQueue) + Send + Sync + 'static) {
+        *self
+            .inner
+            .after_queue
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(Box::new(run));
     }
 
     /// Settles every conflict with `action` instead of asking; `None` asks.
@@ -776,15 +937,17 @@ impl TransferQueue {
                 if entry.auto_retry == AutoRetry::Waiting {
                     entry.auto_retry = AutoRetry::Used;
                 }
-                let snapshot = entry.info.clone();
                 let partials = std::mem::take(&mut entry.partials);
                 let batch = entry.batch;
-                st.pending.retain(|p| *p != id);
+                st.unqueue(id);
+                let snapshot = st.entries[&id].info.clone();
                 st.events.push_back(snapshot);
                 st.release_batch(batch);
+                let after = st.take_after_queue();
                 drop(st);
                 self.inner.schedule_cleanup(partials);
                 self.inner.publish();
+                self.inner.run_after_queue(after);
             }
             ref state if state.is_attempting() => {
                 if let Some(control) = &entry.control {
@@ -805,8 +968,8 @@ impl TransferQueue {
         match entry.info.state {
             TransferState::Queued => {
                 entry.info.state = TransferState::Paused;
-                let snapshot = entry.info.clone();
-                st.pending.retain(|p| *p != id);
+                st.unqueue(id);
+                let snapshot = st.entries[&id].info.clone();
                 st.events.push_back(snapshot);
                 drop(st);
                 self.inner.publish();
@@ -974,6 +1137,7 @@ impl TransferQueue {
             source_host: job.source.host().cloned(),
             target_host: job.target.host().cloned(),
             state: TransferState::Queued,
+            queue_order: None,
             private_source: job.private,
             unprotected: false,
             bytes_done: 0,
@@ -1007,8 +1171,7 @@ impl TransferQueue {
                 last_found: None,
             },
         );
-        st.pending.push_back(id);
-        st.events.push_back(info);
+        st.requeue(id);
         drop(st);
         self.inner.publish();
         self.inner.pump();
@@ -1110,6 +1273,7 @@ impl Inner {
                 entry.quiet = 0;
                 entry.touch();
                 entry.info.state = TransferState::Running;
+                entry.info.queue_order = None;
                 let (job, snapshot) = (entry.job.clone(), entry.info.clone());
                 st.events.push_back(snapshot);
                 (id, job, control)
@@ -1227,7 +1391,7 @@ impl Inner {
     }
 
     fn finish(self: &Arc<Self>, id: TransferId, result: Result<(), Stop>) {
-        let (result, late_cleanup) = {
+        let (result, late_cleanup, after) = {
             let mut st = self.lock();
             st.running -= 1;
             let State {
@@ -1244,7 +1408,7 @@ impl Inner {
                     Err(Stop::Cancelled)
                 }
                 (Err(_), Some(control)) if *control.borrow() == Control::Restart => {
-                    pending.push_front(id);
+                    entry.info.queue_order = Some(pending.push_front(id));
                     Err(Stop::Restart)
                 }
                 (Err(Stop::Failed(FsError::NotConnected)), Some(control))
@@ -1287,7 +1451,7 @@ impl Inner {
             // Authentication may have finished while the attempt was settling.
             st.queue_recovered(id);
             st.release_batch(batch);
-            (result, late_cleanup)
+            (result, late_cleanup, st.take_after_queue())
         };
         self.schedule_cleanup(late_cleanup);
         match &result {
@@ -1304,7 +1468,19 @@ impl Inner {
             }
         }
         self.publish();
+        self.run_after_queue(after);
         self.pump();
+    }
+
+    /// Hands a due [`AfterQueue`] action to its listener.
+    fn run_after_queue(&self, action: Option<AfterQueue>) {
+        let Some(action) = action else {
+            return;
+        };
+        log::info!("transfer queue finished action={action:?}");
+        if let Some(run) = &*self.after_queue.lock().unwrap_or_else(|p| p.into_inner()) {
+            run(action);
+        }
     }
 
     async fn attempt(
