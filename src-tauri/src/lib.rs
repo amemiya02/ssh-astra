@@ -361,6 +361,7 @@ pub fn run() {
             commands::hosts::host_tree,
             commands::hosts::host_tree_watch,
             commands::hosts::host_duplicate,
+            commands::hosts::host_allow_legacy_algorithms,
             commands::hosts::host_move,
             commands::hosts::hosts_batch_move,
             commands::hosts::hosts_batch_tag,

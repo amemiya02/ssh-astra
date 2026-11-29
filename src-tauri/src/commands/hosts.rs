@@ -359,6 +359,19 @@ pub fn host_duplicate(
     })
 }
 
+/// Offers legacy algorithms to Host `id` from its next connect, the fix a
+/// negotiation failure offers (`noCommonAlgorithm` with `legacyFix`).
+#[tauri::command]
+pub fn host_allow_legacy_algorithms(
+    hosts: State<'_, HostsState>,
+    id: HostId,
+) -> CommandResult<ResolvedHost> {
+    hosts.edit(|store| {
+        store.allow_legacy_algorithms(&id)?;
+        Ok(store.resolve(&id)?)
+    })
+}
+
 /// Moves a Host into `group_id` (`None`: the top level) at `index`.
 #[tauri::command]
 pub fn host_move(

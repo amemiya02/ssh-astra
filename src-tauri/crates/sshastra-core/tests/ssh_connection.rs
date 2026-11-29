@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 
 use russh::keys::{decode_secret_key, PrivateKey};
 use russh::server;
-use sshastra_core::hosts::{Host, HostAuth, HostId};
+use sshastra_core::hosts::{Host, HostAuth, HostDraft, HostId, HostStore};
 use sshastra_core::known_hosts::{HostKey, KnownHosts};
 use sshastra_core::ssh::{
-    AuthMethod, BoxFuture, ConnectError, ConnectProgress, ConnectStage, Connection,
+    AlgorithmKind, AuthMethod, BoxFuture, ConnectError, ConnectProgress, ConnectStage, Connection,
     ConnectionManager, ExecLimits, HostKeyDecision, HostKeyPrompt, HostKeyRecord, PasswordPrompt,
     ProgressStatus, Prompter, RemoteTerminal, RemoteTerminalOptions, Secret,
 };
@@ -365,8 +365,12 @@ async fn legacy_algorithms_require_opt_in_before_host_key_verification_and_login
         .await
         .expect_err("default settings must reject the legacy-only sshd");
     assert!(
-        error.to_string().contains("No common Kex algorithm"),
-        "{error}"
+        matches!(
+            &error,
+            ConnectError::NoCommonAlgorithm { host, kind: AlgorithmKind::Kex, legacy_fix: true, offered }
+                if host == &target.id && offered == &["diffie-hellman-group14-sha1"]
+        ),
+        "{error:?}"
     );
     assert!(prompter.asked().is_empty());
 
@@ -390,6 +394,48 @@ async fn legacy_algorithms_require_opt_in_before_host_key_verification_and_login
     );
     let output = connection.exec("hostname", EXEC).await.unwrap();
     assert_eq!(output.status, 0);
+    assert_eq!(output.stdout, b"legacy\n");
+}
+
+#[tokio::test]
+async fn the_legacy_algorithms_fix_on_the_saved_host_lets_the_connect_succeed() {
+    let Some(sshd) = support::sshd(Service::Legacy) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HostStore::open(dir.path().join("hosts.json")).unwrap();
+    let draft: HostDraft = serde_json::from_value(serde_json::json!({
+        "name": "legacy",
+        "address": sshd.host,
+        "port": sshd.port,
+        "user": sshd.user,
+        "auth": { "type": "password" },
+    }))
+    .unwrap();
+    let saved = store.upsert(None, draft).unwrap();
+    let kh = KnownHostsFile::empty();
+    let manager = kh.manager();
+    let prompter = ScriptedPrompter::trusting(&sshd);
+
+    let error = manager
+        .connect(store.get(&saved.id).unwrap(), prompter.clone())
+        .await
+        .expect_err("legacy algorithms are off by default");
+    let ConnectError::NoCommonAlgorithm {
+        host,
+        legacy_fix: true,
+        ..
+    } = error
+    else {
+        panic!("{error:?}");
+    };
+
+    store.allow_legacy_algorithms(&host).unwrap();
+    let reopened = HostStore::open(dir.path().join("hosts.json")).unwrap();
+    let fixed = reopened.get(&saved.id).unwrap();
+    assert!(fixed.allow_legacy_algorithms);
+    let connection = manager.connect(fixed, prompter).await.unwrap();
+    let output = connection.exec("hostname", EXEC).await.unwrap();
     assert_eq!(output.stdout, b"legacy\n");
 }
 

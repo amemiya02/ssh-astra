@@ -395,6 +395,19 @@ impl From<ConnectError> for CommandError {
                 .with_details(json!({ "methods": methods.join(", ") })),
             SshLinkTargetChanged => Self::new("sshLinkTargetChanged", &err),
             Cancelled => Self::new("cancelled", &err),
+            NoCommonAlgorithm {
+                host,
+                kind,
+                offered,
+                legacy_fix,
+            } => Self::new("noCommonAlgorithm", &err).with_details(json!({
+                "hostId": host,
+                "algorithm": kind,
+                "offered": offered.join(", "),
+                "legacyFix": legacy_fix,
+            })),
+            TooManyAgentKeys { host, agent_keys } => Self::new("tooManyAgentKeys", &err)
+                .with_details(json!({ "hostId": host, "agentKeys": agent_keys })),
             Protocol(_) => Self::new("protocol", &err),
             JumpHost { .. } => unreachable!("unwrapped above"),
         }
@@ -407,6 +420,8 @@ pub type CommandResult<T> = Result<T, CommandError>;
 mod tests {
     use super::*;
     use sshastra_core::forward::Endpoint;
+    use sshastra_core::hosts::HostId;
+    use sshastra_core::ssh::AlgorithmKind;
 
     #[test]
     fn a_taken_port_names_the_address_and_port() {
@@ -446,6 +461,39 @@ mod tests {
         assert_eq!(json["details"]["jumpHost"], "bastion");
         assert_eq!(json["details"]["fingerprint"], "SHA256:x");
         assert!(json["message"].as_str().unwrap().contains("bastion"));
+    }
+
+    #[test]
+    fn actionable_connect_errors_name_the_host_to_fix() {
+        let err = ConnectError::JumpHost {
+            name: "bastion".into(),
+            source: Box::new(ConnectError::NoCommonAlgorithm {
+                host: HostId::from("jump-id".to_owned()),
+                kind: AlgorithmKind::Kex,
+                offered: vec!["diffie-hellman-group14-sha1".into()],
+                legacy_fix: true,
+            }),
+        };
+        let json = serde_json::to_value(CommandError::from(err)).unwrap();
+        assert_eq!(json["kind"], "noCommonAlgorithm");
+        assert_eq!(
+            json["details"],
+            json!({
+                "hostId": "jump-id",
+                "algorithm": "kex",
+                "offered": "diffie-hellman-group14-sha1",
+                "legacyFix": true,
+                "jumpHost": "bastion",
+            })
+        );
+
+        let err = ConnectError::TooManyAgentKeys {
+            host: HostId::from("h".to_owned()),
+            agent_keys: 5,
+        };
+        let json = serde_json::to_value(CommandError::from(err)).unwrap();
+        assert_eq!(json["kind"], "tooManyAgentKeys");
+        assert_eq!(json["details"], json!({ "hostId": "h", "agentKeys": 5 }));
     }
 
     #[test]
