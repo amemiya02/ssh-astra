@@ -30,9 +30,9 @@ use sshastra_core::ssh::{
 };
 use sshastra_core::terminal::tmux::{ControlEvent, Notification, TmuxEvent, TmuxLeft};
 use sshastra_core::terminal::{
-    ConnectionState, DownloadAnswer, InTerminalTransfer, LocalEnd, MarkerCheck, OutputFlow,
-    ShellIntegrationEvent, ShellIntegrationStatus, Terminal, TerminalEvent, TerminalOutput,
-    TerminalSize,
+    ConnectionState, DownloadAnswer, InTerminalTransfer, LocalEnd, LoginCommand, MarkerCheck,
+    OutputFlow, ShellIntegrationEvent, ShellIntegrationStatus, Terminal, TerminalEvent,
+    TerminalOutput, TerminalSize,
 };
 use support::{Service, Sshd};
 use tokio::sync::{mpsc, Mutex};
@@ -94,7 +94,7 @@ fn host(sshd: &Sshd) -> Host {
         agent_access: Default::default(),
         proxy: Default::default(),
         keepalive_seconds: None,
-        post_login_command: None,
+        post_login_commands: Vec::new(),
         terminal_charset: None,
         terminal_backspace: None,
         default_directory: None,
@@ -225,6 +225,9 @@ impl Durable {
                 Ok(Some(TerminalEvent::Replaying(replaying))) => self.replaying.push(replaying),
                 Ok(Some(TerminalEvent::Tmux(event))) => self.tmux.push(event),
                 Ok(Some(TerminalEvent::Health(_))) => {}
+                Ok(Some(event @ TerminalEvent::LoginCommandsStopped { .. })) => {
+                    panic!("unexpected {event:?}")
+                }
                 Ok(None) | Err(_) => panic!("no {what}; output so far: {}", self.text()),
             }
         }
@@ -571,6 +574,45 @@ async fn until_on_server(sshd: &Sshd, what: &str, script: &str) {
         assert!(Instant::now() < deadline, "never {what}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_resumed_shell_does_not_run_the_post_login_commands_again() {
+    let Some(sshd) = server(Service::Flaky) else {
+        return;
+    };
+    let _flaky = FLAKY.lock().await;
+    let mut shell = Durable::open_configured(
+        &sshd,
+        None,
+        OutputFlow::unlimited(),
+        DurableId::random(),
+        |options| {
+            options.post_login_commands = ["one", "two"]
+                .into_iter()
+                .map(|label| LoginCommand {
+                    command: format!("printf 'login-%s\\n' {label}"),
+                    delay_ms: 300,
+                    wait_for: None,
+                })
+                .collect();
+        },
+    )
+    .await;
+    shell.until_output("login-two").await;
+
+    sshd.drop_connections();
+    shell
+        .until("the same shell", |shell| {
+            shell.connections.last() == Some(&ConnectionState::Resumed)
+        })
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    shell.type_line("echo after-$((1+1))");
+    shell.until_output("after-2").await;
+    let text = shell.text();
+    assert_eq!(text.matches("login-one").count(), 1, "{text}");
+    assert_eq!(text.matches("login-two").count(), 1, "{text}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

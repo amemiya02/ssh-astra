@@ -16,8 +16,8 @@ use sshastra_core::ssh::{
     RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{
-    ConnectionState, ShellIntegrationEvent, ShellIntegrationStatus, Terminal, TerminalBackspace,
-    TerminalCharset, TerminalEvent, TerminalSize, REPORT_CWD,
+    ConnectionState, LoginCommand, ShellIntegrationEvent, ShellIntegrationStatus, Terminal,
+    TerminalBackspace, TerminalCharset, TerminalEvent, TerminalSize, REPORT_CWD,
 };
 use support::{Service, Sshd};
 use tokio::sync::{mpsc, Mutex};
@@ -75,11 +75,44 @@ impl Shell {
         .await
     }
 
+    async fn open_with_commands(
+        sshd: &Sshd,
+        user: &str,
+        post_login_commands: Vec<LoginCommand>,
+    ) -> Self {
+        Self::open_with_options(sshd, user, true, post_login_commands, None, None, None).await
+    }
+
     async fn open_with_terminal_settings(
         sshd: &Sshd,
         user: &str,
         shell_integration: bool,
         post_login_command: Option<&str>,
+        terminal_charset: Option<TerminalCharset>,
+        terminal_backspace: Option<TerminalBackspace>,
+        initial_cwd: Option<&str>,
+    ) -> Self {
+        let commands = post_login_command
+            .map(|command| login_command(command, 0, None))
+            .into_iter()
+            .collect();
+        Self::open_with_options(
+            sshd,
+            user,
+            shell_integration,
+            commands,
+            terminal_charset,
+            terminal_backspace,
+            initial_cwd,
+        )
+        .await
+    }
+
+    async fn open_with_options(
+        sshd: &Sshd,
+        user: &str,
+        shell_integration: bool,
+        post_login_commands: Vec<LoginCommand>,
         terminal_charset: Option<TerminalCharset>,
         terminal_backspace: Option<TerminalBackspace>,
         initial_cwd: Option<&str>,
@@ -109,7 +142,7 @@ impl Shell {
             agent_access: Default::default(),
             proxy: Default::default(),
             keepalive_seconds: None,
-            post_login_command: post_login_command.map(str::to_owned),
+            post_login_commands,
             terminal_charset,
             terminal_backspace,
             default_directory: None,
@@ -804,6 +837,130 @@ async fn the_hook_sets_nothing_up_inside_a_multiplexer() {
             assert_eq!(out.contains("hooked"), hooked, "{shell} {env}: {out:?}");
         }
     }
+}
+
+fn login_command(command: &str, delay_ms: u32, wait_for: Option<&str>) -> LoginCommand {
+    LoginCommand {
+        command: command.into(),
+        delay_ms,
+        wait_for: wait_for.map(str::to_owned),
+    }
+}
+
+/// Two post-login commands, the second 1.5 s after the first; each prints
+/// the Host's clock in milliseconds.
+fn timed_login_commands() -> Vec<LoginCommand> {
+    vec![
+        login_command(r#"printf 'one:%s\n' "$(date +%s%3N)""#, 0, None),
+        login_command(r#"printf 'two:%s\n' "$(date +%s%3N)""#, 1500, None),
+    ]
+}
+
+/// The times the timed commands printed, in screen order, as (label, ms).
+fn timed_rows(shell: &Shell) -> Vec<(String, u64)> {
+    shell
+        .rows()
+        .iter()
+        .filter_map(|row| {
+            let (label, ms) = row.split_once(':')?;
+            let label = ["one", "two"].into_iter().find(|l| *l == label)?;
+            Some((label.to_owned(), ms.parse().ok()?))
+        })
+        .collect()
+}
+
+fn assert_timed_commands_ran(shell: &Shell, times: usize) {
+    let rows = timed_rows(shell);
+    let labels: Vec<_> = rows.iter().map(|(label, _)| label.as_str()).collect();
+    let expected: Vec<_> = ["one", "two"].repeat(times);
+    assert_eq!(labels, expected, "terminal rows: {:#?}", shell.rows());
+    for pair in rows.chunks(2) {
+        let waited = pair[1].1 - pair[0].1;
+        assert!(waited >= 1400, "the second ran {waited} ms after the first");
+    }
+}
+
+async fn runs_post_login_commands_in_order_after_their_delays(user: &str) {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = Shell::open_with_commands(&sshd, user, timed_login_commands()).await;
+    shell
+        .run(Duration::from_secs(15), |shell, _| {
+            timed_rows(shell).len() == 2
+        })
+        .await;
+    shell.settle().await;
+    assert_timed_commands_ran(&shell, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bash_runs_post_login_commands_in_order_after_their_delays() {
+    runs_post_login_commands_in_order_after_their_delays(support::USER).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zsh_runs_post_login_commands_in_order_after_their_delays() {
+    runs_post_login_commands_in_order_after_their_delays(support::ZSH_USER).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_login_command_waits_for_its_output() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = Shell::open_with_commands(
+        &sshd,
+        support::USER,
+        vec![
+            login_command(r#"sleep 2; printf 'go:%s\n' now"#, 0, None),
+            login_command(r#"printf 'after:%s\n' done"#, 500, Some("go:now")),
+        ],
+    )
+    .await;
+    shell
+        .run(Duration::from_secs(15), |shell, _| {
+            shell.rows().iter().any(|row| row == "after:done")
+        })
+        .await;
+    let rows = shell.rows();
+    let output = rows.iter().position(|row| row == "go:now");
+    // Typed any earlier, the shell would have echoed it during the sleep.
+    let typed = rows.iter().position(|row| row.contains("after:%s"));
+    assert!(
+        output.is_some() && typed.is_some() && output < typed,
+        "terminal rows: {rows:#?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_post_login_commands_again_after_reconnecting() {
+    let Some(sshd) = support::sshd(Service::Flaky) else {
+        return;
+    };
+    let _turn = FLAKY.lock().await;
+    let mut shell = Shell::open_with_commands(&sshd, support::USER, timed_login_commands()).await;
+    shell
+        .run(Duration::from_secs(15), |shell, _| {
+            timed_rows(shell).len() == 2
+        })
+        .await;
+    assert_timed_commands_ran(&shell, 1);
+
+    sshd.drop_connections();
+    shell
+        .run(Duration::from_secs(30), |shell, _| {
+            shell.connection == Some(ConnectionState::Connected)
+        })
+        .await;
+    assert_eq!(shell.connection, Some(ConnectionState::Connected));
+    shell
+        .run(Duration::from_secs(15), |shell, _| {
+            timed_rows(shell).len() == 4
+        })
+        .await;
+    shell.settle().await;
+    assert_timed_commands_ran(&shell, 2);
 }
 
 const POST_LOGIN_COMMAND: &str = r#"printf 'startup:%s\n' 'finished'"#;

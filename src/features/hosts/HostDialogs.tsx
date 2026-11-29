@@ -20,7 +20,7 @@ import { ProxyFields } from "@/features/connect/ProxyFields";
 import { SshCommandNotes } from "@/features/connect/SshCommandNotes";
 import { usePastedSsh } from "@/features/connect/pasted-ssh";
 import type { SshCommandHost } from "@/features/connect/ssh-command";
-import { inheritedProxyForm, type ProxyField } from "@/features/connect/proxy-form";
+import { inheritedProxyForm } from "@/features/connect/proxy-form";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import type { testHostConnection } from "@/lib/ipc/connections";
 import type { ForwardDraft } from "@/lib/ipc/forwards";
@@ -34,6 +34,7 @@ import { ClearCredentialsButton } from "./ClearCredentialsButton";
 import { HostMonogram } from "./HostMonogram";
 import { HostTagInput } from "./HostTagInput";
 import { InheritedNote } from "./InheritedNote";
+import { LoginCommandsField } from "./LoginCommandsField";
 import { inheritedValue } from "./group-defaults";
 import { appendHostTag } from "./host-tags";
 import { emptyHostForm, hostFormFrom, parseHostForm, type HostFormField, type HostFormResult, type HostFormValues } from "./hostForm";
@@ -71,7 +72,7 @@ export function ConfirmRemoveDialogContent({
   );
 }
 
-const fields: { field: Exclude<HostFormField, ProxyField>; inputMode?: "numeric" }[] = [
+const fields: { field: Extract<HostFormField, "name" | "address" | "port" | "user">; inputMode?: "numeric" }[] = [
   { field: "name" },
   { field: "address" },
   { field: "port", inputMode: "numeric" },
@@ -88,6 +89,7 @@ const advancedFieldIds = {
   terminalScheme: "host-form-terminal-scheme",
   defaultDirectory: "host-form-default-directory",
   keepaliveSeconds: "host-form-keepalive-seconds",
+  postLoginCommands: "host-form-post-login-0-delay",
   proxyAddress: "host-form-proxy-address",
   proxyPort: "host-form-proxy-port",
   proxyUsername: "host-form-proxy-username",
@@ -851,24 +853,11 @@ export function HostFormDialogContent({
                 </p>
                 {directoryError && saveErrorMessage}
               </div>
-              <div className="grid gap-1.5">
-                <Label htmlFor="host-form-post-login-command" className="text-xs">
-                  {t("hosts.fields.postLoginCommand")}
-                </Label>
-                <Input
-                  id="host-form-post-login-command"
-                  className="h-8 font-mono"
-                  value={values.postLoginCommand ?? ""}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  aria-describedby="host-form-post-login-command-hint"
-                  onChange={(event) => setValues((v) => ({ ...v, postLoginCommand: event.target.value }))}
-                />
-                <p id="host-form-post-login-command-hint" className="text-muted-foreground text-xs">
-                  {t("hosts.postLoginCommandHint")}
-                </p>
-              </div>
+              <LoginCommandsField
+                commands={values.postLoginCommands}
+                invalid={errors.postLoginCommands !== undefined}
+                onChange={(postLoginCommands) => setValues((v) => ({ ...v, postLoginCommands }))}
+              />
               <div className="grid grid-cols-2 gap-3.5">
                 <div className="grid gap-1.5">
                   <Label htmlFor="host-form-terminal-charset" className="text-xs">

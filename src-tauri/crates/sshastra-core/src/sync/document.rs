@@ -41,7 +41,7 @@ pub const PORTABLE_HOST_FIELDS: &[&str] = &[
     "allowLegacyAlgorithms",
     "proxy",
     "keepaliveSeconds",
-    "postLoginCommand",
+    "postLoginCommands",
     "terminalCharset",
     "terminalBackspace",
     "jumpHost",
@@ -571,7 +571,11 @@ mod tests {
             agent_access: AgentPermission::Approval,
             proxy: HostProxy::Direct,
             keepalive_seconds: Some(10),
-            post_login_command: Some("ls".into()),
+            post_login_commands: vec![crate::terminal::LoginCommand {
+                command: "ls".into(),
+                delay_ms: 500,
+                wait_for: Some("$ ".into()),
+            }],
             terminal_charset: Some(TerminalCharset::Gbk),
             terminal_backspace: Some(TerminalBackspace::CtrlH),
             jump_host: Some(HostId::from("j".to_owned())),
@@ -677,8 +681,48 @@ mod tests {
             .find(|item| item.kind == ItemKind::Host)
             .unwrap()
             .value;
-        assert_eq!(value["postLoginCommand"], Value::Null);
+        assert_eq!(value["postLoginCommands"], Value::Null);
         assert_eq!(value["name"], json!("web"));
+    }
+
+    #[test]
+    fn a_version_29_document_reads_its_login_command_as_the_first_of_the_list() {
+        let mut host = populated_host();
+        host.jump_host = None;
+        host.group_id = None;
+        let stamp = Stamp {
+            at: 1,
+            by: "Laptop".into(),
+        };
+        let mut document = SyncDocument::build(
+            Snapshot {
+                groups: &[],
+                hosts: &[host],
+                snippets: &[],
+                settings: &Map::new(),
+            },
+            &stamp,
+        );
+        document.hosts_version = 29;
+        for item in &mut document.items {
+            if item.kind == ItemKind::Host {
+                let host = item.value.as_object_mut().unwrap();
+                host.remove("postLoginCommands");
+                host.insert("postLoginCommand".into(), json!("tmux attach"));
+            }
+        }
+        let upgraded = document.at_current_versions().unwrap();
+        let value = &upgraded
+            .items
+            .iter()
+            .find(|item| item.kind == ItemKind::Host)
+            .unwrap()
+            .value;
+        assert_eq!(
+            value["postLoginCommands"],
+            json!([{ "command": "tmux attach" }])
+        );
+        assert_eq!(value.get("postLoginCommand"), None);
     }
 
     #[test]

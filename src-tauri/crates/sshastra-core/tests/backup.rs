@@ -41,7 +41,11 @@ fn draft(name: &str) -> HostDraft {
         agent_access: Default::default(),
         proxy: Default::default(),
         keepalive_seconds: Some(15),
-        post_login_command: Some("tmux attach".into()),
+        post_login_commands: vec![sshastra_core::terminal::LoginCommand {
+            command: "tmux attach".into(),
+            delay_ms: 0,
+            wait_for: None,
+        }],
         terminal_charset: None,
         terminal_backspace: None,
         default_directory: Some("/srv".into()),

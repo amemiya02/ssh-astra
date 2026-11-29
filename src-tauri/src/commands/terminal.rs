@@ -13,6 +13,8 @@
 //! - the shell's directory is JSON `{ "cwd": "/abs/path" }`, read from the
 //!   local process on macOS/Linux or reported by the remote shell,
 //! - a missing Local terminal shell is JSON `{ "localShellFallback": true }`,
+//! - post-login commands that stopped waiting for a text are JSON
+//!   `{ "loginCommandsStopped": "<the text>" }`,
 //! - Shell integration markers and availability are JSON
 //!   `{ "shellIntegration": { "type": "promptStart", "promptId": 1 } }` (or the matching event),
 //! - Terminal log status is JSON `{ "terminalLog": { "state": "active" } }`,
@@ -373,11 +375,25 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
             TerminalEvent::Tmux(TmuxEvent::Control(
                 ControlEvent::Reply { .. } | ControlEvent::Exit { .. },
             )) => {}
+            TerminalEvent::LoginCommandsStopped { wait_for } => {
+                send_routed_json(
+                    &route,
+                    &LoginCommandsStoppedMessage {
+                        login_commands_stopped: wait_for,
+                    },
+                );
+            }
             TerminalEvent::Exit { code } => {
                 send_routed_json(&route, &ExitMessage { exit_code: code });
             }
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginCommandsStoppedMessage {
+    login_commands_stopped: String,
 }
 
 #[tauri::command]

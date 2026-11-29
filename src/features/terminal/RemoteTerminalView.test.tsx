@@ -1348,6 +1348,13 @@ describe("a Durable Terminal", () => {
     }
   });
 
+  it("says on the screen which text stopped the post-login commands", async () => {
+    const view = await open();
+    view.emit({ loginCommandsStopped: "Password:\u001b[2J" });
+    await view.output("$ ");
+    expect(view.screen()).toContain("Post-login commands stopped: “Password: [2J” did not appear within 30 seconds");
+  });
+
   it("shows the output a restarted app replays without notifying again, and marks output that is missing", async () => {
     await startSettings({
       load: async () => ({ notifications: { longCommandThresholdSeconds: 2 } }),

@@ -141,7 +141,7 @@ fn saves_grouped_ssh_hosts_through_the_shared_import_and_resolves_gateway_ids() 
     for host in &tree.hosts[1..] {
         assert_eq!(host.group_id.as_ref(), Some(&prod.id));
         assert!(!host.forward_agent);
-        assert!(host.post_login_command.is_none());
+        assert!(host.post_login_commands.is_empty());
     }
     let build = &tree.hosts[1];
     assert_eq!(

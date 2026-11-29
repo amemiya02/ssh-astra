@@ -1,4 +1,5 @@
 import { act, type ComponentProps } from "react";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
@@ -48,6 +49,7 @@ async function renderEditor(props: Partial<EditorProps> = {}) {
   root = createRoot(container);
   await act(async () => {
     root.render(
+      <TooltipProvider>
       <Dialog open>
         <HostFormDialogContent
           host={host}
@@ -59,7 +61,8 @@ async function renderEditor(props: Partial<EditorProps> = {}) {
           onCancel={vi.fn()}
           {...props}
         />
-      </Dialog>,
+      </Dialog>
+      </TooltipProvider>,
     );
   });
 }
@@ -391,23 +394,52 @@ describe("Host editor", () => {
     },
   );
 
-  it("saves the post-login command from Advanced, including leading shell whitespace", async () => {
+  it("saves post-login commands from Advanced in order, with their delays and texts", async () => {
     const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
     await renderEditor({ save });
 
-    const input = field("Post-login command") as HTMLInputElement;
-    expect(input.closest("[hidden]")).not.toBeNull();
-    act(() => button("Advanced").click());
+    const labelled = (name: string) => document.querySelector<HTMLInputElement>(`[role="dialog"] input[aria-label="${name}"]`)!;
+    const type = (input: HTMLInputElement, value: string) =>
+      act(() => {
+        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setValue.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    const iconButton = (name: string) => document.querySelector<HTMLButtonElement>(`[role="dialog"] button[aria-label="${name}"]`)!;
 
+    expect(labelled("Command 1").closest("[hidden]")).not.toBeNull();
+    act(() => button("Advanced").click());
     const command = " printf '%s' \"$HOME\"";
-    act(() => {
-      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-      setValue.call(input, command);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    type(labelled("Command 1"), command);
+    act(() => button("Add command").click());
+    type(labelled("Command 2"), "sudo -i");
+    type(document.getElementById("host-form-post-login-1-delay") as HTMLInputElement, "1.5");
+    type(document.getElementById("host-form-post-login-1-wait") as HTMLInputElement, "$ ");
+    act(() => iconButton("Move command 2 up").click());
     await act(async () => button("Save").click());
 
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ postLoginCommand: command }), "prod");
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ postLoginCommands: [{ command: "sudo -i", delayMs: 1500, waitFor: "$ " }, { command }] }),
+      "prod",
+    );
+  });
+
+  it("keeps the editor open on a post-login delay out of range", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ save });
+    act(() => button("Advanced").click());
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const [id, value] of [["host-form-post-login-0-command", "ls"], ["host-form-post-login-0-delay", "90"]]) {
+      const input = document.getElementById(id!) as HTMLInputElement;
+      act(() => {
+        setValue.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await act(async () => button("Save").click());
+
+    expect(save).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Enter a delay from 0 to 60 seconds");
   });
 
   it("shows a Host's notes with the basic fields and saves them edited", async () => {

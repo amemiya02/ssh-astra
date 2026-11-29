@@ -94,11 +94,40 @@ describe("hostFormFrom", () => {
       inTerminalDownloads: "ask",
       terminalCharset: "utf8",
       terminalBackspace: "del",
+      postLoginCommands: [],
       notes: "",
     });
     expect(parseHostForm(form)).toEqual({ ok: true, draft: { ...host, id: undefined, groupId: undefined, forwards: undefined, identitiesOnly: false, forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false } });
     const revoked = parseHostForm({ ...form, agentAccess: "off" });
     expect(revoked.ok && revoked.draft.agentAccess).toBeUndefined();
+  });
+
+  it("round-trips post-login commands with their delays and texts, leaving empty rows out", () => {
+    const postLoginCommands = [
+      { command: " tmux attach" },
+      { command: "sudo -i", delayMs: 1500, waitFor: "Password: " },
+      { command: "", waitFor: "Press Enter" },
+    ];
+    const host = {
+      id: "1", name: "db", address: "db.local", port: 22, user: "root",
+      auth: { type: "password" as const }, jumpHost: null, groupId: null, forwards: [], postLoginCommands,
+    };
+    const form = hostFormFrom(host);
+    expect(form.postLoginCommands).toEqual([
+      { command: " tmux attach", delaySeconds: "", waitFor: "" },
+      { command: "sudo -i", delaySeconds: "1.5", waitFor: "Password: " },
+      { command: "", delaySeconds: "", waitFor: "Press Enter" },
+    ]);
+    const rows = [...form.postLoginCommands, { command: "  ", delaySeconds: "3", waitFor: "" }];
+    const result = parseHostForm({ ...form, postLoginCommands: rows });
+    expect(result.ok && result.draft.postLoginCommands).toEqual(postLoginCommands);
+    const none = parseHostForm({ ...form, postLoginCommands: [{ command: "", delaySeconds: "", waitFor: "" }] });
+    expect(none.ok && "postLoginCommands" in none.draft).toBe(false);
+  });
+
+  it.each(["-1", "abc", "61", "1e3"])("refuses a post-login delay of %s seconds", (delaySeconds) => {
+    const result = parseHostForm({ ...valid, postLoginCommands: [{ command: "ls", delaySeconds, waitFor: "" }] });
+    expect(result).toEqual({ ok: false, errors: { postLoginCommands: "loginDelay" } });
   });
 
   it("round-trips a key Host through the form", () => {

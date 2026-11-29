@@ -201,6 +201,8 @@ export type TerminalEvent =
   | { type: "agentReview"; request: AgentReviewRequest }
   | { type: "agentReviewClosed"; id: number }
   | { type: "localShellFallback" }
+  /** Remote Terminals only: a post-login command waited in vain for this text; the rest were not typed. */
+  | { type: "loginCommandsStopped"; waitFor: string }
   | { type: "moveFence"; token: string }
   | { type: "exit"; code: number | null };
 
@@ -229,6 +231,7 @@ export type TerminalMessage =
   | { agentReview: AgentReviewRequest }
   | { agentReviewClosed: number }
   | { localShellFallback: true }
+  | { loginCommandsStopped: string }
   | { moveFence: string }
   | { exitCode: number | null };
 
@@ -239,6 +242,7 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if ("connection" in message) return { type: "connection", state: message.connection };
   if ("health" in message) return { type: "health", health: message.health };
   if ("outputGap" in message) return { type: "outputGap", missing: message.outputGap };
+  if ("loginCommandsStopped" in message) return { type: "loginCommandsStopped", waitFor: message.loginCommandsStopped };
   if ("durable" in message) return { type: "durable", durable: message.durable };
   if ("replaying" in message) return { type: "replaying", replaying: message.replaying };
   if ("cwd" in message) return { type: "cwd", path: message.cwd };

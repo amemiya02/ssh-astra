@@ -853,6 +853,12 @@ export function TerminalSurface({
         xterm.write(`\r\n\x1b[2m${tRef.current("terminal.outputMissing")}\x1b[0m\r\n`);
         return;
       }
+      if (event.type === "loginCommandsStopped") {
+        // Not counted as output either. The text is the user's own, from the Host editor.
+        const text = [...event.waitFor].map((c) => (/\p{Cc}/u.test(c) ? " " : c)).join("");
+        xterm.write(`\r\n\x1b[2m${tRef.current("terminal.loginCommandsStopped", { text })}\x1b[0m\r\n`);
+        return;
+      }
       if (event.type === "connection") {
         const up = isUp(event.state);
         // A Durable Terminal comes back to the same shell, still in its modes, directory and command.
