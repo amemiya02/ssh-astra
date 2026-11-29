@@ -214,6 +214,8 @@
     "new": "新建 Host",
     "newDescription": "依次尝试 ssh-agent 中的密钥、私钥文件、密码或服务器的问题（例如一次性验证码）。输入密码或私钥口令时可以选择保存到系统钥匙串。",
     "openHint": "双击或按 Enter 连接。按住 Cmd 或 Ctrl 点击可切换选中状态，按住 Shift 点击可连选。",
+    "openGroup_one": "打开 {{count}} 个 Host",
+    "openGroup_other": "打开全部 {{count}} 个 Host",
     "batch": {
       "visible_one": "{{count}} 个 Host",
       "visible_other": "{{count}} 个 Host",
@@ -223,6 +225,7 @@
       "connect": "全部连接",
       "connectTitle": "连接 {{count}} 个 Host？",
       "connectBody": "SSH Astra 会为每个选中的 Host 打开一个终端。",
+      "connectGroupBody": "SSH Astra 会为“{{group}}”及其中各 Group 里的每个 Host 打开一个终端，逐个连接。",
       "deleteTitle_one": "删除 {{count}} 个 Host？",
       "deleteTitle_other": "删除 {{count}} 个 Host？",
       "deleteBody": "所选 Host 会从列表中移除。已打开的终端会继续运行。",
@@ -263,7 +266,8 @@
       "terminalBackspace": "退格键发送",
       "terminalScheme": "终端配色",
       "defaultDirectory": "文件面板目录",
-      "inTerminalDownloads": "经终端下载"
+      "inTerminalDownloads": "经终端下载",
+      "notes": "备注"
     },
     "noJumpHost": "无（直接连接）",
     "icons": {
@@ -306,6 +310,7 @@
     "openOnStartupHint": "如果应用启动时没有为此 Host 恢复标签，则打开终端并连接。",
     "durableTerminalHint": "Connection 断开或退出应用后，新开的终端仍在 Host 上继续运行。为此 SSH Astra 会在 Host 的 ~/.sshastra 中放置一个小型辅助程序。对之后打开的终端生效。",
     "inTerminalDownloadsHint": "这个 Host 上的程序用 tsz 发送文件时的处理方式。用 cat 显示的文件也可能看起来一样，所以每次询问最安全。",
+    "notesHint": "可以像名称一样搜索。隐私模式开启时，Host 列表和主页上不显示。",
     "inTerminalDownloads": {
       "ask": "每次询问",
       "accept": "不询问，直接接受",
@@ -2813,7 +2818,7 @@
     "failed": "无法打开临时主机。"
   },
   "home": {
-    "search": "按名称、地址、用户或标签搜索 Host",
+    "search": "按名称、地址、用户、标签或备注搜索 Host；多个词用逗号分开",
     "layout": {
       "label": "主页布局",
       "cards": "卡片",

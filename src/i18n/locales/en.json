@@ -214,6 +214,8 @@
     "new": "New Host",
     "newDescription": "Keys in ssh-agent are tried first, then the private key file, then the password or the server's own questions (such as a one-time code). When asked for a password or passphrase, you can save it in the system keychain.",
     "openHint": "Double-click or press Enter to connect. Cmd- or Ctrl-click toggles selection. Shift-click selects a range.",
+    "openGroup_one": "Open {{count}} Host",
+    "openGroup_other": "Open all {{count}} Hosts",
     "batch": {
       "visible_one": "{{count}} Host",
       "visible_other": "{{count}} Hosts",
@@ -223,6 +225,7 @@
       "connect": "Connect all",
       "connectTitle": "Connect to {{count}} Hosts?",
       "connectBody": "SSH Astra will open a Terminal for each selected Host.",
+      "connectGroupBody": "SSH Astra will open a Terminal for each Host in “{{group}}” and the Groups inside it, connecting them one at a time.",
       "deleteTitle_one": "Delete {{count}} Host?",
       "deleteTitle_other": "Delete {{count}} Hosts?",
       "deleteBody": "The selected Hosts will be removed from the list. Terminals already open on them keep running.",
@@ -263,7 +266,8 @@
       "terminalBackspace": "Backspace sends",
       "terminalScheme": "Terminal colours",
       "defaultDirectory": "File panel folder",
-      "inTerminalDownloads": "Downloads through the Terminal"
+      "inTerminalDownloads": "Downloads through the Terminal",
+      "notes": "Notes"
     },
     "noJumpHost": "None (connect directly)",
     "icons": {
@@ -306,6 +310,7 @@
     "openOnStartupHint": "Open a Terminal and connect when the app starts if this Host has no restored tab.",
     "durableTerminalHint": "New Terminals keep running on the Host when the Connection drops or the app quits. SSH Astra places a small helper program in ~/.sshastra on the Host for this. Applies to Terminals opened afterwards.",
     "inTerminalDownloadsHint": "When a program on this Host offers files with tsz. A file shown with cat can look the same, so asking is safest.",
+    "notesHint": "Searched like the name. Hidden from the Host list and Home while privacy mode is on.",
     "inTerminalDownloads": {
       "ask": "Ask each time",
       "accept": "Accept without asking",
@@ -2813,7 +2818,7 @@
     "failed": "Could not open a Temporary Host."
   },
   "home": {
-    "search": "Search Hosts by name, address, user or Tag",
+    "search": "Search Hosts by name, address, user, Tag or notes; separate terms with commas",
     "layout": {
       "label": "Home layout",
       "cards": "Cards",

@@ -112,6 +112,7 @@ impl Fixture {
             open_ssh_source: None,
             durable_terminal: false,
             in_terminal_downloads: Default::default(),
+            notes: String::new(),
         };
         Self {
             manager: Arc::new(ConnectionManager::new(KnownHosts::new(

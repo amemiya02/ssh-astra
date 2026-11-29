@@ -140,6 +140,7 @@ fn host(sshd: &Sshd, auth: HostAuth) -> Host {
         open_ssh_source: None,
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
     }
 }
 
@@ -633,6 +634,7 @@ fn draft(sshd: &Sshd, auth: HostAuth) -> HostDraft {
         default_directory: None,
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
     }
 }
 

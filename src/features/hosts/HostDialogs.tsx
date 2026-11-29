@@ -515,6 +515,18 @@ export function HostFormDialogContent({
               />
             )}
           </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="host-form-notes" className="text-xs">{t("hosts.fields.notes")}</Label>
+            <textarea
+              id="host-form-notes"
+              rows={3}
+              className="border-input dark:bg-input/30 focus-visible:border-ring focus-visible:ring-ring/50 w-full min-w-0 resize-y rounded-md border bg-transparent px-3 py-2 text-sm shadow-xs outline-none focus-visible:ring-[3px]"
+              value={values.notes}
+              aria-describedby="host-form-notes-hint"
+              onChange={(event) => setValues((v) => ({ ...v, notes: event.target.value }))}
+            />
+            <p id="host-form-notes-hint" className="text-muted-foreground text-xs">{t("hosts.notesHint")}</p>
+          </div>
         </section>
         <div className="border-t pt-2">
           <Button

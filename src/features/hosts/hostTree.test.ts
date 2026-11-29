@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Group, Host, HostTree } from "@/lib/ipc/hosts";
-import { buildTree, dropMove, fuzzyMatch, searchTree, type TreeNode } from "./hostTree";
+import { buildTree, dropMove, fuzzyMatch, groupHosts, searchTree, type TreeNode } from "./hostTree";
 import { sortHostTree } from "./host-sort";
 
 const host = (id: string, groupId: string | null = null, extra: Partial<Host> = {}): Host => ({
@@ -122,6 +122,54 @@ describe("searchTree", () => {
     expect(shape(searchTree(tree, "tag:24"))).toEqual([{ prod: ["api"] }]);
     expect(searchTree(tree, "tag:")).toEqual([]);
     expect(shape(searchTree(tree, "east", "EAST COAST PREVIEW"))).toEqual(["proxy"]);
+  });
+
+  it("finds a phrase in a Host's notes, without matching scattered letters there", () => {
+    const tree = {
+      groups: [],
+      hosts: [
+        host("api", null, { notes: "Rack 4.\nAsk Mei before rebooting." }),
+        host("db", null, { notes: "Replica of the billing database" }),
+      ],
+    };
+
+    expect(shape(searchTree(tree, "ASK MEI"))).toEqual(["api"]);
+    expect(shape(searchTree(tree, "billing"))).toEqual(["db"]);
+    // "rbt" is in "rebooting" letter by letter, which names and addresses would accept.
+    expect(searchTree(tree, "rbt")).toEqual([]);
+  });
+
+  it("needs every comma-separated term to match, each in any field", () => {
+    const tree = {
+      groups: [group("prod")],
+      hosts: [
+        host("web-1", "prod", { tags: ["East"], notes: "nginx front end" }),
+        host("web-2", "prod", { tags: ["West"], notes: "nginx front end" }),
+        host("db-1", null, { tags: ["East"], user: "postgres" }),
+      ],
+    };
+
+    expect(shape(searchTree(tree, "web, east"))).toEqual([{ prod: ["web-1"] }]);
+    expect(shape(searchTree(tree, "east，postgres"))).toEqual(["db-1"]);
+    expect(shape(searchTree(tree, "nginx, tag:West"))).toEqual([{ prod: ["web-2"] }]);
+    expect(shape(searchTree(tree, " web ,, "))).toEqual([{ prod: ["web-1", "web-2"] }]);
+    expect(searchTree(tree, "web, mysql")).toEqual([]);
+  });
+
+  it("marks what each term matched in the same field", () => {
+    const tree = { groups: [], hosts: [host("web-prod", null, { address: "10.1.2.3" })] };
+
+    const [node] = searchTree(tree, "web, prod, 10.1");
+    expect(node).toMatchObject({ kind: "host", matches: { name: [0, 1, 2, 4, 5, 6, 7], address: [0, 1, 2, 3] } });
+  });
+});
+
+describe("groupHosts", () => {
+  it("lists a Group's Hosts and those of the Groups inside it, in the order the list shows them", () => {
+    expect(groupHosts(sample, "prod").map((h) => h.id)).toEqual(["w1", "p1", "p2"]);
+    expect(groupHosts(sample, "web").map((h) => h.id)).toEqual(["w1"]);
+    expect(groupHosts(sample, "dev")).toEqual([]);
+    expect(groupHosts(sample, "gone")).toEqual([]);
   });
 });
 

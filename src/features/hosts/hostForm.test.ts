@@ -94,6 +94,7 @@ describe("hostFormFrom", () => {
       inTerminalDownloads: "ask",
       terminalCharset: "utf8",
       terminalBackspace: "del",
+      notes: "",
     });
     expect(parseHostForm(form)).toEqual({ ok: true, draft: { ...host, id: undefined, groupId: undefined, forwards: undefined, identitiesOnly: false, forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false } });
     const revoked = parseHostForm({ ...form, agentAccess: "off" });
@@ -128,6 +129,17 @@ describe("hostFormFrom", () => {
     const asking = parseHostForm({ ...form, inTerminalDownloads: "ask" });
     expect(asking.ok && "inTerminalDownloads" in asking.draft).toBe(false);
     expect(hostFormFrom({ ...host, inTerminalDownloads: undefined }).inTerminalDownloads).toBe("ask");
+  });
+
+  it("round-trips a Host's notes, trimmed, and leaves blank notes out", () => {
+    const host = { id: "5", name: "web", address: "web.local", port: 22, user: "ci", auth: { type: "auto" as const }, notes: "Rack 4\nAsk Mei first", jumpHost: null, groupId: null, forwards: [] };
+    const form = hostFormFrom(host);
+    expect(form.notes).toBe("Rack 4\nAsk Mei first");
+    const saved = parseHostForm({ ...form, notes: "  Rack 5\n" });
+    expect(saved.ok && saved.draft.notes).toBe("Rack 5");
+    const blank = parseHostForm({ ...form, notes: " \n " });
+    expect(blank.ok && "notes" in blank.draft).toBe(false);
+    expect(hostFormFrom({ ...host, notes: undefined }).notes).toBe("");
   });
 
   it("round-trips a Host's own Terminal colour scheme", () => {

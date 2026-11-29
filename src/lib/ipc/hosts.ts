@@ -91,6 +91,8 @@ export interface HostDraft {
   durableTerminal?: boolean;
   /** The answer kept for files a program on the Host offers through the Terminal (`tsz`); absent asks. */
   inTerminalDownloads?: InTerminalDownloads;
+  /** The user's free-text notes, searched with the Host list; absent is none. Privacy mode hides them in lists. */
+  notes?: string;
 }
 
 /** What happens when a program on a Host offers files through the Terminal (`sshastra_core::hosts::InTerminalDownloads`). */

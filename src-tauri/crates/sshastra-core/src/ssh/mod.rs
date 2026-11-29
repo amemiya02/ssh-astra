@@ -647,6 +647,7 @@ impl ConnectionManager {
             default_directory: None,
             durable_terminal: false,
             in_terminal_downloads: Default::default(),
+            notes: String::new(),
         }
         .into_host(HostId::generate())?;
         Ok(TemporaryHost {

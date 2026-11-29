@@ -103,6 +103,7 @@ fn host(sshd: &Sshd) -> Host {
         open_ssh_source: None,
         durable_terminal: true,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
     }
 }
 

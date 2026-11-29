@@ -46,6 +46,7 @@ fn draft(name: &str, port: u16) -> HostDraft {
         default_directory: None,
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
     }
 }
 
