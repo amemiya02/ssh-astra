@@ -564,7 +564,13 @@
     "uploadSelection": "Upload to host",
     "downloadSelection": "Download here",
     "localUnavailable": "Open a local folder to download the file.",
-    "invalidName": "This name is reserved or contains characters Windows does not allow."
+    "invalidName": "This name is reserved or contains characters Windows does not allow.",
+    "link": "Link folders: entering or leaving a folder on one side does the same on the other",
+    "unlink": "Stop linking folders",
+    "resumeLink": "Resume linking folders",
+    "linkMissing": "No folder “{{folder}}” in {{side}}. Linked browsing is paused.",
+    "linkTop": "Nothing above the folder shown in {{side}}. Linked browsing is paused.",
+    "linkFailed": "Could not follow in {{side}}. Linked browsing is paused."
   },
   "tabs": {
     "resizeTabStrip": "Resize tab strip",

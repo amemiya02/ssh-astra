@@ -906,6 +906,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
                 dispatch({ type: "durableTerminal", paneId, durable, ended });
               }}
               onLocalCwd={(paneId, cwd) => dispatch({ type: "localCwd", paneId, cwd })}
+              onSftpLinked={(paneId, linked) => dispatch({ type: "sftpLinked", paneId, linked })}
               onTmux={(paneId, change) => dispatch(change.type === "view"
                 ? { type: "tmuxView", paneId, active: change.active, resumable: change.resumable }
                 : change.type === "session"

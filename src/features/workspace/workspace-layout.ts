@@ -14,7 +14,9 @@ type HostedPaneKind = Exclude<Extract<Pane, { host: unknown }>["kind"], "tmux-pa
 export type SavedPane = { id: string } & (
   | { kind: "home" | "settings" | "transfers" }
   | { kind: "local-terminal"; cwd?: string; shellId?: string }
-  | { kind: Exclude<HostedPaneKind, "remote-terminal">; hostId: string }
+  | { kind: Exclude<HostedPaneKind, "remote-terminal" | "sftp">; hostId: string }
+  /** `linked`: the SFTP tab's linked browsing is on. */
+  | { kind: "sftp"; hostId: string; linked?: true }
   /** `durable`: the Durable Terminal to attach to again (ADR 0004); `tmuxSession`: the tmux session its tmux view showed. */
   | { kind: "remote-terminal"; hostId: string; durable?: DurableTerminalRef; tmuxSession?: TmuxSessionRef }
 );
@@ -115,6 +117,9 @@ function serializeLayout(layout: PaneLayout): PaneLayout<SavedPane> | undefined 
       id, kind: pane.kind, hostId: pane.host.id, ...(durable ? { durable } : {}), ...(tmuxSession ? { tmuxSession } : {}),
     } };
   }
+  if (pane.kind === "sftp") {
+    return { type: "pane", pane: { id, kind: pane.kind, hostId: pane.host.id, ...(pane.linked ? { linked: true as const } : {}) } };
+  }
   return { type: "pane", pane: "host" in pane ? { id, kind: pane.kind, hostId: pane.host.id } : { id, kind: pane.kind } };
 }
 
@@ -187,6 +192,7 @@ function parsePane(raw: unknown): SavedPane | undefined {
     case "port-forwards": {
       const hostId = isId(raw.hostId) ? raw.hostId : isRecord(raw.host) ? raw.host.id : undefined;
       if (!isId(hostId)) return undefined;
+      if (kind === "sftp") return { id, kind, hostId, ...(raw.linked === true ? { linked: true as const } : {}) };
       if (kind !== "remote-terminal") return { id, kind, hostId };
       const durable = parseDurable(raw.durable);
       const tmuxSession = parseTmuxSession(raw.tmuxSession);
@@ -295,8 +301,10 @@ export function restoreTab(
       : mode === "connectOnSwitch" ? "whenShown" : "manual";
     const durable = pane.kind === "remote-terminal" ? pane.durable : undefined;
     const tmuxSession = pane.kind === "remote-terminal" ? pane.tmuxSession : undefined;
+    const linked = pane.kind === "sftp" && pane.linked;
     return {
       id, kind, host, status: "disconnected", restoreConnection, ...(durable ? { durable } : {}), ...(tmuxSession ? { tmuxSession } : {}),
+      ...(linked ? { linked } : {}),
     };
   }
   function restoreLayout(layout: PaneLayout<SavedPane>): PaneLayout | undefined {

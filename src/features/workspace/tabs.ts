@@ -29,7 +29,8 @@ export type PaneKind =
     /** The Durable Terminal its shell runs as, saved so a restarted app attaches to it again. */
     durable?: DurableTerminalRef;
   }
-  | { kind: "sftp"; host: Host }
+  /** `linked`: linked browsing of its local and remote panels is on (saved with the tab). */
+  | { kind: "sftp"; host: Host; linked?: boolean }
   | { kind: "settings" }
   | { kind: "transfers" }
   /** A Host's Port forward rules; the panel reads the live Host by `host.id`. */
@@ -218,6 +219,7 @@ export type TabsAction =
   | { type: "durableTerminal"; paneId: string; durable: DurableTerminalRef | undefined; ended?: boolean }
   | { type: "showDockView"; paneId: string; view: TerminalDockView }
   | { type: "localCwd"; paneId: string; cwd: string }
+  | { type: "sftpLinked"; paneId: string; linked: boolean }
   /**
    * The remote Terminal pane entered or left tmux view; leaving closes its tmux windows' tabs.
    * `resumable`: the Connection dropped, so tmux view may come back; its tabs are kept for then
@@ -778,6 +780,16 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
         : pane);
     case "localCwd":
       return updatePane(state, action.paneId, (pane) => pane.kind === "local-terminal" ? { ...pane, cwd: action.cwd } : pane);
+    case "sftpLinked": {
+      const pane = state.tabs.flatMap(tabPanes).find((pane) => pane.id === action.paneId);
+      if (pane?.kind !== "sftp" || (pane.linked === true) === action.linked) return state;
+      return updatePane(state, action.paneId, (pane) => {
+        if (pane.kind !== "sftp") return pane;
+        const next: typeof pane = { ...pane, linked: true };
+        if (!action.linked) delete next.linked;
+        return next;
+      });
+    }
     case "tmuxView": {
       const pane = state.tabs.flatMap(tabPanes).find((pane) => pane.id === action.paneId);
       if (pane?.kind !== "remote-terminal" || (pane.tmuxView === true) === action.active) return state;

@@ -564,7 +564,13 @@
     "uploadSelection": "上傳到 Host",
     "downloadSelection": "下載到本機目錄",
     "localUnavailable": "請先開啟一個本機目錄，再下載檔案。",
-    "invalidName": "這是 Windows 保留的名稱，或名稱中含有 Windows 不允許的字元。"
+    "invalidName": "這是 Windows 保留的名稱，或名稱中含有 Windows 不允許的字元。",
+    "link": "連動瀏覽：一側進入或返回資料夾時，另一側跟著進入或返回",
+    "unlink": "停止連動瀏覽",
+    "resumeLink": "恢復連動瀏覽",
+    "linkMissing": "{{side}}中沒有資料夾「{{folder}}」，連動瀏覽已暫停。",
+    "linkTop": "{{side}}已在最上層資料夾，連動瀏覽已暫停。",
+    "linkFailed": "{{side}}無法跟隨，連動瀏覽已暫停。"
   },
   "tabs": {
     "resizeTabStrip": "調整分頁欄寬度",

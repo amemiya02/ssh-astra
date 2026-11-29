@@ -66,6 +66,8 @@ interface TabPanelsProps {
   /** A remote pane's shell is this Durable Terminal (`undefined`: it ended). */
   onDurableTerminal?(paneId: string, durable: DurableTerminalRef | undefined, ended?: boolean): void;
   onLocalCwd(paneId: string, cwd: string): void;
+  /** An SFTP tab's linked browsing was turned on or off (`sftpLinked`). */
+  onSftpLinked?(paneId: string, linked: boolean): void;
   /** A remote Terminal entered or left tmux view, or its tmux windows changed (`tmuxView` / `tmuxWindows`). */
   onTmux?(paneId: string, change: TmuxWorkspaceChange): void;
   onStatusChange(paneId: string, status: ConnectionStatus, reconnecting?: ReconnectProgress): void;
@@ -427,6 +429,7 @@ function PaneContent({
   onConnectRestoredPane,
   onTitleChange,
   onLocalCwd,
+  onSftpLinked,
   onStatusChange,
   onTerminalEnded,
   onRemoteTerminal,
@@ -486,7 +489,8 @@ function PaneContent({
         />
       );
     case "sftp":
-      return <SftpWorkspace id={pane.id} host={pane.host} active={active} showPrompts={active || autoConnect} onStatusChange={onStatusChange} />;
+      return <SftpWorkspace id={pane.id} host={pane.host} active={active} showPrompts={active || autoConnect} linked={pane.linked}
+        onStatusChange={onStatusChange} onLinkedChange={(linked) => onSftpLinked?.(pane.id, linked)} />;
     case "settings":
       return <SettingsPage />;
     case "transfers":
