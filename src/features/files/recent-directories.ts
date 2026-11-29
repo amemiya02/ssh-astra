@@ -1,4 +1,5 @@
 import type { StoreApi } from "zustand/vanilla";
+import { forgetEntriesOfDeletedHosts } from "@/features/hosts/host-keyed-settings";
 import { hostsStore, type HostsState } from "@/features/hosts/hostsStore";
 import type { HostId } from "@/lib/ipc/hosts";
 import { defineSection, getSetting, setSetting } from "@/lib/storage";
@@ -59,28 +60,9 @@ export function noteDirectory(history: RecentDirectoryHistory, hostId: HostId, p
   return { ...history, [hostId]: [{ path: normal, at: time }, ...rest].slice(0, maxRecentDirectories) };
 }
 
-/** `history` without the Hosts not in `hostIds`; the same object when every Host still exists. */
-export function forgetDeletedHosts(history: RecentDirectoryHistory, hostIds: ReadonlySet<HostId>): RecentDirectoryHistory {
-  const gone = Object.keys(history).filter((hostId) => !hostIds.has(hostId));
-  if (gone.length === 0) return history;
-  return Object.fromEntries(Object.entries(history).filter(([hostId]) => hostIds.has(hostId)));
-}
-
-/**
- * Clears a Host's directories once it leaves the Host list (deleted here, in another Window or by
- * a sync), checked whenever the loaded list changes. Returns the unsubscribe call.
- */
+/** Clears a Host's directories once it leaves the Host list. Returns the unsubscribe call. */
 export function forgetDirectoriesOfDeletedHosts(store: Pick<StoreApi<HostsState>, "getState" | "subscribe">): () => void {
-  const check = ({ status, tree }: HostsState) => {
-    if (status !== "ready") return;
-    const history = getSetting(recentDirectoriesSetting);
-    const kept = forgetDeletedHosts(history, new Set(tree.hosts.map((host) => host.id)));
-    if (kept !== history) setSetting(recentDirectoriesSetting, kept);
-  };
-  check(store.getState());
-  return store.subscribe((state, previous) => {
-    if (state.tree.hosts !== previous.tree.hosts || state.status !== previous.status) check(state);
-  });
+  return forgetEntriesOfDeletedHosts(store, recentDirectoriesSetting);
 }
 
 /** Records a Host's directory in the settings file, unless the Host was deleted meanwhile. */
