@@ -1,5 +1,5 @@
 import { parseProxyForm, proxyFormFrom, type ProxyField, type ProxyFormValues } from "@/features/connect/proxy-form";
-import type { AgentPermission, Host, HostAuth, HostDefaultField, HostDraft, HostIcon, InTerminalDownloads, TerminalBackspace, TerminalCharset } from "@/lib/ipc/hosts";
+import type { AgentPermission, Host, HostAuth, HostDefaultField, HostDraft, HostIcon, InTerminalDownloads, LoginCommand, TerminalBackspace, TerminalCharset } from "@/lib/ipc/hosts";
 import type { AnsiHue } from "@/theme/monogram-ink";
 import { isTerminalColorScheme, type ImportedTerminalScheme, type TerminalColorScheme } from "@/theme/terminal-themes";
 
@@ -31,8 +31,8 @@ export interface HostFormValues {
   proxy?: ProxyFormValues;
   /** Blank follows the global keepalive interval. */
   keepaliveSeconds?: string;
-  /** Blank leaves the shell at its first prompt. */
-  postLoginCommand?: string;
+  /** Post-login commands in order; rows with neither a command nor a text to wait for are left out. */
+  postLoginCommands: LoginCommandForm[];
   terminalCharset: TerminalCharset;
   terminalBackspace: TerminalBackspace;
   /** The Host's own Terminal colour scheme; absent follows the global one. */
@@ -47,10 +47,10 @@ export interface HostFormValues {
 type HostInputField = Exclude<
   keyof HostFormValues,
   "jumpHost" | "authType" | "identitiesOnly" | "forwardAgent" | "allowLegacyAlgorithms" | "terminalScheme" | "defaultDirectory" |
-  "postLoginCommand" | "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "elevatedFiles" | "agentAccess" | "inTerminalDownloads" | "notes"
+  "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "elevatedFiles" | "agentAccess" | "inTerminalDownloads" | "notes"
 >;
 /** Error codes; the UI maps them to copy under `hosts.errors.*`. */
-export type HostFormError = "required" | "port" | "keepaliveSeconds";
+export type HostFormError = "required" | "port" | "keepaliveSeconds" | "loginDelay";
 export type HostFormField = HostInputField | ProxyField;
 type HostFormErrors = Partial<Record<HostInputField, HostFormError> & Record<ProxyField, ProxyField>>;
 
@@ -77,8 +77,48 @@ export const emptyHostForm: HostFormValues = {
   inTerminalDownloads: "ask",
   terminalCharset: "utf8",
   terminalBackspace: "del",
+  postLoginCommands: [],
   notes: "",
 };
+
+/** One post-login command row as typed. */
+export interface LoginCommandForm {
+  command: string;
+  /** Seconds before it is typed; blank is none. */
+  delaySeconds: string;
+  /** Blank waits for nothing. */
+  waitFor: string;
+}
+
+export const emptyLoginCommand: LoginCommandForm = { command: "", delaySeconds: "", waitFor: "" };
+
+/** The longest delay the core keeps (`MAX_LOGIN_DELAY_MS`), in seconds. */
+export const maxLoginDelaySeconds = 60;
+
+function loginCommandForm(command: LoginCommand): LoginCommandForm {
+  return {
+    command: command.command,
+    delaySeconds: command.delayMs ? String(command.delayMs / 1000) : "",
+    waitFor: command.waitFor ?? "",
+  };
+}
+
+/** The rows as saved, or `null` when a delay is not a number of seconds from 0 to 60. */
+function parseLoginCommands(rows: readonly LoginCommandForm[]): LoginCommand[] | null {
+  const commands: LoginCommand[] = [];
+  for (const row of rows) {
+    if (!row.command.trim() && !row.waitFor) continue;
+    const delayText = row.delaySeconds.trim();
+    const delay = Number(delayText);
+    if (delayText && !(/^\d+(\.\d+)?$/.test(delayText) && delay <= maxLoginDelaySeconds)) return null;
+    const command: LoginCommand = { command: row.command };
+    const delayMs = Math.round(delay * 1000);
+    if (delayText && delayMs > 0) command.delayMs = delayMs;
+    if (row.waitFor) command.waitFor = row.waitFor;
+    commands.push(command);
+  }
+  return commands;
+}
 
 /**
  * The form for editing `host`. What it takes from its Groups (`host.inherited`) is left blank,
@@ -107,6 +147,7 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
     inTerminalDownloads: host.inTerminalDownloads ?? "ask",
     terminalCharset: host.terminalCharset ?? emptyHostForm.terminalCharset,
     terminalBackspace: host.terminalBackspace ?? emptyHostForm.terminalBackspace,
+    postLoginCommands: (host.postLoginCommands ?? []).map(loginCommandForm),
     notes: host.notes ?? "",
   };
   if (host.proxy && !inherits("proxy")) form.proxy = proxyFormFrom(host.proxy);
@@ -115,7 +156,6 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
   }
   if (host.defaultDirectory) form.defaultDirectory = host.defaultDirectory;
   if (host.keepaliveSeconds !== undefined && !inherits("keepaliveSeconds")) form.keepaliveSeconds = String(host.keepaliveSeconds);
-  if (host.postLoginCommand) form.postLoginCommand = host.postLoginCommand;
   return form;
 }
 
@@ -146,6 +186,8 @@ export function parseHostForm(
   if (keepaliveText && (!/^\d+$/.test(keepaliveText) || keepaliveSeconds > 0xffff_ffff)) {
     errors.keepaliveSeconds = "keepaliveSeconds";
   }
+  const postLoginCommands = parseLoginCommands(values.postLoginCommands);
+  if (!postLoginCommands) errors.postLoginCommands = "loginDelay";
 
   const proxy = parseProxyForm(purpose === "test" && values.jumpHost ? undefined : values.proxy);
   if (!proxy.ok) return { ok: false, errors: { ...errors, ...proxy.errors } };
@@ -169,7 +211,7 @@ export function parseHostForm(
   if (proxy.proxy.mode !== "inherit") draft.proxy = proxy.proxy;
   if (values.terminalScheme) draft.terminalScheme = values.terminalScheme;
   if (keepaliveText) draft.keepaliveSeconds = keepaliveSeconds;
-  if (values.postLoginCommand?.trim()) draft.postLoginCommand = values.postLoginCommand;
+  if (postLoginCommands && postLoginCommands.length > 0) draft.postLoginCommands = postLoginCommands;
   if (values.terminalCharset !== emptyHostForm.terminalCharset) draft.terminalCharset = values.terminalCharset;
   if (values.terminalBackspace !== emptyHostForm.terminalBackspace) draft.terminalBackspace = values.terminalBackspace;
   const defaultDirectory = values.defaultDirectory?.trim();

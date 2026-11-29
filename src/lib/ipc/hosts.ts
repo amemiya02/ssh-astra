@@ -75,8 +75,8 @@ export interface HostDraft {
   proxy?: HostProxy;
   /** Seconds between keepalives; absent follows the global setting, 0 turns them off. */
   keepaliveSeconds?: number;
-  /** Command typed once into each new Terminal shell. */
-  postLoginCommand?: string;
+  /** Commands typed into each new Terminal shell once it is ready, in order; absent is none. */
+  postLoginCommands?: LoginCommand[];
   /** Character set for Terminal input and output; absent uses UTF-8. */
   terminalCharset?: TerminalCharset;
   /** Byte sent by the Terminal's Backspace key; absent uses DEL. */
@@ -95,6 +95,17 @@ export interface HostDraft {
   notes?: string;
   /** File panels open with Elevated file access: the Host's sftp-server under `sudo` (ADR 0005). Off when absent. */
   elevatedFiles?: boolean;
+}
+
+/**
+ * One post-login command (`sshastra_core::terminal::LoginCommand`): typed with Enter after waiting
+ * `delayMs` since the one before (or the shell's startup), then, if set, until the output since
+ * then shows `waitFor` (at most 30 s; a text that never shows stops the rest).
+ */
+export interface LoginCommand {
+  command: string;
+  delayMs?: number;
+  waitFor?: string;
 }
 
 /** What happens when a program on a Host offers files through the Terminal (`sshastra_core::hosts::InTerminalDownloads`). */

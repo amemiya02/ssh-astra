@@ -299,7 +299,7 @@
       "durableTerminal": "Durable Terminal",
       "openOnStartup": "启动时打开",
       "keepaliveSeconds": "保活间隔（秒）",
-      "postLoginCommand": "登录后命令",
+      "postLoginCommands": "登录后命令",
       "terminalCharset": "终端字符集",
       "terminalBackspace": "退格键发送",
       "terminalScheme": "终端配色",
@@ -365,11 +365,22 @@
     },
     "forwardAgentHint": "连接期间，远端主机可以通过你的本机 SSH agent 使用你的 SSH 密钥。 更改后需重新连接。",
     "keepaliveHint": "留空则跟随全局设置，输入 0 则关闭保活。更改后需重新连接。",
-    "postLoginCommandHint": "每次打开新的 shell 并就绪后执行一次，重连时也会执行。",
+    "postLoginCommandsHint": "每次打开新的 shell 并就绪后依次输入，重连时也会执行。每条在上一条之后等待其延迟，若设置了文本，再等到该文本出现（最多 30 秒，否则不再输入后面的命令）。",
+    "loginCommands": {
+      "command": "命令 {{n}}",
+      "delay": "延迟（秒）",
+      "waitFor": "等待此输出",
+      "waitForPlaceholder": "要等待的文本",
+      "add": "添加命令",
+      "remove": "删除命令 {{n}}",
+      "moveUp": "上移命令 {{n}}",
+      "moveDown": "下移命令 {{n}}"
+    },
     "errors": {
       "required": "必填",
       "port": "请输入 1 到 65535 之间的端口",
-      "keepaliveSeconds": "请输入 0 到 4,294,967,295 之间的整数"
+      "keepaliveSeconds": "请输入 0 到 4,294,967,295 之间的整数",
+      "loginDelay": "请输入 0 到 60 秒之间的延迟"
     },
     "save": "保存",
     "connectionTest": {
@@ -1738,6 +1749,7 @@
     "exited": "进程已退出，退出码 {{code}}",
     "exitedUnknown": "进程已退出",
     "outputMissing": "此处缺少部分输出：SSH Astra 未接入期间，主机只保留了最近的输出",
+    "loginCommandsStopped": "登录后命令已停止：30 秒内未出现“{{text}}”",
     "restoredScreen": "以上内容恢复自上次运行",
     "failedToStart": "shell 无法启动。",
     "failureDetail": "详情：{{message}}",
