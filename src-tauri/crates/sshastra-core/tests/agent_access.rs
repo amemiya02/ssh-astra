@@ -4,8 +4,9 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use sshastra_core::agent::{
-    dispatch, AgentBackend, AgentPermission, ApprovedFileWrite, DirectoryRead, OpenTerminal,
-    ReadError, ReadTarget, ReviewOutcome, TerminalOrigin, TerminalScreen, TerminalStatus,
+    dispatch, AgentBackend, AgentPermission, ApprovedFileWrite, CurrentFile, DirectoryRead,
+    OpenTerminal, ReadError, ReadTarget, ReviewOutcome, TerminalOrigin, TerminalScreen,
+    TerminalStatus, WritePreview,
 };
 use sshastra_core::agent::{dispatch_recording, AgentActivityLog};
 use sshastra_core::files::{FileEntry, FileKind};
@@ -26,6 +27,10 @@ struct TestBackend<F> {
     /// Symbolic links on the fake Host, as (link, target) pairs.
     links: Mutex<Vec<(String, String)>>,
     link_during_approval: Option<(String, String)>,
+    /// What a write's destination holds now, by resolved path.
+    current_files: Mutex<Vec<(String, Result<CurrentFile, ReadError>)>>,
+    /// The path and preview the last write review showed.
+    reviewed: Mutex<Option<(String, Value)>>,
 }
 
 impl<F> TestBackend<F> {
@@ -43,6 +48,8 @@ impl<F> TestBackend<F> {
             written: Mutex::new(None),
             links: Mutex::new(Vec::new()),
             link_during_approval: None,
+            current_files: Mutex::new(Vec::new()),
+            reviewed: Mutex::new(None),
         }
     }
 }
@@ -108,14 +115,13 @@ impl<F: Fn() -> Vec<OpenTerminal> + Send + Sync> AgentBackend for TestBackend<F>
         &'a self,
         target: &'a ReadTarget,
         path: String,
-        byte_length: usize,
+        preview: &'a WritePreview,
         _enabled: &'a (dyn Fn() -> bool + Sync),
         _deadline: tokio::time::Instant,
     ) -> BoxFuture<'a, Result<ApprovedFileWrite<'a>, ReviewOutcome>> {
         assert_eq!(target.host_name, "Build");
         assert_eq!(self.permission, AgentPermission::Approval);
-        assert_eq!(path, "/sample/ log.bin");
-        assert_eq!(byte_length, 3);
+        *self.reviewed.lock().unwrap() = Some((path, serde_json::to_value(preview).unwrap()));
         Box::pin(async move {
             match self.file_approval {
                 Some(ReviewOutcome::Written) => {
@@ -170,7 +176,31 @@ impl<F: Fn() -> Vec<OpenTerminal> + Send + Sync> AgentBackend for TestBackend<F>
                 }
             }
             let resolved = format!("/{}", resolved.join("/"));
-            Ok((!resolved.starts_with("/missing")).then_some(resolved))
+            Ok(
+                (!resolved.starts_with("/missing") && !resolved.ends_with(".new"))
+                    .then_some(resolved),
+            )
+        })
+    }
+
+    fn read_current_file<'a>(
+        &'a self,
+        target: &'a ReadTarget,
+        path: &'a str,
+    ) -> BoxFuture<'a, Result<CurrentFile, ReadError>> {
+        assert_eq!(target.host.to_string(), "build");
+        Box::pin(async move {
+            let files = self.current_files.lock().unwrap();
+            match files.iter().find(|(file, _)| file == path) {
+                Some((_, Ok(CurrentFile::Content(bytes)))) => {
+                    Ok(CurrentFile::Content(bytes.clone()))
+                }
+                Some((_, Ok(CurrentFile::TooLarge { size }))) => {
+                    Ok(CurrentFile::TooLarge { size: *size })
+                }
+                Some((_, Err(_))) => Err(ReadError::PathUnavailable),
+                None => Ok(CurrentFile::Content(b"old".to_vec())),
+            }
         })
     }
 
@@ -994,4 +1024,140 @@ async fn a_link_made_while_the_user_decides_still_protects_the_target() {
     .await;
     assert_eq!(tool_error_text(&reply), Some(PROTECTED));
     assert_eq!(*backend.written.lock().unwrap(), None);
+}
+
+/// Asks for one approved write and returns what the review showed.
+async fn reviewed_write(
+    current: Option<(&str, Result<CurrentFile, ReadError>)>,
+    path: &str,
+    data: &str,
+) -> (Value, Option<(String, Value)>) {
+    let mut backend = TestBackend::new(Vec::new);
+    backend.permission = AgentPermission::Approval;
+    backend.file_approval = Some(ReviewOutcome::Written);
+    backend.links = Mutex::new(vec![(
+        "/sample/link.txt".into(),
+        "/sample/notes.txt".into(),
+    )]);
+    if let Some((file, contents)) = current {
+        backend
+            .current_files
+            .lock()
+            .unwrap()
+            .push((file.into(), contents));
+    }
+    let reply = call(
+        &backend,
+        "write_file",
+        json!({"terminalId":4,"path":path,"data":data}),
+    )
+    .await;
+    let reviewed = backend.reviewed.lock().unwrap().take();
+    (response_data(&reply), reviewed)
+}
+
+#[tokio::test]
+async fn a_new_file_is_reviewed_as_every_line_added() {
+    let (reply, reviewed) = reviewed_write(None, "/sample/notes.new", "b25lCg==").await;
+    assert_eq!(reply, json!({"outcome":"written"}));
+    let (path, preview) = reviewed.unwrap();
+    assert_eq!(path, "/sample/notes.new");
+    assert_eq!(preview["current"], Value::Null);
+    assert_eq!(preview["proposed"]["size"], 4);
+    assert_eq!(
+        preview["body"],
+        json!({"kind":"diff","rows":[{"kind":"added","right":1,"text":"one"}],
+               "added":1,"removed":0,"identical":false,"approximate":false,
+               "lineEndings":{"left":"none","right":"lf"},"finalNewline":{"left":false,"right":true}})
+    );
+}
+
+#[tokio::test]
+async fn a_change_is_reviewed_as_a_unified_diff_of_the_file_the_path_resolves_to() {
+    // Written through a link: the review compares the file the write replaces.
+    let current = Ok(CurrentFile::Content(b"a\nb\nc\n".to_vec()));
+    let (reply, reviewed) = reviewed_write(
+        Some(("/sample/notes.txt", current)),
+        "/sample/link.txt",
+        "YQpCCmMK",
+    )
+    .await;
+    assert_eq!(reply, json!({"outcome":"written"}));
+    let (path, preview) = reviewed.unwrap();
+    assert_eq!(path, "/sample/link.txt");
+    assert_eq!(preview["current"]["size"], 6);
+    assert_eq!(preview["body"]["kind"], "diff");
+    assert_eq!(
+        preview["body"]["rows"],
+        json!([
+            {"kind":"same","left":1,"right":1,"text":"a"},
+            {"kind":"removed","left":2,"text":"b"},
+            {"kind":"added","right":2,"text":"B"},
+            {"kind":"same","left":3,"right":3,"text":"c"},
+        ])
+    );
+    assert_eq!(
+        (
+            preview["body"]["added"].clone(),
+            preview["body"]["removed"].clone()
+        ),
+        (json!(1), json!(1))
+    );
+}
+
+#[tokio::test]
+async fn binary_and_oversized_files_are_reviewed_by_size_and_sha256() {
+    let binary = Ok(CurrentFile::Content(b"a\0b".to_vec()));
+    let (_, reviewed) = reviewed_write(
+        Some(("/sample/notes.txt", binary)),
+        "/sample/notes.txt",
+        "//5h",
+    )
+    .await;
+    let (_, preview) = reviewed.unwrap();
+    assert_eq!(
+        preview,
+        json!({
+            "current":{"size":3,"sha256":"59b271ae1bbcb1d31d41929817f4b16fb439eb4f31520b5ad1d5ce98920a7138"},
+            "proposed":{"size":3,"sha256":"c95a4fead577ca197f1094206aeb3263c8b553f5c4e89a00354f1db980c49657"},
+            "body":{"kind":"binary"},
+        })
+    );
+
+    // A text proposal over a binary file is still not shown as text.
+    let binary = Ok(CurrentFile::Content(b"a\0b".to_vec()));
+    let (_, reviewed) = reviewed_write(
+        Some(("/sample/notes.txt", binary)),
+        "/sample/notes.txt",
+        "b25lCg==",
+    )
+    .await;
+    assert_eq!(reviewed.unwrap().1["body"], json!({"kind":"binary"}));
+
+    // A file over the limit is never read: its size only.
+    let large = Ok(CurrentFile::TooLarge {
+        size: 20 * 1024 * 1024,
+    });
+    let (_, reviewed) = reviewed_write(
+        Some(("/sample/notes.txt", large)),
+        "/sample/notes.txt",
+        "b25lCg==",
+    )
+    .await;
+    let (_, preview) = reviewed.unwrap();
+    assert_eq!(preview["current"], json!({"size":20_971_520,"sha256":null}));
+    assert_eq!(preview["proposed"]["size"], 4);
+    assert_eq!(preview["body"], json!({"kind":"tooLarge"}));
+}
+
+#[tokio::test]
+async fn a_destination_that_cannot_be_read_is_never_offered_for_approval() {
+    let (reply, reviewed) = reviewed_write(
+        Some(("/sample/notes.txt", Err(ReadError::PathUnavailable))),
+        "/sample/notes.txt",
+        "b25lCg==",
+    )
+    .await;
+    assert_eq!(reply, json!({"outcome":"writeFailed"}));
+    assert!(reviewed.is_none());
 }

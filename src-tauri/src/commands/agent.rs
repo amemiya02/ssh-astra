@@ -11,9 +11,9 @@ use std::time::SystemTime;
 
 use serde::Serialize;
 use sshastra_core::agent::{
-    ActivityCursor, ActivityPage, AgentActivityLog, AgentBackend, ApprovedFileWrite, DirectoryRead,
-    FileWritePublication, OpenTerminal, ReadError, ReadTarget, ReviewOutcome, TerminalScreen,
-    SCREEN_BYTE_LIMIT,
+    ActivityCursor, ActivityPage, AgentActivityLog, AgentBackend, ApprovedFileWrite, CurrentFile,
+    DirectoryRead, FileWritePublication, OpenTerminal, ReadError, ReadTarget, ReviewOutcome,
+    TerminalScreen, WritePreview, SCREEN_BYTE_LIMIT,
 };
 use sshastra_core::files::{FsError, FsResult, SftpFs, StagedRemoteWrite};
 use sshastra_core::ssh::{BoxFuture, Connection};
@@ -270,7 +270,7 @@ impl AgentBackend for DesktopAgent {
         &'a self,
         target: &'a ReadTarget,
         path: String,
-        byte_length: usize,
+        preview: &'a WritePreview,
         enabled: &'a (dyn Fn() -> bool + Sync),
         deadline: Instant,
     ) -> BoxFuture<'a, Result<ApprovedFileWrite<'a>, ReviewOutcome>> {
@@ -294,7 +294,7 @@ impl AgentBackend for DesktopAgent {
                 terminal_id: target.terminal,
                 host: &target.host_name,
                 path: &path,
-                byte_length,
+                preview,
             };
             let broker = self.app.state::<Arc<PendingReviews>>();
             let mut review = broker
@@ -387,6 +387,21 @@ impl AgentBackend for DesktopAgent {
             let path = path.to_owned();
             self.remote_read(move |cancelled| async move {
                 SftpFs::agent_realpath(&connection, &path, cancelled).await
+            })
+            .await
+        })
+    }
+
+    fn read_current_file<'a>(
+        &'a self,
+        target: &'a ReadTarget,
+        path: &'a str,
+    ) -> BoxFuture<'a, Result<CurrentFile, ReadError>> {
+        Box::pin(async move {
+            let connection = self.connection(target)?;
+            let path = path.to_owned();
+            self.remote_read(move |cancelled| async move {
+                SftpFs::agent_read_current(&connection, &path, cancelled).await
             })
             .await
         })
