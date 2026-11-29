@@ -37,6 +37,8 @@ The review also shows what the write changes. The core reads the file now at the
 
 An approved call stages a private sibling file on the Terminal's current SFTP Connection, then publishes it with one rename. Atomic replacement support is required for an existing regular file. The original file stays intact if staging fails. The app verifies permission and the Connection again immediately before starting publication.
 
+Before publishing over an existing file, the app copies that file to `~/.sshastra/agent-backups/` on the same Host (folder 0700, files 0600; files over 10 MiB cannot be copied). If the copy fails, the write does not happen and the call ends as `writeFailed`. The folder keeps the newest 50 backups made within 30 days. The activity record of the write names its backup, and Settings → Agent access offers Restore, which asks the user first and needs the Host connected. Agents cannot reach the backups: `.sshastra` is a sensitive path, and no tool restores.
+
 The result contains only `outcome`. It can be `written`, `rejected`, `unavailable`, `timedOut`, `writeFailed`, or `writeUnconfirmed`. The unconfirmed outcome means the app could not verify what happened after attempting the rename. The server may have published the new file.
 
 ## Sensitive paths

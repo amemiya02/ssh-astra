@@ -72,3 +72,52 @@ it("shows and pages through activity while access is off and clears it from Sett
     vi.unstubAllGlobals();
   }
 });
+
+it("restores the file an agent write replaced only after the user confirms", async () => {
+  startI18n();
+  await i18n.changeLanguage("en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  window.matchMedia ??= ((query: string) => ({
+    matches: false, media: query, addEventListener() {}, removeEventListener() {},
+  })) as unknown as typeof window.matchMedia;
+  await startSettings({ load: async () => ({}), save: async () => {} });
+  const backup = { hostId: "host-1", id: `${"1".padStart(16, "0")}-${"a".repeat(32)}` };
+  const records = [
+    { timestamp: Date.UTC(2026, 10, 20), tool: "write_file", host: "Build", path: "/srv/app.conf", outcome: "allowed", backup },
+    { timestamp: Date.UTC(2026, 10, 19), tool: "write_file", host: "Build", path: "/srv/new.conf", outcome: "allowed" },
+  ];
+  let restoreError: unknown = { kind: "notConnected", message: "not connected" };
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "agent_activity_list") return { records };
+    if (command === "agent_backup_restore") {
+      if (restoreError) throw restoreError;
+      return "/srv/app.conf";
+    }
+  });
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const buttons = (label: string) => [...document.querySelectorAll("button")].filter((item) => item.textContent === label);
+
+  try {
+    await act(() => root.render(<ThemeProvider><SettingsPage /></ThemeProvider>));
+    await act(() => buttons("Agent access")[0]!.click());
+    expect(buttons("Restore…")).toHaveLength(1);
+    await act(() => buttons("Restore…")[0]!.click());
+    const dialog = document.querySelector("[role=dialog]")!;
+    expect(dialog.textContent).toContain("/srv/app.conf");
+    expect(invoke).not.toHaveBeenCalledWith("agent_backup_restore", expect.anything());
+
+    await act(() => buttons("Restore")[0]!.click());
+    expect(invoke).toHaveBeenCalledWith("agent_backup_restore", { hostId: "host-1", backupId: backup.id });
+    expect(document.querySelector("[role=dialog]")?.textContent).toContain("Connect to Build, then try again.");
+
+    restoreError = undefined;
+    await act(() => buttons("Restore")[0]!.click());
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
