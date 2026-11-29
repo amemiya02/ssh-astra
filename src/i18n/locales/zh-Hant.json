@@ -869,7 +869,41 @@
     "network": "網路",
     "emptyNetwork": "沒有非回送網路介面。",
     "rate": "{{size}}/秒",
-    "networkValue": "接收 {{receive}} · 傳送 {{send}}"
+    "networkValue": "接收 {{receive}} · 傳送 {{send}}",
+    "processes": {
+      "title": "處理程序",
+      "loading": "正在列出處理程序…",
+      "unavailable": "無法列出處理程序（缺少 ps 或執行失敗）。",
+      "search": "搜尋處理程序",
+      "pid": "PID",
+      "user": "使用者",
+      "cpu": "CPU %",
+      "memory": "記憶體",
+      "command": "指令",
+      "actions": "動作",
+      "signalLabel": "向處理程序 {{pid}} 傳送訊號",
+      "noMatch": "沒有符合的處理程序。",
+      "count_one": "{{count}} 個處理程序",
+      "count_other": "{{count}} 個處理程序",
+      "shownOf_one": "顯示 {{count}} 個處理程序中的 {{shown}} 個",
+      "shownOf_other": "顯示 {{count}} 個處理程序中的 {{shown}} 個",
+      "signalTitle": "向處理程序 {{pid}} 傳送訊號？",
+      "signalDescription": "它以 {{user}} 身分執行。訊號以你登入的使用者身分傳送。",
+      "signal": "訊號",
+      "cancel": "取消",
+      "send": "傳送 {{signal}}",
+      "permissionDenied": "沒有權限：處理程序 {{pid}} 屬於其他使用者，只有它的擁有者或 root 可以向它傳送訊號。",
+      "gone": "處理程序 {{pid}} 已經結束。",
+      "failed": "無法傳送訊號：{{message}}",
+      "signals": {
+        "term": "TERM – 要求結束",
+        "int": "INT – 中斷",
+        "hup": "HUP – 掛斷或重新載入",
+        "stop": "STOP – 暫停",
+        "cont": "CONT – 繼續",
+        "kill": "KILL – 立即結束"
+      }
+    }
   },
   "files": {
     "compare": {

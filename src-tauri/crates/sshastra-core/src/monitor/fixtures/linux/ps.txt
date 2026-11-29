@@ -1,0 +1,8 @@
+      1 root                                  9840 /sbin/init splash
+      2 root                                     0 [kthreadd]
+    612 root                                  8416 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+   2841 postgres                            245760 /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main
+   3307 deploy                                5120 tmux new-session -s work
+   4410 deploy                              393216 node /srv/app/server.js --port 8080 --name ünïcode
+   4502 deploy                                 400 ./a b) --flag
+   5120 deploy                                3000 ps -ww -A -o pid= -o user:32= -o rss= -o args=

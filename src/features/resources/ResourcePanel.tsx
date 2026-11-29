@@ -5,9 +5,10 @@ import { formatSize } from "@/features/files/fileList";
 import type { ResourceSnapshot, ResourceUsage } from "@/lib/ipc/resources";
 import type { TerminalId } from "@/lib/ipc/terminal";
 import { getSetting, useSetting, watchSetting } from "@/lib/storage";
-import { resourceIntervals, resourceSetting } from "./resource-settings";
+import { resourceIntervals, resourceSetting, withSection } from "./resource-settings";
 import { recordResourceSample, resizeResourceHistory, type ResourceHistories, type ResourceTrendSample } from "./resource-history";
 import { sampleResources, type ResourceStatus } from "./resource-retry";
+import { ResourceProcesses } from "./ResourceProcesses";
 import { ResourceTrends } from "./ResourceTrends";
 
 export function ResourcePanel({ terminalId, generation, histories }: {
@@ -16,13 +17,15 @@ export function ResourcePanel({ terminalId, generation, histories }: {
   histories: ResourceHistories;
 }) {
   const { t } = useTranslation();
-  const [{ intervalSeconds }, setSettings] = useSetting(resourceSetting);
+  const [settings, setSettings] = useSetting(resourceSetting);
+  const { intervalSeconds, expanded } = settings;
   const [event, setEvent] = useState<ResourceStatus>();
+  const [missingLists, setMissingLists] = useState(0);
   const sampler = useRef<{ retry(): void }>(null);
   const [history, setHistory] = useState<readonly ResourceTrendSample[]>([]);
   useEffect(() => {
     let visible = true;
-    let activeInterval = getSetting(resourceSetting).intervalSeconds;
+    let { intervalSeconds: activeInterval, expanded: activeSections } = getSetting(resourceSetting);
     const cached = histories.get(terminalId);
     let samples: readonly ResourceTrendSample[] = [];
     if (cached?.generation === generation) {
@@ -38,10 +41,17 @@ export function ResourcePanel({ terminalId, generation, histories }: {
       if (!visible) return;
       setEvent(next);
       if (next.type === "snapshot") {
+        const listed = next.snapshot.processes !== null || !activeSections.includes("processes");
+        setMissingLists((count) => listed ? 0 : count + 1);
         storeHistory(recordResourceSample(samples, next.snapshot, performance.now(), activeInterval));
       }
-    });
-    const unwatch = watchSetting(resourceSetting, ({ intervalSeconds }) => {
+    }, undefined, activeSections);
+    const unwatch = watchSetting(resourceSetting, ({ intervalSeconds, expanded }) => {
+      if (activeSections.join() !== expanded.join()) {
+        activeSections = expanded;
+        setMissingLists(0);
+        subscription.setSections(expanded);
+      }
       if (activeInterval === intervalSeconds) return;
       activeInterval = intervalSeconds;
       if (samples.length) storeHistory(resizeResourceHistory(samples, performance.now(), intervalSeconds));
@@ -67,7 +77,7 @@ export function ResourcePanel({ terminalId, generation, histories }: {
           value={intervalSeconds}
           onChange={(event) => {
             const selected = resourceIntervals.find((seconds) => seconds === Number(event.target.value));
-            if (selected !== undefined) setSettings({ intervalSeconds: selected });
+            if (selected !== undefined) setSettings({ ...settings, intervalSeconds: selected });
           }}
         >
           {resourceIntervals.map((seconds) => (
@@ -79,6 +89,9 @@ export function ResourcePanel({ terminalId, generation, histories }: {
         <>
           <ResourceReadings snapshot={event.snapshot} />
           <ResourceTrends history={history} />
+          <ResourceProcesses terminalId={terminalId} expanded={expanded.includes("processes")}
+            onExpandedChange={(shown) => setSettings({ ...settings, expanded: withSection(expanded, "processes", shown) })}
+            processes={event.snapshot.processes} missing={missingLists} />
         </>
       ) : (
         <div className="text-muted-foreground space-y-3 p-4 text-sm" role="status">

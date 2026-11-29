@@ -9,7 +9,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::json;
-use sshastra_core::monitor::ResourceInterval;
+use sshastra_core::monitor::{ResourceInterval, ResourceSections};
 use sshastra_core::terminal::{ConnectionState, OutputBuffer, OutputFlow, TerminalEvent};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::sync::{oneshot, watch, Mutex as AsyncMutex};
@@ -59,12 +59,14 @@ pub(crate) struct ResourceSubscription {
     pub(crate) stopped: oneshot::Receiver<()>,
     pub(crate) channel: Arc<AsyncMutex<()>>,
     pub(crate) interval: watch::Receiver<ResourceInterval>,
+    pub(crate) sections: watch::Receiver<ResourceSections>,
 }
 
 struct ActiveResources {
     id: u32,
     _stop: oneshot::Sender<()>,
     interval: watch::Sender<ResourceInterval>,
+    sections: watch::Sender<ResourceSections>,
 }
 
 struct PendingMove {
@@ -138,22 +140,37 @@ impl Route {
         &mut self,
         subscription: u32,
         interval: ResourceInterval,
+        sections: ResourceSections,
     ) -> Option<ResourceSubscription> {
         if !self.running || self.pending.is_some() {
             return None;
         }
         let (stop, stopped) = oneshot::channel();
         let (update, interval) = watch::channel(interval);
+        let (update_sections, sections) = watch::channel(sections);
         self.resource_subscription = Some(ActiveResources {
             id: subscription,
             _stop: stop,
             interval: update,
+            sections: update_sections,
         });
         Some(ResourceSubscription {
             stopped,
             channel: Arc::clone(&self.resource_channel),
             interval,
+            sections,
         })
+    }
+
+    /// The optional sections the next samples add, for the current subscription only.
+    pub(crate) fn set_resource_sections(&self, subscription: u32, sections: ResourceSections) {
+        if let Some(active) = self
+            .resource_subscription
+            .as_ref()
+            .filter(|active| active.id == subscription)
+        {
+            let _ = active.sections.send(sections);
+        }
     }
 
     pub(crate) fn set_resource_interval(&self, subscription: u32, interval: ResourceInterval) {
@@ -411,18 +428,19 @@ mod tests {
 
     #[test]
     fn sampling_ignores_stale_changes_but_ends_on_handoff_or_exit() {
+        use sshastra_core::monitor::ResourceSection;
         use tokio::sync::oneshot::error::TryRecvError;
 
         let (source, _messages) = renderer("source");
         let route = TerminalRoute::new(source, OutputBuffer::new());
         let mut first = route
             .lock()
-            .start_resources(1, ResourceInterval::default())
+            .start_resources(1, ResourceInterval::default(), Default::default())
             .unwrap()
             .stopped;
         let mut second = route
             .lock()
-            .start_resources(2, ResourceInterval::default())
+            .start_resources(2, ResourceInterval::default(), Default::default())
             .unwrap();
         assert_eq!(first.try_recv(), Err(TryRecvError::Closed));
         route.lock().stop_resource_subscription(1);
@@ -435,26 +453,31 @@ mod tests {
             .lock()
             .set_resource_interval(2, ResourceInterval::FiveSeconds);
         assert_eq!(*second.interval.borrow(), ResourceInterval::FiveSeconds);
+        let processes = ResourceSections::from(vec![ResourceSection::Processes]);
+        route.lock().set_resource_sections(1, processes.clone());
+        assert_eq!(*second.sections.borrow(), ResourceSections::default());
+        route.lock().set_resource_sections(2, processes.clone());
+        assert_eq!(*second.sections.borrow(), processes);
 
         let (result, _) = watch::channel(None);
         assert!(route.lock().prepare("move", &result));
         assert_eq!(second.stopped.try_recv(), Err(TryRecvError::Closed));
         assert!(route
             .lock()
-            .start_resources(3, ResourceInterval::default())
+            .start_resources(3, ResourceInterval::default(), Default::default())
             .is_none());
 
         route.lock().rollback("move");
         let mut third = route
             .lock()
-            .start_resources(3, ResourceInterval::default())
+            .start_resources(3, ResourceInterval::default(), Default::default())
             .unwrap()
             .stopped;
         route.connection_event(&TerminalEvent::Exit { code: Some(0) });
         assert_eq!(third.try_recv(), Err(TryRecvError::Closed));
         assert!(route
             .lock()
-            .start_resources(4, ResourceInterval::default())
+            .start_resources(4, ResourceInterval::default(), Default::default())
             .is_none());
     }
 

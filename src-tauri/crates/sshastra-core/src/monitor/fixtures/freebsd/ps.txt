@@ -1,0 +1,7 @@
+    1 root          0:00.04  1024 /sbin/init
+  612 root          0:01.37  2848 /usr/sbin/syslogd -s
+  790 root          0:00.12  9132 /usr/sbin/sshd
+  845 www       1-02:03:04.50 41280 nginx: worker process (nginx)
+ 1204 postgres     12:00.00 98304 /usr/local/bin/postgres -D /var/db/postgres/data16
+ 1388 deploy        0:00.02  3420 -sh (sh)
+ 1390 deploy        0:00.00  2512 ps -ww -A -o pid= -o user= -o time= -o rss= -o args=
