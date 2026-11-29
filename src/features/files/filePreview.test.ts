@@ -122,6 +122,57 @@ describe("File panel preview", () => {
     expect(store.getState().preview).toEqual({ state: "image", path: "/home/me/logo.PNG", name: "logo.PNG", type: "image/png", bytes: png });
   });
 
+  it("loads a Markdown file as text to render, and says why one could not be read", async () => {
+    const { store } = await panel(
+      { "/home/me/README.md": encode("# Title\n"), "/home/me/locked.markdown": new Error("denied") },
+      [file("README.md"), file("locked.markdown")],
+    );
+    store.getState().togglePreview();
+    store.getState().select("README.md", "only", []);
+    expect(store.getState().preview).toEqual({ state: "loading", path: "/home/me/README.md", name: "README.md" });
+    await settle();
+    expect(store.getState().preview).toEqual({ state: "markdown", path: "/home/me/README.md", name: "README.md", text: "# Title\n" });
+
+    store.getState().select("locked.markdown", "only", []);
+    await settle();
+    expect(store.getState().preview).toMatchObject({ state: "failed", path: "/home/me/locked.markdown", error: { kind: "permissionDenied" } });
+  });
+
+  it("loads a PDF's bytes to render, though they hold NUL bytes, and says why one could not be read", async () => {
+    const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0, 0xff]);
+    const { store } = await panel(
+      { "/home/me/manual.PDF": pdf, "/home/me/locked.pdf": new Error("denied") },
+      [file("manual.PDF"), file("locked.pdf")],
+    );
+    store.getState().togglePreview();
+    store.getState().select("manual.PDF", "only", []);
+    expect(store.getState().preview?.state).toBe("loading");
+    await settle();
+    expect(store.getState().preview).toEqual({ state: "pdf", path: "/home/me/manual.PDF", name: "manual.PDF", bytes: pdf });
+
+    store.getState().select("locked.pdf", "only", []);
+    await settle();
+    expect(store.getState().preview).toMatchObject({ state: "failed", path: "/home/me/locked.pdf", error: { kind: "permissionDenied" } });
+  });
+
+  it("shows a Markdown file with NUL bytes as binary, and reads no Markdown or PDF over the size limit", async () => {
+    const { api, store } = await panel(
+      { "/home/me/odd.md": new Uint8Array([0x23, 0, 0x41]) },
+      [file("odd.md"), file("big.md", maxPreviewSize + 1), file("big.pdf", maxPreviewSize + 1)],
+    );
+    store.getState().togglePreview();
+    store.getState().select("odd.md", "only", []);
+    await settle();
+    expect(store.getState().preview).toEqual({ state: "binary", path: "/home/me/odd.md", name: "odd.md" });
+
+    for (const name of ["big.md", "big.pdf"]) {
+      store.getState().select(name, "only", []);
+      await settle();
+      expect(store.getState().preview).toEqual({ state: "tooLarge", path: `/home/me/${name}`, name });
+    }
+    expect(api.readFile).toHaveBeenCalledTimes(1);
+  });
+
   it("does not read a file over the size limit, and says a link's too-large target is too large", async () => {
     const { api, store } = await panel({}, [file("huge.log", maxPreviewSize + 1), { ...file("big-link", 9, "symlink"), linkTarget: "file" }], {
       readFile: vi.fn(() => Promise.reject({ kind: "tooLarge", message: "too large" })),
