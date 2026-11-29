@@ -85,3 +85,20 @@ it("asks for the passphrase when it is wrong", () => {
   act(() => button("Enter Passphrase…")!.click());
   expect(syncStore.getState().setup).toEqual({ type: "unlock", busy: false, error: null });
 });
+
+it("names a WebDAV target by its address and asks for its password when the sign-in is refused", () => {
+  const webdav = { kind: "webdav", url: "https://dav.example/sync", username: "me" } as const;
+  show({ ...on, target: webdav, phase: { type: "failed", kind: "unauthorized" } });
+  const text = container.textContent ?? "";
+  expect(text).toContain("WebDAV: https://dav.example/sync");
+  expect(text).toContain("Sync failed: The Sync target refused the sign-in.");
+  expect(button("Enter Passphrase…")).toBeUndefined();
+  act(() => button("Enter Password…")!.click());
+  expect(syncStore.getState().setup).toEqual({ type: "password", busy: false, error: null });
+});
+
+it("gives a certificate failure its own reason", () => {
+  show({ ...on, target: { kind: "webdav", url: "https://dav.example/sync", username: "me" }, phase: { type: "failed", kind: "certificate" } });
+  expect(container.textContent).toContain("Sync failed: The Sync target’s certificate isn’t trusted.");
+  expect(button("Enter Password…")).toBeUndefined();
+});

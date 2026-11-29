@@ -85,6 +85,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tempfile = "3"
 whoami = { version = "2", default-features = false, features = ["std"] }
+zeroize = "1"
 # Test-only: an embedded WebDriver server for the E2E smoke test (`e2e/`).
 # Never in release builds (see the `e2e` feature).
 tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }

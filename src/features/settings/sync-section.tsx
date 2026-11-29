@@ -59,18 +59,21 @@ export function SyncSettings() {
   const settingUp = useSync((state) => state.setup.type !== "idle");
   if (!status) return null;
   const on = status.phase.type !== "off";
-  const target = status.target && on ? status.target.path : null;
-  const needsPassphrase = status.phase.type === "locked"
-    || (status.phase.type === "failed" && status.phase.kind === "wrongPassphrase");
+  const target = status.target && on ? status.target : null;
+  const failed = status.phase.type === "failed" ? status.phase.kind : null;
+  const needsPassphrase = status.phase.type === "locked" || failed === "wrongPassphrase";
+  const needsPassword = target?.kind === "webdav" && failed === "unauthorized";
   const last = status.lastSync !== null ? t("sync.lastSync", { date: formatTime(status.lastSync) }) : t("sync.never");
   return (
     <>
       <SettingRow setting={settingRows.syncTarget}
-        description={target ? t("sync.target.folder", { path: target }) : t("settings.sync.target.description")}>
+        description={!target ? t("settings.sync.target.description")
+          : target.kind === "folder" ? t("sync.target.folder", { path: target.path })
+            : t("sync.target.webdav", { url: target.url })}>
         {on
           ? <Button variant="outline" size="sm" onClick={() => void disableSync()}>{t("sync.turnOff")}</Button>
           : (
-            <Button variant="outline" size="sm" disabled={settingUp} onClick={() => void syncStore.getState().startSetup()}>
+            <Button variant="outline" size="sm" disabled={settingUp} onClick={() => syncStore.getState().startSetup()}>
               {t("sync.setup.action")}
             </Button>
           )}
@@ -78,6 +81,11 @@ export function SyncSettings() {
       {on && (
         <SettingRow setting={settingRows.syncNow} description={`${syncStatusText(status, t)} ${last}`}>
           <div className="flex gap-2">
+            {needsPassword && (
+              <Button variant="outline" size="sm" onClick={() => syncStore.getState().startPassword()}>
+                {t("sync.password.action")}
+              </Button>
+            )}
             {needsPassphrase && (
               <Button variant="outline" size="sm" onClick={() => syncStore.getState().startUnlock()}>
                 {t("sync.unlock.action")}

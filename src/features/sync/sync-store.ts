@@ -14,23 +14,33 @@ import { createSnapshotWatch } from "@/lib/ipc/watchSnapshot";
 export interface SyncApi {
   watchSync(onChange: (status: SyncStatus) => void): Promise<SyncStatus>;
   pickFolder(): Promise<string | null>;
-  previewSyncTarget(target: SyncTargetConfig, passphrase: string | null): Promise<TargetPreview>;
-  enableSync(target: SyncTargetConfig, passphrase: string): Promise<void>;
+  previewSyncTarget(target: SyncTargetConfig, passphrase: string | null, password: string | null): Promise<TargetPreview>;
+  enableSync(target: SyncTargetConfig, passphrase: string, password: string | null): Promise<void>;
   unlockSync(passphrase: string): Promise<void>;
+  setSyncPassword(password: string): Promise<void>;
 }
 
 /**
- * Where turning sync on stands. `join`: the target holds a sync file, so its passphrase is typed once;
- * `create`: it holds none, so a new passphrase is typed twice; `confirm`: what joining adds and which
- * items differ, before anything changes. `error` is a command error kind or a passphrase problem.
+ * Where turning sync on stands. `choose`: a folder or a WebDAV address; `webdav`: its URL, user name and
+ * password; `join`: the target holds a sync file, so its passphrase is typed once; `create`: it holds
+ * none, so a new passphrase is typed twice; `confirm`: what joining adds and which items differ, before
+ * anything changes. `password` is a WebDAV target's, kept until sync turns on. `error` is a command error
+ * kind or a passphrase or address problem.
  */
 export type SyncSetup =
   | { type: "idle" }
-  | { type: "join"; target: SyncTargetConfig; busy: boolean; error: string | null }
-  | { type: "create"; target: SyncTargetConfig; busy: boolean; error: string | null }
-  | { type: "confirm"; target: SyncTargetConfig; passphrase: string; preview: RestorePreview; busy: boolean; error: string | null }
+  | { type: "choose" }
+  | { type: "webdav"; busy: boolean; error: string | null }
+  | { type: "join"; target: SyncTargetConfig; password: string | null; busy: boolean; error: string | null }
+  | { type: "create"; target: SyncTargetConfig; password: string | null; busy: boolean; error: string | null }
+  | {
+    type: "confirm"; target: SyncTargetConfig; password: string | null; passphrase: string; preview: RestorePreview;
+    busy: boolean; error: string | null;
+  }
   /** The passphrase for a locked target, or after it changed on another computer. */
-  | { type: "unlock"; busy: boolean; error: string | null };
+  | { type: "unlock"; busy: boolean; error: string | null }
+  /** The WebDAV target's password, after the target refused the saved one. */
+  | { type: "password"; busy: boolean; error: string | null };
 
 export interface SyncState {
   /** `null` until the first status arrives. */
@@ -38,14 +48,21 @@ export interface SyncState {
   setup: SyncSetup;
   /** Loads the status and follows the backend's changes. Call once. */
   watch(): Promise<void>;
+  /** Asks what kind of target to use. */
+  startSetup(): void;
   /** Asks for a folder, then for its passphrase. */
-  startSetup(): Promise<void>;
+  chooseFolder(): Promise<void>;
+  chooseWebDav(): void;
+  /** Checks the WebDAV address and sign-in, then asks for the passphrase. */
+  openWebDav(url: string, username: string, password: string): Promise<void>;
   join(passphrase: string): Promise<void>;
   /** True once sync is on. */
   create(passphrase: string, confirmation: string): Promise<boolean>;
   confirm(): Promise<boolean>;
   startUnlock(): void;
   unlock(passphrase: string): Promise<boolean>;
+  startPassword(): void;
+  setPassword(password: string): Promise<boolean>;
   cancel(): void;
 }
 
@@ -71,9 +88,21 @@ export function createSyncStore(api: SyncApi, notify: (kind: string) => void): S
     const update = (step: SyncSetup) => (next: Partial<SyncSetup>) => {
       if (get().setup === step) set({ setup: { ...step, ...next } as SyncSetup });
     };
-    const enable = async (target: SyncTargetConfig, passphrase: string, step: SyncSetup) => {
+    /** Where `target` stands: its passphrase is asked once (`join`) or created (`create`). */
+    const open = async (target: SyncTargetConfig, password: string | null, from: SyncSetup) => {
       try {
-        await api.enableSync(target, passphrase);
+        const { existing } = await api.previewSyncTarget(target, null, password);
+        if (get().setup !== from) return;
+        set({ setup: { type: existing ? "join" : "create", target, password, busy: false, error: null } });
+      } catch (error) {
+        const kind = readCommandError(error).kind;
+        if (from.type === "webdav") update(from)({ busy: false, error: kind });
+        else set({ setup: { type: "create", target, password, busy: false, error: kind } });
+      }
+    };
+    const enable = async (target: SyncTargetConfig, passphrase: string, password: string | null, step: SyncSetup) => {
+      try {
+        await api.enableSync(target, passphrase, password);
         if (get().setup.type !== "idle") set({ setup: idle });
         return true;
       } catch (error) {
@@ -87,18 +116,34 @@ export function createSyncStore(api: SyncApi, notify: (kind: string) => void): S
 
       watch: createSnapshotWatch(api.watchSync, adopt, adopt),
 
-      async startSetup() {
-        if (get().setup.type !== "idle") return;
+      startSetup() {
+        if (get().setup.type === "idle") set({ setup: { type: "choose" } });
+      },
+
+      async chooseFolder() {
+        const step = get().setup;
+        if (step.type !== "choose") return;
         const path = await api.pickFolder();
-        if (!path || get().setup.type !== "idle") return;
-        const target: SyncTargetConfig = { kind: "folder", path };
-        try {
-          const { existing } = await api.previewSyncTarget(target, null);
-          if (get().setup.type !== "idle") return;
-          set({ setup: { type: existing ? "join" : "create", target, busy: false, error: null } });
-        } catch (error) {
-          set({ setup: { type: "create", target, busy: false, error: readCommandError(error).kind } });
+        if (!path || get().setup !== step) return;
+        await open({ kind: "folder", path }, null, step);
+      },
+
+      chooseWebDav() {
+        if (get().setup.type === "choose") set({ setup: { type: "webdav", busy: false, error: null } });
+      },
+
+      async openWebDav(url, username, password) {
+        const step = get().setup;
+        if (step.type !== "webdav" || step.busy) return;
+        const problem = webDavUrlProblem(url);
+        if (problem) {
+          set({ setup: { ...step, error: problem } });
+          return;
         }
+        const busy = { ...step, busy: true, error: null };
+        set({ setup: busy });
+        const target: SyncTargetConfig = { kind: "webdav", url: url.trim(), username: username.trim() };
+        await open(target, password || null, busy);
       },
 
       async join(passphrase) {
@@ -107,14 +152,15 @@ export function createSyncStore(api: SyncApi, notify: (kind: string) => void): S
         const busy = { ...step, busy: true, error: null };
         set({ setup: busy });
         try {
-          const { preview } = await api.previewSyncTarget(step.target, passphrase);
+          const { preview } = await api.previewSyncTarget(step.target, passphrase, step.password);
           if (get().setup !== busy) return;
+          const { target, password } = step;
           if (!preview) {
             // The file went away meanwhile: start one with this passphrase.
-            set({ setup: { type: "create", target: step.target, busy: false, error: null } });
+            set({ setup: { type: "create", target, password, busy: false, error: null } });
             return;
           }
-          set({ setup: { type: "confirm", target: step.target, passphrase, preview, busy: false, error: null } });
+          set({ setup: { type: "confirm", target, password, passphrase, preview, busy: false, error: null } });
         } catch (error) {
           update(busy)({ busy: false, error: readCommandError(error).kind });
         }
@@ -130,7 +176,7 @@ export function createSyncStore(api: SyncApi, notify: (kind: string) => void): S
         }
         const busy = { ...step, busy: true, error: null };
         set({ setup: busy });
-        return enable(step.target, passphrase, busy);
+        return enable(step.target, passphrase, step.password, busy);
       },
 
       async confirm() {
@@ -138,7 +184,7 @@ export function createSyncStore(api: SyncApi, notify: (kind: string) => void): S
         if (step.type !== "confirm" || step.busy) return false;
         const busy = { ...step, busy: true, error: null };
         set({ setup: busy });
-        return enable(step.target, step.passphrase, busy);
+        return enable(step.target, step.passphrase, step.password, busy);
       },
 
       startUnlock() {
@@ -160,11 +206,57 @@ export function createSyncStore(api: SyncApi, notify: (kind: string) => void): S
         }
       },
 
+      startPassword() {
+        if (get().setup.type === "idle") set({ setup: { type: "password", busy: false, error: null } });
+      },
+
+      async setPassword(password) {
+        const step = get().setup;
+        if (step.type !== "password" || step.busy) return false;
+        const busy = { ...step, busy: true, error: null };
+        set({ setup: busy });
+        try {
+          await api.setSyncPassword(password);
+          if (get().setup === busy) set({ setup: idle });
+          return true;
+        } catch (error) {
+          update(busy)({ busy: false, error: readCommandError(error).kind });
+          return false;
+        }
+      },
+
       cancel() {
         set({ setup: idle });
       },
     };
   });
+}
+
+/**
+ * Why `url` cannot be a WebDAV target (`invalidUrl`), or `null`: it must be an http or https URL with a
+ * host and no user name or password in it (those have their own fields; the password goes to the
+ * keychain).
+ */
+export function webDavUrlProblem(url: string): "invalidUrl" | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return "invalidUrl";
+  }
+  const plain = (parsed.protocol === "http:" || parsed.protocol === "https:")
+    && parsed.hostname !== "" && parsed.username === "" && parsed.password === "";
+  return plain ? null : "invalidUrl";
+}
+
+/** Whether a WebDAV password would travel unencrypted to `url`. */
+export function sendsPasswordInClear(url: string): boolean {
+  return url.trim().toLowerCase().startsWith("http://");
+}
+
+/** What the user sees of a target: its folder or its address. */
+export function targetLabel(target: SyncTargetConfig): string {
+  return target.kind === "folder" ? target.path : target.url;
 }
 
 /** One toast, in the Window the user is looking at. */
@@ -177,7 +269,7 @@ function notifyFailure(kind: string) {
 export function syncFailureKey(kind: string) {
   const known = [
     "conflict", "unauthorized", "certificate", "notFound", "unavailable", "unreachable", "io",
-    "wrongPassphrase", "damaged", "passphraseTooShort", "local", "busy", "tooShort", "mismatch",
+    "wrongPassphrase", "damaged", "passphraseTooShort", "local", "busy", "tooShort", "mismatch", "invalidUrl",
   ];
   return `sync.errors.${known.includes(kind) ? kind : "unknown"}` as "sync.errors.unknown";
 }
@@ -189,6 +281,7 @@ export const syncStore = createSyncStore({
   previewSyncTarget: ipc.previewSyncTarget,
   enableSync: ipc.enableSync,
   unlockSync: ipc.unlockSync,
+  setSyncPassword: ipc.setSyncPassword,
 }, notifyFailure);
 
 export function useSync<T>(selector: (state: SyncState) => T): T {
