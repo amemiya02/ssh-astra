@@ -496,7 +496,7 @@ function PaneContent({
     case "transfers":
       return <GlobalTransfersPane visible={active} />;
     case "port-forwards":
-      return <PortForwardsPanel host={pane.host} active={active} />;
+      return <PortForwardsPanel host={pane.host} active={active} visible={visible} />;
     case "tmux-pane":
       return <TmuxPaneView pane={pane} active={active} visible={visible} />;
   }

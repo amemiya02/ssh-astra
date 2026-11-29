@@ -1385,6 +1385,20 @@
     },
     "autoStartHint": "每当这个 Host 连接时运行：打开终端、启动其他端口转发或「仅连接」。",
     "autoStartBadge": "自动",
+    "listening": {
+      "title": "监听端口",
+      "lead": "{{host}} 正在监听的 TCP 端口，标签页显示时每隔几秒检查一次。",
+      "checking": "正在查找监听端口…",
+      "notConnected": "连接到 {{host}} 后可以看到它监听的端口。",
+      "unavailable": "不可用：{{host}} 上没有能列出监听端口的工具（ss、netstat、sockstat 或 lsof）。",
+      "failed": "无法列出监听端口：{{message}}",
+      "none": "没有程序监听 TCP 端口。",
+      "unknownProgram": "未知程序",
+      "forward": "转发",
+      "forwardLabel": "把端口 {{port}} 转发到本机的同号端口",
+      "forwarded": "已转发到 localhost:{{port}}",
+      "listLabel": "{{host}} 监听的端口"
+    },
     "sidebar": {
       "emptyTitle": "还没有 Host 设置端口转发",
       "emptyBody": "在 Host 列表中打开某个 Host 的菜单，选择“端口转发”并添加规则。有规则的 Host 会列在这里，并显示运行中的数量。",

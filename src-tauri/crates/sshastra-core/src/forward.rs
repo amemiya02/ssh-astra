@@ -2,13 +2,16 @@
 //! [`PortForwarder`] that runs them over the Host's Connection.
 //!
 //! Four kinds ([`ForwardKind`]): local (`ssh -L`), remote (`ssh -R`),
-//! dynamic (SOCKS5, `ssh -D`), and HTTP CONNECT.
+//! dynamic (SOCKS5, `ssh -D`), and HTTP CONNECT. [`listening_ports`] finds
+//! the TCP ports a Host listens on, to forward one with a click.
 
 mod forwarder;
 mod http;
+mod listening;
 mod socks;
 
 pub use forwarder::{Endpoint, ForwardError, ForwardEvent, ForwardStatus, PortForwarder};
+pub use listening::{listening_ports, parse_listening_ports, ListeningPort, PortDiscovery};
 
 use std::fmt;
 

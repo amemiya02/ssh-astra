@@ -5,8 +5,13 @@
 use std::sync::Arc;
 
 use super::watch::Watcher;
-use sshastra_core::forward::{ForwardDraft, ForwardEvent, ForwardId, PortForward, PortForwarder};
+use sshastra_core::files::FsError;
+use sshastra_core::forward::{
+    listening_ports, ForwardDraft, ForwardEvent, ForwardId, PortDiscovery, PortForward,
+    PortForwarder,
+};
 use sshastra_core::hosts::HostId;
+use sshastra_core::ssh::ConnectionManager;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
@@ -121,4 +126,19 @@ pub async fn forward_start(
 #[tauri::command]
 pub fn forward_stop(forwards: State<'_, ForwardsState>, id: ForwardId) {
     forwards.forwarder.stop(&id);
+}
+
+/// Probes the TCP ports Host `host_id` listens on, over its live Connection
+/// (never connects: `notConnected`). The Port forwards tab calls it on a
+/// fixed interval only while it is shown.
+#[tauri::command]
+pub async fn forwards_listening_ports(
+    connections: State<'_, ConnectionManager>,
+    host_id: HostId,
+) -> CommandResult<PortDiscovery> {
+    let connection = connections
+        .live(&host_id)
+        .await
+        .ok_or(FsError::NotConnected)?;
+    Ok(listening_ports(&connection).await?)
 }

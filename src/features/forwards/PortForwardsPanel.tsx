@@ -11,7 +11,7 @@ import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
 import { RowContextMenu, RowMoreMenu, type MenuEntry } from "@/features/hosts/RowMenu";
 import { useHosts, hostsStore } from "@/features/hosts/hostsStore";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
-import type { ForwardId, ForwardStatus, PortForward } from "@/lib/ipc/forwards";
+import type { ForwardId, ForwardStatus, ListeningPort, PortForward } from "@/lib/ipc/forwards";
 import type { Host } from "@/lib/ipc/hosts";
 import { cn } from "@/lib/utils";
 import {
@@ -29,6 +29,9 @@ import { forwardsStore, statusOf, useForwards } from "./forwardsStore";
 import { forwardKind, forwardTypes } from "./kinds";
 import { describeForwardRule } from "./ruleDescription";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
+import { usePageVisible } from "@/lib/page-visibility";
+import { ListeningPorts } from "./ListeningPorts";
+import { listeningForwardDraft } from "./listeningForward";
 
 interface PendingPrompt {
   prompt: ConnectPrompt;
@@ -41,16 +44,19 @@ type Editing = { kind: "new" } | { kind: "edit"; id: ForwardId } | null;
 interface PortForwardsPanelProps {
   /** The Host when the tab was opened; its rules are read live from the hosts store. */
   host: Host;
-  /** Whether the tab is shown. A connect question asked while hidden waits until it is. */
+  /** Whether the tab is focused. A connect question asked while it is not waits until it is. */
   active?: boolean;
+  /** Whether the pane is shown (also unfocused beside another); listening ports are probed only then. */
+  visible?: boolean;
 }
 
 /**
  * A Host's Port forward rules: add and edit them inline, start and stop each, and see
  * whether it is running or why it failed.
  */
-export function PortForwardsPanel({ host: opened, active = true }: PortForwardsPanelProps) {
+export function PortForwardsPanel({ host: opened, active = true, visible = active }: PortForwardsPanelProps) {
   const { t } = useTranslation();
+  const pageVisible = usePageVisible();
   const privacy = usePrivacy();
   const host = useHosts((s) => s.tree.hosts.find((h) => h.id === opened.id)) ?? opened;
   const states = useForwards((s) => s.states);
@@ -119,6 +125,19 @@ export function PortForwardsPanel({ host: opened, active = true }: PortForwardsP
     await hostsStore.getState().saveForward(host.id, result.draft, id);
     setEditing(null);
     return result;
+  };
+
+  /** One click on a listening port: save a plain local rule to the same port here, then start it. */
+  const forwardListening = async (port: ListeningPort) => {
+    setActionError(null);
+    let rule: PortForward;
+    try {
+      rule = await hostsStore.getState().saveForward(host.id, listeningForwardDraft(port));
+    } catch (e) {
+      setActionError(t("forwards.actionFailed", { message: readCommandError(e).message }));
+      return;
+    }
+    await start(rule);
   };
 
   return (
@@ -192,6 +211,15 @@ export function PortForwardsPanel({ host: opened, active = true }: PortForwardsP
             )}
           </ul>
         )}
+
+        <ListeningPorts
+          host={host}
+          shown={visible && pageVisible}
+          statusOf={(rule) => statusOf({ states }, rule.id)}
+          starting={(rule) => starting.has(rule.id)}
+          onForward={(port) => void forwardListening(port)}
+          onStart={(rule) => void start(rule)}
+        />
       </div>
       {pending && (
         <ConnectPromptDialog
