@@ -147,8 +147,10 @@ export function trackShellPromptInput(xterm: Terminal) {
     writing: () => pendingWrites > 0,
     observeInput(data: string): IMarker | undefined {
       const before = pending?.before ?? renderedInput();
-      // Backspaces ahead of text replace the end of the line (a completion); Backspaces alone are editor keys.
-      const erased = /^\x7f*/.exec(data)![0].length;
+      // Backspaces (DEL, or Ctrl-H on a Host set to send it) ahead of text replace the end of the line (a
+      // completion); Backspaces alone are editor keys.
+      // eslint-disable-next-line no-control-regex
+      const erased = /^(?:\x7f+|\x08+)?/.exec(data)![0].length;
       const replacing = erased > 0 && erased < data.length;
       const typed = replacing ? data.slice(erased) : data;
       const text = typed.startsWith("\x1b[200~") && typed.endsWith("\x1b[201~") ? typed.slice(6, -6) : typed;

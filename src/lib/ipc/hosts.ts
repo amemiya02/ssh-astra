@@ -31,6 +31,19 @@ export type AgentPermission = (typeof agentPermissions)[number];
 
 export type TerminalCharset = "utf8" | "gbk" | "big5" | "latin1";
 export type TerminalBackspace = "del" | "ctrlH";
+/** What the Delete key sends: `ESC [ 3 ~` (`vt220`) or DEL. */
+export type TerminalDelete = "vt220" | "del";
+/** How the Alt (Option) key types: as Meta (Escape first) or its alternate characters. */
+export type AltKey = "meta" | "characters";
+
+/** Where a new Terminal's shell starts (`sshastra_core::hosts::TerminalDirectory`). */
+export type TerminalDirectory = { type: "filePanel" } | { type: "path"; path: string };
+
+/** One environment variable sent before the shell starts (`sshastra_core::hosts::EnvironmentVariable`). */
+export interface EnvironmentVariable {
+  name: string;
+  value: string;
+}
 
 export type ProxyKind = "socks5" | "httpConnect";
 
@@ -95,6 +108,16 @@ export interface HostDraft {
   notes?: string;
   /** File panels open with Elevated file access: the Host's sftp-server under `sudo` (ADR 0005). Off when absent. */
   elevatedFiles?: boolean;
+  /** Where a new Terminal's shell starts, before the post-login commands; absent is the login directory. */
+  terminalDirectory?: TerminalDirectory;
+  /** The shell's `TERM`; absent is `xterm-256color`. */
+  terminalType?: string;
+  /** Sent as SSH environment requests; the server may refuse any (listed in Connection details). */
+  environment?: EnvironmentVariable[];
+  /** What the Delete key sends; absent is `vt220`. */
+  terminalDelete?: TerminalDelete;
+  /** How the Alt (Option) key types; absent follows the `optionAsMeta` setting (macOS only). */
+  altKey?: AltKey;
 }
 
 /**

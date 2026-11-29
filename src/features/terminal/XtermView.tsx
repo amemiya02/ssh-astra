@@ -22,7 +22,8 @@ import { openExternalUrl, readClipboardText, writeClipboardText } from "@/lib/ip
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/theme/theme-context";
 import { resolveTerminalTheme, terminalSearchDecorations, manualHighlightColors } from "@/theme/terminal-themes";
-import type { HostId } from "@/lib/ipc/hosts";
+import type { AltKey, HostId } from "@/lib/ipc/hosts";
+import { optionAsMetaFor } from "./host-keys";
 import type { TerminalSize } from "@/lib/ipc/terminal";
 import { CommandFoldMenuItems } from "./CommandFoldMenuItems";
 import { CommandHistoryDialog } from "./CommandHistoryDialog";
@@ -87,6 +88,8 @@ interface XtermViewProps {
   visible?: boolean;
   /** The Host's own colour scheme, overriding the global one. */
   colorScheme?: string | null;
+  /** The Host's own Alt (Option) key choice, overriding the `optionAsMeta` setting (macOS). */
+  altKey?: AltKey;
   historyHostId?: HostId;
   canPasteHistory?(): boolean;
   onTerminalKey?(event: KeyboardEvent, shortcut: TerminalCommand | null): boolean;
@@ -132,7 +135,7 @@ function appearanceOptions(
  * whole Terminal menu, so its actions stay reachable whatever right-click does.
  */
 export function XtermView({
-  label, active, visible = active, colorScheme, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
+  label, active, visible = active, colorScheme, altKey, historyHostId, canPasteHistory, onTerminalKey, atEmptyPrompt = false, runAtPrompt, onTitleChange, imagePasteRef, attach,
   children, fixedSize, outputTimes = false,
 }: XtermViewProps) {
   const { t, i18n } = useTranslation();
@@ -173,6 +176,7 @@ export function XtermView({
   /** The size overlay's columns and rows while it shows (`sizeOverlay`). */
   const [shownSize, setShownSize] = useState<TerminalSize | null>(null);
   const prefsRef = useRef(prefs);
+  const altKeyRef = useRef(altKey);
   const visibleRef = useRef(visible);
   const fixedSizeRef = useRef(fixedSize);
   const palette = resolveTerminalTheme(prefs.colorScheme, colorScheme, theme, prefs.importedSchemes);
@@ -218,6 +222,7 @@ export function XtermView({
 
   useEffect(() => {
     prefsRef.current = prefs;
+    altKeyRef.current = altKey;
     themeRef.current = xtermTheme;
     attachRef.current = attach;
     onTitleChangeRef.current = onTitleChange;
@@ -403,7 +408,7 @@ export function XtermView({
 
     const platform = currentPlatform();
     const keyRules = attachKeyRules(xterm, operatingSystem(), {
-      optionAsMeta: () => prefsRef.current.optionAsMeta,
+      optionAsMeta: () => optionAsMetaFor(altKeyRef.current, prefsRef.current.optionAsMeta),
       ctrlCCopies: () => prefsRef.current.ctrlCCopies,
     });
     const screenSelect = attachScreenSelect(xterm, {

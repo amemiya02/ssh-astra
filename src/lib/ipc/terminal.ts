@@ -203,6 +203,8 @@ export type TerminalEvent =
   | { type: "localShellFallback" }
   /** Remote Terminals only: a post-login command waited in vain for this text; the rest were not typed. */
   | { type: "loginCommandsStopped"; waitFor: string }
+  /** Remote Terminals only: the server refused these of the Host's environment variables for the new shell. */
+  | { type: "environmentRefused"; names: string[] }
   | { type: "moveFence"; token: string }
   | { type: "exit"; code: number | null };
 
@@ -232,6 +234,7 @@ export type TerminalMessage =
   | { agentReviewClosed: number }
   | { localShellFallback: true }
   | { loginCommandsStopped: string }
+  | { environmentRefused: string[] }
   | { moveFence: string }
   | { exitCode: number | null };
 
@@ -243,6 +246,7 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if ("health" in message) return { type: "health", health: message.health };
   if ("outputGap" in message) return { type: "outputGap", missing: message.outputGap };
   if ("loginCommandsStopped" in message) return { type: "loginCommandsStopped", waitFor: message.loginCommandsStopped };
+  if ("environmentRefused" in message) return { type: "environmentRefused", names: message.environmentRefused };
   if ("durable" in message) return { type: "durable", durable: message.durable };
   if ("replaying" in message) return { type: "replaying", replaying: message.replaying };
   if ("cwd" in message) return { type: "cwd", path: message.cwd };

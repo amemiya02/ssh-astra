@@ -1356,6 +1356,17 @@ describe("a Durable Terminal", () => {
     expect(view.screen()).toContain("Post-login commands stopped: “Password: [2J” did not appear within 30 seconds");
   });
 
+  it("says on the screen which environment variables the server refused", async () => {
+    const view = await open();
+    try {
+      view.emit({ environmentRefused: ["LANG", "DEPLOY_ENV"] });
+      await view.output("$ ");
+      expect(view.screen()).toContain("Environment variables refused by the server: LANG, DEPLOY_ENV");
+    } finally {
+      view.close();
+    }
+  });
+
   it("shows the output a restarted app replays without notifying again, and marks output that is missing", async () => {
     await startSettings({
       load: async () => ({ notifications: { longCommandThresholdSeconds: 2 } }),

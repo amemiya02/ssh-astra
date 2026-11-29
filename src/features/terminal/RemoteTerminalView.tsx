@@ -283,6 +283,7 @@ export function RemoteTerminalView({
         if (event.type === "cwd") onCwdRef.current?.(event.path);
         if (event.type === "durable") onDurableRef.current?.(event.durable);
         if (event.type === "health") connectionHealths.report(paneId, host.id, event.health);
+        if (event.type === "environmentRefused") record({ at: Date.now(), type: "environmentRefused", names: event.names });
         if (event.type === "exit") {
           connectionHealths.clear(paneId);
           exited = true;
@@ -460,6 +461,8 @@ export function RemoteTerminalView({
             active={active && opened}
             visible={visible && opened}
             colorScheme={host.terminalScheme}
+            backspace={host.terminalBackspace}
+            altKey={host.altKey}
             historyHostId={temporary ? undefined : host.id}
             typeRef={typeRef}
             uploadRef={uploadRef}

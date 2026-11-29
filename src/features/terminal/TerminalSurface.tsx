@@ -27,7 +27,8 @@ import { showFilePanel } from "@/features/shell/file-panel-dock";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import { e2eHooks } from "@/lib/e2e";
 import { probeRemotePaths } from "@/lib/ipc/files";
-import type { HostId } from "@/lib/ipc/hosts";
+import type { AltKey, HostId, TerminalBackspace } from "@/lib/ipc/hosts";
+import { eraseInput } from "./host-keys";
 import { createTmuxView, tmuxViews, type TmuxWorkspaceChange } from "@/features/tmux/tmux-view";
 import {
   acknowledgeTerminalOutput,
@@ -150,6 +151,10 @@ interface Props {
   visible?: boolean;
   /** The Host's own colour scheme, overriding the global one. */
   colorScheme?: string | null;
+  /** The byte the Host's Backspace key sends (`Host.terminalBackspace`): what deletes typed text. Absent is DEL. */
+  backspace?: TerminalBackspace;
+  /** How the Host's Alt (Option) key types (`Host.altKey`); absent follows the `optionAsMeta` setting. */
+  altKey?: AltKey;
   historyHostId?: HostId;
   /** The program set a window title (OSC 0/2); an empty string clears it. */
   onTitleChange?(title: string): void;
@@ -189,6 +194,8 @@ export function TerminalSurface({
   active = true,
   visible = active,
   colorScheme,
+  backspace,
+  altKey,
   historyHostId,
   onTitleChange,
   typeRef,
@@ -205,6 +212,7 @@ export function TerminalSurface({
   // Read through refs: the Terminal is opened once per mount; later prop changes don't reopen it.
   const openRef = useRef(open);
   const hostRef = useRef(host);
+  const backspaceRef = useRef(backspace);
   const imagePasteRef = useRef<(() => Promise<void>) | null>(null);
   const onOpenErrorRef = useRef(onOpenError);
   const onOpenedRef = useRef(onOpened);
@@ -263,6 +271,7 @@ export function TerminalSurface({
     onTmuxRef.current = onTmux;
     labelRef.current = label;
     hostRef.current = host;
+    backspaceRef.current = backspace;
     activeRef.current = active;
     historyHostRef.current = historyHostId;
     savesScreenRef.current = savesScreen;
@@ -516,7 +525,7 @@ export function TerminalSurface({
       insert: (source, fragment, text) => {
         const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
         // One Backspace per character typed, then the whole word.
-        const erase = "\x7f".repeat([...fragment].length);
+        const erase = eraseInput([...fragment].length, backspaceRef.current);
         void sendInput(source.id, erase + terminalPasteInput(text, bracketed, false), source.generation).catch(() => undefined);
       },
     });
@@ -859,6 +868,12 @@ export function TerminalSurface({
         xterm.write(`\r\n\x1b[2m${tRef.current("terminal.loginCommandsStopped", { text })}\x1b[0m\r\n`);
         return;
       }
+      if (event.type === "environmentRefused") {
+        // Not counted as output. The names are the Host's own (letters, digits and _).
+        const start = xterm.buffer.active.cursorX > 0 ? "\r\n" : "";
+        xterm.write(`${start}\x1b[2m${tRef.current("connect.details.environmentRefused", { names: event.names.join(", ") })}\x1b[0m\r\n`);
+        return;
+      }
       if (event.type === "connection") {
         const up = isUp(event.state);
         // A Durable Terminal comes back to the same shell, still in its modes, directory and command.
@@ -1134,7 +1149,7 @@ export function TerminalSurface({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div ref={surfaceRef} className="relative min-h-0 flex-1">
-        <XtermView label={label} active={active} visible={visible} colorScheme={colorScheme} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach} outputTimes
+        <XtermView label={label} active={active} visible={visible} colorScheme={colorScheme} altKey={altKey} onTitleChange={onTitleChange} imagePasteRef={imagePasteRef} attach={attach} outputTimes
           historyHostId={historyHostId} canPasteHistory={() => shellIntegration.canPasteAtPrompt(paneId)}
           atEmptyPrompt={atEmptyPrompt} runAtPrompt={(commandLine) => rerunRef.current?.(commandLine) ?? false}
           onTerminalKey={(event, shortcut) => {
