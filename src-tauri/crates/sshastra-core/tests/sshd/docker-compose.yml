@@ -22,6 +22,8 @@
 #   kbdint    published: keyboard-interactive (PAM asks for the password)
 #             instead of the password method, either alone or as the second
 #             step after a public key ("partial success").
+#             Its `otpster` login asks for the password, then a
+#             verification code (`support::OTP_USER`).
 #   nosftp    published: no SFTP subsystem (its sshd_config drops the
 #             `Subsystem` line), for Limited file access over `ls` and `scp`.
 #   nostreamlocal  published: refuses direct-streamlocal channels

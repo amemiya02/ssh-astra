@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import coreWords from "../../../src-tauri/crates/sshastra-core/src/ssh/secret-prompt-words.json";
 import { looksLikePasswordPrompt, mentionsSecret, secretPromptWords } from "./secret-prompts";
 
 describe("looksLikePasswordPrompt", () => {
@@ -70,5 +71,13 @@ describe("mentionsSecret", () => {
     expect(mentionsSecret("请输入验证码")).toBe(true);
     expect(mentionsSecret("build finished")).toBe(false);
     expect(mentionsSecret("compass heading")).toBe(false);
+  });
+});
+
+describe("secretPromptWords", () => {
+  it("lists exactly the words the core sorts keyboard-interactive questions by", () => {
+    const sorted = (words: readonly string[]) => [...new Set(words.map((word) => word.toLowerCase()))].sort();
+    const core = [...coreWords.oneTimeCode, ...coreWords.otherSecret, ...coreWords.password];
+    expect(sorted(Object.values(secretPromptWords).flat())).toEqual(sorted(core));
   });
 });

@@ -65,6 +65,19 @@ RUN apt-get update \
  && chmod 440 /etc/sudoers.d/elevated-files \
  && printf 'root only\n' > /root/secret.txt && chmod 600 /root/secret.txt
 
+# A second factor over keyboard-interactive: `otpster` / testpass is asked
+# for its password, then for a "Verification code:" (the Google
+# Authenticator PAM module). The secret file `/etc/otp/otpster` (root only)
+# is written by each test with fresh single-use scratch codes
+# (`support::write_one_time_codes`).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libpam-google-authenticator \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd -m -s /bin/bash otpster && echo 'otpster:testpass' | chpasswd \
+ && mkdir -m 700 /etc/otp \
+ && sed -i '/^@include common-auth/a auth [success=ignore default=1] pam_succeed_if.so quiet user = otpster\nauth required pam_google_authenticator.so secret=/etc/otp/${USER} user=root' /etc/pam.d/sshd \
+ && grep -q pam_google_authenticator /etc/pam.d/sshd
+
 # An unsupported interactive shell for Shell integration tests.
 RUN useradd -m -s /bin/dash dashuser && echo 'dashuser:testpass' | chpasswd
 

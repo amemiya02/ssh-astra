@@ -252,7 +252,7 @@ function KeyboardInteractiveQuestion({
               id={inputId}
               type={question.echo ? "text" : "password"}
               autoFocus={index === 0}
-              autoComplete="off"
+              autoComplete={question.kind === "oneTimeCode" ? "one-time-code" : "off"}
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}

@@ -41,6 +41,11 @@ pub const SUDO_PASSWORD: &str = "test-sudo-password-marker";
 /// login shell zsh.
 pub const NOPASSWD_USER: &str = "nopasswd";
 
+/// A login on the `kbdint` service that answers keyboard-interactive with
+/// its password ([`PASSWORD`]) and then a verification code (one of the
+/// scratch codes [`Sshd::write_one_time_codes`] wrote).
+pub const OTP_USER: &str = "otpster";
+
 /// The TCP echo server (`echo` in `tests/sshd/docker-compose.yml`) as the
 /// sshd servers on the public network see it: every byte sent comes back.
 pub const ECHO: (&str, u16) = ("echo", 7777);
@@ -238,6 +243,23 @@ impl Sshd {
     pub fn run_as_root(&self, script: &str) -> String {
         compose(&["exec", "-T", self.service.name(), "bash", "-c", script])
             .unwrap_or_else(|e| panic!("script failed on {}: {e}", self.service.name()))
+    }
+}
+
+impl Sshd {
+    /// Gives [`OTP_USER`] a fresh secret file whose verification codes are
+    /// `codes` (8 digits each, each accepted once).
+    pub fn write_one_time_codes(&self, codes: &[&str]) {
+        let mut file = String::from("JBSWY3DPEHPK3PXP\n\" TOTP_AUTH\n");
+        for code in codes {
+            assert!(code.len() == 8 && code.bytes().all(|b| b.is_ascii_digit()));
+            file.push_str(code);
+            file.push('\n');
+        }
+        let script = format!(
+            "umask 077 && printf '%s' '{file}' > /etc/otp/{OTP_USER}.new && mv /etc/otp/{OTP_USER}.new /etc/otp/{OTP_USER}"
+        );
+        self.run_as_root(&script);
     }
 }
 

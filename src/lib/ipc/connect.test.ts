@@ -48,7 +48,7 @@ describe("answerPrompts", () => {
         user: "u",
         name: "",
         instructions: "",
-        prompts: [{ text: "OTP: ", echo: true }],
+        prompts: [{ text: "OTP: ", echo: true, kind: "oneTimeCode" }],
       },
     ];
 
