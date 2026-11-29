@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use super::finalshell::{self, FINALSHELL_CONNECTION_SUFFIX, FINALSHELL_FOLDER_FILE};
 use super::{
-    csv, decode_text, mobaxterm, putty, securecrt, windterm, xshell, SECURECRT_NON_SESSION_FILES,
+    csv, decode_text, electerm, mobaxterm, putty, securecrt, windterm, xshell,
+    SECURECRT_NON_SESSION_FILES,
 };
 
 /// An app whose Hosts can be imported from a file or a folder (the `kind`
@@ -26,6 +27,7 @@ pub enum ImportFormat {
     Securecrt,
     Windterm,
     Finalshell,
+    Electerm,
 }
 
 /// How a source is chosen: one file, or a folder of session files.
@@ -85,6 +87,7 @@ impl ImportFormat {
         Self::Securecrt,
         Self::Windterm,
         Self::Finalshell,
+        Self::Electerm,
     ];
 
     fn source(self) -> Source {
@@ -128,6 +131,10 @@ impl ImportFormat {
                     described_by: &[FINALSHELL_FOLDER_FILE],
                 },
                 looks_like: finalshell::looks_like_connection,
+            },
+            Self::Electerm => Source {
+                layout: SourceLayout::File,
+                looks_like: electerm::looks_like_export,
             },
         }
     }

@@ -332,7 +332,11 @@ export type ImportProblem =
   | { kind: "finalshellFile" | "finalshellFolderLimit" | "finalshellSession" | "finalshellUnsupportedSession"
     | "finalshellInvalidPort" | "finalshellInvalidGroup" | "finalshellCredentials" | "finalshellDefaultUser"
     | "finalshellKeyPath" }
-  | { kind: "finalshellUnsupportedSettings"; settings: string };
+  | { kind: "finalshellUnsupportedSettings"; settings: string }
+  | { kind: "electermFile" | "electermSession" | "electermUnsupportedSession" | "electermInvalidPort"
+    | "electermInvalidGroup" | "electermDefaultUser" | "electermCredentials" | "electermKeyPath"
+    | "electermUnsupportedTunnel" }
+  | { kind: "electermUnsupportedSettings"; settings: string };
 
 /** One thing an import left out (`sshastra_core::host_import::ImportIssue`). */
 export interface ImportIssue {
@@ -404,7 +408,8 @@ export type HostImportSource =
   | { kind: "xshell"; path: string }
   | { kind: "securecrt"; path: string }
   | { kind: "windterm"; path: string }
-  | { kind: "finalshell"; path: string };
+  | { kind: "finalshell"; path: string }
+  | { kind: "electerm"; path: string };
 
 /** An app whose Hosts import from a file or folder (`sshastra_core::host_import::ImportFormat`). */
 export type ImportFormat = Exclude<HostImportSource["kind"], "sshConfig">;

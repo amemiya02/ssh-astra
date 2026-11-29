@@ -389,7 +389,7 @@
     "connectFailed": "Could not connect to {{name}}: {{message}}",
     "import": {
       "action": "Import Hosts…",
-      "keywords": "ssh config openssh csv import putty mobaxterm mxtsessions xshell xsh securecrt ini windterm user.sessions finalshell conn connect_config file folder recognize",
+      "keywords": "ssh config openssh csv import putty mobaxterm mxtsessions xshell xsh securecrt ini windterm user.sessions finalshell conn connect_config electerm bookmarks json file folder recognize",
       "pickerTitle": "Import Hosts",
       "chooseSource": "Choose where to import Hosts from.",
       "file": {
@@ -445,6 +445,13 @@
         "title": "Import from FinalShell",
         "nothing": "The FinalShell folder has no Hosts to import.",
         "error": "Could not import the FinalShell folder: {{message}}"
+      },
+      "electerm": {
+        "name": "electerm",
+        "help": "electerm’s bookmarks export (bookmarks-….json). Its bookmark groups become nested Groups.",
+        "title": "Import from electerm",
+        "nothing": "The electerm bookmarks file has no Hosts to import.",
+        "error": "Could not import the electerm bookmarks file: {{message}}"
       },
       "mobaxterm": {
         "name": "MobaXterm",
@@ -531,7 +538,17 @@
         "finalshellCredentials": "Saved credentials were omitted.",
         "finalshellDefaultUser": "FinalShell had no saved username. The local username was used.",
         "finalshellKeyPath": "Select an accessible private key in the Host editor.",
-        "finalshellUnsupportedSettings": "FinalShell settings omitted: {{settings}}."
+        "finalshellUnsupportedSettings": "FinalShell settings omitted: {{settings}}.",
+        "electermFile": "Choose an electerm bookmarks export (bookmarks-….json).",
+        "electermSession": "This electerm bookmark is invalid or has an invalid name, address, or username.",
+        "electermUnsupportedSession": "This electerm bookmark is not an SSH connection.",
+        "electermInvalidPort": "Port must be a whole number from 1 to 65535.",
+        "electermInvalidGroup": "The electerm group of this bookmark has no valid name.",
+        "electermDefaultUser": "electerm had no saved username. The local username was used.",
+        "electermCredentials": "Saved credentials were omitted.",
+        "electermKeyPath": "Select an accessible private key in the Host editor.",
+        "electermUnsupportedTunnel": "Some SSH tunnels of this bookmark could not be imported (a SOCKS proxy on the server, or an invalid address or port).",
+        "electermUnsupportedSettings": "electerm settings omitted: {{settings}}."
       },
       "preview": {
         "description": "Check the Hosts to import. Nothing is saved until you choose Import.",

@@ -12,6 +12,9 @@ use crate::forward::ForwardDraft;
 mod csv;
 pub use csv::parse_csv;
 
+mod electerm;
+pub use electerm::parse_electerm;
+
 mod finalshell;
 pub use finalshell::parse_finalshell;
 
@@ -169,6 +172,21 @@ pub enum ImportProblem {
     FinalshellKeyPath,
     /// FinalShell settings left out, by name, comma separated.
     FinalshellUnsupportedSettings {
+        settings: String,
+    },
+    ElectermFile,
+    ElectermSession,
+    ElectermUnsupportedSession,
+    ElectermInvalidPort,
+    ElectermInvalidGroup,
+    ElectermDefaultUser,
+    ElectermCredentials,
+    ElectermKeyPath,
+    /// An SSH tunnel with no Port forward kind here (a SOCKS proxy on the
+    /// server) or an invalid address or port.
+    ElectermUnsupportedTunnel,
+    /// electerm bookmark settings left out, by name, comma separated.
+    ElectermUnsupportedSettings {
         settings: String,
     },
 }

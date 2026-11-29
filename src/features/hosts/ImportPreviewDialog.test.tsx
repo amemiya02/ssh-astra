@@ -130,7 +130,7 @@ describe("ImportPreviewDialogContent", () => {
     expect(dialog().textContent).toContain("The MobaXterm file has no Hosts to import.");
     const readAs = dialog().querySelector('[role="radiogroup"][aria-label="Read as"]')!;
     const options = [...readAs.querySelectorAll('[role="radio"]')];
-    expect(options.map((option) => option.textContent)).toEqual(["CSV", "PuTTY", "MobaXterm", "WindTerm"]);
+    expect(options.map((option) => option.textContent)).toEqual(["CSV", "PuTTY", "MobaXterm", "WindTerm", "electerm"]);
     expect(readAs.querySelector('[aria-checked="true"]')?.textContent).toBe("MobaXterm");
     await act(async () => (options[1] as HTMLButtonElement).click());
     expect(onReadAs).toHaveBeenCalledWith("putty");
