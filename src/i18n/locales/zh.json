@@ -2114,6 +2114,8 @@
       "title": "已断开",
       "reconnecting": "正在重新连接…第 {{attempt}} 次，共 {{attempts}} 次",
       "failed": "无法重新连接。",
+      "serverClosed": "服务器主动断开了连接，因此没有自动重新连接。",
+      "serverClosedWith": "服务器主动断开了连接，因此没有自动重新连接：{{message}}",
       "reconnect": "重新连接",
       "newShell": "重新连接会启动新的 shell，之前运行的程序已无法恢复。"
     },

@@ -1,4 +1,5 @@
 import { LoaderCircle, Unplug } from "lucide-react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
@@ -41,9 +42,7 @@ export function DisconnectedOverlay({ host, state, steps, onReconnect, details, 
             </p>
           ) : (
             <p className="text-muted-foreground text-xs break-all">
-              {state.kind === "sshLinkTargetChanged"
-                ? t("connect.errors.sshLinkTargetChanged")
-                : privacy.text(state.reason, addresses) || t("connect.lost.failed")}
+              {disconnectedText(state, privacy.text(state.reason, addresses), t)}
             </p>
           )}
         </div>
@@ -60,4 +59,13 @@ export function DisconnectedOverlay({ host, state, steps, onReconnect, details, 
       </div>
     </div>
   );
+}
+
+/** Why a Connection stays disconnected; `reason` is the core's text with privacy mode applied. */
+function disconnectedText(state: Extract<ConnectionState, { state: "disconnected" }>, reason: string, t: TFunction): string {
+  if (state.kind === "sshLinkTargetChanged") return t("connect.errors.sshLinkTargetChanged");
+  if (state.kind === "serverClosed") {
+    return reason ? t("connect.lost.serverClosedWith", { message: reason }) : t("connect.lost.serverClosed");
+  }
+  return reason || t("connect.lost.failed");
 }
