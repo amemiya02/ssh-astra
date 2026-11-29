@@ -5,6 +5,8 @@
 mod support;
 
 use std::sync::Arc;
+
+use base64::Engine as _;
 use std::time::{Duration, Instant};
 
 use sshastra_core::hosts::{Host, HostAuth, HostId};
@@ -646,6 +648,162 @@ async fn an_unsupported_shell_reports_why_integration_is_unavailable() {
         }]
     );
     assert!(shell.rows().last().is_some_and(|line| line == "$"));
+}
+
+impl Shell {
+    /// Waits for Shell integration to say whether it is available.
+    async fn availability(&mut self) -> ShellIntegrationStatus {
+        self.run(Duration::from_secs(15), |shell, _| {
+            !shell.integration.is_empty()
+        })
+        .await;
+        match self.integration.first() {
+            Some(ShellIntegrationEvent::Availability { status }) => *status,
+            found => panic!("expected availability, got {found:?}: {}", self.text()),
+        }
+    }
+
+    /// Types a line that shows whether the hook was ever typed into this
+    /// shell: `[none]` when it was not.
+    async fn assert_no_hook(&mut self) {
+        self.type_line(r#"echo "[${__sshastra_ready-none}]""#);
+        self.settle().await;
+        let rows = self.rows();
+        assert!(rows.iter().any(|row| row == "[none]"), "{rows:#?}");
+    }
+
+    fn assert_nothing_injected(&self) {
+        let screen = self.rows().join("\n");
+        assert!(
+            !screen.contains("sshastra") && !screen.contains("VERSION"),
+            "nothing typed by the app shows:\n{screen}"
+        );
+        let output = self.text();
+        assert!(!output.contains("6973;"), "no markers: {output:?}");
+    }
+}
+
+/// A login shell that is not a shell, like a network device's command line:
+/// it answers every line with an error, and tells the probe nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_shell_that_is_no_shell_gets_nothing_typed() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = Shell::open(&sshd, "deviceuser", true).await;
+    assert_eq!(
+        shell.availability().await,
+        ShellIntegrationStatus::Unsupported
+    );
+    // Anything typed would be echoed and answered within this.
+    shell.run(Duration::from_secs(4), |_, _| false).await;
+    shell.settle().await;
+    let rows = shell.rows();
+    assert_eq!(
+        rows.last().map(String::as_str),
+        Some("router>"),
+        "{rows:#?}"
+    );
+    assert!(!rows.iter().any(|row| row.contains("Invalid")), "{rows:#?}");
+    shell.assert_nothing_injected();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restricted_shell_gets_nothing_typed() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = Shell::open(&sshd, "rbashuser", true).await;
+    assert_eq!(
+        shell.availability().await,
+        ShellIntegrationStatus::Restricted
+    );
+    shell.settle().await;
+    shell.assert_nothing_injected();
+    shell.assert_no_hook().await;
+}
+
+/// The login starts tmux: the shell inside it gets nothing typed, and so
+/// sends no markers or directory reports.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_started_inside_tmux_gets_nothing_typed() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = Shell::open(&sshd, "muxuser", true).await;
+    assert_eq!(
+        shell.availability().await,
+        ShellIntegrationStatus::Multiplexer
+    );
+    let mut cwds = shell.settle().await;
+    shell.assert_nothing_injected();
+    shell.assert_no_hook().await;
+    shell.type_line("cd /srv/files");
+    cwds.extend(shell.settle().await);
+    assert!(cwds.is_empty(), "no reports: {cwds:?}");
+    assert_eq!(shell.integration.len(), 1, "{:?}", shell.integration);
+    assert!(!shell.text().contains("6973;"), "no markers");
+    // Ends this tmux session.
+    shell.type_line("exit");
+    let ended = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(event) = shell.rx.recv().await {
+            if matches!(event, TerminalEvent::Exit { .. }) {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "tmux ends with its shell");
+}
+
+/// No prompt within the wait: the hook is not typed in after all.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_that_shows_no_prompt_in_time_gets_nothing_typed() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = Shell::open(&sshd, "lateuser", true).await;
+    assert_eq!(shell.availability().await, ShellIntegrationStatus::NoPrompt);
+    // The prompt comes at 6 s.
+    shell
+        .run(Duration::from_secs(10), |shell, _| {
+            shell.rows().last().is_some_and(|row| row.ends_with('$'))
+        })
+        .await;
+    shell.settle().await;
+    shell.assert_nothing_injected();
+    shell.assert_no_hook().await;
+}
+
+/// The hook sets nothing up in a shell inside tmux or screen, and says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hook_sets_nothing_up_inside_a_multiplexer() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let line = sshastra_core::terminal::injection(&sshastra_core::terminal::MarkerCheck::random());
+    let line = line.trim_end_matches('\r');
+    let encoded = base64::engine::general_purpose::STANDARD.encode(line);
+    for (shell, defined) in [
+        ("bash --norc --noprofile", "declare -F __sshastra_prompt"),
+        ("zsh -f", "whence -w __sshastra_prompt"),
+        ("fish --no-config", "functions -q __sshastra_prompt"),
+    ] {
+        for (env, expected, hooked) in [
+            ("TMUX=/tmp/tmux-1/default,1,0", "6973;multiplexer", false),
+            ("STY=1.pts-0.host", "6973;multiplexer", false),
+            ("SSHASTRA_TEST=1", "6973;ready", true),
+        ] {
+            let script = format!(
+                "printf %s {encoded} | base64 -d > /tmp/hook.$$; \
+                 printf '; {defined} >/dev/null && echo hooked' >> /tmp/hook.$$; \
+                 env -u TMUX -u STY {env} {shell} -c \"$(cat /tmp/hook.$$)\"; rm -f /tmp/hook.$$"
+            );
+            let out = sshd.run_as_tester(&script);
+            assert!(out.contains(expected), "{shell} {env}: {out:?}");
+            assert_eq!(out.contains("hooked"), hooked, "{shell} {env}: {out:?}");
+        }
+    }
 }
 
 const POST_LOGIN_COMMAND: &str = r#"printf 'startup:%s\n' 'finished'"#;

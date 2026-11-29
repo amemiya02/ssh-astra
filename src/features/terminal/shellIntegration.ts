@@ -155,6 +155,15 @@ export function followTerminalDirectory(paneId: string, path: string) {
   }
 }
 
+/** The copy that says why Shell integration is off in a pane, or `null` while it works, starts or waits. */
+export function shellIntegrationUnavailable(
+  status: Status,
+): `terminal.shellIntegration.${Exclude<ShellIntegrationStatus, "available">}` | null {
+  return status === "available" || status === "starting" || status === "disconnected"
+    ? null
+    : `terminal.shellIntegration.${status}`;
+}
+
 export function useShellIntegration(paneId: string): PromptState {
   const { prefs } = useTerminalPrefs();
   const state = useStore(shellIntegration.store, (panes) => panes.get(paneId)?.prompt ?? disconnected);

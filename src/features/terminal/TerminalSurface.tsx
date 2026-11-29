@@ -77,7 +77,7 @@ import { PathLinkTooltip } from "./PathLinkTooltip";
 import { createPathProbe } from "./path-probe";
 import type { TerminalLinks } from "./link-click";
 import { attachPathLinks, type PathLinkTarget } from "./xterm-path-links";
-import { shellIntegration, useShellIntegration, type TrackedShell } from "./shellIntegration";
+import { shellIntegration, shellIntegrationUnavailable, useShellIntegration, type TrackedShell } from "./shellIntegration";
 import { attachStickyCommand } from "./sticky-command";
 import { attachCommandRange, type CommandRange } from "./command-range";
 import { trackShellPromptInput } from "./shell-prompt-input";
@@ -201,7 +201,7 @@ export function TerminalSurface({
   const { broadcast, tabId } = useContext(BroadcastPaneContext) ?? {};
   const { activity, tabId: activityTabId } = useContext(TabActivityContext) ?? {};
   const { status, atEmptyPrompt } = useShellIntegration(paneId);
-  const unavailable = status === "disabled" || status === "unsupported" || status === "timedOut";
+  const unavailable = shellIntegrationUnavailable(status);
   // Read through refs: the Terminal is opened once per mount; later prop changes don't reopen it.
   const openRef = useRef(open);
   const hostRef = useRef(host);
@@ -1195,7 +1195,7 @@ export function TerminalSurface({
       )}
       {unavailable && (
         <p className="border-border text-muted-foreground shrink-0 border-t px-3 py-1 text-xs" role="status">
-          {t(`terminal.shellIntegration.${status}`)}
+          {t(unavailable)}
         </p>
       )}
     </div>

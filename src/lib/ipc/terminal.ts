@@ -39,7 +39,9 @@ export type ConnectionState =
   /** No more automatic tries; `reconnectTerminal` tries again. */
   | { state: "disconnected"; reason: string; reportReconnectFailure: boolean; kind?: string };
 
-export type ShellIntegrationStatus = "available" | "disabled" | "unsupported" | "timedOut";
+/** `restricted`, `multiplexer` and `noPrompt`: nothing was typed into the shell (nor for an `unsupported` login shell the core could not identify). */
+export type ShellIntegrationStatus =
+  | "available" | "disabled" | "unsupported" | "restricted" | "multiplexer" | "noPrompt" | "timedOut";
 
 export type ShellIntegrationEvent =
   | { type: "availability"; status: ShellIntegrationStatus }

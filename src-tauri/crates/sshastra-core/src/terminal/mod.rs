@@ -42,7 +42,8 @@ pub use output_time::OutputClock;
 pub use registry::{SavedTerminalMetadata, TerminalId, TerminalRegistry};
 pub use screen_snapshots::{ScreenSnapshot, ScreenSnapshots};
 pub use shell_integration::{
-    injection, CwdParser, MarkerCheck, ShellOutput, ShellSyntax, Shown, REPORT_CWD,
+    injection, CwdParser, LoginShell, MarkerCheck, ShellOutput, ShellScreen, ShellSyntax, Shown,
+    REPORT_CWD,
 };
 
 use serde::{Deserialize, Serialize};
@@ -166,7 +167,17 @@ pub enum TerminalEvent {
 pub enum ShellIntegrationStatus {
     Available,
     Disabled,
+    /// The shell is not one the hook supports. When the login shell itself
+    /// is not a shell the app can identify, nothing was typed into it.
     Unsupported,
+    /// The login shell is a restricted shell: nothing was typed into it.
+    Restricted,
+    /// The shell runs inside tmux, screen or another full-screen program:
+    /// nothing was typed into it.
+    Multiplexer,
+    /// The shell showed no prompt in time: nothing was typed into it.
+    NoPrompt,
+    /// The hook was typed in, but the shell never said it was ready.
     TimedOut,
 }
 
