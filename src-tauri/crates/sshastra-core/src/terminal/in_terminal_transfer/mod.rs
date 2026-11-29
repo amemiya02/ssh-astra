@@ -573,6 +573,16 @@ impl Active {
     }
 }
 
+/// Whether the Host of `connection` has the upload program (`trz`), asked
+/// with one bounded command.
+pub async fn upload_available(connection: &crate::ssh::Connection) -> bool {
+    let limits = crate::ssh::ExecLimits::within(Duration::from_secs(5)).with_output_limit(4096);
+    connection
+        .exec("command -v trz >/dev/null 2>&1", limits)
+        .await
+        .is_ok_and(|output| output.status == 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

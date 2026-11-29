@@ -89,6 +89,11 @@ impl CommandError {
         Self::new("configChanged", "the OpenSSH Include approval has expired")
     }
 
+    /// An argument from the renderer the command cannot take.
+    pub fn invalid_input(message: &str) -> Self {
+        Self::new("invalid", message)
+    }
+
     /// The import preview being committed is no longer the Window's latest.
     pub fn import_preview_expired() -> Self {
         Self::new("importPreviewExpired", "the import preview has expired")
@@ -291,7 +296,7 @@ impl From<FsError> for CommandError {
             SudoTimedOut(output) => {
                 Self::new("sudoTimedOut", &err).with_details(json!({ "output": output }))
             }
-            CopyUnavailable => Self::new("protocol", &err),
+            CopyUnavailable => Self::new("copyUnavailable", &err),
             CopyIntoItself(p) => Self::new("copyIntoItself", &err).with_details(path(p)),
             Cancelled => Self::new("cancelled", &err),
             SudoersInvalid(output) => {

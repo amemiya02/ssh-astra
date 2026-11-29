@@ -39,7 +39,7 @@ use super::hosts::HostsState;
 use super::notifications::NotificationLocale;
 use super::settings::SettingsState;
 use super::terminal::with_terminal;
-use crate::error::CommandResult;
+use crate::error::{CommandError, CommandResult};
 use crate::terminal_handoff::TerminalRoute;
 
 #[derive(Serialize)]
@@ -408,10 +408,9 @@ pub(crate) async fn terminal_upload_at_prompt(
     paths: Vec<PathBuf>,
 ) -> CommandResult<()> {
     if paths.is_empty() || paths.iter().any(|path| !path.is_absolute()) {
-        return Err(sshastra_core::terminal::TerminalError::Io(
-            "dropped paths must be absolute".into(),
-        )
-        .into());
+        return Err(CommandError::invalid_input(
+            "dropped paths must be absolute",
+        ));
     }
     with_terminal(&window, id, || {
         Ok(registry.upload_at_prompt(id, prompt_id, paths)?)
@@ -429,12 +428,7 @@ pub(crate) async fn terminal_in_terminal_upload_available(
     let Some((_, connection)) = connection else {
         return Ok(false);
     };
-    let limits = sshastra_core::ssh::ExecLimits::within(std::time::Duration::from_secs(5))
-        .with_output_limit(4096);
-    Ok(connection
-        .exec("command -v trz >/dev/null 2>&1", limits)
-        .await
-        .is_ok_and(|output| output.status == 0))
+    Ok(sshastra_core::terminal::in_terminal_upload_available(&connection).await)
 }
 
 #[cfg(test)]
