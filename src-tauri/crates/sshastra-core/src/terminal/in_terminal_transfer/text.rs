@@ -24,6 +24,12 @@ pub enum TransferText {
     Sent { count: usize },
     /// The user stopped the transfer.
     Stopped,
+    /// The transfer was turned down before it began (`rz` / `sz`, which
+    /// print no message of their own): nothing chosen, or declined.
+    Cancelled,
+    /// The program on the Host skipped this file of an upload (`rz` keeps
+    /// a file of the same name there unless started with `-y` or `-E`).
+    Skipped { name: String },
     /// A Durable Terminal's Connection dropped during the transfer.
     Interrupted,
     /// A transfer program started while Broadcast types into this Terminal.
@@ -62,6 +68,10 @@ pub enum TransferFailure {
     Changed {
         path: String,
     },
+    /// A file too large for the protocol (`rz` / `sz` move less than 4 GiB).
+    TooLarge {
+        path: String,
+    },
     NoFreeName {
         name: String,
     },
@@ -73,6 +83,8 @@ pub enum TransferFailure {
     Protocol,
     /// The program asked for a mode this client does not support.
     Unsupported,
+    /// The program on the Host cancelled the transfer.
+    Aborted,
     /// Any other local error, worded by the system.
     Io {
         message: String,
@@ -117,6 +129,8 @@ impl TransferText {
             Self::Sent { count: 1 } => "Sent 1 item".into(),
             Self::Sent { count } => format!("Sent {count} items"),
             Self::Stopped => "Stopped".into(),
+            Self::Cancelled => "Cancelled".into(),
+            Self::Skipped { name } => format!("Skipped by the Host: {name}"),
             Self::Interrupted => "Interrupted: the Connection dropped".into(),
             Self::DuringBroadcast => {
                 "Not transferred: Broadcast is typing into this Terminal".into()
@@ -139,6 +153,7 @@ impl TransferFailure {
             Self::AlreadyExists { path } => format!("{path} already exists"),
             Self::NotAbsolute { path } => format!("{path} is not a full path"),
             Self::Changed { path } => format!("{path} changed while it was sent"),
+            Self::TooLarge { path } => format!("{path} is 4 GiB or larger, too large for rz"),
             Self::NoFreeName { name } => format!("no free name for {name}"),
             Self::Checksum => "the data does not match its checksum".into(),
             Self::Timeout => "the program on the Host stopped answering".into(),
@@ -146,6 +161,7 @@ impl TransferFailure {
             Self::Unsupported => {
                 "the program on the Host asked for a mode SSH Astra does not support".into()
             }
+            Self::Aborted => "the program on the Host cancelled the transfer".into(),
             Self::Io { message } => message.clone(),
         }
     }

@@ -6,7 +6,9 @@
 //! Terminal log and the Recording show progress text, never the protocol;
 //! Ctrl-C stops a transfer and the Terminal goes on working; no transfer
 //! starts while Broadcast types into the Terminal. Transfers also work inside
-//! tmux and through `ssh` typed on a Jump host.
+//! tmux and through `ssh` typed on a Jump host. `rz` / `sz` (ZMODEM) move
+//! files byte for byte the same way, also through `ssh` on a Jump host and
+//! on a Host with another charset; Ctrl-C leaves a clean prompt.
 
 mod support;
 
@@ -24,7 +26,7 @@ use sshastra_core::ssh::{
 };
 use sshastra_core::terminal::{
     DownloadAnswer, InTerminalTransfer, LocalEnd, ShellIntegrationEvent, ShellIntegrationStatus,
-    TerminalEvent, TerminalId, TerminalOutput, TerminalRegistry, TerminalSize,
+    TerminalCharset, TerminalEvent, TerminalId, TerminalOutput, TerminalRegistry, TerminalSize,
 };
 use support::{Service, Sshd};
 use tokio::sync::mpsc;
@@ -168,12 +170,17 @@ struct Shell {
 
 impl Shell {
     async fn open(sshd: &Sshd, end: Arc<Downloads>) -> Self {
+        Self::open_with(sshd, end, |_| {}).await
+    }
+
+    async fn open_with(sshd: &Sshd, end: Arc<Downloads>, change: impl FnOnce(&mut Host)) -> Self {
         let known_hosts = tempfile::tempdir().unwrap();
         let logs = tempfile::tempdir().unwrap();
         let manager = Arc::new(ConnectionManager::new(KnownHosts::new(
             known_hosts.path().join("known_hosts"),
         )));
-        let host = host(sshd);
+        let mut host = host(sshd);
+        change(&mut host);
         let mut options = RemoteTerminalOptions::for_host(&host, true);
         options.in_terminal_transfer = InTerminalTransfer::new(end);
         let connect = move || {
@@ -843,4 +850,353 @@ async fn transfers_work_through_ssh_typed_on_a_jump_host() {
     assert_no_protocol("the output", &String::from_utf8_lossy(&shell.output));
     shell.type_line("rm -rf \"$PWD\"; exit");
     shell.wait_for(|text| text.contains("tester@jump:~$")).await;
+}
+
+// `rz` / `sz` (ZMODEM, ADR 0007).
+
+/// What ZMODEM puts on the wire; none of it may reach the screen.
+fn assert_no_zmodem(what: &str, text: &str) {
+    for marker in ["\u{18}", "**B0", "B00000", "B0100"] {
+        assert!(!text.contains(marker), "{what} shows {marker:?}:\n{text}");
+    }
+    // What `sz` prints before its first header (a typed `rz` is `rz\r\n`).
+    let sz_line = text
+        .match_indices("rz\r")
+        .any(|(at, _)| !text[at + 3..].starts_with('\n'));
+    assert!(!sz_line, "{what} shows sz's rz line:\n{text}");
+}
+
+/// The ZMODEM test files: every byte value, line breaks before `~` (an
+/// `ssh` escape), an empty file and a Chinese name.
+fn zmodem_files() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("numbers.txt", numbers()),
+        ("bytes.bin", bytes()),
+        ("tilde.bin", b"a\n~.b\n~~c\r\n~?\n~".repeat(500)),
+        ("empty", Vec::new()),
+        ("文件.txt", "中文\n".as_bytes().to_vec()),
+    ]
+}
+
+/// The ZMODEM test files in a new scratch folder on the server.
+fn remote_zmodem_files(sshd: &Sshd) -> String {
+    let dir = remote_files(sshd);
+    sshd.run_as_tester(&format!(
+        "set -e; cd {dir}; for i in $(seq 1 500); do printf 'a\\n~.b\\n~~c\\r\\n~?\\n~'; done > tilde.bin; \
+         printf '中文\\n' > 文件.txt"
+    ));
+    dir
+}
+
+fn local_zmodem_files(dir: &Path) -> Vec<PathBuf> {
+    zmodem_files()
+        .into_iter()
+        .map(|(name, data)| {
+            let path = dir.join(name);
+            std::fs::write(&path, data).unwrap();
+            path
+        })
+        .collect()
+}
+
+/// `md5sum` of `names` in the server folder `dir`, one per line.
+fn remote_sums(sshd: &Sshd, dir: &str, names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| {
+            let sum = sshd.run_as_tester(&format!("md5sum < '{dir}/{name}'"));
+            sum.split_whitespace().next().unwrap_or_default().to_owned()
+        })
+        .collect()
+}
+
+fn random_bytes(len: usize) -> Vec<u8> {
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sz_downloads_files_byte_for_byte_and_shows_only_progress() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let dir = remote_zmodem_files(&sshd);
+    let folder = tempfile::tempdir().unwrap();
+    // A file already there is kept, whatever `sz -y` asks; the download
+    // gets a free name.
+    std::fs::write(folder.path().join("empty"), b"keep me").unwrap();
+    let end = Downloads::saving_to(folder.path());
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+
+    shell.type_line(&format!(
+        "cd {dir} && sz -y numbers.txt bytes.bin tilde.bin empty 文件.txt"
+    ));
+    shell
+        .wait_for(|text| prompt_after(text, "- 文件.txt"))
+        .await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+
+    assert_eq!(end.offered.load(Ordering::SeqCst), 1);
+    assert_eq!(end.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(*end.running.lock().unwrap(), [true, false]);
+    assert_eq!(
+        names(folder.path()),
+        [
+            "bytes.bin",
+            "empty",
+            "empty (1)",
+            "numbers.txt",
+            "tilde.bin",
+            "文件.txt"
+        ]
+    );
+    for (name, data) in zmodem_files() {
+        let saved = if name == "empty" { "empty (1)" } else { name };
+        assert_eq!(
+            std::fs::read(folder.path().join(saved)).unwrap(),
+            data,
+            "{name}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(folder.path().join("empty")).unwrap(),
+        b"keep me"
+    );
+    assert!(shell.text().contains("Saved 5 files"), "{}", shell.text());
+    assert_no_zmodem("the screen", &shell.text());
+    assert_no_zmodem("the output", &String::from_utf8_lossy(&shell.output));
+    let (log, recording) = shell.finish();
+    assert_no_zmodem("the log", &log);
+    assert_no_zmodem("the Recording", &recording);
+    assert!(log.contains("after-42"), "{log}");
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rz_uploads_files_byte_for_byte_and_the_host_decides_name_clashes() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let local = tempfile::tempdir().unwrap();
+    let paths = local_zmodem_files(local.path());
+    let dir = scratch(&sshd);
+    // `rz` keeps a file of the same name: the upload's is skipped.
+    sshd.run_as_tester(&format!("echo keep > {dir}/empty"));
+    let end = Downloads::uploading(paths);
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+
+    shell.type_line(&format!("cd {dir} && rz"));
+    shell
+        .wait_for(|text| prompt_after(text, "- 文件.txt"))
+        .await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+
+    assert_eq!(*end.upload_questions.lock().unwrap(), [false]);
+    assert_eq!(*end.running.lock().unwrap(), [true, false]);
+    assert!(shell.text().contains("Sent 4 items"), "{}", shell.text());
+    assert!(shell.text().contains("Skipped by the Host: empty"));
+    let names: Vec<&str> = zmodem_files().iter().map(|(name, _)| *name).collect();
+    let expected: Vec<String> = zmodem_files()
+        .iter()
+        .map(|(name, data)| {
+            if *name == "empty" {
+                md5_hex(b"keep\n")
+            } else {
+                md5_hex(data)
+            }
+        })
+        .collect();
+    assert_eq!(remote_sums(&sshd, &dir, &names), expected);
+    assert_no_zmodem("the screen", &shell.text());
+    assert_no_zmodem("the output", &String::from_utf8_lossy(&shell.output));
+    let (log, recording) = shell.finish();
+    assert_no_zmodem("the log", &log);
+    assert_no_zmodem("the Recording", &recording);
+
+    // `rz -y` replaces it.
+    let end = Downloads::uploading(vec![local.path().join("empty")]);
+    let mut shell = Shell::open(&sshd, end).await;
+    shell.type_line(&format!("cd {dir} && rz -y"));
+    shell.wait_for(|text| prompt_after(text, "- empty")).await;
+    assert_eq!(remote_sums(&sshd, &dir, &["empty"]), [md5_hex(b"")]);
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_c_stops_sz_and_the_terminal_shows_a_clean_prompt() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let dir = scratch(&sshd);
+    sshd.run_as_tester(&format!("head -c 100000000 /dev/urandom > {dir}/big.bin"));
+    let folder = tempfile::tempdir().unwrap();
+    let end = Downloads::saving_to(folder.path());
+    let mut shell = Shell::open(&sshd, end).await;
+
+    shell.type_line(&format!("sz {dir}/big.bin"));
+    shell
+        .wait_for(|text| text.contains("big.bin") && text.contains('%'))
+        .await;
+    shell.press(b"\x03");
+    shell.wait_for(|text| prompt_after(text, "Stopped")).await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+
+    assert!(
+        names(folder.path()).is_empty(),
+        "{:?}",
+        names(folder.path())
+    );
+    assert_no_zmodem("the screen", &shell.text());
+    assert_no_zmodem("the output", &String::from_utf8_lossy(&shell.output));
+    let (log, _) = shell.finish();
+    assert_no_zmodem("the log", &log);
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_c_stops_rz_and_the_terminal_shows_a_clean_prompt() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let local = tempfile::tempdir().unwrap();
+    std::fs::write(local.path().join("big.bin"), random_bytes(64 * 1024 * 1024)).unwrap();
+    let dir = scratch(&sshd);
+    let end = Downloads::uploading(vec![local.path().join("big.bin")]);
+    let mut shell = Shell::open(&sshd, end).await;
+
+    shell.type_line(&format!("cd {dir} && rz"));
+    shell
+        .wait_for(|text| text.contains("big.bin") && text.contains('%'))
+        .await;
+    shell.press(b"\x03");
+    shell.wait_for(|text| prompt_after(text, "Stopped")).await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+
+    assert_no_zmodem("the screen", &shell.text());
+    assert_no_zmodem("the output", &String::from_utf8_lossy(&shell.output));
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_declined_sz_is_cancelled_and_the_shell_goes_on() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let dir = remote_zmodem_files(&sshd);
+    let folder = tempfile::tempdir().unwrap();
+    let end = Arc::new(Downloads {
+        answer: Some(DownloadAnswer::Decline),
+        ..Downloads::accepting(folder.path())
+    });
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+
+    shell.type_line(&format!("sz {dir}/numbers.txt; echo shown-$((40+2))"));
+    shell.wait_for(|text| text.contains("shown-42")).await;
+    shell.type_line("echo after-$((40+2))");
+    shell.wait_for(|text| text.contains("after-42")).await;
+
+    assert!(shell.text().contains("Cancelled"), "{}", shell.text());
+    assert_eq!(end.offered.load(Ordering::SeqCst), 1);
+    assert_eq!(end.asked.load(Ordering::SeqCst), 0);
+    assert!(names(folder.path()).is_empty());
+    assert_no_zmodem("the screen", &shell.text());
+    assert_no_zmodem("the output", &String::from_utf8_lossy(&shell.output));
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rz_and_sz_work_through_ssh_typed_on_a_jump_host() {
+    let Some(sshd) = support::sshd(Service::Jump) else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let paths = local_zmodem_files(local.path());
+    let end = Arc::new(Downloads {
+        uploads: Some(paths),
+        ..Downloads::accepting(folder.path())
+    });
+    let mut shell = Shell::open(&sshd, end.clone()).await;
+
+    shell.type_line(
+        "ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null tester@internal",
+    );
+    shell.wait_for(|text| text.contains("password:")).await;
+    shell.type_line(support::PASSWORD);
+    shell
+        .wait_for(|text| text.contains("tester@internal:~$"))
+        .await;
+    shell.type_line("cd \"$(mktemp -d)\" && clear && rz");
+    shell.wait_for(|text| prompt_after(text, "文件.txt")).await;
+    shell.type_line("clear; md5sum * && hostname");
+    shell.wait_for(|text| text.contains("\ninternal")).await;
+    for (name, data) in zmodem_files() {
+        assert!(
+            shell
+                .text()
+                .contains(&format!("{}  {name}", md5_hex(&data))),
+            "{name}:\n{}",
+            shell.text()
+        );
+    }
+    shell.type_line("clear; sz tilde.bin bytes.bin");
+    shell
+        .wait_for(|text| prompt_after(text, "Saved 2 files"))
+        .await;
+
+    assert_eq!(names(folder.path()), ["bytes.bin", "tilde.bin"]);
+    for (name, data) in zmodem_files() {
+        if let Ok(saved) = std::fs::read(folder.path().join(name)) {
+            assert_eq!(saved, data, "{name}");
+        }
+    }
+    assert_no_zmodem("the screen", &shell.text());
+    shell.type_line("rm -rf \"$PWD\"; exit");
+    shell.wait_for(|text| text.contains("tester@jump:~$")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rz_and_sz_keep_bytes_on_a_host_with_another_charset() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let dir = remote_zmodem_files(&sshd);
+    let folder = tempfile::tempdir().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    std::fs::write(local.path().join("up.bin"), bytes()).unwrap();
+    let end = Arc::new(Downloads {
+        uploads: Some(vec![local.path().join("up.bin")]),
+        ..Downloads::accepting(folder.path())
+    });
+    let mut shell = Shell::open_with(&sshd, end, |host| {
+        host.terminal_charset = Some(TerminalCharset::Gbk);
+    })
+    .await;
+
+    shell.type_line(&format!("cd {dir} && sz bytes.bin"));
+    shell
+        .wait_for(|text| prompt_after(text, "Saved 1 file"))
+        .await;
+    shell.type_line("clear; rz");
+    shell
+        .wait_for(|text| prompt_after(text, "Sent 1 item"))
+        .await;
+
+    assert_eq!(
+        std::fs::read(folder.path().join("bytes.bin")).unwrap(),
+        bytes()
+    );
+    assert_eq!(remote_sums(&sshd, &dir, &["up.bin"]), [md5_hex(&bytes())]);
+    sshd.run_as_tester(&format!("rm -rf {dir}"));
 }
