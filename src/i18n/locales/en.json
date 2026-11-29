@@ -1313,6 +1313,8 @@
     "dismiss": "Remove",
     "progress": "{{done}} of {{total}}",
     "files": "{{done}} of {{total}} files",
+    "excluded_one": "{{shown}} item excluded",
+    "excluded_other": "{{shown}} items excluded",
     "timeLeft": "{{time}} left",
     "direction": {
       "upload": "Upload",
@@ -2866,6 +2868,12 @@
       "skipIdentical": {
         "label": "Skip unchanged files",
         "description": "A file already at the destination with the same size and modification time is skipped without asking. Works best with times kept."
+      },
+      "uploadExclude": {
+        "label": "Exclude from folder uploads",
+        "description": "Entries of an uploaded folder matching these patterns are skipped, separated by commas. Case-sensitive; * and ? match within a name, ** any number of folders; a / inside anchors a pattern to the uploaded folder, a trailing / matches folders only.",
+        "none": "Nothing excluded",
+        "reset": "Reset to defaults"
       },
       "conflictAnswer": {
         "label": "When a file already exists",

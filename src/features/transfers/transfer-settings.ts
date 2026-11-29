@@ -8,7 +8,7 @@ export const conflictDefaults: readonly ConflictDefault[] = ["ask", ...conflictA
 
 /**
  * The `transfers` section of the settings file. The backend applies `concurrency`,
- * `speedLimit`, `preventSleep`, `packFolders`, `keepMetadata`, `skipIdentical` and `conflictAnswer` as soon as they are saved (a
+ * `speedLimit`, `preventSleep`, `packFolders`, `keepMetadata`, `skipIdentical`, `conflictAnswer` and `uploadExclude` as soon as they are saved (a
  * new speed limit reaches running transfers at once), and
  * reads `inTerminalDownloadDirectory` when an In-terminal transfer starts.
  * `panelCollapsed` is the transfer panel's UI state.
@@ -27,12 +27,25 @@ export interface TransferSettings {
   conflictAnswer: ConflictDefault;
   /** The most bytes per second all running transfers move together; 0 is no limit. Kept per computer. */
   speedLimit: number;
+  /**
+   * Patterns of entries a folder upload neither walks nor copies (core `ExcludeRules`: case-sensitive,
+   * `*` / `?` within a name, `**` any folders, a `/` inside anchors to the folder, a trailing `/` folders only).
+   */
+  uploadExclude: string[];
   /** Where In-terminal downloads (`tsz`) are saved; `null` asks for a folder each time. */
   inTerminalDownloadDirectory: string | null;
   panelCollapsed: boolean;
 }
 
 export const maxConcurrency = 10;
+
+/** Mirrors core `DEFAULT_UPLOAD_EXCLUDE`: version control and dependency folders. */
+export const defaultUploadExclude: readonly string[] = [".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv"];
+
+/** The patterns in a typed list, separated by commas or line breaks. */
+export function parseExcludePatterns(text: string): string[] {
+  return text.split(/[,\n]/).map((pattern) => pattern.trim()).filter((pattern) => pattern !== "");
+}
 
 export const defaultTransferSettings: TransferSettings = {
   concurrency: 3,
@@ -42,6 +55,7 @@ export const defaultTransferSettings: TransferSettings = {
   skipIdentical: true,
   conflictAnswer: "ask",
   speedLimit: 0,
+  uploadExclude: [...defaultUploadExclude],
   inTerminalDownloadDirectory: null,
   panelCollapsed: false,
 };
@@ -72,6 +86,12 @@ export const transferSetting = defineSection<TransferSettings>("transfers", defa
       typeof value.speedLimit === "number" && Number.isFinite(value.speedLimit) && value.speedLimit > 0
         ? Math.round(value.speedLimit)
         : 0,
+    uploadExclude: Array.isArray(value.uploadExclude)
+      ? value.uploadExclude
+          .filter((pattern): pattern is string => typeof pattern === "string")
+          .map((pattern) => pattern.trim())
+          .filter((pattern) => pattern !== "")
+      : [...defaultUploadExclude],
     inTerminalDownloadDirectory:
       typeof value.inTerminalDownloadDirectory === "string" && value.inTerminalDownloadDirectory !== ""
         ? value.inTerminalDownloadDirectory

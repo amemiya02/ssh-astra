@@ -1313,6 +1313,8 @@
     "dismiss": "移除",
     "progress": "{{done}} / {{total}}",
     "files": "{{done}} / {{total}} 个文件",
+    "excluded_one": "已排除 {{shown}} 项",
+    "excluded_other": "已排除 {{shown}} 项",
     "timeLeft": "剩余 {{time}}",
     "direction": {
       "upload": "上传",
@@ -2866,6 +2868,12 @@
       "skipIdentical": {
         "label": "跳过未改动的文件",
         "description": "目标已有大小和修改时间都相同的文件时，直接跳过，不再询问。保留时间时效果最好。"
+      },
+      "uploadExclude": {
+        "label": "上传文件夹时排除",
+        "description": "上传的文件夹中匹配这些模式的条目会被跳过，用逗号分隔。区分大小写；* 和 ? 只匹配名称内的字符，** 匹配任意层文件夹；模式中间含 / 时从上传的文件夹开始匹配，末尾的 / 只匹配文件夹。",
+        "none": "不排除任何条目",
+        "reset": "恢复默认"
       },
       "conflictAnswer": {
         "label": "文件已存在时",
