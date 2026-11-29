@@ -2,6 +2,7 @@
 //! local transport and supplies the current Terminal and Host state.
 
 mod activity;
+mod sensitive;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -21,6 +22,7 @@ use crate::terminal::TerminalId;
 
 pub use activity::{ActivityCall, ActivityCursor, ActivityPage, AgentActivityLog};
 use activity::{Outcome, Tool};
+pub use sensitive::is_sensitive;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -172,6 +174,8 @@ pub enum ReadError {
     ConnectionUnavailable,
     PathUnavailable,
     RemoteReadBusy,
+    /// A sensitive path; no Host setting or request can open it.
+    Protected,
 }
 
 impl ReadError {
@@ -182,6 +186,7 @@ impl ReadError {
             Self::ConnectionUnavailable => "Terminal has no current Connection",
             Self::PathUnavailable => "The remote path could not be read",
             Self::RemoteReadBusy => "Remote reads are busy",
+            Self::Protected => "The path is protected from Agent access",
         }
     }
 }
@@ -215,6 +220,14 @@ pub trait AgentBackend: Send + Sync {
         target: &ReadTarget,
         lines: usize,
     ) -> BoxFuture<'_, Result<TerminalScreen, ReadError>>;
+    /// The Host's canonical form of an absolute path (`..` and symbolic links
+    /// resolved, a missing last component allowed), or `None` if it does not
+    /// exist. The sensitive path rules check this form.
+    fn resolve_path<'a>(
+        &'a self,
+        target: &'a ReadTarget,
+        path: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ReadError>>;
     fn list_directory<'a>(
         &'a self,
         target: &'a ReadTarget,
@@ -655,10 +668,19 @@ async fn write_file(
         return Ok(review_result(ReviewOutcome::Unavailable));
     };
     activity.set_target(&authorized, Some(&path));
+    if let Err(refused) = sensitive::writable_path(backend, &authorized, &path).await {
+        return Ok(write_refusal(refused));
+    }
     let deadline = Instant::now() + REVIEW_TIMEOUT;
     let approved = timeout_at(
         deadline,
-        backend.request_file_write_approval(&authorized, path, bytes.len(), enabled, deadline),
+        backend.request_file_write_approval(
+            &authorized,
+            path.clone(),
+            bytes.len(),
+            enabled,
+            deadline,
+        ),
     )
     .await
     .unwrap_or(Err(ReviewOutcome::TimedOut));
@@ -669,6 +691,10 @@ async fn write_file(
             ReviewOutcome::Unavailable
         }
         Ok(write) => {
+            // A link made while the user decided must not redirect the write.
+            if let Err(refused) = sensitive::writable_path(backend, &authorized, &path).await {
+                return Ok(write_refusal(refused));
+            }
             let deadline = Instant::now() + FILE_WRITE_TIMEOUT;
             let publication = FileWritePublication::default();
             activity.track_publication(publication.clone());
@@ -678,6 +704,17 @@ async fn write_file(
         }
     };
     Ok(review_result(outcome))
+}
+
+/// A protected destination is its own error; the others keep the write outcomes.
+fn write_refusal(error: ReadError) -> (Value, Outcome) {
+    match error {
+        ReadError::Protected => (tool_error(error), Outcome::Protected),
+        ReadError::ConnectionUnavailable | ReadError::Denied => {
+            review_result(ReviewOutcome::Unavailable)
+        }
+        _ => review_result(ReviewOutcome::WriteFailed),
+    }
 }
 
 fn review_result(outcome: ReviewOutcome) -> (Value, Outcome) {
@@ -720,11 +757,21 @@ async fn read(
         _ if authorized.status != TerminalStatus::Connected || authorized.generation.is_none() => {
             Err(ReadError::ConnectionUnavailable)
         }
-        ReadOperation::Directory(path) => backend
-            .list_directory(&authorized, &path)
-            .await
-            .map(|listing| json!(listing)),
-        ReadOperation::File(path) => backend.read_file(&authorized, &path).await.map(file_data),
+        ReadOperation::Directory(path) => {
+            match sensitive::readable_path(backend, &authorized, &path).await {
+                Ok(path) => backend
+                    .list_directory(&authorized, &path)
+                    .await
+                    .map(|listing| json!(listing)),
+                Err(error) => Err(error),
+            }
+        }
+        ReadOperation::File(path) => {
+            match sensitive::readable_path(backend, &authorized, &path).await {
+                Ok(path) => backend.read_file(&authorized, &path).await.map(file_data),
+                Err(error) => Err(error),
+            }
+        }
     };
     if !target().is_some_and(|current| current.same_authorization(&authorized)) {
         return (tool_error(ReadError::Denied), Outcome::Denied);
@@ -732,6 +779,7 @@ async fn read(
     match result {
         Ok(data) => (tool_data(data), Outcome::Allowed),
         Err(ReadError::Denied) => (tool_error(ReadError::Denied), Outcome::Denied),
+        Err(ReadError::Protected) => (tool_error(ReadError::Protected), Outcome::Protected),
         Err(error) => (tool_error(error), Outcome::Failed),
     }
 }

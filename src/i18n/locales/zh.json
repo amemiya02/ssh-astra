@@ -57,7 +57,8 @@
         "denied": "拒绝",
         "timedOut": "超时",
         "failed": "失败",
-        "unconfirmed": "未确认"
+        "unconfirmed": "未确认",
+        "protected": "受保护的路径"
       }
     }
   },

@@ -81,6 +81,10 @@ _Avoid_: tmux integration, control mode tab
 Allows a local external MCP client to observe selected open Terminals on saved Hosts and, with Approval required, ask the user to review individual command proposals and file writes. It is off by default and enabled per Host.
 _Avoid_: AI assistant, automation
 
+**Sensitive path**:
+A remote path Agent access never lists, reads or writes, whatever a Host's level: private keys, cloud and service credentials, password stores, shell history and the app's own data on the Host. The list is fixed in the app.
+_Avoid_: blocked path, secret path
+
 **Snippet**:
 A saved command, optionally with variables, that the user can send to a Terminal. A variable is text, a choice or a secret (never shown or kept in Command history); context variables are filled in from the Terminal (Host address, username, directory, selection, clipboard, date). Values are quoted for the target shell. A multi-step Snippet is a list of steps (send text, press a key, wait for output or for the command to finish, ask the user) run in one Terminal only: never through Broadcast or on several Hosts. A single-step Snippet can also run on several Hosts (checked Hosts, a Group or a Tag) without a Terminal: each Host runs its own copy of the command over its Connection, a few Hosts at a time and each within a time limit, and the results view lists each Host's output and exit code or why it failed. The Snippet bar is a row of chosen Snippets below every Terminal of a Window, each a button that runs it.
 _Avoid_: Macro, script, quick command

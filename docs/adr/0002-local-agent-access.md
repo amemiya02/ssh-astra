@@ -37,6 +37,12 @@ An approved call stages a private sibling file on the Terminal's current SFTP Co
 
 The result contains only `outcome`. It can be `written`, `rejected`, `unavailable`, `timedOut`, `writeFailed`, or `writeUnconfirmed`. The unconfirmed outcome means the app could not verify what happened after attempting the rename. The server may have published the new file.
 
+## Sensitive paths
+
+Some files must never reach an agent, whichever level a Host has: private keys (`~/.ssh`, `~/.gnupg`, `id_*` key files, host keys, `*.key`, `/etc/ssl/private`), cloud and service credentials (`~/.aws`, `~/.config/gcloud`, `~/.kube`, `~/.docker/config.json`, `~/.netrc` and the like), password stores (`~/.password-store`, keyrings, `*.kdbx`, `/etc/shadow`), shell and tool history, and the app's own data on the Host (`~/.sshastra`, `~/.sshastra-*`: the Durable Terminal helper, sudoers candidates, staging files). They are one fixed table in the core's `agent` module, matched on path components in any case and at any depth (system files from the root only). Neither a request nor a Host setting can change it; there is no allow list.
+
+`list_directory`, `read_file` and `write_file` check the path twice before touching the Host: as written, with `.`, `..` and empty segments taken out, and as the server resolves it over the same SFTP Connection (`realpath`: symbolic links and `..`). A read then uses the resolved path, so what is read is what was checked. A write is checked again after the user approves it, so a link made while the review is open cannot redirect it; a file that does not exist yet is checked as its resolved folder plus its name. A protected path fails with its own tool error, `The path is protected from Agent access`, distinct from a refused Terminal, and the activity records it as `protected`. A path a process on the Host swaps for a link between the check and the read is outside this rule; the agent itself has no way to make links.
+
 ## Activity
 
 **Settings → Agent access** shows tool calls from the last 30 days, with the time, tool, permitted Host and path where available, and result. Load older activity to browse earlier calls. The activity archive stays in the app's local configuration directory. It excludes proposal text, request frames, returned content, and credentials. The app prunes old entries at startup and whenever it reads or writes the archive. Clear the archive from the same Settings section.

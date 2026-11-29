@@ -30,6 +30,7 @@ it("shows and pages through activity while access is off and clears it from Sett
   let records = [
     { timestamp, tool: "read_file", host: "Build", path: "/srv/example", outcome: "allowed" },
     { timestamp: timestamp - 1000, tool: "read_terminal", outcome: "timedOut" },
+    { timestamp: timestamp - 2000, tool: "read_file", host: "Build", path: "/home/user/.ssh/id_ed25519", outcome: "protected" },
   ];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "agent_activity_list") {
@@ -54,6 +55,7 @@ it("shows and pages through activity while access is off and clears it from Sett
     expect(container.textContent).toContain("/srv/example");
     expect(container.textContent).toContain("Allowed");
     expect(container.textContent).toContain("Timed out");
+    expect(container.textContent).toContain("Protected path");
     expect(container.textContent).not.toContain("/older");
     await act(() => button("Load older activity").click());
     expect(invoke).toHaveBeenCalledWith("agent_activity_list", { before: nextBefore });

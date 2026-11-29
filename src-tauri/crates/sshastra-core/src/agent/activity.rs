@@ -60,6 +60,8 @@ pub(super) enum Outcome {
     TimedOut,
     Failed,
     Unconfirmed,
+    /// Refused by the sensitive path rules.
+    Protected,
 }
 
 #[derive(Serialize, Deserialize)]

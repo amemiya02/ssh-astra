@@ -57,7 +57,8 @@
         "denied": "Denied",
         "timedOut": "Timed out",
         "failed": "Failed",
-        "unconfirmed": "Unconfirmed"
+        "unconfirmed": "Unconfirmed",
+        "protected": "Protected path"
       }
     }
   },

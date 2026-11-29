@@ -377,6 +377,21 @@ impl AgentBackend for DesktopAgent {
         })
     }
 
+    fn resolve_path<'a>(
+        &'a self,
+        target: &'a ReadTarget,
+        path: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ReadError>> {
+        Box::pin(async move {
+            let connection = self.connection(target)?;
+            let path = path.to_owned();
+            self.remote_read(move |cancelled| async move {
+                SftpFs::agent_realpath(&connection, &path, cancelled).await
+            })
+            .await
+        })
+    }
+
     fn read_file<'a>(
         &'a self,
         target: &'a ReadTarget,
