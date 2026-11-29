@@ -1397,7 +1397,16 @@
       "forward": "轉送",
       "forwardLabel": "把連接埠 {{port}} 轉送到本機的同號連接埠",
       "forwarded": "已轉送到 localhost:{{port}}",
-      "listLabel": "{{host}} 監聽的連接埠"
+      "listLabel": "{{host}} 監聽的連接埠",
+      "new": "新",
+      "newHint": "在你上次查看之後開始監聽",
+      "ignore": "忽略連接埠 {{port}}",
+      "unignore": "不再忽略連接埠 {{port}}",
+      "ignoredCount_one": "已忽略 {{count}} 個連接埠",
+      "ignoredCount_other": "已忽略 {{count}} 個連接埠",
+      "showIgnored": "顯示",
+      "hideIgnored": "隱藏",
+      "exposed": "{{service}} 監聽在 {{host}} 的所有位址上，不經這條轉送也可能被存取。"
     },
     "sidebar": {
       "emptyTitle": "還沒有 Host 設定連接埠轉送",

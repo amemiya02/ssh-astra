@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetDeletedHosts } from "@/features/hosts/host-keyed-settings";
 import { hostsStore } from "@/features/hosts/hostsStore";
 import type { Host } from "@/lib/ipc/hosts";
 import { getSetting, setSetting } from "@/lib/storage";
 import {
   createDirectoryVisits,
-  forgetDeletedHosts,
   forgetDirectoriesOfDeletedHosts,
   maxRecentDirectories,
   noteDirectory,

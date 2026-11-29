@@ -1397,7 +1397,16 @@
       "forward": "转发",
       "forwardLabel": "把端口 {{port}} 转发到本机的同号端口",
       "forwarded": "已转发到 localhost:{{port}}",
-      "listLabel": "{{host}} 监听的端口"
+      "listLabel": "{{host}} 监听的端口",
+      "new": "新",
+      "newHint": "在你上次查看之后开始监听",
+      "ignore": "忽略端口 {{port}}",
+      "unignore": "不再忽略端口 {{port}}",
+      "ignoredCount_one": "已忽略 {{count}} 个端口",
+      "ignoredCount_other": "已忽略 {{count}} 个端口",
+      "showIgnored": "显示",
+      "hideIgnored": "隐藏",
+      "exposed": "{{service}} 监听在 {{host}} 的所有地址上，不经这条转发也可能被访问到。"
     },
     "sidebar": {
       "emptyTitle": "还没有 Host 设置端口转发",
