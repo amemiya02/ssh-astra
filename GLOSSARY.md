@@ -177,7 +177,7 @@ The SFTP file browser beside a Terminal, browsing the same Host over the same Co
 _Avoid_: SFTP browser, file manager, explorer
 
 **Resource panel**:
-The Resources tab beside a remote Terminal shows its Host's CPU, load, memory, swap, disks, network, and uptime.
+The Resources tab beside a remote Terminal shows its Host's CPU, load, memory, swap, disks, network, and uptime, and, while expanded, its processes (which it can send signals to).
 _Avoid_: Monitor, dashboard
 
 **Bookmark**:

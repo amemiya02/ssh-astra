@@ -1,4 +1,4 @@
-import { watchResources, type ResourceEvent } from "@/lib/ipc/resources";
+import { watchResources, type ResourceEvent, type ResourceSection } from "@/lib/ipc/resources";
 import type { TerminalId } from "@/lib/ipc/terminal";
 import type { ResourceInterval } from "./resource-settings";
 
@@ -19,8 +19,10 @@ export function sampleResources(
   intervalSeconds: ResourceInterval,
   emit: (status: ResourceStatus) => void,
   watch: typeof watchResources = watchResources,
+  initialSections: readonly ResourceSection[] = [],
 ) {
   let interval = intervalSeconds;
+  let sections = initialSections;
   let failures = 0;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -47,7 +49,7 @@ export function sampleResources(
         timer = undefined;
         if (!stopped) start();
       }, delay);
-    });
+    }, sections);
     current = subscription;
   };
   start();
@@ -56,6 +58,11 @@ export function sampleResources(
     setInterval(next: ResourceInterval) {
       interval = next;
       current?.setInterval(next);
+    },
+    /** The optional sections asked for from the next sample on, kept across retries. */
+    setSections(next: readonly ResourceSection[]) {
+      sections = next;
+      current?.setSections(next);
     },
     /** Tries again now, with the delays started over. */
     retry() {

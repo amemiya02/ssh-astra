@@ -869,7 +869,41 @@
     "network": "Network",
     "emptyNetwork": "No non-loopback interfaces.",
     "rate": "{{size}}/s",
-    "networkValue": "RX {{receive}} · TX {{send}}"
+    "networkValue": "RX {{receive}} · TX {{send}}",
+    "processes": {
+      "title": "Processes",
+      "loading": "Listing processes…",
+      "unavailable": "Could not list processes (ps is missing or failed).",
+      "search": "Search processes",
+      "pid": "PID",
+      "user": "User",
+      "cpu": "CPU %",
+      "memory": "Memory",
+      "command": "Command",
+      "actions": "Actions",
+      "signalLabel": "Send a signal to process {{pid}}",
+      "noMatch": "No matching processes.",
+      "count_one": "{{count}} process",
+      "count_other": "{{count}} processes",
+      "shownOf_one": "Showing {{shown}} of {{count}} process",
+      "shownOf_other": "Showing {{shown}} of {{count}} processes",
+      "signalTitle": "Send a signal to process {{pid}}?",
+      "signalDescription": "It runs as {{user}}. The signal is sent as the user you signed in as.",
+      "signal": "Signal",
+      "cancel": "Cancel",
+      "send": "Send {{signal}}",
+      "permissionDenied": "Not permitted: process {{pid}} belongs to another user. Only its owner or root can signal it.",
+      "gone": "Process {{pid}} has already ended.",
+      "failed": "Could not send the signal: {{message}}",
+      "signals": {
+        "term": "TERM – ask it to quit",
+        "int": "INT – interrupt",
+        "hup": "HUP – hang up or reload",
+        "stop": "STOP – pause",
+        "cont": "CONT – resume",
+        "kill": "KILL – end at once"
+      }
+    }
   },
   "files": {
     "compare": {
