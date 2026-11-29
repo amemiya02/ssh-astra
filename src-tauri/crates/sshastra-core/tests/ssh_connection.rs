@@ -1506,7 +1506,7 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
             .await
             .unwrap()
         {
-            Some(ResourceEvent::Snapshot { snapshot }) => snapshot,
+            Some(ResourceEvent::Snapshot { snapshot }) => *snapshot,
             unexpected => panic!("expected a resource snapshot, got {unexpected:?}"),
         }
     }
@@ -1597,8 +1597,11 @@ async fn resource_panel_lists_processes_while_asked_and_signals_them() {
 
     let (_stop, stopped) = oneshot::channel();
     let (_interval, interval) = watch::channel(ResourceInterval::OneSecond);
-    let (set_sections, sections) =
-        watch::channel(ResourceSections::from(vec![ResourceSection::Processes]));
+    let (set_sections, sections) = watch::channel(ResourceSections::from(vec![
+        ResourceSection::Processes,
+        ResourceSection::Containers,
+        ResourceSection::Gpus,
+    ]));
     let (events, mut snapshots) = mpsc::unbounded_channel();
     let live = Arc::clone(&connection);
     tokio::spawn(async move {
@@ -1612,12 +1615,15 @@ async fn resource_panel_lists_processes_while_asked_and_signals_them() {
             .await
             .unwrap()
         {
-            Some(ResourceEvent::Snapshot { snapshot }) => snapshot,
+            Some(ResourceEvent::Snapshot { snapshot }) => *snapshot,
             unexpected => panic!("expected a resource snapshot, got {unexpected:?}"),
         }
     }
 
     let first = snapshot(&mut snapshots).await;
+    // The test server has neither Docker nor nvidia-smi: no such section.
+    assert_eq!(first.containers, None);
+    assert_eq!(first.gpus, None);
     let processes = first.processes.expect("a process list");
     let process = processes.iter().find(|p| p.pid == busy).unwrap();
     assert_eq!(process.user, "tester");
