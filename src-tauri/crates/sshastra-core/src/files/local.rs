@@ -398,6 +398,7 @@ impl RemoteFs for DiskBrowser {
             resume: true,
             packed: false,
             environment: false,
+            symlink: cfg!(unix),
             limited: false,
         }
     }
@@ -461,6 +462,27 @@ impl RemoteFs for DiskBrowser {
 
     fn rename<'a>(&'a self, from: &'a str, to: &'a str) -> BoxFuture<'a, FsResult<()>> {
         Box::pin(async move { rename_new(native_path(from), native_path(to)).await })
+    }
+
+    #[cfg(unix)]
+    fn read_link<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<String>> {
+        Box::pin(async move {
+            let path = native_path(path);
+            let target = tokio::fs::read_link(&path)
+                .await
+                .map_err(|e| error(&path, e))?;
+            display_path(&target)
+        })
+    }
+
+    #[cfg(unix)]
+    fn create_symlink<'a>(&'a self, target: &'a str, link: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            let link = native_path(link);
+            tokio::fs::symlink(target, &link)
+                .await
+                .map_err(|e| error(&link, e))
+        })
     }
 
     fn remove_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {

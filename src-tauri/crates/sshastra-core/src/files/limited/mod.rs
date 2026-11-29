@@ -193,6 +193,7 @@ impl RemoteFs for LimitedFs {
             rename: true,
             permissions: true,
             environment: true,
+            symlink: true,
             limited: true,
             ..FsCapabilities::default()
         }
@@ -271,6 +272,35 @@ exec mv -- "$1" "$2""#;
                 Err(FsError::AlreadyExists(_)) => Err(FsError::AlreadyExists(to.to_owned())),
                 result => result,
             }
+        })
+    }
+
+    fn copy_on_host<'a>(&'a self, from: &'a str, to: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(super::host_copy::copy_with_commands(
+            &self.connection,
+            from,
+            to,
+        ))
+    }
+
+    fn read_link<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<String>> {
+        Box::pin(async move {
+            let output = self
+                .run(r#"exec readlink -- "$1""#, &[path], LIMITS)
+                .await?;
+            if output.status != 0 {
+                return Err(failure(&output, "readlink", path));
+            }
+            one_line(output.stdout).ok_or_else(|| unreadable(path))
+        })
+    }
+
+    fn create_symlink<'a>(&'a self, target: &'a str, link: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            // `ln -s` would make the link inside a folder at `link`.
+            let script = r#"if [ -e "$2" ] || [ -L "$2" ]; then echo "$2: File exists" >&2; exit 1; fi
+exec ln -s -- "$1" "$2""#;
+            self.ok("ln", script, &[target, link], link).await
         })
     }
 
@@ -479,7 +509,7 @@ fn failure(output: &ExecOutput, tool: &'static str, path: &str) -> FsError {
 }
 
 /// The error a message ends with, as the C library words it.
-fn classify(text: &str, path: &str) -> FsError {
+pub(super) fn classify(text: &str, path: &str) -> FsError {
     let last = text.trim().lines().last().unwrap_or_default().trim_end();
     let path = path.to_owned();
     if last.ends_with("No such file or directory") {

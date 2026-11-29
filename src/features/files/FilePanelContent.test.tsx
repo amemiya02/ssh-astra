@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
-import { listFiles } from "@/lib/ipc/files";
+import { copyEntry, listFiles } from "@/lib/ipc/files";
 import * as transferIpc from "@/lib/ipc/transfers";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import { shortcutSetting } from "@/features/workspace/shortcut-settings";
@@ -32,6 +32,7 @@ vi.mock("@/lib/ipc/files", () => ({
   searchNames: vi.fn(() => Promise.resolve(null)),
   deleteFiles: vi.fn(),
   chmodFile: vi.fn(),
+  copyEntry: vi.fn(() => Promise.resolve("host")),
 }));
 // No native window to drop files on.
 vi.mock("@/lib/ipc/transfers", async (original) => ({
@@ -233,6 +234,40 @@ describe("copying between Hosts", () => {
     expect(transferIpc.copyRemoteFiles).toHaveBeenCalledExactlyOnceWith(
       { id: "web", name: "web" }, ["/source/notes.txt"], { id: "backup", name: "Backup" }, "/target",
     );
+    container.remove();
+  });
+  it("copies on the Host itself when pasted into a panel of the same Host", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    const sameHost = { id: "same-pane", host: { ...host, defaultDirectory: "/target" }, status: "connected" } as const;
+    const from = { ...source, id: "from-same-pane" };
+    const show = (pane: typeof from | typeof sameHost) => act(async () => root!.render(
+      <FilePanelDockContext value={{ dock: "right", collapsed: false, collapse() {}, expand() {} }}>
+        <TooltipProvider>
+          <FilePanelContent pane={pane} />
+        </TooltipProvider>
+      </FilePanelDockContext>,
+    ));
+    vi.mocked(listFiles).mockResolvedValueOnce({
+      path: "/source", entries: [{ name: "notes.txt", kind: "file", size: 3, modified: null, permissions: null, linkTarget: null }],
+    });
+    const command = (code: string) => {
+      const mac = currentPlatform() === "mac";
+      container.querySelector('[role="grid"]')!.dispatchEvent(new KeyboardEvent("keydown", {
+        code, key: code.at(-1)!.toLowerCase(), bubbles: true, cancelable: true, metaKey: mac, ctrlKey: !mac,
+      }));
+    };
+    vi.mocked(transferIpc.copyRemoteFiles).mockClear();
+
+    await show(from);
+    act(() => container.querySelector('[role="rowgroup"] [role="row"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    act(() => command("KeyC"));
+    await show(sameHost);
+    await act(async () => command("KeyV"));
+
+    expect(copyEntry).toHaveBeenCalledExactlyOnceWith(1, "/source/notes.txt", "/target/notes.txt");
+    expect(transferIpc.copyRemoteFiles).not.toHaveBeenCalled();
     container.remove();
   });
 });

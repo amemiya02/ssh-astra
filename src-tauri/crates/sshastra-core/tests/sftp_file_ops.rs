@@ -111,6 +111,7 @@ async fn sftp_declares_every_file_panel_operation() {
             resume: true,
             packed: true,
             environment: true,
+            symlink: true,
             limited: false,
         }
     );
