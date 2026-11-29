@@ -5,7 +5,7 @@
 
 mod support;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use sshastra_core::hosts::{Host, HostAuth, HostId, KnockPort, KnockProtocol, PortKnock};
 use sshastra_core::known_hosts::KnownHosts;
@@ -16,7 +16,7 @@ use sshastra_core::ssh::{
 use support::{Service, Sshd};
 
 /// The `knock` service keeps one knock state: one test at a time.
-static KNOCK_SERVICE: Mutex<()> = Mutex::new(());
+static KNOCK_SERVICE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct Answers;
 
@@ -90,15 +90,15 @@ fn manager() -> (tempfile::TempDir, ConnectionManager) {
     (dir, manager)
 }
 
-fn knock_service() -> Option<(Sshd, std::sync::MutexGuard<'static, ()>)> {
+async fn knock_service() -> Option<(Sshd, tokio::sync::MutexGuard<'static, ()>)> {
     let sshd = support::sshd(Service::Knock)?;
-    let guard = KNOCK_SERVICE.lock().unwrap_or_else(|p| p.into_inner());
+    let guard = KNOCK_SERVICE.lock().await;
     Some((sshd, guard))
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn without_knocking_the_host_cannot_be_reached() {
-    let Some((sshd, _one_at_a_time)) = knock_service() else {
+    let Some((sshd, _one_at_a_time)) = knock_service().await else {
         return;
     };
     let (_dir, manager) = manager();
@@ -116,7 +116,7 @@ async fn without_knocking_the_host_cannot_be_reached() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn after_the_right_knocks_the_host_connects() {
-    let Some((sshd, _one_at_a_time)) = knock_service() else {
+    let Some((sshd, _one_at_a_time)) = knock_service().await else {
         return;
     };
     let (_dir, manager) = manager();
@@ -139,7 +139,7 @@ async fn after_the_right_knocks_the_host_connects() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn knocks_in_the_wrong_order_fail_as_port_knocking_not_authentication() {
-    let Some((sshd, _one_at_a_time)) = knock_service() else {
+    let Some((sshd, _one_at_a_time)) = knock_service().await else {
         return;
     };
     let (_dir, manager) = manager();
@@ -162,7 +162,7 @@ async fn knocks_in_the_wrong_order_fail_as_port_knocking_not_authentication() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_connection_test_knocks_too() {
-    let Some((sshd, _one_at_a_time)) = knock_service() else {
+    let Some((sshd, _one_at_a_time)) = knock_service().await else {
         return;
     };
     let (_dir, manager) = manager();
