@@ -50,8 +50,8 @@ use crate::terminal::tmux::{PaneId, Piece, TmuxEvent, TmuxReply, TmuxSession, Tm
 use crate::terminal::{
     ConnectionState, IdlePrompt, InTerminalTransfer, OutputBuffer, OutputDecoder, OutputFlow,
     Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, Terminal,
-    TerminalBackspace, TerminalCharset, TerminalError, TerminalEvent, TerminalSize, TransferAction,
-    TransferFilter, INJECTION,
+    TerminalBackspace, TerminalCharset, TerminalError, TerminalEvent, TerminalSize, TransferFilter,
+    TransferStep, INJECTION,
 };
 use sshastra_terminal_helper::protocol::Welcome;
 
@@ -1232,18 +1232,23 @@ impl Runner {
                 () = self.flow.ready(), if paused && self.flow.is_paused() => {}
                 action = next_transfer_action(&mut self.transfer), if transferring || paused => {
                     match action {
-                        Some(TransferAction::Shell(input)) => {
+                        Some(TransferStep::Shell(input)) => {
                             let _ = shell.write(&input);
                         }
-                        Some(TransferAction::Screen(text)) => {
+                        Some(TransferStep::Screen(text)) => {
                             (self.sink)(TerminalEvent::Output(text));
                         }
-                        Some(TransferAction::Finish(Some(input))) => {
-                            let _ = shell.write(&input);
+                        Some(TransferStep::Finish { input, output }) => {
+                            if let Some(input) = input {
+                                let _ = shell.write(&input);
+                            }
+                            // Output the transfer never took as protocol.
+                            if !output.is_empty() {
+                                self.show_screen(output);
+                            }
                         }
-                        // The transfer took the output it was behind on, or
-                        // ended with nothing more to type.
-                        Some(TransferAction::Finish(None)) | None => {}
+                        // The transfer took the output it was behind on.
+                        None => {}
                     }
                 }
                 () = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
@@ -1679,7 +1684,7 @@ impl Runner {
     }
 }
 
-async fn next_transfer_action(transfer: &mut Option<TransferFilter>) -> Option<TransferAction> {
+async fn next_transfer_action(transfer: &mut Option<TransferFilter>) -> Option<TransferStep> {
     match transfer {
         Some(transfer) => transfer.next().await,
         None => std::future::pending().await,
