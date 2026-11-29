@@ -1,7 +1,7 @@
 import Markdown, { type ReactRenderer } from "marked-react";
 import { Fragment, memo, type ComponentProps } from "react";
 import { externalLinkDestination } from "@/lib/external-link";
-import { openExternalUrl } from "@/lib/ipc/system";
+import { ExternalLink } from "@/components/LinkedText";
 import { cn } from "@/lib/utils";
 
 // Markdown becomes React nodes only: raw HTML and images are dropped, so
@@ -16,21 +16,9 @@ const renderer: Partial<ReactRenderer> = {
     const url = externalLinkDestination(href);
     if (!url || !/^https?:/.test(url)) return <Fragment key={key}>{children}</Fragment>;
     return (
-      <a
-        key={key}
-        href={url}
-        title={url}
-        target="_blank"
-        rel="noreferrer"
-        className="text-primary underline underline-offset-2"
-        onClick={(event) => {
-          event.preventDefault();
-          void openExternalUrl(url).catch(() => undefined);
-        }}
-        onAuxClick={(event) => event.preventDefault()}
-      >
+      <ExternalLink key={key} url={url}>
         {children}
-      </a>
+      </ExternalLink>
     );
   },
 };

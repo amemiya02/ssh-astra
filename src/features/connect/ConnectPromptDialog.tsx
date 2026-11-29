@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { LinkedText } from "@/components/LinkedText";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 
@@ -213,7 +214,10 @@ function PassphraseQuestion({
   );
 }
 
-/** The server's questions (e.g. a one-time code), one field each, as sent. */
+/**
+ * The server's questions (e.g. a one-time code), one field each, as sent. Web addresses in
+ * them are links; the handshake time left stands still while the questions are open.
+ */
 function KeyboardInteractiveQuestion({
   prompt,
   onAnswer,
@@ -238,15 +242,20 @@ function KeyboardInteractiveQuestion({
           {shown(prompt.name) || t("connect.keyboardInteractive.title", { user: prompt.user, host: privacy.address(prompt.host) })}
         </DialogTitle>
         <DialogDescription className="whitespace-pre-line">
-          {shown(prompt.instructions) || t("connect.keyboardInteractive.description")}
+          {prompt.instructions ? <LinkedText text={prompt.instructions} shown={shown} /> : t("connect.keyboardInteractive.description")}
         </DialogDescription>
       </DialogHeader>
+      {prompt.timeLeftMs != null && (
+        <p className="text-muted-foreground text-xs">
+          {t("connect.keyboardInteractive.timeLeft", { seconds: Math.ceil(prompt.timeLeftMs / 1000) })}
+        </p>
+      )}
       {prompt.prompts.map((question, index) => {
         const inputId = `prompt-${prompt.id}-answer-${index}`;
         return (
           <div key={index} className="grid gap-1.5">
             <Label htmlFor={inputId} className="text-xs whitespace-pre-line">
-              {shown(question.text)}
+              <LinkedText text={question.text} shown={shown} />
             </Label>
             <Input
               id={inputId}

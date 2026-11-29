@@ -2033,7 +2033,8 @@
     },
     "keyboardInteractive": {
       "title": "{{user}}@{{host}} 需要验证",
-      "description": "服务器需要更多信息才能登录。"
+      "description": "服务器需要更多信息才能登录。",
+      "timeLeft": "连接时限：还剩 {{seconds}} 秒，回答期间暂停计时。"
     },
     "restored": {
       "disconnected": "未连接到 {{host}}。",

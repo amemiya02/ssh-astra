@@ -50,9 +50,13 @@ impl Deadline {
             }
         }
         state.pauses += 1;
+        let left = state.left;
         drop(state);
         self.changed.notify_waiters();
-        Pause(Arc::clone(self))
+        Pause {
+            deadline: Arc::clone(self),
+            left,
+        }
     }
 
     /// When the budget runs out, or `None` while paused.
@@ -67,17 +71,21 @@ impl Deadline {
 }
 
 /// Restarts the clock when dropped (once no other pause is in progress).
-pub(super) struct Pause(Arc<Deadline>);
+pub(super) struct Pause {
+    deadline: Arc<Deadline>,
+    /// Budget left while the clock stands still.
+    left: Duration,
+}
 
 impl Drop for Pause {
     fn drop(&mut self) {
-        let mut state = self.0.lock();
+        let mut state = self.deadline.lock();
         state.pauses -= 1;
         if state.pauses == 0 {
             state.since = Some(Instant::now());
         }
         drop(state);
-        self.0.changed.notify_waiters();
+        self.deadline.changed.notify_waiters();
     }
 }
 
@@ -139,11 +147,88 @@ impl Prompter for Paused {
 
     fn keyboard_interactive(
         &self,
-        prompt: KeyboardInteractivePrompt,
+        mut prompt: KeyboardInteractivePrompt,
     ) -> BoxFuture<'_, Option<Vec<String>>> {
         Box::pin(async move {
-            let _pause = self.deadline.pause();
+            let pause = self.deadline.pause();
+            prompt.time_left = Some(pause.left);
             self.inner.keyboard_interactive(prompt).await
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::ssh::{KeyboardInteractiveQuestion, PromptKind};
+
+    /// Records the time left each question carried and how long it stayed open.
+    #[derive(Default)]
+    struct Recording {
+        seen: Mutex<Vec<Option<Duration>>>,
+    }
+
+    impl Prompter for Recording {
+        fn confirm_host_key(&self, _: HostKeyPrompt) -> BoxFuture<'_, HostKeyDecision> {
+            Box::pin(async { HostKeyDecision::Reject })
+        }
+        fn password(&self, _: PasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
+            Box::pin(async { None })
+        }
+        fn passphrase(&self, _: PassphrasePrompt) -> BoxFuture<'_, Option<Secret>> {
+            Box::pin(async { None })
+        }
+        fn keyboard_interactive(
+            &self,
+            prompt: KeyboardInteractivePrompt,
+        ) -> BoxFuture<'_, Option<Vec<String>>> {
+            self.seen.lock().unwrap().push(prompt.time_left);
+            Box::pin(async {
+                // The user takes a minute; the clock must not move meanwhile.
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                Some(vec![String::new()])
+            })
+        }
+    }
+
+    fn question() -> KeyboardInteractivePrompt {
+        KeyboardInteractivePrompt {
+            host: "example.com".into(),
+            user: "me".into(),
+            name: String::new(),
+            instructions: String::new(),
+            prompts: vec![KeyboardInteractiveQuestion {
+                text: "Code:".into(),
+                echo: true,
+                kind: PromptKind::OneTimeCode,
+            }],
+            time_left: None,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_question_carries_the_handshake_time_left_and_stops_the_clock() {
+        let deadline = Deadline::new(Duration::from_secs(20));
+        let recording = Arc::new(Recording::default());
+        let paused = Paused {
+            inner: recording.clone(),
+            deadline: Arc::clone(&deadline),
+        };
+        let finished = within(&deadline, async {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            paused.keyboard_interactive(question()).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            paused.keyboard_interactive(question()).await;
+            // 20 - 6 - 3 = 11 s left: 10 s more still fits.
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        })
+        .await;
+        assert!(finished.is_some(), "time spent answering counted");
+        assert_eq!(
+            *recording.seen.lock().unwrap(),
+            [Some(Duration::from_secs(14)), Some(Duration::from_secs(11))]
+        );
     }
 }
