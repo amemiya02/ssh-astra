@@ -326,8 +326,15 @@ describe("sshastra", () => {
       });
       return durable === undefined ? null : JSON.stringify(durable);
     }, paneId.replace(/^pane-/, ""));
-    await browser.waitUntil(async () => /^\{"from":\d+,"id":"[0-9a-f]{16}"\}$/.test(await savedDurable() ?? ""), {
+    // With Shell integration on, the pane also keeps its shell's check value.
+    let lastSaved: string | null = null;
+    await browser.waitUntil(async () => {
+      lastSaved = await savedDurable();
+      return /^\{"check":"[0-9a-f]{32}","from":\d+,"id":"[0-9a-f]{16}"\}$/.test(lastSaved ?? "");
+    }, {
       timeoutMsg: "The pane's Durable Terminal was never saved.",
+    }).catch((error: unknown) => {
+      throw new Error(`${String(error)} Last saved: ${lastSaved}`);
     });
 
     await restartSmokeApp(browser, async () => {
