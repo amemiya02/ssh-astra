@@ -555,9 +555,10 @@ async fn saved_credentials_never_reach_sshastras_own_files() {
         );
     }
 
-    // Sync: the passphrase is in the keychain; the target configuration and
-    // the sync state are files of their own.
+    // Sync: the passphrase and the WebDAV password are in the keychain; the
+    // target configuration and the sync state are files of their own.
     let sync_passphrase = "the Sync passphrase";
+    let webdav_password = "the WebDAV password";
     vault
         .set(
             &CredentialKind::sync_owner(),
@@ -565,10 +566,20 @@ async fn saved_credentials_never_reach_sshastras_own_files() {
             sync_passphrase,
         )
         .unwrap();
+    vault
+        .set(
+            &CredentialKind::sync_owner(),
+            CredentialKind::SyncTargetPassword,
+            webdav_password,
+        )
+        .unwrap();
     settings
         .set(
             "sync",
-            serde_json::json!({ "enabled": true, "target": { "kind": "folder", "path": "/sync" } }),
+            serde_json::json!({
+                "enabled": true,
+                "target": { "kind": "webdav", "url": "https://dav.example/sync", "username": "me" },
+            }),
         )
         .unwrap();
     let mut state = SyncState::default();
@@ -598,6 +609,7 @@ async fn saved_credentials_never_reach_sshastras_own_files() {
             support::KEY_PASSPHRASE,
             backup_passphrase,
             sync_passphrase,
+            webdav_password,
         ] {
             assert!(
                 !text.contains(secret),

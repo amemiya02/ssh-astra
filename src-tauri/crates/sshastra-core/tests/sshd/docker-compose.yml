@@ -35,6 +35,10 @@
 #             anything (no SSH banner), for the handshake timeout test.
 #   delayed   benchmark-only OpenSSH server with 100 ms added round-trip
 #             delay. Enabled explicitly via the performance profile.
+#   webdav    published: Apache httpd with mod_dav (`webdav/`), a WebDAV
+#             collection `/dav/` behind Basic auth (tester / testpass) on
+#             HTTP port 80 and on HTTPS port 443 with an untrusted
+#             self-signed certificate, for the WebDAV Sync target tests.
 #   echo      on the public network only, not published: a TCP echo server
 #             on port 7777 (`support::ECHO`), the target of Port forward
 #             tests, reached through an sshd as `echo:7777`.
@@ -204,6 +208,18 @@ services:
     command: [socat, "TCP-LISTEN:7777,fork,reuseaddr", "EXEC:cat"]
     healthcheck:
       test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/7777"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  webdav:
+    build: ./webdav
+    image: ${SSHASTRA_IT_PROJECT:-sshastra-it}-webdav
+    hostname: webdav
+    ports: ["127.0.0.1::80", "127.0.0.1::443"]
+    networks: [public]
+    healthcheck:
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/80"]
       interval: 1s
       timeout: 2s
       retries: 30

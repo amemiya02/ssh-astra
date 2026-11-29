@@ -28,6 +28,9 @@ pub enum CredentialKind {
     GlobalProxyPassword,
     /// The Sync target's passphrase (ADR 0003), under [`Self::sync_owner`].
     SyncPassphrase,
+    /// The WebDAV Sync target's password (ADR 0003), under
+    /// [`Self::sync_owner`].
+    SyncTargetPassword,
 }
 
 impl CredentialKind {
@@ -57,6 +60,7 @@ impl CredentialKind {
             CredentialKind::ProxyPassword => "proxy-password",
             CredentialKind::GlobalProxyPassword => "global-proxy-password",
             CredentialKind::SyncPassphrase => "sync-passphrase",
+            CredentialKind::SyncTargetPassword => "sync-target-password",
         };
         format!("{host}:{kind}")
     }
@@ -190,6 +194,10 @@ mod tests {
         assert_eq!(
             CredentialKind::KeyPassphrase.account(&host),
             "3f2a:key-passphrase"
+        );
+        assert_eq!(
+            CredentialKind::SyncTargetPassword.account(&CredentialKind::sync_owner()),
+            "sync-target:sync-target-password"
         );
     }
 
