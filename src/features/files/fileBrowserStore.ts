@@ -741,7 +741,7 @@ export function createFileBrowserStore(
             set({ phase: "open", capabilities, archiveTools: null, elevatedFs: elevate ? id : null });
             if (capabilities.archive && api.archiveTools) {
               void api.archiveTools(id).then(
-                (archiveTools) => { if (mine === openGeneration) set({ archiveTools }); },
+                (archiveTools) => { if (mine === openGeneration) set({ archiveTools: archiveTools ?? null }); },
                 () => {},
               );
             }
