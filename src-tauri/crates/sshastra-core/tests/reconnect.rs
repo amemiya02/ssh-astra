@@ -533,7 +533,7 @@ async fn a_host_keepalive_override_notices_a_silent_server() {
     let (mut terminal, mut events) = fx.open().await;
     events.shell_pid(&mut terminal).await;
     fx.sshd.pause();
-    let noticed = tokio::time::timeout(Duration::from_secs(8), events.state(EVENT_WAIT)).await;
+    let noticed = tokio::time::timeout(Duration::from_secs(20), events.state(EVENT_WAIT)).await;
     fx.sshd.unpause();
 
     assert!(
@@ -541,7 +541,7 @@ async fn a_host_keepalive_override_notices_a_silent_server() {
             noticed,
             Ok(ConnectionState::Reconnecting { attempt: 1, .. })
         ),
-        "expected an idle Connection to drop within eight 1 s intervals: {noticed:?}"
+        "expected an idle Connection to drop within three 1 s intervals and the grace period: {noticed:?}"
     );
     assert_eq!(events.state(EVENT_WAIT).await, ConnectionState::Connected);
     events.shell_pid(&mut terminal).await;
@@ -579,7 +579,8 @@ async fn a_jump_host_keepalive_uses_the_jump_hosts_override() {
         .unwrap();
 
     fx.sshd.pause();
-    let noticed = tokio::time::timeout(Duration::from_secs(8), rx.recv()).await;
+    // Three silent 1 s intervals, then the grace period.
+    let noticed = tokio::time::timeout(Duration::from_secs(20), rx.recv()).await;
     fx.sshd.unpause();
 
     assert!(
@@ -595,7 +596,8 @@ async fn a_frozen_server_shows_as_unwell_and_normal_again_once_it_answers() {
     };
     let _turn = SERVER.lock().await;
     let mut fx = Fixture::new(sshd);
-    // Four unanswered keepalives drop it: 8 s, well after the first unanswered one.
+    // Three silent 2 s intervals and the grace period drop it: 16 s, well
+    // after the first unanswered keepalive.
     fx.host.keepalive_seconds = Some(2);
     let (mut terminal, mut events) = fx.open().await;
     events.shell_pid(&mut terminal).await;
@@ -691,11 +693,76 @@ async fn keepalives_at_the_configured_interval_notice_a_silent_server() {
         matches!(noticed, ConnectionState::Reconnecting { attempt: 1, .. }),
         "{noticed:?}"
     );
-    // Three unanswered 1 s keepalives; the 30 s default would take minutes.
-    assert!(waited < Duration::from_secs(15), "noticed after {waited:?}");
+    // Three unanswered 1 s keepalives and the grace period; the 30 s
+    // default would take minutes.
+    assert!(waited < Duration::from_secs(25), "noticed after {waited:?}");
     assert_eq!(events.state(EVENT_WAIT).await, ConnectionState::Connected);
     events.shell_pid(&mut terminal).await;
     assert_eq!(idle_events.shell_pid(&mut idle_terminal).await, idle_pid);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_freeze_past_the_keepalive_limit_keeps_the_original_shell() {
+    let Some(sshd) = support::sshd(Service::Flaky) else {
+        return;
+    };
+    let _turn = SERVER.lock().await;
+    let mut fx = Fixture::new(sshd);
+    // Suspected lost after three silent 1 s intervals (about 4 s), then
+    // probed through the grace period before it is given up.
+    fx.host.keepalive_seconds = Some(1);
+    let (mut terminal, mut events) = fx.open().await;
+    let before = events.shell_pid(&mut terminal).await;
+
+    fx.sshd.pause();
+    events
+        .health(Duration::from_secs(10), |health| {
+            health == ConnectionHealth::Unresponsive
+        })
+        .await;
+    // Well past the keepalive limit, inside the grace period.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    fx.sshd.unpause();
+
+    // Any Connection change here fails the wait.
+    events
+        .health(Duration::from_secs(15), |health| {
+            health == ConnectionHealth::Normal
+        })
+        .await;
+    let after = events.shell_pid(&mut terminal).await;
+    assert_eq!(before, after, "the Terminal keeps its original shell");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_freeze_ends_the_grace_period_and_reconnects_to_a_new_shell() {
+    let Some(sshd) = support::sshd(Service::Flaky) else {
+        return;
+    };
+    let _turn = SERVER.lock().await;
+    let mut fx = Fixture::new(sshd);
+    fx.host.keepalive_seconds = Some(1);
+    let (mut terminal, mut events) = fx.open().await;
+    let before = events.shell_pid(&mut terminal).await;
+
+    let frozen = Instant::now();
+    fx.sshd.pause();
+    let noticed = events.state(Duration::from_secs(40)).await;
+    let waited = frozen.elapsed();
+    fx.sshd.unpause();
+
+    assert!(
+        matches!(noticed, ConnectionState::Reconnecting { attempt: 1, .. }),
+        "{noticed:?}"
+    );
+    // The keepalive limit (about 4 s) and then the whole grace period.
+    assert!(
+        waited >= Duration::from_secs(12),
+        "given up after {waited:?}, before the grace period ended"
+    );
+    assert_eq!(events.state(EVENT_WAIT).await, ConnectionState::Connected);
+    let after = events.shell_pid(&mut terminal).await;
+    assert_ne!(before, after, "the Terminal runs a new shell");
 }
 
 #[tokio::test(flavor = "multi_thread")]

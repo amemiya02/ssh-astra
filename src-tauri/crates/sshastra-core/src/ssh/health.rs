@@ -6,19 +6,31 @@
 //! Connection is `Slow` while its last answer took [`SLOW_REPLY`] or longer,
 //! or a request has waited that long; `Unresponsive` once a request has
 //! waited [`UNRESPONSIVE_AFTER`] without a reply while the transport has not
-//! failed. Nothing here disconnects: the keepalive limit decides that.
+//! failed. Health itself disconnects nothing.
+//!
+//! The keepalive limit does: a Connection whose server has said nothing
+//! for its loss limit (that many keepalive intervals since the oldest
+//! request still waiting, or since the last answer if later) is suspected
+//! lost. For [`RECOVERY_GRACE`] the original Connection is then probed
+//! (scheduled keepalives go on, plus one probe each [`PROBE_GAP`]); any
+//! answer keeps it, and everything on it carries on as before. Only after
+//! the grace period with no answer is it lost: its transport is cut, and
+//! everything on it sees a drop (remote Terminals reconnect).
 //!
 //! [`HealthTracker`] and [`EchoWait`] are pure (every call takes `now`); the
 //! [`HealthMonitor`] a Connection holds pushes the tracker's state through a
 //! `watch` channel, waking on its own when it changes with time.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use serde::Serialize;
 use tokio::sync::{oneshot, watch, Notify};
 use tokio::time::Instant;
+
+use super::link::LinkCut;
+use super::Connection;
 
 /// An answer this late, or a request waiting this long, makes a Connection slow.
 pub const SLOW_REPLY: Duration = Duration::from_millis(500);
@@ -28,6 +40,19 @@ pub const UNRESPONSIVE_AFTER: Duration = Duration::from_secs(3);
 pub const ECHO_WAIT: Duration = Duration::from_secs(1);
 /// Early probes are at least this far apart.
 pub const PROBE_GAP: Duration = Duration::from_secs(2);
+/// How long a Connection suspected lost is probed before it is given up.
+pub const RECOVERY_GRACE: Duration = Duration::from_secs(10);
+
+/// Whether a Connection's server is still there, by how long it has said
+/// nothing while requests waited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loss {
+    Live,
+    /// Silent for the loss limit: probed for [`RECOVERY_GRACE`].
+    Suspected,
+    /// Silent for the loss limit and the grace period: cut it.
+    Lost,
+}
 
 /// How a live Connection's server answers. Pushed with the Connection state;
 /// meaningful only while the Connection is up.
@@ -50,9 +75,23 @@ pub struct HealthTracker {
     waiting: VecDeque<Instant>,
     last_reply: Option<Duration>,
     last_probe: Option<Instant>,
+    /// When the server last answered.
+    last_answer: Option<Instant>,
+    /// Silence that makes the Connection suspected lost; `None` (keepalives
+    /// off) never does.
+    loss_limit: Option<Duration>,
 }
 
 impl HealthTracker {
+    /// A tracker that suspects the Connection lost after `limit` of silence
+    /// while a request waits ([`Self::loss`]).
+    pub fn with_loss_limit(limit: Duration) -> Self {
+        Self {
+            loss_limit: Some(limit),
+            ..Self::default()
+        }
+    }
+
     /// A request that wants an answer left (a keepalive or an early probe).
     pub fn sent(&mut self, now: Instant) {
         self.waiting.push_back(now);
@@ -67,6 +106,41 @@ impl HealthTracker {
         };
         let rtt = now.saturating_duration_since(sent);
         self.last_reply = (rtt < UNRESPONSIVE_AFTER).then_some(rtt);
+        self.last_answer = Some(now);
+    }
+
+    /// Since when the server has said nothing while a request waited.
+    fn silent_since(&self) -> Option<Instant> {
+        let oldest = *self.waiting.front()?;
+        Some(self.last_answer.map_or(oldest, |answer| answer.max(oldest)))
+    }
+
+    /// When the Connection becomes suspected lost and lost, if the silence
+    /// goes on.
+    fn loss_deadlines(&self) -> Option<(Instant, Instant)> {
+        let suspected = self.silent_since()? + self.loss_limit?;
+        Some((suspected, suspected + RECOVERY_GRACE))
+    }
+
+    pub fn loss(&self, now: Instant) -> Loss {
+        match self.loss_deadlines() {
+            Some((_, lost)) if now >= lost => Loss::Lost,
+            Some((suspected, _)) if now >= suspected => Loss::Suspected,
+            _ => Loss::Live,
+        }
+    }
+
+    /// Whether to probe a Connection suspected lost now: at once, then
+    /// [`PROBE_GAP`] apart.
+    pub fn take_grace_probe(&mut self, now: Instant) -> bool {
+        let due = self.loss(now) == Loss::Suspected
+            && self
+                .last_probe
+                .is_none_or(|last| now.saturating_duration_since(last) >= PROBE_GAP);
+        if due {
+            self.last_probe = Some(now);
+        }
+        due
     }
 
     pub fn health(&self, now: Instant) -> ConnectionHealth {
@@ -85,12 +159,21 @@ impl HealthTracker {
         }
     }
 
-    /// When [`Self::health`] changes next with no other call in between.
+    /// When [`Self::health`] or [`Self::loss`] changes next with no other
+    /// call in between.
     pub fn next_change(&self, now: Instant) -> Option<Instant> {
         let sent = *self.waiting.front()?;
-        [sent + SLOW_REPLY, sent + UNRESPONSIVE_AFTER]
-            .into_iter()
-            .find(|at| *at > now)
+        let (suspected, lost) = self.loss_deadlines().unzip();
+        [
+            Some(sent + SLOW_REPLY),
+            Some(sent + UNRESPONSIVE_AFTER),
+            suspected,
+            lost,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|at| *at > now)
+        .min()
     }
 
     /// Whether to send a probe for input waiting for its echo now: none is
@@ -140,7 +223,8 @@ impl EchoWait {
 }
 
 /// A Connection's [`HealthTracker`], shared with its SSH handler (which
-/// reports scheduled keepalives) and pushed to watchers.
+/// reports scheduled keepalives) and pushed to watchers. It probes a
+/// Connection suspected lost and cuts its transport once lost.
 #[derive(Debug)]
 pub(crate) struct HealthMonitor {
     tracker: Mutex<HealthTracker>,
@@ -148,17 +232,31 @@ pub(crate) struct HealthMonitor {
     wake: Notify,
     /// Keepalives are on for this Connection; without them nothing probes.
     probes: bool,
+    /// Cuts the Connection's transport.
+    cut: Arc<LinkCut>,
+    /// The Connection, to probe while it is suspected lost (set once it is
+    /// shared, [`Self::watch_over`]).
+    connection: OnceLock<Weak<Connection>>,
 }
 
 impl HealthMonitor {
     /// A monitor and the task that moves its state on with time, which ends
     /// once the returned sender is dropped (with the Connection).
-    pub(crate) fn start(probes: bool) -> (Arc<Self>, oneshot::Sender<()>) {
+    /// `loss_limit` is the silence that makes the Connection suspected lost
+    /// (keepalives on); `cut` cuts its transport once lost.
+    pub(crate) fn start(
+        loss_limit: Option<Duration>,
+        cut: Arc<LinkCut>,
+    ) -> (Arc<Self>, oneshot::Sender<()>) {
         let monitor = Arc::new(Self {
-            tracker: Mutex::default(),
+            tracker: Mutex::new(
+                loss_limit.map_or_else(HealthTracker::default, HealthTracker::with_loss_limit),
+            ),
             state: watch::Sender::new(ConnectionHealth::Normal),
             wake: Notify::new(),
-            probes,
+            probes: loss_limit.is_some(),
+            cut,
+            connection: OnceLock::new(),
         });
         let (stop, mut stopped) = oneshot::channel::<()>();
         let task = Arc::clone(&monitor);
@@ -185,15 +283,42 @@ impl HealthMonitor {
         self.tracker.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Publishes the current state; returns when it may change next.
+    /// Probes `connection` while it is suspected lost.
+    pub(crate) fn watch_over(&self, connection: Weak<Connection>) {
+        let _ = self.connection.set(connection);
+    }
+
+    /// Publishes the current state, probes or cuts a Connection suspected
+    /// lost; returns when to look again.
     fn update(&self) -> Option<Instant> {
         let now = Instant::now();
-        let tracker = self.tracker();
+        let mut tracker = self.tracker();
         self.state.send_if_modified(|state| {
             let health = tracker.health(now);
             std::mem::replace(state, health) != health
         });
-        tracker.next_change(now)
+        let next = tracker.next_change(now);
+        match tracker.loss(now) {
+            Loss::Live => next,
+            Loss::Suspected => {
+                if tracker.take_grace_probe(now) {
+                    if let Some(connection) = self.connection.get().and_then(Weak::upgrade) {
+                        log::info!("connection suspected lost; probing it");
+                        tracker.sent(now);
+                        tokio::spawn(async move { connection.ping().await });
+                    }
+                }
+                let probe = now + PROBE_GAP;
+                Some(next.map_or(probe, |next| next.min(probe)))
+            }
+            Loss::Lost => {
+                if !self.cut.is_cut() {
+                    log::warn!("connection lost: no answer through the grace period");
+                    self.cut.cut();
+                }
+                None
+            }
+        }
     }
 
     pub(crate) fn sent(&self) {
@@ -309,6 +434,67 @@ mod tests {
         tracker.answered(start + ms(50));
         assert!(!tracker.take_probe(start + ms(1000)), "too soon");
         assert!(tracker.take_probe(start + ms(2000)));
+    }
+
+    #[test]
+    fn a_silent_server_is_suspected_lost_then_lost_after_the_grace_period() {
+        let start = Instant::now();
+        let mut tracker = HealthTracker::with_loss_limit(ms(3000));
+        assert_eq!(tracker.loss(start), Loss::Live);
+        tracker.sent(start);
+        tracker.sent(start + ms(1000));
+        assert_eq!(tracker.loss(start + ms(2999)), Loss::Live);
+        assert_eq!(
+            tracker.next_change(start + ms(2999)),
+            Some(start + ms(3000))
+        );
+        assert_eq!(tracker.loss(start + ms(3000)), Loss::Suspected);
+        assert_eq!(
+            tracker.next_change(start + ms(3000)),
+            Some(start + ms(3000) + RECOVERY_GRACE)
+        );
+        assert_eq!(tracker.loss(start + ms(3000) + RECOVERY_GRACE), Loss::Lost);
+    }
+
+    #[test]
+    fn an_answer_within_the_grace_period_keeps_the_connection() {
+        let start = Instant::now();
+        let mut tracker = HealthTracker::with_loss_limit(ms(3000));
+        tracker.sent(start);
+        tracker.sent(start + ms(1000));
+        tracker.sent(start + ms(2000));
+        assert_eq!(tracker.loss(start + ms(8000)), Loss::Suspected);
+        tracker.answered(start + ms(8000));
+        // Requests sent during the silence are still waiting, but the
+        // server has spoken: the clock starts again from its answer.
+        assert_eq!(tracker.loss(start + ms(8000)), Loss::Live);
+        assert_eq!(
+            tracker.loss(start + ms(8000) + RECOVERY_GRACE),
+            Loss::Suspected
+        );
+        tracker.answered(start + ms(8001));
+        tracker.answered(start + ms(8002));
+        assert_eq!(tracker.loss(start + ms(60_000)), Loss::Live);
+    }
+
+    #[test]
+    fn without_a_loss_limit_nothing_is_ever_lost() {
+        let start = Instant::now();
+        let mut tracker = HealthTracker::default();
+        tracker.sent(start);
+        assert_eq!(tracker.loss(start + ms(3_600_000)), Loss::Live);
+        assert_eq!(tracker.next_change(start + ms(3000)), None);
+    }
+
+    #[test]
+    fn grace_probes_go_out_only_while_suspected_and_keep_their_distance() {
+        let start = Instant::now();
+        let mut tracker = HealthTracker::with_loss_limit(ms(3000));
+        tracker.sent(start);
+        assert!(!tracker.take_grace_probe(start + ms(1000)), "not suspected");
+        assert!(tracker.take_grace_probe(start + ms(3000)));
+        assert!(!tracker.take_grace_probe(start + ms(4000)), "too soon");
+        assert!(tracker.take_grace_probe(start + ms(3000) + PROBE_GAP));
     }
 
     #[test]
