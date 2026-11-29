@@ -3,11 +3,12 @@
 use std::time::Duration;
 
 use sshastra_core::files::FsError;
-use sshastra_core::monitor::{watch_resources, ResourceEvent, ResourceInterval};
+use sshastra_core::monitor::{watch_resources, ResourceEvent, ResourceInterval, ResourceSystem};
 use sshastra_core::terminal::{TerminalError, TerminalId, TerminalRegistry};
 use tauri::ipc::Channel;
 use tauri::{State, WebviewWindow};
 
+use super::hosts::HostsState;
 use crate::error::CommandResult;
 use crate::terminal_handoff::ResourceSubscription;
 use crate::windows;
@@ -16,6 +17,7 @@ use crate::windows;
 pub fn terminal_resources_start(
     window: WebviewWindow,
     registry: State<'_, TerminalRegistry>,
+    hosts: State<'_, HostsState>,
     id: TerminalId,
     on_event: Channel<ResourceEvent>,
     interval_seconds: ResourceInterval,
@@ -39,6 +41,14 @@ pub fn terminal_resources_start(
             .ok_or(FsError::NotConnected)?;
         Ok((connection, stopped))
     })??;
+    // The system detected for a saved Host; a Temporary Host's sampler asks uname.
+    let system = registry.saved_terminal(id).and_then(|saved| {
+        hosts
+            .with(|store| Ok(store.get(&saved.host).and_then(|host| host.detected_os)))
+            .ok()
+            .flatten()
+    });
+    let system = ResourceSystem::detected(system);
     tauri::async_runtime::spawn(async move {
         // A reopened panel waits for the old channel to finish its cancellation.
         let lease = tokio::select! {
@@ -50,7 +60,7 @@ pub fn terminal_resources_start(
             let _ = on_event.send(ResourceEvent::Unavailable);
             return;
         };
-        watch_resources(&connection, stopped, interval, |event| {
+        watch_resources(&connection, system, stopped, interval, |event| {
             on_event.send(event).is_ok()
         })
         .await;

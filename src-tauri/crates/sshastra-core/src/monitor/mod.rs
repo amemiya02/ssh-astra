@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, watch};
 use tokio::time::{sleep_until, timeout, Instant};
 
+use crate::hosts::DetectedOs;
 use crate::ssh::{shell_quote, Connection, ExecChannel};
 
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(6);
@@ -45,6 +46,42 @@ impl TryFrom<u8> for ResourceInterval {
 impl ResourceInterval {
     fn duration(self) -> Duration {
         Duration::from_secs(self as u64)
+    }
+}
+
+/// Which set of sampling commands runs on the Host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourceSystem {
+    Linux,
+    Macos,
+    Freebsd,
+}
+
+impl ResourceSystem {
+    /// The system detected after connecting. `None` (nothing detected, or a
+    /// system detection did not recognise) leaves the choice to the
+    /// sampler's own `uname -s`, which reports any other system unsupported.
+    pub fn detected(os: Option<DetectedOs>) -> Option<Self> {
+        match os? {
+            DetectedOs::Linux
+            | DetectedOs::Debian
+            | DetectedOs::Ubuntu
+            | DetectedOs::ArchLinux
+            | DetectedOs::AlpineLinux
+            | DetectedOs::LinuxMint
+            | DetectedOs::Nixos => Some(Self::Linux),
+            DetectedOs::Macos => Some(Self::Macos),
+            DetectedOs::Freebsd => Some(Self::Freebsd),
+            DetectedOs::Unknown => None,
+        }
+    }
+
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+            Self::Freebsd => "freebsd",
+        }
     }
 }
 
@@ -90,11 +127,13 @@ pub struct NetworkRate {
     pub send_rate: Option<f64>,
 }
 
-/// Runs the fixed sampler until stopped or the consumer stops accepting events.
+/// Runs the fixed sampler for `system` until stopped or the consumer stops
+/// accepting events.
 /// Dropping the stop sender has the same effect as sending it.
 /// Interval updates adjust the next deadline without interrupting a sample.
 pub async fn watch_resources(
     connection: &Connection,
+    system: Option<ResourceSystem>,
     mut stopped: oneshot::Receiver<()>,
     mut interval: watch::Receiver<ResourceInterval>,
     mut emit: impl FnMut(ResourceEvent) -> bool,
@@ -105,8 +144,9 @@ pub async fn watch_resources(
     // A start cannot be recalled once asked for, so it is not raced against
     // `stopped`; the exec entry bounds how long it may take.
     let command = format!(
-        "exec /bin/sh -c {} sshastra-resource-sampler",
-        shell_quote(SAMPLER)
+        "exec /bin/sh -c {} sshastra-resource-sampler {}",
+        shell_quote(SAMPLER),
+        system.map_or("", ResourceSystem::argument)
     );
     let mut channel = match connection.open_exec(&command, SAMPLE_TIMEOUT).await {
         Ok(channel) => channel,
@@ -228,8 +268,15 @@ enum Frame {
     Snapshot(Sample),
 }
 
+/// Linux and FreeBSD count CPU time in ticks, so use shows from the second
+/// sample on; macOS reports the share busy over the last second.
+enum Cpu {
+    Ticks([u64; 8]),
+    Busy(f64),
+}
+
 struct Sample {
-    cpu: [u64; 8],
+    cpu: Cpu,
     cores: u32,
     load: [f64; 3],
     memory: Usage,
@@ -237,19 +284,26 @@ struct Sample {
     disks: Vec<DiskUsage>,
     network: BTreeMap<String, (u64, u64)>,
     uptime_seconds: f64,
+    /// Seconds on a clock that only moves forward, for rates; the uptime
+    /// where the Host reports no finer clock.
+    clock: f64,
 }
 
 impl Sample {
     fn snapshot(&self, previous: Option<&Self>) -> ResourceSnapshot {
-        let previous = previous.filter(|sample| sample.uptime_seconds < self.uptime_seconds);
-        let cpu_percent = previous.and_then(|prev| cpu_percent(prev.cpu, self.cpu));
+        let previous = previous.filter(|sample| sample.clock < self.clock);
+        let cpu_percent = match (&self.cpu, previous.map(|prev| &prev.cpu)) {
+            (&Cpu::Busy(percent), _) => Some(percent),
+            (&Cpu::Ticks(after), Some(&Cpu::Ticks(before))) => cpu_percent(before, after),
+            (Cpu::Ticks(_), _) => None,
+        };
         let network = self
             .network
             .iter()
             .map(|(name, &(rx, tx))| {
                 let rates = previous.and_then(|prev| {
                     let &(previous_rx, previous_tx) = prev.network.get(name)?;
-                    let elapsed = self.uptime_seconds - prev.uptime_seconds;
+                    let elapsed = self.clock - prev.clock;
                     Some((
                         rate(previous_rx, rx, elapsed),
                         rate(previous_tx, tx, elapsed),
@@ -303,15 +357,22 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
         .ok()?
         .strip_prefix("snapshot\n")?
         .strip_suffix("\nend\n")?;
-    let (mut cpu, mut cores, mut load, mut memory, mut swap, mut uptime) =
-        (None, None, None, None, None, None);
+    let (mut cpu, mut cores, mut load, mut memory, mut swap, mut uptime, mut clock) =
+        (None, None, None, None, None, None, None);
     let mut network = BTreeMap::new();
     let mut disks = Vec::new();
     let mut mount_points = HashSet::new();
     for line in body.lines() {
         let (kind, fields) = line.split_once(' ')?;
         match kind {
-            "cpu" if cpu.is_none() => cpu = Some(numbers(fields)?),
+            "cpu" if cpu.is_none() => cpu = Some(Cpu::Ticks(numbers(fields)?)),
+            "busy" if cpu.is_none() => {
+                let [percent] = numbers(fields)?;
+                if !(0.0..=100.0).contains(&percent) {
+                    return None;
+                }
+                cpu = Some(Cpu::Busy(percent));
+            }
             "cores" if cores.is_none() => {
                 let [count] = numbers::<u32, 1>(fields)?;
                 if count == 0 {
@@ -334,6 +395,13 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
                     return None;
                 }
                 uptime = Some(seconds);
+            }
+            "clock" if clock.is_none() => {
+                let [seconds] = numbers(fields)?;
+                if !valid_decimal(seconds) {
+                    return None;
+                }
+                clock = Some(seconds);
             }
             "net" => {
                 let (name, counters) = fields.split_once(' ')?;
@@ -367,6 +435,7 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
             _ => return None,
         }
     }
+    let uptime_seconds = uptime?;
     Some(Frame::Snapshot(Sample {
         cpu: cpu?,
         cores: cores?,
@@ -375,7 +444,8 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
         swap: swap?,
         disks,
         network,
-        uptime_seconds: uptime?,
+        uptime_seconds,
+        clock: clock.unwrap_or(uptime_seconds),
     }))
 }
 

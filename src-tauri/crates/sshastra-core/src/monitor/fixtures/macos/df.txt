@@ -1,0 +1,12 @@
+Filesystem     1024-blocks       Used Available Capacity  Mounted on
+/dev/disk3s1s1  1948455240   13484636 514058300     3%    /
+/dev/disk3s6    1948455240   24117440 514058300     5%    /System/Volumes/VM
+/dev/disk3s2    1948455240   10900336 514058300     3%    /System/Volumes/Preboot
+/dev/disk3s4    1948455240      88080 514058300     1%    /System/Volumes/Update
+/dev/disk1s2        512000       6164    490216     2%    /System/Volumes/xarts
+/dev/disk1s1        512000       6140    490216     2%    /System/Volumes/iSCPreboot
+/dev/disk1s3        512000       4620    490216     1%    /System/Volumes/Hardware
+/dev/disk3s5    1948455240 1384032012 514058300    73%    /System/Volumes/Data
+/dev/disk3s3    1948455240    1482044 514058300     1%    /Volumes/Recovery
+/dev/disk5s1      18501632   17971376    482864    98%    /Library/Developer/CoreSimulator/Volumes/iOS_24A5370g
+/dev/disk6s1         48128      23040     25088    48%    /Volumes/Backup Disk

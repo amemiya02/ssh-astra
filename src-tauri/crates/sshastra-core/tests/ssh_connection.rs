@@ -1493,7 +1493,11 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
     let (events, mut snapshots) = mpsc::unbounded_channel();
     let live = Arc::clone(&connection);
     let task = tokio::spawn(async move {
-        watch_resources(&live, stopped, interval, |event| events.send(event).is_ok()).await;
+        // No system given: the sampler asks `uname -s` itself.
+        watch_resources(&live, None, stopped, interval, |event| {
+            events.send(event).is_ok()
+        })
+        .await;
     });
 
     async fn snapshot(events: &mut mpsc::UnboundedReceiver<ResourceEvent>) -> ResourceSnapshot {
