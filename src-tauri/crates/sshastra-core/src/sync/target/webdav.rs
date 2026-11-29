@@ -142,9 +142,9 @@ impl WebDavTarget {
         if !response.status().is_success() {
             return Err(status_error(response.status()));
         }
-        etag(&response).map(Revision).ok_or_else(|| {
-            SyncTargetError::Unavailable("the WebDAV server sends no ETag".into())
-        })
+        etag(&response)
+            .map(Revision)
+            .ok_or_else(|| SyncTargetError::Unavailable("the WebDAV server sends no ETag".into()))
     }
 }
 
@@ -241,7 +241,10 @@ fn is_certificate_error(error: &(dyn StdError + 'static)) -> bool {
         if let Some(rustls::Error::InvalidCertificate(_)) = error.downcast_ref::<rustls::Error>() {
             return true;
         }
-        if let Some(inner) = error.downcast_ref::<io::Error>().and_then(io::Error::get_ref) {
+        if let Some(inner) = error
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::get_ref)
+        {
             if is_certificate_error(inner) {
                 return true;
             }

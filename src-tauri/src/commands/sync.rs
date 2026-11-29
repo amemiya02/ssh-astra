@@ -1,9 +1,10 @@
 //! Sync to a Sync target (ADR 0003, "Running sync"): one background task
 //! runs rounds at startup, 5 s after the last change to synced data, every
 //! 15 minutes and on "Sync now", and reports its status to every Window
-//! through `sync_watch`. The passphrase is kept in the system keychain (or,
-//! without one, in memory for the run); the target configuration is the
-//! local settings section `sync`; the base is `sync-state.json`.
+//! through `sync_watch`. The passphrase and a WebDAV target's password are
+//! kept in the system keychain (or, without one, in memory for the run); the
+//! target configuration is the local settings section `sync`; the base is
+//! `sync-state.json`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -19,7 +20,7 @@ use sshastra_core::sync::container::MIN_PASSPHRASE_CHARS;
 use sshastra_core::sync::restore::{self, RestoreMode, RestorePreview};
 use sshastra_core::sync::round::{self, Choice, Generations, Keys, LocalData};
 use sshastra_core::sync::state::{SyncState, STATE_FILE};
-use sshastra_core::sync::target::{FolderTarget, SyncTarget};
+use sshastra_core::sync::target::{FolderTarget, SyncTarget, SyncTargetError, WebDavTarget};
 use sshastra_core::sync::{
     Conflict, ConflictReason, ItemKey, ItemKind, Portability, Snapshot, Stamp, Store, SyncDocument,
     SyncError,
@@ -28,6 +29,7 @@ use sshastra_core::terminal::CommandHistory;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tokio::sync::mpsc;
+use zeroize::Zeroizing;
 
 use super::connections::ConnectionsState;
 use super::credentials::Vault;
@@ -49,14 +51,29 @@ const PERIOD: Duration = Duration::from_secs(15 * 60);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TargetConfig {
-    Folder { path: PathBuf },
+    Folder {
+        path: PathBuf,
+    },
+    /// A WebDAV collection; its password is in the keychain
+    /// (`CredentialKind::SyncTargetPassword`), never here.
+    #[serde(rename = "webdav")]
+    WebDav {
+        url: String,
+        username: String,
+    },
 }
 
 impl TargetConfig {
-    fn open(&self) -> Box<dyn SyncTarget> {
-        match self {
+    /// `password` is used only by targets that sign in.
+    fn open(&self, password: Option<&str>) -> Result<Box<dyn SyncTarget>, SyncTargetError> {
+        Ok(match self {
             Self::Folder { path } => Box::new(FolderTarget::new(path)),
-        }
+            Self::WebDav { url, username } => Box::new(WebDavTarget::new(url, username, password)?),
+        })
+    }
+
+    fn signs_in(&self) -> bool {
+        matches!(self, Self::WebDav { .. })
     }
 }
 
@@ -180,6 +197,8 @@ struct Session {
     keys: Option<Keys>,
     /// Answers to conflicts, used by the next round.
     choices: HashMap<ItemKey, Choice>,
+    /// The target's password; `None` until known for this run.
+    password: Option<Zeroizing<String>>,
 }
 
 pub struct SyncService {
@@ -213,6 +232,7 @@ impl SyncService {
             session: tokio::sync::Mutex::new(Session {
                 keys: None,
                 choices: HashMap::new(),
+                password: None,
             }),
             touch,
         });
@@ -294,6 +314,25 @@ impl SyncService {
         session.keys.as_mut()
     }
 
+    /// The target's saved password, if there is one.
+    async fn password<'a>(&self, session: &'a mut Session) -> Option<&'a str> {
+        if session.password.is_none() {
+            let vault = Arc::clone(&vault(&self.app).0);
+            let saved = tauri::async_runtime::spawn_blocking(move || {
+                vault.get(
+                    &CredentialKind::sync_owner(),
+                    CredentialKind::SyncTargetPassword,
+                )
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten();
+            session.password = saved.map(Zeroizing::new);
+        }
+        session.password.as_deref().map(String::as_str)
+    }
+
     async fn round(&self) {
         let settings = self.settings();
         let Some(config) = settings.active().cloned() else {
@@ -306,6 +345,25 @@ impl SyncService {
         };
         let mut session = self.session.lock().await;
         let choices = session.choices.clone();
+        let password = if config.signs_in() {
+            self.password(&mut session)
+                .await
+                .map(|p| Zeroizing::new(p.to_owned()))
+        } else {
+            None
+        };
+        let target = match config.open(password.as_deref().map(String::as_str)) {
+            Ok(target) => target,
+            Err(error) => {
+                self.update(|status| {
+                    status.phase = SyncPhase::Failed {
+                        kind: error.kind().to_owned(),
+                    };
+                    status.target = Some(config.clone());
+                });
+                return;
+            }
+        };
         let Some(keys) = self.keys(&mut session).await else {
             self.update(|status| {
                 status.phase = SyncPhase::Locked;
@@ -318,7 +376,6 @@ impl SyncService {
             status.target = Some(config.clone());
         });
         let mut state = SyncState::load(&self.state_path).unwrap_or_default();
-        let target = config.open();
         let local = AppData {
             app: self.app.clone(),
             touch: self.touch.clone(),
@@ -376,18 +433,40 @@ impl SyncService {
         Ok(())
     }
 
+    /// Keeps the target's `password` for later rounds, like the passphrase.
+    async fn remember_password(&self, password: &str) -> CommandResult<()> {
+        let vault = Arc::clone(&vault(&self.app).0);
+        if vault.can_save() {
+            let secret = password.to_owned();
+            tauri::async_runtime::spawn_blocking(move || {
+                vault.set(
+                    &CredentialKind::sync_owner(),
+                    CredentialKind::SyncTargetPassword,
+                    &secret,
+                )
+            })
+            .await
+            .map_err(std::io::Error::other)??;
+        }
+        self.session.lock().await.password = Some(Zeroizing::new(password.to_owned()));
+        Ok(())
+    }
+
     async fn forget(&self) {
         let vault = Arc::clone(&vault(&self.app).0);
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            vault.delete(
-                &CredentialKind::sync_owner(),
+            for kind in [
                 CredentialKind::SyncPassphrase,
-            )
+                CredentialKind::SyncTargetPassword,
+            ] {
+                let _ = vault.delete(&CredentialKind::sync_owner(), kind);
+            }
         })
         .await;
         let mut session = self.session.lock().await;
         session.keys = None;
         session.choices.clear();
+        session.password = None;
     }
 
     fn save_settings(&self, settings: &SyncSettings) -> CommandResult<()> {
@@ -603,8 +682,12 @@ pub async fn sync_preview(
     settings: State<'_, SettingsState>,
     target: TargetConfig,
     passphrase: Option<String>,
+    password: Option<String>,
 ) -> CommandResult<TargetPreview> {
-    let opened = target.open();
+    let password = password.map(Zeroizing::new);
+    let opened = target
+        .open(password.as_deref().map(String::as_str))
+        .map_err(|e| sync_error(e.into()))?;
     let file = opened.read().await.map_err(|e| sync_error(e.into()))?;
     let (Some(file), Some(passphrase)) = (file.as_ref(), passphrase) else {
         return Ok(TargetPreview {
@@ -633,20 +716,25 @@ pub async fn sync_preview(
 }
 
 /// Turns sync on with `target`, keeping `passphrase` (checked against the
-/// target's file by the first round), and runs the first round from an
-/// empty base.
+/// target's file by the first round) and the target's `password`, and runs
+/// the first round from an empty base.
 #[tauri::command]
 pub async fn sync_enable(
     sync: State<'_, Arc<SyncService>>,
     target: TargetConfig,
     passphrase: String,
+    password: Option<String>,
 ) -> CommandResult<()> {
     if passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
         return Err(sync_error(SyncError::PassphraseTooShort));
     }
+    let password = password.map(Zeroizing::new);
     SyncState::delete(&sync.state_path)?;
     sync.forget().await;
     sync.remember(&passphrase).await?;
+    if let (true, Some(password)) = (target.signs_in(), &password) {
+        sync.remember_password(password).await?;
+    }
     sync.save_settings(&SyncSettings {
         enabled: true,
         target: Some(target),
@@ -684,6 +772,18 @@ pub async fn sync_unlock(
     Ok(())
 }
 
+/// The target's password, after it changed or (without a keychain) after a
+/// restart; the round started at once checks it.
+#[tauri::command]
+pub async fn sync_set_password(
+    sync: State<'_, Arc<SyncService>>,
+    password: String,
+) -> CommandResult<()> {
+    sync.remember_password(&Zeroizing::new(password)).await?;
+    sync.touch.now();
+    Ok(())
+}
+
 /// Answers a conflict; the round started at once carries it out.
 #[tauri::command]
 pub async fn sync_resolve(
@@ -711,5 +811,31 @@ pub(super) fn is_sync_section(section: &str) -> bool {
 pub(super) fn touch_for_section(touch: &SyncTouch, section: &str) {
     if Portability::table().is_portable(section) {
         touch.touch();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sync_section_names_a_webdav_target() {
+        let settings: SyncSettings = serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "target": { "kind": "webdav", "url": "https://dav.example/sync", "username": "me" },
+        }))
+        .unwrap();
+        let target = settings.active().unwrap();
+        assert_eq!(
+            target,
+            &TargetConfig::WebDav {
+                url: "https://dav.example/sync".into(),
+                username: "me".into(),
+            }
+        );
+        assert!(target.signs_in());
+        assert!(target.open(Some("secret")).is_ok());
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert_eq!(saved["target"]["kind"], "webdav");
     }
 }

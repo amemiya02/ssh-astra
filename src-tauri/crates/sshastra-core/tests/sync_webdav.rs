@@ -16,9 +16,7 @@ use sshastra_core::snippets::SnippetStore;
 use sshastra_core::ssh::BoxFuture;
 use sshastra_core::sync::round::{self, Generations, Keys, LocalData};
 use sshastra_core::sync::state::SyncState;
-use sshastra_core::sync::target::{
-    Revision, SyncTarget, SyncTargetError, Versioned, WebDavTarget,
-};
+use sshastra_core::sync::target::{Revision, SyncTarget, SyncTargetError, Versioned, WebDavTarget};
 use sshastra_core::sync::{Portability, Snapshot, Stamp, SyncDocument, SyncError};
 use tempfile::TempDir;
 use tokio::sync::Notify;
@@ -77,7 +75,11 @@ async fn a_write_against_an_old_etag_is_a_conflict_and_changes_nothing() {
 #[tokio::test]
 async fn a_missing_collection_is_not_found() {
     let Some(dav) = support::webdav() else { return };
-    let gone = target(&format!("{}/gone-{}", dav.http, uuid::Uuid::new_v4().simple()));
+    let gone = target(&format!(
+        "{}/gone-{}",
+        dav.http,
+        uuid::Uuid::new_v4().simple()
+    ));
     assert!(matches!(gone.read().await, Err(SyncTargetError::NotFound)));
     assert!(matches!(
         gone.write(b"x", None).await,
