@@ -232,6 +232,7 @@ fn host_at(address: &str, port: u16, user: &str) -> Host {
         open_ssh_source: None,
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
         group_id: None,
     }
 }
@@ -721,6 +722,7 @@ async fn an_unreachable_address_is_reported() {
         open_ssh_source: None,
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
         group_id: None,
     };
     let prompter = ScriptedPrompter::new(HostKeyDecision::SaveAndTrust, &[]);
@@ -1296,6 +1298,7 @@ fn behind(name: &str, jump: &Host) -> Host {
         open_ssh_source: None,
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
         group_id: None,
     }
 }

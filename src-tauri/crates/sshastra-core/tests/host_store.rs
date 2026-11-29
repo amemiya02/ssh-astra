@@ -36,6 +36,7 @@ fn draft(name: &str) -> HostDraft {
         default_directory: None,
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
     }
 }
 
@@ -140,6 +141,7 @@ fn a_hosts_durable_terminal_choice_is_saved_and_read_back() {
             HostDraft {
                 durable_terminal: true,
                 in_terminal_downloads: Default::default(),
+                notes: String::new(),
                 ..draft("durable")
             },
         )
@@ -216,6 +218,44 @@ fn a_kept_answer_for_in_terminal_downloads_is_saved_and_changed_back_in_the_form
         ),
         Err(HostStoreError::NotFound(_))
     ));
+}
+
+#[test]
+fn notes_are_saved_trimmed_survive_restart_and_duplication_and_blank_ones_are_left_out() {
+    let (_dir, path) = store_path();
+    let mut store = HostStore::open(&path).unwrap();
+    let notes = "  Rack 4, ask Mei before rebooting.\nBackups at 02:00 \n";
+    let host = store
+        .upsert(
+            None,
+            HostDraft {
+                notes: notes.into(),
+                ..draft("web")
+            },
+        )
+        .unwrap();
+    let kept = "Rack 4, ask Mei before rebooting.\nBackups at 02:00";
+    assert_eq!(host.notes, kept);
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["hosts"][0]["notes"], kept);
+
+    let mut reopened = HostStore::open(&path).unwrap();
+    assert_eq!(reopened.get(&host.id).unwrap().notes, kept);
+    let copy = reopened.duplicate_host(&host.id, "web copy").unwrap();
+    assert_eq!(copy.notes, kept);
+
+    reopened
+        .upsert(
+            Some(host.id.clone()),
+            HostDraft {
+                notes: " \n ".into(),
+                ..draft("web")
+            },
+        )
+        .unwrap();
+    assert_eq!(reopened.get(&host.id).unwrap().notes, "");
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(file["hosts"][0].get("notes").is_none());
 }
 
 #[test]
@@ -300,7 +340,7 @@ fn a_version_4_file_is_migrated_with_no_default_directories() {
     store.upsert(None, draft("new")).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 26);
+    assert_eq!(json["version"], 27);
 }
 
 #[test]
@@ -494,7 +534,7 @@ fn the_file_is_versioned_json() {
 
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 26);
+    assert_eq!(json["version"], 27);
     assert_eq!(json["hosts"][0]["name"], "web");
     assert_eq!(json["hosts"][0]["auth"]["type"], "password");
 }

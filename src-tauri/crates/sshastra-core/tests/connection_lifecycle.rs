@@ -106,6 +106,7 @@ impl Fixture {
             open_ssh_source: None,
             durable_terminal: false,
             in_terminal_downloads: Default::default(),
+            notes: String::new(),
         };
         Self {
             manager: ConnectionManager::new(KnownHosts::new(dir.path().join("known_hosts"))),
@@ -171,6 +172,7 @@ fn draft(host: &Host) -> HostDraft {
         default_directory: None,
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
     }
 }
 
@@ -432,6 +434,7 @@ fn behind(name: &str, jump: &Host) -> Host {
         open_ssh_source: None,
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
     }
 }
 

@@ -31,7 +31,7 @@ pub use transfer::{ImportSummary, EXPORT_FORMAT};
 /// The file format version this build writes, to the store and to export
 /// files. Bump it together with a migration step in [`migrate`], which reads
 /// both.
-pub(crate) const CURRENT_VERSION: u32 = 26;
+pub(crate) const CURRENT_VERSION: u32 = 27;
 
 /// The port a Host uses when neither it nor any of its Groups sets one.
 pub const DEFAULT_PORT: u16 = 22;
@@ -336,6 +336,9 @@ pub struct Host {
         deserialize_with = "InTerminalDownloads::deserialize_saved"
     )]
     pub in_terminal_downloads: InTerminalDownloads,
+    /// The user's free-text notes, searched with the Host list. Added in version 27.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
 }
 
 /// What happens when a program on a Host offers files to download through
@@ -439,6 +442,9 @@ pub struct HostDraft {
         deserialize_with = "InTerminalDownloads::deserialize_saved"
     )]
     pub in_terminal_downloads: InTerminalDownloads,
+    /// Free-text notes; blank keeps none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
 }
 
 impl HostDraft {
@@ -497,6 +503,7 @@ impl HostDraft {
             open_ssh_source: None,
             durable_terminal: self.durable_terminal,
             in_terminal_downloads: self.in_terminal_downloads,
+            notes: self.notes.trim().to_owned(),
         })
     }
 }
@@ -1181,6 +1188,7 @@ impl HostStore {
                 default_directory: None,
                 durable_terminal: false,
                 in_terminal_downloads: Default::default(),
+                notes: String::new(),
             }
             .into_host(id)?;
             host.group_id = library.import_group_path(&entry.group_path)?;
@@ -1447,9 +1455,9 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         // v24 adds Durable Terminals, off by default.
         // v25 adds the kept answer for In-terminal downloads, ask by default.
         // v26 adds Group defaults; older Groups have none, and every older
-        // Host sets its own user and port.
+        // Host sets its own user and port. v27 adds Host notes, empty when absent.
         2 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21
-        | 22 | 23 | 24 | 25 | CURRENT_VERSION => {
+        | 22 | 23 | 24 | 25 | 26 | CURRENT_VERSION => {
             let FileV2 { groups, hosts } = serde_json::from_str(text).map_err(corrupt)?;
             Ok(Library { groups, hosts })
         }

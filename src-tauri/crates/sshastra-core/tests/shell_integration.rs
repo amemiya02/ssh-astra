@@ -116,6 +116,7 @@ impl Shell {
             open_ssh_source: None,
             durable_terminal: false,
             in_terminal_downloads: Default::default(),
+            notes: String::new(),
         };
         let mut options = RemoteTerminalOptions::for_host(&host, shell_integration);
         options.initial_cwd = initial_cwd.map(str::to_owned);

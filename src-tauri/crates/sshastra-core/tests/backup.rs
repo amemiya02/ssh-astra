@@ -47,6 +47,7 @@ fn draft(name: &str) -> HostDraft {
         default_directory: Some("/srv".into()),
         durable_terminal: true,
         in_terminal_downloads: Default::default(),
+        notes: String::new(),
     }
 }
 
