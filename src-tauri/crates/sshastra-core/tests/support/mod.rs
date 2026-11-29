@@ -82,6 +82,9 @@ pub enum Service {
     NoStreamLocal,
     /// Has no SFTP subsystem (Limited file access).
     NoSftp,
+    /// Port 22 reaches sshd only right after the knocks [`Sshd::knock_ports`]
+    /// (in that order). Tests using it must not run concurrently.
+    Knock,
 }
 
 impl Service {
@@ -100,6 +103,7 @@ impl Service {
             Service::Silent => "silent",
             Service::NoStreamLocal => "nostreamlocal",
             Service::NoSftp => "nosftp",
+            Service::Knock => "knock",
         }
     }
 }
@@ -316,6 +320,30 @@ fn services_started() -> bool {
         return false;
     }
     true
+}
+
+impl Sshd {
+    /// The `knock` service's sequence as published on this machine: TCP,
+    /// UDP, TCP, in the order it must be knocked.
+    pub fn knock_ports(&self) -> [(u16, &'static str); 3] {
+        let published = |port: u16, protocol: &'static str| {
+            let text = compose(&[
+                "port",
+                "--protocol",
+                protocol,
+                self.service.name(),
+                &port.to_string(),
+            ])
+            .unwrap_or_else(|e| panic!("no published port for knock:{port}/{protocol}: {e}"));
+            let (_, port) = text.trim().rsplit_once(':').unwrap();
+            (port.parse().unwrap(), protocol)
+        };
+        [
+            published(7001, "tcp"),
+            published(7002, "udp"),
+            published(7003, "tcp"),
+        ]
+    }
 }
 
 fn published_port(service: &str, port: u16) -> (String, u16) {

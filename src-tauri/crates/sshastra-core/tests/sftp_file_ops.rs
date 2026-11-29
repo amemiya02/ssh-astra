@@ -68,6 +68,7 @@ async fn connect(sshd: &Sshd) -> (Arc<Connection>, tempfile::TempDir) {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
     };
     let connection = manager

@@ -418,6 +418,8 @@ impl From<ConnectError> for CommandError {
             TooManyAgentKeys { host, agent_keys } => Self::new("tooManyAgentKeys", &err)
                 .with_details(json!({ "hostId": host, "agentKeys": agent_keys })),
             Protocol(_) => Self::new("protocol", &err),
+            PortKnockFailed { .. } => Self::new("portKnockFailed", &err),
+            PortKnockClosed { .. } => Self::new("portKnockClosed", &err),
             JumpHost { .. } => unreachable!("unwrapped above"),
         }
     }
@@ -453,6 +455,27 @@ mod tests {
         assert_eq!(json["kind"], "remoteRefused");
         assert_eq!(json["details"]["address"], "localhost");
         assert_eq!(json["details"]["port"], 9000);
+    }
+
+    #[test]
+    fn port_knocking_failures_have_their_own_kinds() {
+        for (err, kind) in [
+            (
+                ConnectError::PortKnockFailed {
+                    reason: "port 7001: network is unreachable".into(),
+                },
+                "portKnockFailed",
+            ),
+            (
+                ConnectError::PortKnockClosed {
+                    reason: "SSH error: eof".into(),
+                },
+                "portKnockClosed",
+            ),
+        ] {
+            let json = serde_json::to_value(CommandError::from(err)).unwrap();
+            assert_eq!(json["kind"], kind);
+        }
     }
 
     #[test]

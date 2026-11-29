@@ -280,6 +280,7 @@ fn test_host(sshd: &Sshd, user: &str) -> Host {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
     }
 }

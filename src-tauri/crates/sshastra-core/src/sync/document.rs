@@ -53,6 +53,7 @@ pub const PORTABLE_HOST_FIELDS: &[&str] = &[
     "durableTerminal",
     "notes",
     "elevatedFiles",
+    "portKnock",
     "terminalDirectory",
     "terminalType",
     "environment",
@@ -619,6 +620,13 @@ mod tests {
             in_terminal_downloads: InTerminalDownloads::Accept,
             notes: "Rack 4".into(),
             elevated_files: true,
+            port_knock: Some(crate::hosts::PortKnock {
+                ports: vec![crate::hosts::KnockPort {
+                    port: 7000,
+                    protocol: crate::hosts::KnockProtocol::Udp,
+                }],
+                delay_ms: 100,
+            }),
             terminal: HostTerminalOptions {
                 terminal_directory: Some(TerminalDirectory::FilePanel),
                 terminal_type: Some("vt100".into()),

@@ -38,6 +38,7 @@ fn draft(name: &str) -> HostDraft {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
     }
 }
@@ -145,6 +146,7 @@ fn a_hosts_durable_terminal_choice_is_saved_and_read_back() {
                 in_terminal_downloads: Default::default(),
                 notes: String::new(),
                 elevated_files: false,
+                port_knock: None,
                 terminal: Default::default(),
                 ..draft("durable")
             },
@@ -344,7 +346,7 @@ fn a_version_4_file_is_migrated_with_no_default_directories() {
     store.upsert(None, draft("new")).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 32);
+    assert_eq!(json["version"], 33);
 }
 
 #[test]
@@ -538,7 +540,7 @@ fn the_file_is_versioned_json() {
 
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 32);
+    assert_eq!(json["version"], 33);
     assert_eq!(json["hosts"][0]["name"], "web");
     assert_eq!(json["hosts"][0]["auth"]["type"], "password");
 }

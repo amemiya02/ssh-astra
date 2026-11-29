@@ -21,6 +21,7 @@ mod batch;
 mod bookmarks;
 mod import_preview;
 mod open_ssh;
+mod port_knock;
 mod synced;
 mod terminal_options;
 mod transfer;
@@ -30,6 +31,10 @@ pub use import_preview::{
     numbered_name, CandidateStatus, ImportCandidate, ImportChoices, ImportPreview, NameClash,
 };
 pub use open_ssh::{diff_open_ssh, OpenSshDiff, OpenSshReadReport, OpenSshSource};
+pub use port_knock::{
+    KnockPort, KnockProtocol, PortKnock, DEFAULT_KNOCK_DELAY_MS, MAX_KNOCK_DELAY_MS,
+    MAX_KNOCK_PORTS,
+};
 pub(crate) use synced::decode_synced;
 pub use terminal_options::{
     AltKey, EnvironmentVariable, HostTerminalOptions, TerminalDirectory, MAX_ENVIRONMENT_VARIABLES,
@@ -40,7 +45,7 @@ pub use transfer::{ImportSummary, EXPORT_FORMAT};
 /// The file format version this build writes, to the store and to export
 /// files. Bump it together with a migration step in [`migrate`], which reads
 /// both.
-pub(crate) const CURRENT_VERSION: u32 = 32;
+pub(crate) const CURRENT_VERSION: u32 = 33;
 
 /// The port a Host uses when neither it nor any of its Groups sets one.
 pub const DEFAULT_PORT: u16 = 22;
@@ -355,6 +360,11 @@ pub struct Host {
     /// itself: `sudo` on the Host decides. Added in version 28.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub elevated_files: bool,
+    /// Ports knocked on, in order, before this computer opens the SSH
+    /// connection to the Host (only when it is the first hop, dialled
+    /// directly, without a proxy). Added in version 33.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_knock: Option<PortKnock>,
     /// The Host's own Terminal options: start directory, `TERM`,
     /// environment variables, Delete and Alt keys (version 31), idle
     /// keepalive (version 32).
@@ -471,6 +481,9 @@ pub struct HostDraft {
     /// File panels open with Elevated file access.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub elevated_files: bool,
+    /// Ports knocked on before connecting; absent or empty knocks on none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_knock: Option<PortKnock>,
     /// The Host's own Terminal options.
     #[serde(flatten)]
     pub terminal: HostTerminalOptions,
@@ -534,6 +547,7 @@ impl HostDraft {
             in_terminal_downloads: self.in_terminal_downloads,
             notes: self.notes.trim().to_owned(),
             elevated_files: self.elevated_files,
+            port_knock: PortKnock::normalize(self.port_knock)?,
             terminal: self.terminal.normalize()?,
         })
     }
@@ -1282,6 +1296,7 @@ impl HostStore {
                 in_terminal_downloads: Default::default(),
                 notes: String::new(),
                 elevated_files: false,
+                port_knock: None,
                 terminal: Default::default(),
             }
             .into_host(id)?;
@@ -1576,8 +1591,8 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
             Ok(Library { groups, hosts })
         }
         // v31 adds the Host's own Terminal options, unset by default; v32
-        // idle keepalive, off by default.
-        30 | 31 | CURRENT_VERSION => {
+        // idle keepalive, off by default; v33 port knocking, none by default.
+        30..=32 | CURRENT_VERSION => {
             let FileV2 { groups, hosts } = serde_json::from_str(text).map_err(corrupt)?;
             Ok(Library { groups, hosts })
         }
@@ -1651,6 +1666,10 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         if version < 32 {
             host.terminal.idle_keepalive_seconds = None;
         }
+        if version < 33 {
+            host.port_knock = None;
+        }
+        PortKnock::retain_valid(&mut host.port_knock);
         host.terminal.retain_valid();
         host.tags = normalize_tags(&host.tags);
         host.post_login_commands =
