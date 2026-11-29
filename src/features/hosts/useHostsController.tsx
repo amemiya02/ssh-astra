@@ -24,6 +24,7 @@ import { emptyHostSelection, type HostSelection } from "./host-selection";
 import { maxHostTags } from "./host-tags";
 import { importReportSummary } from "./importReportSummary";
 import { hostsStore, useHosts } from "./hostsStore";
+import type { HostEditorFocus } from "./hostForm";
 import { groupHosts } from "./hostTree";
 
 /** Opening a Host's Terminal, SFTP and Port forwards is the workspace's business, not the controller's. */
@@ -79,6 +80,12 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
   const hostSelection = "groupId" in selection ? emptyHostSelection : selection;
   /** The Host editor: "new", a Host being edited, or closed. */
   const [editing, setEditing] = useState<Host | "new" | null>(null);
+  // Where the editor opens (a connect error's "Choose a key"); reset with each edit.
+  const [editFocus, setEditFocus] = useState<HostEditorFocus>();
+  const closeEditor = () => {
+    setEditing(null);
+    setEditFocus(undefined);
+  };
   /** What a new Host starts from: a pasted `ssh` command. */
   const [seed, setSeed] = useState<SshCommandHost | undefined>();
   const [removing, setRemoving] = useState<Removal | null>(null);
@@ -249,7 +256,10 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
     isHeld: (host) => held.includes(host.id) || connecting.includes(host.id),
     durableTerminals: (host) => setDurableDialog({ kind: "terminals", host }),
     clearAppFiles: (host) => setDurableDialog({ kind: "files", host }),
-    edit: (host) => setEditing(host),
+    edit: (host, focus) => {
+      setEditFocus(focus);
+      setEditing(host);
+    },
     duplicate: async (host) => {
       const copy = await attempt(() => store().duplicateHost(host.id, t("hosts.copyName", { name: host.name })));
       if (copy) {
@@ -329,7 +339,7 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
 
   const dialogs = (
     <>
-      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
+      <Dialog open={editing !== null} onOpenChange={(open) => !open && closeEditor()}>
         {editing !== null && (
           <HostFormDialogContent
             host={editing === "new" ? undefined : tree.hosts.find((host) => host.id === editing.id) ?? editing}
@@ -342,11 +352,12 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
             testConnection={testHostConnection}
             redetectOs={redetectHostOs}
             durableSupport={durableTerminalSupport}
-            onCancel={() => setEditing(null)}
+            focus={editing === "new" ? undefined : editFocus}
+            onCancel={closeEditor}
             onSaved={(host) => {
               if (temporary) onTemporaryHostSaved(host);
               selectOneHost(host.id);
-              setEditing(null);
+              closeEditor();
             }}
           />
         )}

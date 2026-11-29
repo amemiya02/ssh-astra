@@ -288,6 +288,11 @@ export function editHosts(ids: readonly HostId[], edit: HostBatchEdit): Promise<
   }
 }
 
+/** Offers legacy algorithms to saved Host `id` from its next connect (the `noCommonAlgorithm` fix). */
+export function allowLegacyAlgorithms(id: HostId): Promise<Host> {
+  return invoke<Host>("host_allow_legacy_algorithms", { id });
+}
+
 /** Saves a copy of a Host as `name`, right after the original in its Group. */
 export function duplicateHost(id: HostId, name: string): Promise<Host> {
   return invoke<Host>("host_duplicate", { id, name });

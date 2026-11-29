@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { CommandError, ConnectProgress } from "@/lib/ipc/connect";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
 import type { Host, HostId } from "@/lib/ipc/hosts";
-import { ConnectErrorPanel } from "./ConnectErrorPanel";
+import { ConnectErrorPanel, type ConnectErrorFixes } from "./ConnectErrorPanel";
 import { ConnectionDetailsButton } from "./ConnectionDetailsButton";
 
 type Stage = ConnectProgress["stage"];
@@ -111,9 +111,11 @@ interface Props {
   details?(): string;
   /** Addresses an error may name besides saved Hosts' (`ConnectErrorPanel`), e.g. a Temporary Host's. */
   addresses?: readonly string[];
+  /** What the error can offer to do about itself (`ConnectErrorPanel`). */
+  fixes?: ConnectErrorFixes;
 }
 
-export function ConnectionView({ host, steps, error, onRetry, onEditHost, onClose, details, addresses }: Props) {
+export function ConnectionView({ host, steps, error, onRetry, onEditHost, onClose, details, addresses, fixes }: Props) {
   const { t } = useTranslation();
   return (
     <div className="bg-surface absolute inset-0 overflow-auto px-4 py-5 sm:px-6">
@@ -124,7 +126,7 @@ export function ConnectionView({ host, steps, error, onRetry, onEditHost, onClos
         {error && (
           <>
             <div className="[&>*]:m-0">
-              <ConnectErrorPanel error={error} addresses={addresses} />
+              <ConnectErrorPanel error={error} addresses={addresses} fixes={fixes} />
             </div>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={onRetry}>{t("connect.progress.retry")}</Button>

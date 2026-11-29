@@ -17,6 +17,7 @@ import { RemoteTerminalView } from "@/features/terminal/RemoteTerminalView";
 import { TmuxPaneView } from "@/features/tmux/TmuxPaneView";
 import type { TmuxWorkspaceChange } from "@/features/tmux/tmux-view";
 import { useTmuxArea } from "@/features/tmux/use-tmux-area";
+import type { HostEditorFocus } from "@/features/hosts/hostForm";
 import type { Host, QuickConnectTarget } from "@/lib/ipc/hosts";
 import type { DurableTerminalRef, TerminalId } from "@/lib/ipc/terminal";
 import { cn } from "@/lib/utils";
@@ -56,7 +57,7 @@ interface TabPanelsProps {
   onFocusPane(paneId: string): void;
   onSplitPane(paneId: string, orientation: SplitOrientation): void;
   onClosePane(paneId: string): void;
-  onEditHost(host: Host): void;
+  onEditHost(host: Host, focus?: HostEditorFocus): void;
   /** Quick connect to an address a Terminal offers (an IP address in its output). */
   onQuickConnect?(target: QuickConnectTarget): void;
   onConnectRestoredPane(paneId: string): void;
@@ -472,7 +473,7 @@ function PaneContent({
           tmuxSession={pane.tmuxSession}
           savedHostTerminal={pane.savedHostTerminal}
           onClose={() => onClosePane(pane.id)}
-          onEditHost={() => onEditHost(pane.host)}
+          onEditHost={(host = pane.host, focus) => onEditHost(host, focus)}
           active={active}
           visible={visible}
           showPrompts={active || autoConnect}

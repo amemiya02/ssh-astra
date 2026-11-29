@@ -220,3 +220,6 @@ export function parseHostForm(
   if (notes) draft.notes = notes;
   return { ok: true, draft };
 }
+
+/** Where the Host editor opens: `"key"` picks key sign-in with only that key offered, at the key file (a connect error's "Choose a key"). */
+export type HostEditorFocus = "key";

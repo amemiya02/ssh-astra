@@ -989,6 +989,14 @@ impl HostStore {
         self.save(library)
     }
 
+    /// Offers legacy algorithms to Host `id` from its next connect: the fix
+    /// a negotiation failure offers (`ConnectError::NoCommonAlgorithm`).
+    pub fn allow_legacy_algorithms(&mut self, id: &HostId) -> Result<(), HostStoreError> {
+        let mut library = self.library.clone();
+        library.host_mut(id)?.allow_legacy_algorithms = true;
+        self.save(library)
+    }
+
     /// The hops to reach Host `id`, each resolved: its outermost Jump host
     /// first, the Host itself last (just `[host]` without a Jump host). A hop
     /// with no user, neither its own nor from a Group, is `Invalid("user")`.

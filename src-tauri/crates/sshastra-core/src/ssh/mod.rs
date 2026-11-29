@@ -22,6 +22,7 @@
 //! reconnects and starts a new shell.
 
 mod agent_forward;
+mod algorithms;
 mod auth;
 pub mod durable;
 mod elevated;
@@ -41,6 +42,7 @@ mod remote_listen;
 mod remote_terminal;
 mod shell;
 
+pub use algorithms::AlgorithmKind;
 pub use auth::Agent;
 pub use elevated::Visudo;
 pub(crate) use exec::ExecChannel;
@@ -71,8 +73,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use russh::client::{self, Handle};
-use russh::keys::{Algorithm, PublicKeyOrCertificate};
-use russh::{cipher, kex, Preferred};
+use russh::keys::PublicKeyOrCertificate;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
@@ -345,6 +346,22 @@ pub enum ConnectError {
     SshLinkTargetChanged,
     #[error("cancelled")]
     Cancelled,
+    /// The server shares no `kind` algorithm with Host `host` (which may
+    /// be a Jump host on the way). `legacy_fix`: allowing legacy
+    /// algorithms on that Host would give one.
+    #[error("the server offers no {kind} algorithm this Host uses (it offers: {})", offered.join(", "))]
+    NoCommonAlgorithm {
+        host: HostId,
+        kind: AlgorithmKind,
+        offered: Vec<String>,
+        legacy_fix: bool,
+    },
+    /// The server ended the Connection during authentication after the
+    /// app offered `agent_keys` (more than two) keys from ssh-agent: it
+    /// counts each as a try (OpenSSH's `MaxAuthTries`). Choosing one key
+    /// for Host `host` avoids it.
+    #[error("the server disconnected after too many authentication tries: ssh-agent offered {agent_keys} keys")]
+    TooManyAgentKeys { host: HostId, agent_keys: usize },
     #[error("SSH error: {0}")]
     Protocol(String),
     /// A hop before the target failed: `name` is that Jump host's name.
@@ -386,6 +403,8 @@ impl ConnectError {
             Self::NoSupportedMethod { .. } => "noSupportedMethod",
             Self::SshLinkTargetChanged => "sshLinkTargetChanged",
             Self::Cancelled => "cancelled",
+            Self::NoCommonAlgorithm { .. } => "noCommonAlgorithm",
+            Self::TooManyAgentKeys { .. } => "tooManyAgentKeys",
             Self::Protocol(_) => "protocol",
             Self::JumpHost { source, .. } => source.log_kind(),
         }
@@ -573,28 +592,7 @@ impl ConnectionManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner()),
         };
-        let mut preferred = Preferred::default();
-        let legacy_host_key = Algorithm::Rsa { hash: None };
-        // Russh includes ssh-rsa (RSA/SHA-1) by default. Reserve it for
-        // explicitly opted-in Hosts, after RSA/SHA-2 and other modern keys.
-        preferred.key.to_mut().retain(|key| *key != legacy_host_key);
-        if host.allow_legacy_algorithms {
-            // SSH picks the first mutual algorithm in the client's list.
-            preferred.key.to_mut().push(legacy_host_key);
-            preferred.kex.to_mut().extend([
-                kex::ECDH_SHA2_NISTP256,
-                kex::ECDH_SHA2_NISTP384,
-                kex::ECDH_SHA2_NISTP521,
-                kex::DH_G14_SHA1,
-                kex::DH_GEX_SHA1,
-                kex::DH_G1_SHA1,
-            ]);
-            preferred.cipher.to_mut().extend([
-                cipher::AES_256_CBC,
-                cipher::AES_192_CBC,
-                cipher::AES_128_CBC,
-            ]);
-        }
+        let preferred = algorithms::preferred(host.allow_legacy_algorithms);
         Arc::new(client::Config {
             preferred,
             keepalive_interval,
@@ -1106,7 +1104,9 @@ impl ConnectionManager {
             .await
             .map_err(|error| {
                 let recorded = failure.lock().ok().and_then(|mut f| f.take());
-                recorded.unwrap_or_else(|| error.into())
+                recorded
+                    .or_else(|| algorithms::no_common_algorithm(host, &error))
+                    .unwrap_or_else(|| error.into())
             });
         log_hop(&host.id, "handshake", &handshake);
         let mut handle = host_key.finish(handshake)?;
@@ -1123,6 +1123,7 @@ impl ConnectionManager {
                 agent: &agent,
                 home_dir: self.home_dir.as_deref(),
                 vault: &vault,
+                parting: &parting,
             },
             prompter.as_ref(),
             deadline,

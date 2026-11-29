@@ -74,6 +74,25 @@ const field = (name: string) =>
   [...document.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')].find((label) => label.textContent === name)!.control!;
 
 describe("Host editor", () => {
+  it("opens at the key with only that key offered when asked to choose a key", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ focus: "key", save });
+
+    const keyFile = field("Private key file") as HTMLInputElement;
+    expect(document.activeElement).toBe(keyFile);
+    expect((field("Identities only") as HTMLButtonElement).getAttribute("aria-checked")).toBe("true");
+    act(() => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setValue.call(keyFile, "~/.ssh/work");
+      keyFile.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save").click());
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ auth: { type: "key", identityFile: "~/.ssh/work" }, identitiesOnly: true }),
+      host.id,
+    );
+  });
+
   it("requests OS re-detection for the saved Host without saving edits", async () => {
     const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
     const redetectOs = vi.fn(async () => {});
