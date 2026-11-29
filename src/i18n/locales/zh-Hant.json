@@ -1421,6 +1421,36 @@
       "dismiss": "關閉",
       "elevated": "以 sudo 開啟的 File panel 不能自動上傳。",
       "startFailed": "無法開啟自動上傳：{{message}}"
+    },
+    "propertiesAction": "內容…",
+    "properties": {
+      "title": "「{{name}}」的內容",
+      "description": "此項目在 Host 上的詳細資訊。",
+      "location": "所在資料夾",
+      "kind": "類型",
+      "kinds": {
+        "file": "檔案",
+        "dir": "資料夾",
+        "symlink": "符號連結",
+        "other": "其他"
+      },
+      "size": "大小",
+      "bytes": "{{size}}（{{bytes}} 位元組）",
+      "modified": "修改時間",
+      "permissions": "權限",
+      "owner": "擁有者",
+      "group": "群組",
+      "named": "{{name}}（{{id}}）",
+      "freeSpace": "可用空間",
+      "freeOf": "{{total}} 中可用 {{free}}",
+      "unknown": "未知",
+      "loading": "正在讀取…",
+      "calculate": "計算",
+      "sha256": "SHA-256",
+      "checksumCalculating": "正在計算 SHA-256…",
+      "checksumCancel": "取消計算 SHA-256",
+      "checksumCopy": "複製 SHA-256",
+      "close": "關閉"
     }
   },
   "transfers": {

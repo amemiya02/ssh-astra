@@ -19,6 +19,7 @@ import {
   FilePen,
   FilePlay,
   FilePlus,
+  Info,
   FileSymlink,
   FileText,
   Folder,
@@ -946,7 +947,7 @@ function FileTable({
                             canExtract={names.length === 1 && isFileLike(entry) && archiveFolderName(entry.name) !== null}
                             onOperation={(kind) => {
                               if (kind === "rename") beginRename(entry.name, index);
-                              else if (kind === "permissions") onOperation({ kind, entry, directory: path });
+                              else if (kind === "permissions" || kind === "properties") onOperation({ kind, entry, directory: path });
                               else if (kind === "newFolder" || kind === "newFile") onOperation({ kind });
                               else if (kind === "compress") onOperation({ kind, directory: path, names });
                               else if (kind === "extract") onOperation({ kind, directory: path, archive: entry.name });
@@ -1326,6 +1327,12 @@ function FileRow({
           <ContextMenuItem onSelect={() => onOperation("symlink")}>
             <Link2 />
             {t("files.symlink.action")}
+          </ContextMenuItem>
+        )}
+        {exchange?.side !== "local" && (
+          <ContextMenuItem onSelect={() => onOperation("properties")}>
+            <Info />
+            {t("files.propertiesAction")}
           </ContextMenuItem>
         )}
         <ContextMenuItem onSelect={() => onOperation("newFile")}>

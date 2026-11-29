@@ -1421,6 +1421,36 @@
       "dismiss": "关闭",
       "elevated": "用 sudo 打开的 File panel 不能自动上传。",
       "startFailed": "无法开启自动上传：{{message}}"
+    },
+    "propertiesAction": "属性…",
+    "properties": {
+      "title": "“{{name}}”的属性",
+      "description": "此项在 Host 上的详细信息。",
+      "location": "所在文件夹",
+      "kind": "类型",
+      "kinds": {
+        "file": "文件",
+        "dir": "文件夹",
+        "symlink": "符号链接",
+        "other": "其他"
+      },
+      "size": "大小",
+      "bytes": "{{size}}（{{bytes}} 字节）",
+      "modified": "修改时间",
+      "permissions": "权限",
+      "owner": "属主",
+      "group": "属组",
+      "named": "{{name}}（{{id}}）",
+      "freeSpace": "剩余空间",
+      "freeOf": "{{total}} 中剩余 {{free}}",
+      "unknown": "未知",
+      "loading": "正在读取…",
+      "calculate": "计算",
+      "sha256": "SHA-256",
+      "checksumCalculating": "正在计算 SHA-256…",
+      "checksumCancel": "取消计算 SHA-256",
+      "checksumCopy": "复制 SHA-256",
+      "close": "关闭"
     }
   },
   "transfers": {

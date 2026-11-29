@@ -250,6 +250,36 @@ export function folderSize(id: FsId, path: string, signal: AbortSignal): Promise
   return scanFiles("files_folder_size", id, { path }, signal);
 }
 
+/** Mirrors `sshastra_core::files::FileChecksum`: `computedBy` says whether the Host worked it out or the file was read here. */
+export interface FileChecksum {
+  sha256: string;
+  computedBy: "host" | "thisComputer";
+}
+
+/** A file's SHA-256, by the Host where it can, else read through this computer. An aborted scan returns `null`. */
+export function fileChecksum(id: FsId, path: string, signal: AbortSignal): Promise<FileChecksum | null> {
+  return scanFiles("files_checksum", id, { path }, signal);
+}
+
+/** Mirrors `sshastra_core::files::DiskSpace`, in bytes. */
+export interface DiskSpace {
+  total: number;
+  /** Free for the login user. */
+  available: number;
+}
+
+/** Mirrors the app's `FileProperties`: each `null` when the server cannot say. */
+export interface FileProperties {
+  owner: string | null;
+  group: string | null;
+  disk: DiskSpace | null;
+}
+
+/** The names of `uid` / `gid` on the Host and the free space of the file system holding `path`. */
+export function fileProperties(id: FsId, path: string, uid: number | null, gid: number | null): Promise<FileProperties> {
+  return invoke<FileProperties>("files_properties", { id, path, uid, gid });
+}
+
 /** Searches descendant names on SFTP. An aborted scan returns `null`. */
 export function searchNames(
   id: FsId, path: string, query: string, mode: NameSearchMode, signal: AbortSignal,

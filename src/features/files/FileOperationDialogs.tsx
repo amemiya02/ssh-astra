@@ -17,6 +17,7 @@ import type { FileEntry, PermissionChange } from "@/lib/ipc/files";
 import type { FileBrowserStore } from "./fileBrowsers";
 import type { MoveFailure } from "./fileBrowserStore";
 import { ElevatedNote } from "./elevated";
+import { FilePropertiesDialog } from "./FilePropertiesDialog";
 import { useElevatedHost } from "./elevated-host";
 import { operationErrorText } from "./fileErrors";
 import { archiveFolderName, nameProblem, octalMode, parseOctalMode } from "./fileList";
@@ -29,7 +30,8 @@ export type FileOperation =
   | { kind: "extract"; directory: string; archive: string }
   | { kind: "delete"; names: string[] }
   | { kind: "symlink"; target: string; name: string }
-  | { kind: "permissions"; entry: FileEntry; directory: string };
+  | { kind: "permissions"; entry: FileEntry; directory: string }
+  | { kind: "properties"; entry: FileEntry; directory: string };
 
 /** The dialog for `operation`, run on `store`; closes itself once the operation succeeds. */
 export function FileOperationDialog({
@@ -93,6 +95,8 @@ export function FileOperationDialog({
       );
     case "delete":
       return <DeleteDialog store={store} names={operation.names} onClose={onClose} />;
+    case "properties":
+      return <FilePropertiesDialog store={store} entry={operation.entry} directory={operation.directory} onClose={onClose} />;
     case "permissions":
       return (
         <PermissionsDialog

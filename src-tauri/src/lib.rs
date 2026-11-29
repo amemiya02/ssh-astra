@@ -496,6 +496,8 @@ pub fn run() {
             commands::files::files_extract_archive,
             commands::files::files_count,
             commands::files::files_folder_size,
+            commands::files::files_checksum,
+            commands::files::files_properties,
             commands::files::files_search_names,
             commands::files::files_capabilities,
             commands::files::files_environment_variable,
