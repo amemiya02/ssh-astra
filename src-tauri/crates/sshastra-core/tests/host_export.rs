@@ -287,6 +287,23 @@ fn exports_and_imports_an_http_forward_with_its_listening_end_and_auto_start() {
 }
 
 #[test]
+fn an_automatic_port_travels_as_port_zero_and_stays_automatic() {
+    let (source_dir, mut source) = store();
+    let web = source.upsert(None, draft("web")).unwrap();
+    let saved = source.save_forward(&web.id, None, local(0)).unwrap();
+    let file = source_dir.path().join("export.json");
+    source.export_to(&file).unwrap();
+    let exported: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(exported["hosts"][0]["forwards"][0]["bindPort"], 0);
+
+    let (target_dir, mut target) = store();
+    target.import_from(&file).unwrap();
+    let reopened = HostStore::open(target_dir.path().join("hosts.json")).unwrap();
+    assert_eq!(reopened.list()[0].forwards[0].kind, saved.kind);
+}
+
+#[test]
 fn exporting_then_importing_into_an_empty_store_gives_the_same_host_list() {
     let (_a, source) = populated();
     let file = source.export();

@@ -16,6 +16,7 @@ export type ForwardKind =
       type: "local";
       /** Where it listens on this machine; 127.0.0.1 unless the user chose otherwise. */
       bindAddress: string;
+      /** 0 for an automatic port, chosen each time it starts. */
       bindPort: number;
       remoteHost: string;
       remotePort: number;
@@ -25,6 +26,7 @@ export type ForwardKind =
       type: "remote";
       /** Where the server listens; "localhost" (its loopback only) unless the user chose otherwise. */
       bindAddress: string;
+      /** 0 for an automatic port, which the server chooses each time it starts. */
       bindPort: number;
       localHost: string;
       localPort: number;
@@ -54,8 +56,11 @@ export type ForwardDraft = {
 /** A saved Port forward rule on a Host (`sshastra_core::forward::PortForward`). */
 export type PortForward = { id: ForwardId } & ForwardDraft;
 
-/** A rule's state (`sshastra_core::forward::ForwardStatus`). */
-export type ForwardStatus = { state: "stopped" } | { state: "running" } | { state: "failed"; reason: string };
+/**
+ * A rule's state (`sshastra_core::forward::ForwardStatus`). A running rule says the port it
+ * listens on: its own, or the one chosen for an automatic port (`bindPort` 0).
+ */
+export type ForwardStatus = { state: "stopped" } | { state: "running"; port: number } | { state: "failed"; reason: string };
 
 /** A rule's state changed (`sshastra_core::forward::ForwardEvent`). */
 export interface ForwardEvent {

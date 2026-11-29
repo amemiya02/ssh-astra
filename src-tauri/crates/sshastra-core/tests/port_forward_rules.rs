@@ -142,13 +142,12 @@ fn a_duplicated_host_gets_copies_of_the_forwards_under_new_ids() {
 }
 
 #[test]
-fn a_rule_needs_a_local_port_a_remote_host_and_a_remote_port() {
+fn a_rule_needs_a_remote_host_and_a_remote_port() {
     let (_dir, path) = store_path();
     let mut store = HostStore::open(&path).unwrap();
     let host = store.upsert(None, draft("db")).unwrap();
 
     for (bad, field) in [
-        (local(0, "web", 80), "bindPort"),
         (local(8080, "  ", 80), "remoteHost"),
         (local(8080, "web", 0), "remotePort"),
     ] {
@@ -330,16 +329,47 @@ fn remote_and_dynamic_rules_name_their_invalid_field() {
     let host = store.upsert(None, draft("db")).unwrap();
 
     for (bad, field) in [
-        (remote(0, "127.0.0.1", 80), "bindPort"),
         (remote(9000, " ", 80), "localHost"),
         (remote(9000, "127.0.0.1", 0), "localPort"),
-        (dynamic(0), "bindPort"),
     ] {
         match store.save_forward(&host.id, None, bad) {
             Err(HostStoreError::Invalid(f)) => assert_eq!(f, field),
             other => panic!("expected Invalid({field}), got {other:?}"),
         }
     }
+}
+
+#[test]
+fn a_listening_port_of_zero_is_saved_as_an_automatic_port_for_every_kind() {
+    let (_dir, path) = store_path();
+    let mut store = HostStore::open(&path).unwrap();
+    let host = store.upsert(None, draft("db")).unwrap();
+    let http = ForwardDraft {
+        label: String::new(),
+        auto_start: false,
+        kind: ForwardKind::Http {
+            bind_address: String::new(),
+            bind_port: 0,
+        },
+    };
+
+    for rule in [
+        local(0, "web", 80),
+        remote(0, "127.0.0.1", 80),
+        dynamic(0),
+        http,
+    ] {
+        let saved = store.save_forward(&host.id, None, rule).unwrap();
+        let (ForwardKind::Local { bind_port, .. }
+        | ForwardKind::Remote { bind_port, .. }
+        | ForwardKind::Dynamic { bind_port, .. }
+        | ForwardKind::Http { bind_port, .. }) = saved.kind;
+        assert_eq!(bind_port, 0);
+    }
+
+    let reopened = HostStore::open(&path).unwrap();
+    assert_eq!(reopened.get(&host.id).unwrap().forwards.len(), 4);
+    assert_eq!(stored_rule(&path)["bindPort"], 0);
 }
 
 #[test]

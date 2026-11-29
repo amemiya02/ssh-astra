@@ -217,13 +217,17 @@ fn port(value: Option<&Value>) -> Result<u16, ImportProblem> {
 }
 
 fn port_number(value: &Value) -> Option<u16> {
+    any_port_number(value).filter(|&port| port != 0)
+}
+
+/// A port number, 0 included.
+fn any_port_number(value: &Value) -> Option<u16> {
     let port = match value {
         Value::Number(number) => number.as_u64(),
         Value::String(text) => text.trim().parse().ok(),
         _ => None,
     };
     port.and_then(|port| u16::try_from(port).ok())
-        .filter(|&port| port != 0)
 }
 
 /// The tunnels electerm opens with the session, as Port forwards started
@@ -253,6 +257,7 @@ fn tunnels(value: Option<&Value>) -> (Vec<ForwardDraft>, bool) {
 
 /// `forwardLocalToRemote` is `ssh -L`, `forwardRemoteToLocal` `ssh -R` and
 /// `dynamicForward` `ssh -D`; electerm leaves a blank address at 127.0.0.1.
+/// A listening port of 0 lets this machine (or the server) choose.
 fn tunnel_kind(tunnel: &Map<String, Value>) -> Option<ForwardKind> {
     let address = |key| match tunnel.get(key) {
         None | Some(Value::Null) => Some("127.0.0.1".to_owned()),
@@ -260,17 +265,22 @@ fn tunnel_kind(tunnel: &Map<String, Value>) -> Option<ForwardKind> {
         Some(Value::String(text)) => valid_label(text.trim()).then(|| text.trim().to_owned()),
         Some(_) => None,
     };
-    let port = |key| tunnel.get(key).and_then(port_number);
-    let local = || Some((address("sshTunnelLocalHost")?, port("sshTunnelLocalPort")?));
-    let remote = || {
-        Some((
-            address("sshTunnelRemoteHost")?,
-            port("sshTunnelRemotePort")?,
-        ))
+    // The listening end may be 0, an automatic port; a target never is.
+    let end = |host, port_key, listening: bool| {
+        let port = tunnel.get(port_key)?;
+        let port = if listening {
+            any_port_number(port)
+        } else {
+            port_number(port)
+        };
+        Some((address(host)?, port?))
     };
+    let local = |listening| end("sshTunnelLocalHost", "sshTunnelLocalPort", listening);
+    let remote = |listening| end("sshTunnelRemoteHost", "sshTunnelRemotePort", listening);
     Some(match tunnel.get("sshTunnel")?.as_str()? {
         "forwardLocalToRemote" => {
-            let ((bind_address, bind_port), (remote_host, remote_port)) = (local()?, remote()?);
+            let ((bind_address, bind_port), (remote_host, remote_port)) =
+                (local(true)?, remote(false)?);
             ForwardKind::Local {
                 bind_address,
                 bind_port,
@@ -279,7 +289,8 @@ fn tunnel_kind(tunnel: &Map<String, Value>) -> Option<ForwardKind> {
             }
         }
         "forwardRemoteToLocal" => {
-            let ((bind_address, bind_port), (local_host, local_port)) = (remote()?, local()?);
+            let ((bind_address, bind_port), (local_host, local_port)) =
+                (remote(true)?, local(false)?);
             ForwardKind::Remote {
                 bind_address,
                 bind_port,
@@ -288,7 +299,7 @@ fn tunnel_kind(tunnel: &Map<String, Value>) -> Option<ForwardKind> {
             }
         }
         "dynamicForward" => {
-            let (bind_address, bind_port) = local()?;
+            let (bind_address, bind_port) = local(true)?;
             ForwardKind::Dynamic {
                 bind_address,
                 bind_port,

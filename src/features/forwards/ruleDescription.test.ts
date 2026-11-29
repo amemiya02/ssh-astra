@@ -62,6 +62,23 @@ describe("describeForwardRule", () => {
     );
   });
 
+  it("says who chooses an automatic port", () => {
+    const local = form({ type: "local", autoPort: true, targetHost: "db", targetPort: "5432" });
+    expect(describeForwardRule(local, t)).toBe(
+      "Connections to localhost:auto on this computer go through the Host to db:5432. This computer chooses the port each time it starts. Only programs on this computer can connect.",
+    );
+    const remote = form({ type: "remote", bindPort: "0", targetHost: "127.0.0.1", targetPort: "3000" });
+    expect(describeForwardRule(remote, t)).toBe(
+      "Connections to localhost:auto on the Host come back through the Connection to 127.0.0.1:3000 on this computer. The Host chooses the port each time it starts. Only programs on the Host can connect.",
+    );
+    expect(describeForwardRule(remote, i18n.getFixedT("zh"))).toBe(
+      "连接 Host 上 localhost:自动 的程序会经由这个连接连回本机的 127.0.0.1:3000。端口由 Host 在每次启动时选定。只有 Host 上的程序能连接。",
+    );
+    expect(describeForwardRule(remote, i18n.getFixedT("zh-Hant"))).toBe(
+      "連線至 Host 上 localhost:自動 的程式會經由這個連線連回本機的 127.0.0.1:3000。連接埠由 Host 在每次啟動時選定。只有 Host 上的程式能連線。",
+    );
+  });
+
   it("shows stand-in addresses in privacy mode", () => {
     const values = form({ type: "local", bindPort: "15432", targetHost: "10.1.2.3", targetPort: "5432" });
     const text = describeForwardRule(values, t, true);

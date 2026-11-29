@@ -1288,10 +1288,13 @@
       "autoStart": "連線時自動啟動"
     },
     "labelPlaceholder": "可選",
+    "automaticPort": "自動",
+    "autoPort": "自動",
     "forwardAgentHint": "連線期間，遠端主機可透過本機的 SSH agent 使用您的 SSH 金鑰。變更後請重新連線。",
     "errors": {
       "required": "必填",
-      "port": "請輸入 1 到 65535 之間的連接埠"
+      "port": "請輸入 1 到 65535 之間的連接埠",
+      "listenPort": "請輸入 1 到 65535 之間的連接埠，或選擇自動"
     },
     "save": "儲存",
     "cancel": "取消",
@@ -1301,6 +1304,7 @@
     "stop": "停止",
     "dismiss": "清除錯誤",
     "moreActions": "{{name}} 的更多操作",
+    "copyAddress": "複製 {{address}}",
     "listLabel": "{{host}} 上的連接埠轉送",
     "status": {
       "stopped": "已停止",
@@ -1366,10 +1370,15 @@
     },
     "description": {
       "sentences": "{{main}}{{reach}}",
+      "sentencesAutomatic": "{{main}}{{automatic}}{{reach}}",
       "local": "連線至本機 {{from}} 的程式會經由 Host 連線至 {{to}}。",
       "remote": "連線至 Host 上 {{from}} 的程式會經由這個連線連回本機的 {{to}}。",
       "dynamic": "設定為使用本機 SOCKS5 代理 {{from}} 的程式可以經由 Host 存取任意位址。",
       "http": "設定為使用本機 HTTP 代理 {{from}} 的程式可以經由 Host 存取任意位址。",
+      "automatic": {
+        "local": "連接埠由本機在每次啟動時選定。",
+        "host": "連接埠由 Host 在每次啟動時選定。"
+      },
       "audience": {
         "local": {
           "loopback": "只有本機上的程式能連線。",
@@ -2684,7 +2693,8 @@
           "jumpUnavailable": "依賴的跳板主機別名無法匯出。",
           "httpForward": "有一項 HTTP CONNECT 連接埠轉送已略過。",
           "manualForward": "有一項手動啟動的連接埠轉送已略過。",
-          "invalidForward": "有一項連接埠轉送的端點無法寫入 OpenSSH。"
+          "invalidForward": "有一項連接埠轉送的端點無法寫入 OpenSSH。",
+          "automaticPortForward": "有一項本機或 SOCKS 連接埠轉送使用自動連接埠，OpenSSH 無法寫入，已略過。"
         },
         "written_one": "OpenSSH 中有 {{count}} 個可用別名"
       },

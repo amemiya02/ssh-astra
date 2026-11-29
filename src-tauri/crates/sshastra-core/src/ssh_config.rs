@@ -611,9 +611,15 @@ fn split_host_port(text: &str) -> Option<(Option<String>, u16)> {
 }
 
 /// `[bind_address:]port`, the listening end of a forward: no address is
-/// `default`, `*` or an empty one means every interface.
-fn parse_listen(text: &str, default: &str) -> Option<(String, u16)> {
-    let (bind, port) = split_host_port(text)?;
+/// `default`, `*` or an empty one means every interface. Port 0 (an
+/// automatic port) only where OpenSSH takes it: `automatic`, for remote
+/// forwards, whose server then chooses.
+fn parse_listen(text: &str, default: &str, automatic: bool) -> Option<(String, u16)> {
+    let (bind, port) = match split_host_port(text) {
+        Some(found) => found,
+        None if automatic => automatic_listen(text)?,
+        None => return None,
+    };
     let address = match bind.as_deref() {
         None => default.to_owned(),
         Some("" | "*") => "0.0.0.0".to_owned(),
@@ -622,14 +628,30 @@ fn parse_listen(text: &str, default: &str) -> Option<(String, u16)> {
     Some((address, port))
 }
 
+/// [`split_host_port`] of a listening end on port 0.
+fn automatic_listen(text: &str) -> Option<(Option<String>, u16)> {
+    let host = if let Some(rest) = text.strip_prefix('[') {
+        Some(rest.strip_suffix("]:0")?.to_owned())
+    } else if text == "0" {
+        None
+    } else {
+        Some(text.strip_suffix(":0")?.to_owned())
+    };
+    Some((host, 0))
+}
+
 /// `[bind_address:]port host:hostport`: the listening end and the target.
 /// Unix sockets are not supported.
-fn parse_listen_and_target(value: &str, default: &str) -> Option<((String, u16), (String, u16))> {
+fn parse_listen_and_target(
+    value: &str,
+    default: &str,
+    automatic: bool,
+) -> Option<((String, u16), (String, u16))> {
     let (listen, target) = value.split_once(' ')?;
     if value.contains('/') {
         return None;
     }
-    let listen = parse_listen(listen, default)?;
+    let listen = parse_listen(listen, default, automatic)?;
     let (host, port) = split_host_port(target.trim())?;
     Some((listen, (host.filter(|h| !h.is_empty())?, port)))
 }
@@ -637,7 +659,7 @@ fn parse_listen_and_target(value: &str, default: &str) -> Option<((String, u16),
 /// `LocalForward [bind_address:]port host:hostport`.
 fn parse_local_forward(value: &str) -> Option<ForwardKind> {
     let ((bind_address, bind_port), (remote_host, remote_port)) =
-        parse_listen_and_target(value, LOOPBACK)?;
+        parse_listen_and_target(value, LOOPBACK, false)?;
     Some(ForwardKind::Local {
         bind_address,
         bind_port,
@@ -647,10 +669,11 @@ fn parse_local_forward(value: &str) -> Option<ForwardKind> {
 }
 
 /// `RemoteForward [bind_address:]port host:hostport`; the server listens on
-/// its loopback by default. The SOCKS form (no target) is not supported.
+/// its loopback by default, and chooses the port when it is 0. The SOCKS
+/// form (no target) is not supported.
 fn parse_remote_forward(value: &str) -> Option<ForwardKind> {
     let ((bind_address, bind_port), (local_host, local_port)) =
-        parse_listen_and_target(value, REMOTE_LOOPBACK)?;
+        parse_listen_and_target(value, REMOTE_LOOPBACK, true)?;
     Some(ForwardKind::Remote {
         bind_address,
         bind_port,
@@ -664,7 +687,7 @@ fn parse_dynamic_forward(value: &str) -> Option<ForwardKind> {
     if value.contains('/') || value.contains(' ') {
         return None;
     }
-    let (bind_address, bind_port) = parse_listen(value, LOOPBACK)?;
+    let (bind_address, bind_port) = parse_listen(value, LOOPBACK, false)?;
     Some(ForwardKind::Dynamic {
         bind_address,
         bind_port,

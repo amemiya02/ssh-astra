@@ -1,8 +1,10 @@
 import type { TFunction } from "i18next";
-import { ArrowRight, ArrowRightLeft, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { IconButton } from "@/components/IconButton";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { copyTextWithToast } from "@/features/toasts/copyFeedback";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -19,7 +21,10 @@ import {
   describeForward,
   emptyForwardForm,
   forwardFormFrom,
+  hostPort,
+  listenPortText,
   parseForwardForm,
+  shownBindAddress,
   type ForwardFormError,
   type ForwardFormField,
   type ForwardFormResult,
@@ -249,7 +254,10 @@ interface ForwardRowProps {
 function ForwardRow({ rule, status, starting, startError, onStart, onStop, onEdit, onDelete }: ForwardRowProps) {
   const { t } = useTranslation();
   const privacy = usePrivacy();
-  const { from, to } = describeForward(rule, privacy.privacyMode);
+  // While it runs, the port it listens on (an automatic one's actual port); copied unhidden.
+  const runningPort = status.state === "running" ? status.port : undefined;
+  const { from, to } = describeForward(rule, privacy.privacyMode, listenPortText(rule, t, runningPort));
+  const listening = runningPort === undefined ? null : hostPort(shownBindAddress(rule.bindAddress), runningPort);
   const label = privacy.text(rule.label);
   const name = label || (to === null ? from : `${from} → ${to}`);
   const state = starting ? "starting" : status.state;
@@ -274,6 +282,15 @@ function ForwardRow({ rule, status, starting, startError, onStart, onStop, onEdi
             <div className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
               <span className="shrink-0">{t(`forwards.ends.${rule.type}`)}</span>
               <span className="truncate font-mono">{from}</span>
+              {listening !== null && (
+                <IconButton
+                  label={t("forwards.copyAddress", { address: from })}
+                  className="-my-1 size-5 shrink-0 [&_svg:not([class*='size-'])]:size-3"
+                  onClick={() => void copyTextWithToast(listening)}
+                >
+                  <Copy aria-hidden />
+                </IconButton>
+              )}
               {to !== null && (
                 <>
                   <ArrowRight className="size-3 shrink-0" aria-label="→" />
@@ -401,6 +418,7 @@ function ForwardForm({ initial, isNew = false, running = false, onSave, onCancel
           const id = `forward-form-${field}`;
           const error = field === "label" || field === "bindAddress" ? undefined : errors[field];
           const hint = hintKey ? t(hintKey) : null;
+          const automaticPort = field === "bindPort" && values.autoPort;
           return (
             <div key={field} className={cn("grid content-start gap-1.5", (field === "label" || hint) && "col-span-2")}>
               <Label htmlFor={id} className="text-xs">
@@ -409,14 +427,17 @@ function ForwardForm({ initial, isNew = false, running = false, onSave, onCancel
               <Input
                 id={id}
                 className={cn("h-8", field !== "label" && "font-mono")}
-                value={values[field]}
+                value={automaticPort ? "" : values[field]}
+                disabled={automaticPort}
                 inputMode={numeric.has(field) ? "numeric" : undefined}
                 placeholder={
                   field === "label"
                     ? t("forwards.labelPlaceholder")
                     : field === "bindAddress"
                       ? defaultBindAddress(type)
-                      : undefined
+                      : automaticPort
+                        ? t("forwards.autoPort")
+                        : undefined
                 }
                 autoFocus={field === "label"}
                 autoCapitalize="off"
@@ -436,6 +457,21 @@ function ForwardForm({ initial, isNew = false, running = false, onSave, onCancel
                     {hint}
                   </p>
                 )
+              )}
+              {field === "bindPort" && (
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="forward-form-autoPort"
+                    checked={values.autoPort}
+                    onCheckedChange={(checked) => {
+                      setErrors((current) => ({ ...current, bindPort: undefined }));
+                      setValues((v) => ({ ...v, autoPort: checked === true }));
+                    }}
+                  />
+                  <Label htmlFor="forward-form-autoPort" className="text-xs font-normal">
+                    {t("forwards.autoPort")}
+                  </Label>
+                </div>
               )}
             </div>
           );
