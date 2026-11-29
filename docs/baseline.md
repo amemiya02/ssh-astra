@@ -14,6 +14,18 @@ One row per measurement, newest last. Compare a new release against these before
 
 Not measured yet: Windows `.msi` and Linux AppImage / `.deb` sizes (take them from the first release's assets), and idle memory on Windows and Linux.
 
+### Durable Terminal helpers in the installers
+
+From the first release built by the `helpers` job, every installer carries the Durable Terminal helper for Linux x86-64 and arm64 (ADR 0004), embedded in the app executable. Measured on 2026-11-30 from `pnpm helper:build` output (`helper` profile, static musl, Rust stable on the Apple M2); the installer figures are estimates from compressing the two helpers, not installers built with and without them. Take the real sizes from the release assets.
+
+| Item | x86-64 helper | arm64 helper | Both |
+| --- | --- | --- | --- |
+| Uncompressed (added to each executable, per architecture slice) | 443.9 KiB (454,560 B) | 398.9 KiB (408,472 B) | 842.8 KiB (863,032 B) |
+| `gzip -9` (about what a zlib `.dmg`, `.deb` or AppImage adds) | 223.3 KiB | 215.8 KiB | 439.2 KiB |
+| `xz -9` | 188.3 KiB | 169.1 KiB | 357.4 KiB |
+
+So each executable grows by about 0.84 MiB (the universal macOS executable by about 1.69 MiB, both slices), and each installer by roughly 0.4 to 0.45 MiB (the `.dmg` about twice that).
+
 ## macOS performance benchmark
 
 From the repository root, run `pnpm performance` with the usual [build prerequisites](../README.md#build-from-source), Docker Compose v2, and an unlocked macOS desktop. Keep the SSH Astra window visible and let other WebKit apps and build jobs finish before sampling. The command installs the locked dependencies, builds the normal release and debug E2E executables, starts a dedicated Compose project on dynamic loopback ports, and prints machine metadata and samples as JSON lines. To keep a copy, redirect stdout to a new file outside the checkout. Build and progress messages go to stderr. The sequential 100 ms transfers can take tens of minutes.

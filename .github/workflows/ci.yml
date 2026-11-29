@@ -70,6 +70,7 @@ jobs:
         run: |
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
           pnpm helper:build
+          node scripts/release-check.ts helpers src-tauri/crates/sshastra-terminal-helper/dist
       - name: Test (Rust)
         working-directory: src-tauri
         # Docker OpenSSH integration tests run on Linux only (macOS runners
@@ -122,6 +123,7 @@ jobs:
         run: |
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
           pnpm helper:build
+          node scripts/release-check.ts helpers src-tauri/crates/sshastra-terminal-helper/dist
 
       - name: Build the E2E app (debug, `e2e` feature)
         run: pnpm e2e:build

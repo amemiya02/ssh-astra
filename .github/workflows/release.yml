@@ -67,9 +67,34 @@ jobs:
             core.setOutput("body", data.body ?? "");
             return data.id;
 
+  # The Durable Terminal helpers (ADR 0004) are built once, so every installer
+  # carries the very same bytes, and the core embeds them with their SHA-256.
+  helpers:
+    name: Build the Durable Terminal helpers
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+      - name: Build both architectures
+        run: pnpm helper:build
+      # Both helpers must be there, each matching the SHA256SUMS written beside them.
+      - name: Check the helpers
+        run: node scripts/release-check.ts helpers src-tauri/crates/sshastra-terminal-helper/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: terminal-helpers
+          path: src-tauri/crates/sshastra-terminal-helper/dist/
+          if-no-files-found: error
+
   build:
     name: Build (${{ matrix.name }})
-    needs: draft
+    needs: [draft, helpers]
     strategy:
       fail-fast: false
       matrix:
@@ -110,6 +135,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # crates/sshastra-core/build.rs embeds what it finds here.
+      - uses: actions/download-artifact@v4
+        with:
+          name: terminal-helpers
+          path: src-tauri/crates/sshastra-terminal-helper/dist
+
       - uses: tauri-apps/tauri-action@v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -127,6 +158,46 @@ jobs:
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
           args: ${{ matrix.args }}
+
+      # Takes the app executable out of each installer just built and checks that
+      # it carries both helpers and their hashes (each slice of the universal
+      # macOS executable separately).
+      - name: Check the installers carry the Durable Terminal helpers (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          bundle=src-tauri/target/release/bundle
+          out="$RUNNER_TEMP/installers"
+          mkdir -p "$out/deb" "$out/appimage"
+          dpkg-deb -x "$(ls "$bundle"/deb/*.deb)" "$out/deb"
+          appimage=$(realpath "$(ls "$bundle"/appimage/*.AppImage)")
+          chmod +x "$appimage"
+          (cd "$out/appimage" && "$appimage" --appimage-extract > /dev/null)
+          node scripts/release-check.ts helpers src-tauri/crates/sshastra-terminal-helper/dist \
+            "$out/deb/usr/bin/sshastra" "$out/appimage/squashfs-root/usr/bin/sshastra"
+      - name: Check the installers carry the Durable Terminal helpers (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          mount="$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" \
+            "$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)"
+          trap 'hdiutil detach "$mount"' EXIT
+          node scripts/release-check.ts helpers src-tauri/crates/sshastra-terminal-helper/dist \
+            "$mount"/*.app/Contents/MacOS/sshastra
+      - name: Check the installers carry the Durable Terminal helpers (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1).FullName
+          $out = Join-Path $env:RUNNER_TEMP "msi"
+          # An administrative install only unpacks the files.
+          $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$out`""
+          if ($install.ExitCode -ne 0) { throw "msiexec /a exited with $($install.ExitCode)" }
+          $exe = (Get-ChildItem $out -Recurse -Filter sshastra.exe | Select-Object -First 1).FullName
+          if (-not $exe) { throw "No sshastra.exe in $msi" }
+          node scripts/release-check.ts helpers src-tauri/crates/sshastra-terminal-helper/dist $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   verify:
     name: Check the draft installers and signature versions
