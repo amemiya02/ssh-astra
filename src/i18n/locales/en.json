@@ -1018,7 +1018,8 @@
       "timedOut": "The server did not answer in time.",
       "other": "Could not list the folder: {{message}}",
       "undefinedVariable": "{{name}} is not set on {{host}}.",
-      "environmentUnavailable": "Environment variables could not be read on {{host}}: {{message}}"
+      "environmentUnavailable": "Environment variables could not be read on {{host}}: {{message}}",
+      "sftpUnavailable": "{{host}} has no SFTP."
     },
     "newFile": "New file",
     "newFolder": "New folder",
@@ -1087,6 +1088,7 @@
       "ownershipUnavailable": "The current owner or group ID is unavailable for {{path}}. Enter both IDs to change ownership.",
       "alreadyExists": "Already exists: {{path}}",
       "archiveToolMissing": "The required tool {{tool}} is missing on this Host.",
+      "toolMissing": "{{tool}} is not installed on this Host.",
       "archiveUnsupported": "The archive format for “{{path}}” is unsupported.",
       "archiveNotAFile": "The archive is missing or is not a file.",
       "archiveUnavailable": "Archive operations require an SSH Connection.",
@@ -1109,6 +1111,7 @@
     "dropHere": "Drop to upload to {{path}}",
     "capabilities": {
       "unavailable": "Not available with this server's file access: {{operations}}.",
+      "limited": "Limited file access: {{host}} has no SFTP, so files are listed with ls and copied with scp. A stopped transfer starts over, and Remote edit may miss changes made on the server within the same minute.",
       "rename": "Rename and move",
       "permissions": "Permissions",
       "search": "Find by name",

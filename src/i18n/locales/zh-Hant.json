@@ -1018,7 +1018,8 @@
       "timedOut": "伺服器沒有及時回應。",
       "other": "無法列出資料夾：{{message}}",
       "undefinedVariable": "{{host}} 上沒有設定 {{name}}。",
-      "environmentUnavailable": "無法讀取 {{host}} 上的環境變數：{{message}}"
+      "environmentUnavailable": "無法讀取 {{host}} 上的環境變數：{{message}}",
+      "sftpUnavailable": "{{host}} 沒有 SFTP。"
     },
     "newFile": "新增檔案",
     "newFolder": "新增資料夾",
@@ -1087,6 +1088,7 @@
       "ownershipUnavailable": "無法取得 {{path}} 目前的擁有者或群組 ID。請輸入兩個 ID。",
       "alreadyExists": "已存在：{{path}}",
       "archiveToolMissing": "此主機缺少所需工具 {{tool}}。",
+      "toolMissing": "此主機沒有安裝 {{tool}}。",
       "archiveUnsupported": "不支援「{{path}}」的壓縮檔格式。",
       "archiveNotAFile": "壓縮檔不存在或不是檔案。",
       "archiveUnavailable": "壓縮和解壓縮需要 SSH 連線。",
@@ -1109,6 +1111,7 @@
     "dropHere": "放開以上傳至 {{path}}",
     "capabilities": {
       "unavailable": "此伺服器的檔案存取不支援：{{operations}}。",
+      "limited": "受限檔案存取：{{host}} 沒有 SFTP，檔案用 ls 列出、用 scp 複製。停止的傳輸會從頭開始，Remote edit 可能察覺不到伺服器上同一分鐘內的變更。",
       "rename": "重新命名和移動",
       "permissions": "權限",
       "search": "依名稱尋找",

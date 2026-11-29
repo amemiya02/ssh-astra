@@ -188,6 +188,10 @@ _Avoid_: Download, transfer
 Reading and writing a Host's files as another user, usually root, with `sudo` on that Host granting the access. It applies either to a whole File panel or to one Remote edit save. The user enters the `sudo` password every time Elevated file access starts, and the app never keeps it. Agent access never uses Elevated file access.
 _Avoid_: Root mode, sudo SFTP
 
+**Limited file access**:
+How the File panel, transfers and Remote edit reach a Host whose server has no SFTP: folders are listed with `ls`, files are copied with `scp`, and file operations are shell commands. It is used only when the server refuses SFTP, never after a timeout. A stopped transfer starts over, and there is no name search, compression or packed folder transfer. The File panel says when it is in use.
+_Avoid_: SCP mode, fallback mode
+
 **Port forward**:
 A saved rule on a Host that tunnels traffic through its Connection. The available kinds are local, remote, SOCKS5, and HTTP CONNECT. A rule marked "start when connected" (auto-start) runs whenever its Host connects.
 _Avoid_: Tunnel, port mapping

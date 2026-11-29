@@ -83,6 +83,11 @@ export interface FsCapabilities {
   resume: boolean;
   /** `$NAME` in the path bar is looked up on the Host (`environmentVariable`). */
   environment: boolean;
+  /**
+   * Limited file access: the server has no SFTP, so files are browsed with `ls` and moved with
+   * `scp`. Not an operation; the File panel says so.
+   */
+  limited?: boolean;
 }
 
 /** Mirrors `sshastra_core::files::PermissionChange`. */

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use sshastra_core::edit::Opener;
 use sshastra_core::files::{
-    self, DiskBrowser, FsCapabilities, FsError, FsId, FsRegistry, FsResult, Listing,
+    self, DiskBrowser, FsCapabilities, FsError, FsId, FsRegistry, FsResult, HostFiles, Listing,
     NameSearchMode, NameSearchResult, OpenRemote, PermissionChange, ProbedPath, RemoteFs, SftpFs,
 };
 use sshastra_core::hosts::HostId;
@@ -23,8 +23,9 @@ use super::edit::SystemOpener;
 
 use crate::error::{CommandError, CommandResult};
 
-/// Opens an SFTP session on `host_id`'s live Connection. Fails with
-/// `notConnected` if the Host has none.
+/// Opens an SFTP session on `host_id`'s live Connection, or Limited file
+/// access where the server has no SFTP. Fails with `notConnected` if the
+/// Host has none.
 #[tauri::command]
 pub async fn files_open(
     window: WebviewWindow,
@@ -32,7 +33,7 @@ pub async fn files_open(
     registry: State<'_, FsRegistry>,
     host_id: HostId,
 ) -> CommandResult<FsId> {
-    let fs = connections.open_sftp(&host_id).await?;
+    let fs = connections.open_files(&host_id).await?;
     track_remote_files(&window, &registry, fs)
 }
 
@@ -91,7 +92,7 @@ pub async fn files_connect(
     let route = HostRoute::lookup(app, &host_id).await?;
     let prompter = Arc::new(ChannelPrompter::new(windows::prompts(&window)?, on_prompt));
     let connection = route.connect(app, prompter, None).await?;
-    let fs = connection.open_sftp().await?;
+    let fs = connection.open_files().await?;
     schedule_os_detection(app, &host_id, &connection);
     track_remote_files(&window, &registry, fs)
 }
@@ -207,7 +208,7 @@ pub async fn files_local_reveal(path: std::path::PathBuf) -> CommandResult<()> {
 }
 
 /// Which paths named in a remote Terminal's output exist on its Host, over
-/// the Host's shared SFTP session. Fails with `notConnected` without a
+/// the Host's shared session. Fails with `notConnected` without a
 /// Connection.
 #[tauri::command]
 pub async fn files_probe_paths(
@@ -215,21 +216,18 @@ pub async fn files_probe_paths(
     host_id: HostId,
     paths: Vec<String>,
 ) -> CommandResult<Vec<Option<ProbedPath>>> {
-    let session = connections.live_sftp(&host_id).await?;
-    Ok(files::probe_paths(session as Arc<dyn RemoteFs>, paths).await)
+    let session = connections.live_files(&host_id).await?;
+    Ok(files::probe_paths(session, paths).await)
 }
 
-/// The Host's shared SFTP session on its live Connection
-/// (`ConnectionManager::live_sftp`), looked up anew on every call: what
-/// transfers and remote edits run on.
+/// The Host's shared session on its live Connection
+/// (`ConnectionManager::live_files`: SFTP, or Limited file access), looked
+/// up anew on every call: what transfers and remote edits run on.
 pub fn live_sftp(app: AppHandle, host_id: HostId) -> OpenRemote {
     Arc::new(move || {
         let app = app.clone();
         let host_id = host_id.clone();
-        Box::pin(async move {
-            let session = app.state::<ConnectionManager>().live_sftp(&host_id).await?;
-            Ok(session as Arc<dyn RemoteFs>)
-        })
+        Box::pin(async move { app.state::<ConnectionManager>().live_files(&host_id).await })
     })
 }
 
@@ -239,7 +237,7 @@ pub async fn files_remote_home(
     connections: State<'_, ConnectionManager>,
     host_id: HostId,
 ) -> CommandResult<String> {
-    Ok(connections.live_sftp(&host_id).await?.home().await?)
+    Ok(connections.live_files(&host_id).await?.home().await?)
 }
 
 /// Lists a directory: `""`/`~` is home, `~/x` under it; the server resolves
@@ -478,12 +476,14 @@ fn track_files(
     Ok(id)
 }
 
+/// Dragging files out of the panel needs SFTP, so a Limited file access
+/// panel offers no source for it.
 fn track_remote_files(
     window: &WebviewWindow,
     registry: &FsRegistry,
-    fs: SftpFs,
+    fs: HostFiles,
 ) -> CommandResult<FsId> {
-    let source = Arc::new(fs);
-    let remote = Arc::downgrade(&source);
-    track_files(window, registry, registry.insert(source), Some(remote))
+    let (fs, sftp) = fs.into_shared();
+    let remote = sftp.as_ref().map(Arc::downgrade);
+    track_files(window, registry, registry.insert(fs), remote)
 }
