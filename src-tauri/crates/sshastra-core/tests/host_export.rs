@@ -8,9 +8,10 @@ use sshastra_core::agent::AgentPermission;
 use sshastra_core::credentials::{CredentialKind, CredentialVault, MemoryVault};
 use sshastra_core::forward::{ForwardDraft, ForwardKind};
 use sshastra_core::hosts::{
-    GroupId, HostAuth, HostColor, HostDraft, HostIcon, HostId, HostStore, HostStoreError, HostTree,
+    AltKey, EnvironmentVariable, GroupId, HostAuth, HostColor, HostDraft, HostIcon, HostId,
+    HostStore, HostStoreError, HostTerminalOptions, HostTree, TerminalDirectory,
 };
-use sshastra_core::terminal::LoginCommand;
+use sshastra_core::terminal::{LoginCommand, TerminalDelete};
 
 fn store() -> (tempfile::TempDir, HostStore) {
     let dir = tempfile::tempdir().unwrap();
@@ -103,6 +104,7 @@ fn draft(name: &str) -> HostDraft {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     }
 }
 
@@ -359,7 +361,7 @@ fn exporting_then_importing_into_an_empty_store_gives_the_same_host_list() {
         exported_web["tags"],
         serde_json::json!(["Production", "East Coast"])
     );
-    assert_eq!(exported["version"], 30);
+    assert_eq!(exported["version"], 31);
     assert_eq!(exported_web["icon"], "server");
     assert_eq!(exported_web["color"], "magenta");
     assert_eq!(renamed(&source.tree(), &imported), imported);
@@ -713,4 +715,37 @@ fn accepting_in_terminal_downloads_is_local_to_the_host_store() {
 
     let duplicate = source.duplicate_host(&accepting.id, "copy").unwrap();
     assert_eq!(duplicate.in_terminal_downloads, InTerminalDownloads::Ask);
+}
+
+#[test]
+fn a_hosts_terminal_options_travel_through_export_and_import() {
+    let (_a, mut source) = store();
+    let options = HostTerminalOptions {
+        terminal_directory: Some(TerminalDirectory::Path {
+            path: "~/work".into(),
+        }),
+        terminal_type: Some("vt220".into()),
+        environment: vec![EnvironmentVariable {
+            name: "LANG".into(),
+            value: "C.UTF-8".into(),
+        }],
+        terminal_delete: Some(TerminalDelete::Del),
+        alt_key: Some(AltKey::Meta),
+    };
+    source
+        .upsert(
+            None,
+            HostDraft {
+                terminal: options.clone(),
+                ..draft("web")
+            },
+        )
+        .unwrap();
+    let file = source.export();
+    let exported: serde_json::Value = serde_json::from_str(&file).unwrap();
+    assert_eq!(exported["hosts"][0]["terminalType"], "vt220");
+
+    let (_b, mut target) = store();
+    target.import(&file).unwrap();
+    assert_eq!(target.list()[0].terminal, options);
 }

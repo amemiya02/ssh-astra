@@ -506,6 +506,54 @@ describe("Host editor", () => {
     );
   });
 
+  it("edits a Host's own Terminal options in Advanced and saves them", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ host: { ...host, environment: [{ name: "LANG", value: "C" }] }, save });
+    act(() => button("Advanced").click());
+
+    function choose(control: HTMLElement, label: string) {
+      act(() => control.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent === label)!;
+      act(() => option.click());
+    }
+    const type = (input: Element, value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    choose(field("Terminal starts in"), "This directory");
+    type(field("Start directory"), "~/app");
+    type(field("TERM"), "vt220");
+    expect((field("Variable 1 name") as HTMLInputElement).value).toBe("LANG");
+    act(() => button("Add variable").click());
+    type(field("Variable 2 name"), "EDITOR");
+    type(field("Variable 2 value"), "vim");
+    choose(field("Delete sends"), "DEL");
+    await act(async () => button("Save").click());
+
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      terminalDirectory: { type: "path", path: "~/app" },
+      terminalType: "vt220",
+      environment: [{ name: "LANG", value: "C" }, { name: "EDITOR", value: "vim" }],
+      terminalDelete: "del",
+    }), "prod");
+  });
+
+  it("refuses a relative start directory and names the field", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ host: { ...host, terminalDirectory: { type: "path", path: "/srv" } }, save });
+    act(() => button("Advanced").click());
+    const input = field("Start directory") as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "logs");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save").click());
+    expect(save).not.toHaveBeenCalled();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+  });
+
   it("saves edits to both advanced fields after the section is collapsed again", async () => {
     const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
     await renderEditor({ save });

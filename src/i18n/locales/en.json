@@ -329,7 +329,13 @@
       "defaultDirectory": "File panel folder",
       "inTerminalDownloads": "Downloads through the Terminal",
       "notes": "Notes",
-      "elevatedFiles": "Elevated file access"
+      "elevatedFiles": "Elevated file access",
+      "terminalDirectory": "Terminal starts in",
+      "startDirectory": "Start directory",
+      "terminalType": "TERM",
+      "environment": "Environment variables",
+      "terminalDelete": "Delete sends",
+      "altKey": "Option key"
     },
     "noJumpHost": "None (connect directly)",
     "icons": {
@@ -403,7 +409,10 @@
       "required": "Required",
       "port": "Enter a port from 1 to 65535",
       "keepaliveSeconds": "Enter a whole number from 0 to 4,294,967,295",
-      "loginDelay": "Enter a delay from 0 to 60 seconds"
+      "loginDelay": "Enter a delay from 0 to 60 seconds",
+      "terminalDirectory": "Enter a path starting with /, ~ or ~/",
+      "terminalType": "Use only letters, digits and . _ + -",
+      "environment": "Each name once, of letters, digits and _, not starting with a digit"
     },
     "save": "Save",
     "connectionTest": {
@@ -708,7 +717,26 @@
       "proxyHint": "A proxy applies only when the Host is the first hop.",
       "saveFailed": "Could not save the Group defaults: {{message}}"
     },
-    "elevatedFilesHint": "File panels on this Host open through sudo, as root (or whom sudo runs commands as). sudo on the Host decides; SSH Astra asks for its password each time and never saves it."
+    "elevatedFilesHint": "File panels on this Host open through sudo, as root (or whom sudo runs commands as). sudo on the Host decides; SSH Astra asks for its password each time and never saves it.",
+    "terminalDirectory": {
+      "home": "Login directory",
+      "filePanel": "File panel folder",
+      "path": "This directory"
+    },
+    "terminalDirectoryHint": "Each new shell changes here first, then runs the post-login commands. A path starting with /, ~ or ~/.",
+    "terminalTypeHint": "Leave blank for xterm-256color. Applies to Terminals opened afterwards.",
+    "environment": {
+      "name": "Variable {{n}} name",
+      "value": "Variable {{n}} value",
+      "add": "Add variable",
+      "remove": "Remove variable {{n}}"
+    },
+    "environmentHint": "Sent as each shell starts. Servers accept only the names their AcceptEnv setting lists; refused ones are listed in Connection details. Durable Terminals get neither these nor TERM.",
+    "altKey": {
+      "setting": "Same as Settings",
+      "meta": "Acts as Meta",
+      "characters": "Types special characters"
+    }
   },
   "sftp": {
     "open": "Open SFTP workspace",
@@ -2246,7 +2274,8 @@
       "disconnected": "Disconnected: {{reason}}",
       "connected": "Connected again",
       "resumed": "Connected again, same shell",
-      "failed": "Failed ({{kind}}): {{message}}"
+      "failed": "Failed ({{kind}}): {{message}}",
+      "environmentRefused": "Environment variables refused by the server: {{names}}"
     },
     "sudo": {
       "title": "sudo password on {{host}}",

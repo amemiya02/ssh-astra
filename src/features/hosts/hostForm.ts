@@ -1,5 +1,8 @@
 import { parseProxyForm, proxyFormFrom, type ProxyField, type ProxyFormValues } from "@/features/connect/proxy-form";
-import type { AgentPermission, Host, HostAuth, HostDefaultField, HostDraft, HostIcon, InTerminalDownloads, LoginCommand, TerminalBackspace, TerminalCharset } from "@/lib/ipc/hosts";
+import type {
+  AgentPermission, AltKey, EnvironmentVariable, Host, HostAuth, HostDefaultField, HostDraft, HostIcon, InTerminalDownloads, LoginCommand,
+  TerminalBackspace, TerminalCharset, TerminalDelete,
+} from "@/lib/ipc/hosts";
 import type { AnsiHue } from "@/theme/monogram-ink";
 import { isTerminalColorScheme, type ImportedTerminalScheme, type TerminalColorScheme } from "@/theme/terminal-themes";
 
@@ -41,16 +44,31 @@ export interface HostFormValues {
   defaultDirectory?: string;
   /** Free-text notes; blank keeps none. */
   notes: string;
+  /** Where a new Terminal starts: the login directory, the File panel's default directory, or `terminalDirectory`. */
+  terminalDirectoryMode: TerminalDirectoryMode;
+  /** The start directory when `terminalDirectoryMode` is `path`: absolute, `~` or `~/…`. */
+  terminalDirectory: string;
+  /** Blank is `xterm-256color`. */
+  terminalType: string;
+  /** Rows with neither a name nor a value are left out. */
+  environment: EnvironmentVariable[];
+  terminalDelete: TerminalDelete;
+  /** `setting` follows the `optionAsMeta` Terminal setting. */
+  altKey: AltKey | "setting";
 }
+
+export const terminalDirectoryModes = ["home", "filePanel", "path"] as const;
+export type TerminalDirectoryMode = (typeof terminalDirectoryModes)[number];
 
 /** The free-text fields, validated here. */
 type HostInputField = Exclude<
   keyof HostFormValues,
   "jumpHost" | "authType" | "identitiesOnly" | "forwardAgent" | "allowLegacyAlgorithms" | "terminalScheme" | "defaultDirectory" |
-  "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "elevatedFiles" | "agentAccess" | "inTerminalDownloads" | "notes"
+  "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "elevatedFiles" | "agentAccess" | "inTerminalDownloads" | "notes" |
+  "terminalDirectoryMode" | "terminalDelete" | "altKey"
 >;
 /** Error codes; the UI maps them to copy under `hosts.errors.*`. */
-export type HostFormError = "required" | "port" | "keepaliveSeconds" | "loginDelay";
+export type HostFormError = "required" | "port" | "keepaliveSeconds" | "loginDelay" | "terminalDirectory" | "terminalType" | "environment";
 export type HostFormField = HostInputField | ProxyField;
 type HostFormErrors = Partial<Record<HostInputField, HostFormError> & Record<ProxyField, ProxyField>>;
 
@@ -79,7 +97,37 @@ export const emptyHostForm: HostFormValues = {
   terminalBackspace: "del",
   postLoginCommands: [],
   notes: "",
+  terminalDirectoryMode: "home",
+  terminalDirectory: "",
+  terminalType: "",
+  environment: [],
+  terminalDelete: "vt220",
+  altKey: "setting",
 };
+
+/** The most environment variables a Host sends (`MAX_ENVIRONMENT_VARIABLES`). */
+export const maxEnvironmentVariables = 32;
+
+/** A start directory a shell can change to: absolute, `~` or `~/…`, one line. */
+export function isStartDirectory(path: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return (path.startsWith("/") || path === "~" || path.startsWith("~/")) && path.length <= 1024 && !/[\u0000-\u001f\u007f-\u009f]/.test(path);
+}
+
+const terminalTypePattern = /^[A-Za-z0-9._+-]{1,64}$/;
+const environmentNamePattern = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+/** The variables as saved, or `null` when a name is not a shell variable name, repeats, or there are too many. */
+function parseEnvironment(rows: readonly EnvironmentVariable[]): EnvironmentVariable[] | null {
+  const variables: EnvironmentVariable[] = [];
+  for (const row of rows) {
+    const name = row.name.trim();
+    if (!name && !row.value) continue;
+    if (!environmentNamePattern.test(name) || row.value.includes("\0") || variables.some((v) => v.name === name)) return null;
+    variables.push({ name, value: row.value });
+  }
+  return variables.length <= maxEnvironmentVariables ? variables : null;
+}
 
 /** One post-login command row as typed. */
 export interface LoginCommandForm {
@@ -149,6 +197,12 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
     terminalBackspace: host.terminalBackspace ?? emptyHostForm.terminalBackspace,
     postLoginCommands: (host.postLoginCommands ?? []).map(loginCommandForm),
     notes: host.notes ?? "",
+    terminalDirectoryMode: host.terminalDirectory?.type === "filePanel" ? "filePanel" : host.terminalDirectory ? "path" : "home",
+    terminalDirectory: host.terminalDirectory?.type === "path" ? host.terminalDirectory.path : "",
+    terminalType: host.terminalType ?? "",
+    environment: (host.environment ?? []).map((variable) => ({ ...variable })),
+    terminalDelete: host.terminalDelete ?? emptyHostForm.terminalDelete,
+    altKey: host.altKey ?? emptyHostForm.altKey,
   };
   if (host.proxy && !inherits("proxy")) form.proxy = proxyFormFrom(host.proxy);
   if (!inherits("terminalScheme") && isTerminalColorScheme(host.terminalScheme, importedSchemes)) {
@@ -188,6 +242,12 @@ export function parseHostForm(
   }
   const postLoginCommands = parseLoginCommands(values.postLoginCommands);
   if (!postLoginCommands) errors.postLoginCommands = "loginDelay";
+  const terminalDirectory = values.terminalDirectory.trim();
+  if (values.terminalDirectoryMode === "path" && !isStartDirectory(terminalDirectory)) errors.terminalDirectory = "terminalDirectory";
+  const terminalType = values.terminalType.trim();
+  if (terminalType && !terminalTypePattern.test(terminalType)) errors.terminalType = "terminalType";
+  const environment = parseEnvironment(values.environment);
+  if (!environment) errors.environment = "environment";
 
   const proxy = parseProxyForm(purpose === "test" && values.jumpHost ? undefined : values.proxy);
   if (!proxy.ok) return { ok: false, errors: { ...errors, ...proxy.errors } };
@@ -218,6 +278,12 @@ export function parseHostForm(
   if (defaultDirectory) draft.defaultDirectory = defaultDirectory;
   const notes = values.notes.trim();
   if (notes) draft.notes = notes;
+  if (values.terminalDirectoryMode === "filePanel") draft.terminalDirectory = { type: "filePanel" };
+  if (values.terminalDirectoryMode === "path") draft.terminalDirectory = { type: "path", path: terminalDirectory };
+  if (terminalType) draft.terminalType = terminalType;
+  if (environment && environment.length > 0) draft.environment = environment;
+  if (values.terminalDelete !== emptyHostForm.terminalDelete) draft.terminalDelete = values.terminalDelete;
+  if (values.altKey !== "setting") draft.altKey = values.altKey;
   return { ok: true, draft };
 }
 

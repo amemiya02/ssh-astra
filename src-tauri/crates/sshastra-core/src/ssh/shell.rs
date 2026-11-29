@@ -7,9 +7,30 @@ use russh::{Channel, ChannelMsg};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{ConnectError, Connection};
+use crate::hosts::{EnvironmentVariable, Host};
 use crate::terminal::{Result, Terminal, TerminalError, TerminalSize};
 
-const TERM: &str = "xterm-256color";
+/// The `TERM` a shell gets unless its Host sets another.
+pub const DEFAULT_TERM: &str = "xterm-256color";
+
+/// What a new shell channel asks for before the shell starts: its `TERM`
+/// and environment variables (a Host's Terminal options).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShellSetup {
+    /// `None` is [`DEFAULT_TERM`].
+    pub term: Option<String>,
+    /// Each sent as an SSH environment request, in order.
+    pub environment: Vec<EnvironmentVariable>,
+}
+
+impl ShellSetup {
+    pub fn for_host(host: &Host) -> Self {
+        Self {
+            term: host.terminal.terminal_type.clone(),
+            environment: host.terminal.environment.clone(),
+        }
+    }
+}
 
 enum Command {
     Data(Vec<u8>),
@@ -37,6 +58,8 @@ pub(crate) enum ShellEvent {
 pub struct RemoteShell {
     commands: mpsc::UnboundedSender<Command>,
     pub(super) reconnect_failure_reported: Arc<AtomicBool>,
+    /// The names of the environment variables the server refused.
+    pub(super) refused_environment: Vec<String>,
 }
 
 /// Shell events waiting for the Terminal to take them. While the Terminal
@@ -48,9 +71,13 @@ pub(super) async fn start(
     channel: Channel<Msg>,
     size: TerminalSize,
     events: mpsc::Sender<ShellEvent>,
+    setup: &ShellSetup,
 ) -> Result<RemoteShell, ConnectError> {
+    let mut channel = channel;
+    let refused_environment = send_environment(&mut channel, &setup.environment).await?;
+    let term = setup.term.as_deref().unwrap_or(DEFAULT_TERM);
     channel
-        .request_pty(false, TERM, size.cols.into(), size.rows.into(), 0, 0, &[])
+        .request_pty(false, term, size.cols.into(), size.rows.into(), 0, 0, &[])
         .await?;
     channel.request_shell(false).await?;
     let (mut reader, writer) = channel.split();
@@ -128,7 +155,38 @@ pub(super) async fn start(
     Ok(RemoteShell {
         commands,
         reconnect_failure_reported,
+        refused_environment,
     })
+}
+
+/// Asks the server to set each variable, waiting for each answer; returns
+/// the names it refused (OpenSSH accepts only those its `AcceptEnv` names).
+async fn send_environment(
+    channel: &mut Channel<Msg>,
+    environment: &[EnvironmentVariable],
+) -> Result<Vec<String>, ConnectError> {
+    let mut refused = Vec::new();
+    for variable in environment {
+        channel
+            .set_env(true, variable.name.as_str(), variable.value.as_str())
+            .await?;
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => break,
+                Some(ChannelMsg::Failure) => {
+                    refused.push(variable.name.clone());
+                    break;
+                }
+                Some(_) => {}
+                None => {
+                    return Err(ConnectError::Protocol(
+                        "the shell channel closed while setting its environment".into(),
+                    ))
+                }
+            }
+        }
+    }
+    Ok(refused)
 }
 
 impl RemoteShell {

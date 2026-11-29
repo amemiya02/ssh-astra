@@ -18,6 +18,8 @@ export type ConnectionDetail = { at: number } & (
   | { type: "answer"; prompt: ConnectPrompt["type"]; outcome: PromptOutcome }
   | { type: "connection"; state: ConnectionState }
   | { type: "error"; error: CommandError }
+  /** The server refused these of the Host's environment variables for the shell. */
+  | { type: "environmentRefused"; names: string[] }
 );
 
 /** The most entries kept per Terminal; older ones go first. */
@@ -124,6 +126,8 @@ export function formatConnectionDetails(details: readonly ConnectionDetail[], { 
         if (state.state === "disconnected") return t("connect.details.disconnected", { reason: shown(state.reason || t("connect.lost.failed")) });
         return t(state.state === "resumed" ? "connect.details.resumed" : "connect.details.connected");
       }
+      case "environmentRefused":
+        return t("connect.details.environmentRefused", { names: shown(detail.names.join(", ")) });
       case "error": {
         const { error } = detail;
         const jumpHost = error.details?.jumpHost;

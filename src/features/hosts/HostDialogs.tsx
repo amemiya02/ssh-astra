@@ -35,6 +35,7 @@ import { HostMonogram } from "./HostMonogram";
 import { HostTagInput } from "./HostTagInput";
 import { InheritedNote } from "./InheritedNote";
 import { LoginCommandsField } from "./LoginCommandsField";
+import { TerminalOptionsFields } from "./TerminalOptionsFields";
 import { inheritedValue } from "./group-defaults";
 import { appendHostTag } from "./host-tags";
 import { emptyHostForm, hostFormFrom, parseHostForm, type HostEditorFocus, type HostFormField, type HostFormResult, type HostFormValues } from "./hostForm";
@@ -90,6 +91,9 @@ const advancedFieldIds = {
   defaultDirectory: "host-form-default-directory",
   keepaliveSeconds: "host-form-keepalive-seconds",
   postLoginCommands: "host-form-post-login-0-delay",
+  terminalDirectory: "host-form-terminal-directory",
+  terminalType: "host-form-terminal-type",
+  environment: "host-form-environment-0-name",
   proxyAddress: "host-form-proxy-address",
   proxyPort: "host-form-proxy-port",
   proxyUsername: "host-form-proxy-username",
@@ -858,6 +862,11 @@ export function HostFormDialogContent({
                 </p>
                 {directoryError && saveErrorMessage}
               </div>
+              <TerminalOptionsFields
+                values={values}
+                errors={errors}
+                onChange={(change) => setValues((v) => ({ ...v, ...change }))}
+              />
               <LoginCommandsField
                 commands={values.postLoginCommands}
                 invalid={errors.postLoginCommands !== undefined}

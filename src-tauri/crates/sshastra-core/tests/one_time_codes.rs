@@ -113,6 +113,7 @@ fn otp_host(sshd: &Sshd) -> Host {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     }
 }
 

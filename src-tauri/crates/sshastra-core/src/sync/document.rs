@@ -53,6 +53,11 @@ pub const PORTABLE_HOST_FIELDS: &[&str] = &[
     "durableTerminal",
     "notes",
     "elevatedFiles",
+    "terminalDirectory",
+    "terminalType",
+    "environment",
+    "terminalDelete",
+    "altKey",
 ];
 
 /// Every Group field; Groups have no local fields.
@@ -544,11 +549,11 @@ mod tests {
     use crate::agent::AgentPermission;
     use crate::forward::{ForwardId, ForwardKind, PortForward};
     use crate::hosts::{
-        Bookmark, DetectedOs, GroupDefaults, GroupId, HostAuth, HostColor, HostIcon, HostId,
-        InTerminalDownloads,
+        AltKey, Bookmark, DetectedOs, EnvironmentVariable, GroupDefaults, GroupId, HostAuth,
+        HostColor, HostIcon, HostId, HostTerminalOptions, InTerminalDownloads, TerminalDirectory,
     };
     use crate::proxy::HostProxy;
-    use crate::terminal::{TerminalBackspace, TerminalCharset};
+    use crate::terminal::{TerminalBackspace, TerminalCharset, TerminalDelete};
 
     /// Every field set, so that every key serializes. A new Host field breaks
     /// this literal; add it here and to one of the two lists.
@@ -613,6 +618,16 @@ mod tests {
             in_terminal_downloads: InTerminalDownloads::Accept,
             notes: "Rack 4".into(),
             elevated_files: true,
+            terminal: HostTerminalOptions {
+                terminal_directory: Some(TerminalDirectory::FilePanel),
+                terminal_type: Some("vt100".into()),
+                environment: vec![EnvironmentVariable {
+                    name: "LANG".into(),
+                    value: "C".into(),
+                }],
+                terminal_delete: Some(TerminalDelete::Del),
+                alt_key: Some(AltKey::Meta),
+            },
         }
     }
 

@@ -96,6 +96,12 @@ describe("hostFormFrom", () => {
       terminalBackspace: "del",
       postLoginCommands: [],
       notes: "",
+      terminalDirectoryMode: "home",
+      terminalDirectory: "",
+      terminalType: "",
+      environment: [],
+      terminalDelete: "vt220",
+      altKey: "setting",
     });
     expect(parseHostForm(form)).toEqual({ ok: true, draft: { ...host, id: undefined, groupId: undefined, forwards: undefined, identitiesOnly: false, forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false } });
     const revoked = parseHostForm({ ...form, agentAccess: "off" });
@@ -147,6 +153,48 @@ describe("hostFormFrom", () => {
     const off = parseHostForm({ ...form, durableTerminal: false });
     expect(off.ok && "durableTerminal" in off.draft).toBe(false);
     expect(hostFormFrom({ ...host, durableTerminal: undefined }).durableTerminal).toBe(false);
+  });
+
+  it("round-trips a Host's own Terminal options and leaves the defaults out", () => {
+    const host = {
+      id: "4", name: "app", address: "app.local", port: 22, user: "deploy", auth: { type: "auto" as const }, jumpHost: null, groupId: null, forwards: [],
+      terminalDirectory: { type: "path" as const, path: "~/app" },
+      terminalType: "vt220",
+      environment: [{ name: "LANG", value: "C.UTF-8" }],
+      terminalDelete: "del" as const,
+      altKey: "meta" as const,
+    };
+    const form = hostFormFrom(host);
+    expect(form).toMatchObject({
+      terminalDirectoryMode: "path", terminalDirectory: "~/app", terminalType: "vt220",
+      environment: [{ name: "LANG", value: "C.UTF-8" }], terminalDelete: "del", altKey: "meta",
+    });
+    const saved = parseHostForm({ ...form, terminalType: " vt220 ", environment: [...form.environment, { name: " ", value: "" }] });
+    expect(saved.ok && saved.draft).toMatchObject({
+      terminalDirectory: { type: "path", path: "~/app" }, terminalType: "vt220",
+      environment: [{ name: "LANG", value: "C.UTF-8" }], terminalDelete: "del", altKey: "meta",
+    });
+    const follows = parseHostForm({ ...form, terminalDirectoryMode: "filePanel" });
+    expect(follows.ok && follows.draft.terminalDirectory).toEqual({ type: "filePanel" });
+    expect(hostFormFrom({ ...host, terminalDirectory: { type: "filePanel" } }).terminalDirectoryMode).toBe("filePanel");
+
+    const defaults = parseHostForm({ ...form, terminalDirectoryMode: "home", terminalType: "", environment: [], terminalDelete: "vt220", altKey: "setting" });
+    for (const field of ["terminalDirectory", "terminalType", "environment", "terminalDelete", "altKey"]) {
+      expect(defaults.ok && field in defaults.draft).toBe(false);
+    }
+  });
+
+  it.each([
+    [{ terminalDirectoryMode: "path" as const, terminalDirectory: "logs" }, "terminalDirectory"],
+    [{ terminalDirectoryMode: "path" as const, terminalDirectory: " " }, "terminalDirectory"],
+    [{ terminalType: "xterm 256" }, "terminalType"],
+    [{ environment: [{ name: "1A", value: "x" }] }, "environment"],
+    [{ environment: [{ name: "A", value: "1" }, { name: "A", value: "2" }] }, "environment"],
+    [{ environment: [{ name: "", value: "orphan" }] }, "environment"],
+  ])("refuses Terminal options a shell cannot use: %o", (change, field) => {
+    const result = parseHostForm({ ...valid, ...change });
+    expect(result.ok).toBe(false);
+    expect(!result.ok && Object.keys(result.errors)).toEqual([field]);
   });
 
   it("round-trips Elevated file access and leaves it out when off", () => {

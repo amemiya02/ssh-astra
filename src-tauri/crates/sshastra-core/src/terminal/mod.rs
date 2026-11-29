@@ -25,7 +25,7 @@ pub mod tmux;
 
 pub use command_history::{CommandHistory, HistoryEntry};
 pub(crate) use encoding::OutputDecoder;
-pub use encoding::{TerminalBackspace, TerminalCharset};
+pub use encoding::{TerminalBackspace, TerminalCharset, TerminalDelete};
 pub use flow::OutputFlow;
 pub use in_terminal_transfer::{
     DownloadAnswer, InTerminalTransfer, InTerminalTransferSettings, LocalEnd, TransferFailure,
@@ -172,6 +172,10 @@ pub enum TerminalEvent {
     /// ([`LOGIN_WAIT_TIMEOUT`]): it and the commands after it were not
     /// typed. Remote Terminals only.
     LoginCommandsStopped { wait_for: String },
+    /// The server refused these of the Host's environment variables for the
+    /// new shell (OpenSSH's `AcceptEnv`), by name. Sent before the shell's
+    /// first output; remote Terminals only.
+    EnvironmentRefused { names: Vec<String> },
     /// The shell ended. `code` is `None` when it was not available.
     Exit { code: Option<u32> },
 }

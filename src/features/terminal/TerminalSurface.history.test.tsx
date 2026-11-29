@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
-import { act, type ReactNode } from "react";
+import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -43,6 +43,7 @@ const saved = (...commands: string[]): HistoryEntry[] =>
 async function mount(
   history: Promise<string[]> = Promise.resolve(["echo saved command"]), completionList = false, beside?: ReactNode,
   open: Open = async () => 42,
+  surface: Partial<ComponentProps<typeof TerminalSurface>> = {},
 ) {
   const original = getSetting(terminalSetting);
   setSetting(terminalSetting, { ...original, commandHistory: !completionList, completionList });
@@ -77,7 +78,7 @@ async function mount(
     }}>
       <TooltipProvider>
         <TerminalSurface paneId="pane" host={{ id: "host", name: "Test Host" }} label="Test Host" historyHostId="host"
-          open={(size, onEvent) => { emit = onEvent; return open(size, onEvent); }} />
+          open={(size, onEvent) => { emit = onEvent; return open(size, onEvent); }} {...surface} />
         {beside}
       </TooltipProvider>
     </ThemeContext.Provider>,
@@ -282,6 +283,21 @@ it("opens the opt-in list with Ctrl+Space, inserts a choice once and leaves Tab 
     expect(bytes().at(-1)).toEqual({ id: 42, generation: 0, data: "\x7f\x7f\x7f\x1b[200~checkout \x1b[201~" });
     expect(bytes()).toHaveLength(2);
     expect(container.querySelector('[role="listbox"]')).toBeNull();
+  } finally { close(); }
+});
+
+it("deletes the typed part of a completion with the Host's own Backspace byte", async () => {
+  const { bytes, container, key, prompt, receive, close } = await mount(undefined, true, undefined, undefined, { backspace: "ctrlH" });
+  try {
+    await prompt();
+    await receive("git che");
+    await act(async () => {
+      key(" ", 32, { code: "Space", ctrlKey: true });
+      await import("./completion-catalog.json");
+    });
+    await vi.waitFor(() => expect(container.querySelector('[role="listbox"]')).not.toBeNull());
+    key("Enter", 13);
+    expect(bytes().at(-1)).toEqual({ id: 42, generation: 0, data: "\b\b\b\x1b[200~checkout \x1b[201~" });
   } finally { close(); }
 });
 

@@ -13,3 +13,5 @@ GatewayPorts clientspecified
 Subsystem sftp internal-sftp
 PrintMotd no
 LogLevel VERBOSE
+# The Host Terminal options tests send these; others are refused.
+AcceptEnv LANG LC_* SSHASTRA_ACCEPTED_*

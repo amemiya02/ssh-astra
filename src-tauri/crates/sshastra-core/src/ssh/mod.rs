@@ -55,7 +55,7 @@ pub use outbound_proxy::ProxyError;
 pub use progress::{AuthMethod, ConnectProgress, ConnectStage, ProgressStatus};
 pub use prompt_kind::{classify_prompt, PromptKind};
 pub use remote_terminal::{DurableStatus, ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions};
-pub use shell::RemoteShell;
+pub use shell::{RemoteShell, ShellSetup, DEFAULT_TERM};
 
 use agent_forward::AgentForwarding;
 use host_keys::{Endpoint, HostKeys};
@@ -694,6 +694,7 @@ impl ConnectionManager {
             in_terminal_downloads: Default::default(),
             notes: String::new(),
             elevated_files: false,
+            terminal: Default::default(),
         }
         .into_host(HostId::generate())?;
         Ok(TemporaryHost {
@@ -1403,7 +1404,9 @@ impl Connection {
         F: FnMut(TerminalEvent) + Send + 'static,
     {
         let (events, mut received) = tokio::sync::mpsc::channel(shell::SHELL_EVENT_QUEUE);
-        let shell = self.start_shell(size, events).await?;
+        let shell = self
+            .start_shell(size, events, &ShellSetup::default())
+            .await?;
         tokio::spawn(async move {
             while let Some(event) = received.recv().await {
                 sink(match event {
@@ -1423,6 +1426,7 @@ impl Connection {
         self: &Arc<Self>,
         size: TerminalSize,
         events: tokio::sync::mpsc::Sender<ShellEvent>,
+        setup: &ShellSetup,
     ) -> Result<RemoteShell, ConnectError> {
         let mut channel = self.handle.channel_open_session().await?;
         if let Some(forwarding) = &self.agent_forwarding {
@@ -1430,7 +1434,7 @@ impl Connection {
                 .request(&mut channel, self.handle.agent_session_binding())
                 .await?;
         }
-        shell::start(Arc::clone(self), channel, size, events).await
+        shell::start(Arc::clone(self), channel, size, events, setup).await
     }
 
     /// Opens an SFTP session on this Connection, for a File panel. It keeps
