@@ -651,6 +651,7 @@ impl<H: client::Handler> AuthAttempt<'_, '_, H> {
                                 name,
                                 instructions,
                                 prompts: questions,
+                                time_left: None,
                             };
                             self.prompter
                                 .keyboard_interactive(prompt)

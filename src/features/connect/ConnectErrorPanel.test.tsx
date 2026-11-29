@@ -1,11 +1,14 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeAll, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import i18n, { startI18n } from "@/i18n";
 import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import type { CommandError } from "@/lib/ipc/connect";
+import { openExternalUrl } from "@/lib/ipc/system";
 import { setSetting } from "@/lib/storage";
 import { ConnectErrorPanel } from "./ConnectErrorPanel";
+
+vi.mock("@/lib/ipc/system", () => ({ openExternalUrl: vi.fn(() => Promise.resolve()) }));
 
 beforeAll(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -50,4 +53,23 @@ it("shows stand-ins for addresses in the message, a Jump host's name and a chang
   expect(mismatch).not.toContain("10.9.8.7");
   expect(mismatch).toMatch(fakeIpv4);
   expect(mismatch).toContain("SHA256:new");
+});
+
+it("makes web addresses in a ProxyCommand's output links that open through the opener", () => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const error: CommandError = {
+    kind: "proxyCommandFailed",
+    message: "the ProxyCommand closed the SSH transport\nLog in first: https://sso.example.com/start (expires in 5 min)",
+  };
+  try {
+    act(() => root.render(<ConnectErrorPanel error={error} />));
+    const links = [...container.querySelectorAll("a")];
+    expect(links.map((link) => link.textContent)).toEqual(["https://sso.example.com/start"]);
+    act(() => links[0]!.click());
+    expect(openExternalUrl).toHaveBeenCalledWith("https://sso.example.com/start");
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
 });

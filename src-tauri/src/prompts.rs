@@ -59,6 +59,8 @@ pub enum PromptRequest {
         name: String,
         instructions: String,
         prompts: Vec<KeyboardInteractiveField>,
+        /// Handshake time left in ms, standing still while the question is open.
+        time_left_ms: Option<u64>,
     },
     /// The password `sudo` asks for to start Elevated file access; answered
     /// like `Password`, and never saved.
@@ -284,6 +286,9 @@ impl Prompter for ChannelPrompter {
                             kind: q.kind,
                         })
                         .collect(),
+                    time_left_ms: prompt
+                        .time_left
+                        .map(|left| u64::try_from(left.as_millis()).unwrap_or(u64::MAX)),
                 })
                 .await;
             match answer {
@@ -334,5 +339,21 @@ mod tests {
             .unwrap();
             assert!(matches!(answer, PromptAnswer::HostKey { decision } if decision == expected));
         }
+    }
+
+    #[test]
+    fn keyboard_interactive_questions_carry_the_time_left() {
+        let request = PromptRequest::KeyboardInteractive {
+            id: 7,
+            host: "example.com".into(),
+            user: "me".into(),
+            name: String::new(),
+            instructions: String::new(),
+            prompts: Vec::new(),
+            time_left_ms: Some(14_000),
+        };
+        let wire = serde_json::to_value(request).unwrap();
+        assert_eq!(wire["type"], "keyboardInteractive");
+        assert_eq!(wire["timeLeftMs"], 14_000);
     }
 }

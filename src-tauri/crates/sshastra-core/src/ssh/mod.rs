@@ -235,6 +235,10 @@ pub struct KeyboardInteractivePrompt {
     pub instructions: String,
     /// Never empty: rounds without questions are answered without asking.
     pub prompts: Vec<KeyboardInteractiveQuestion>,
+    /// How much of the handshake time limit is left. The clock stands still
+    /// while the question is open, so this holds until it is answered.
+    /// Filled in by the handshake; `None` outside one.
+    pub time_left: Option<std::time::Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

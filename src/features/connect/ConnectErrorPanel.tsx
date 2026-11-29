@@ -1,5 +1,6 @@
 import { CircleAlert, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { LinkedText } from "@/components/LinkedText";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
 import type { CommandError } from "@/lib/ipc/connect";
 
@@ -87,7 +88,8 @@ export function ConnectErrorPanel({ error, addresses = [] }: { error: CommandErr
         <span className="break-all">{kind ? t(`connect.errors.${kind}`, details) : t("connect.errors.generic")}</span>
       </p>
       {hop}
-      <p className="text-muted-foreground mt-1 break-all whitespace-pre-wrap">{shown(error.message)}</p>
+      {/* A ProxyCommand's output may hold a sign-in address. */}
+      <p className="text-muted-foreground mt-1 break-all whitespace-pre-wrap"><LinkedText text={error.message} shown={shown} /></p>
     </div>
   );
 }
