@@ -361,6 +361,7 @@ impl RemoteTerminal {
             ),
             tmux_ask_session: false,
             tmux_deadline: None,
+            login_shell: None,
         };
         match shell {
             Some(shell) => {
@@ -1061,6 +1062,9 @@ struct Runner {
     tmux_ask_session: bool,
     /// Until when control mode may take to start after the attach line.
     tmux_deadline: Option<Instant>,
+    /// What the login shell probe found, kept for the shells after a
+    /// reconnect; not kept when it found nothing usable.
+    login_shell: Option<LoginShell>,
 }
 
 impl Runner {
@@ -1238,13 +1242,18 @@ impl Runner {
         } else {
             Startup::Ready
         };
-        // Asked at once, while the shell starts.
-        let mut probe = (self.integration && matches!(startup, Startup::Waiting(_)))
-            .then(|| self.connection())
-            .flatten()
-            .map(Probe::start);
+        // Asked at once, while the shell starts, unless an earlier shell of
+        // this Terminal (the same Host) already answered.
+        let mut login_shell = self.login_shell;
+        let mut probe =
+            (self.integration && login_shell.is_none() && matches!(startup, Startup::Waiting(_)))
+                .then(|| self.connection())
+                .flatten()
+                .map(Probe::start);
         // No Connection to ask on: the shell is ending anyway.
-        let mut login_shell = probe.is_none().then_some(LoginShell::Unsupported);
+        if probe.is_none() && login_shell.is_none() {
+            login_shell = Some(LoginShell::Unsupported);
+        }
         // Where a new screen should start replaying a new Durable Terminal:
         // after its hidden startup, at the hook's ready marker.
         let mut replay_from = 0;
@@ -1438,6 +1447,8 @@ impl Runner {
                 answer = async { (&mut probe.as_mut().expect("probing").0).await }, if probe.is_some() => {
                     probe = None;
                     login_shell = Some(answer.unwrap_or(LoginShell::Unsupported));
+                    // A failed probe may do better on the next Connection.
+                    self.login_shell = login_shell.filter(|&shell| shell != LoginShell::Unsupported);
                     if let Startup::Probing(waiting) = &startup {
                         let hook = waiting.hook(login_shell).expect("the probe answered");
                         startup = self.start_hook(hook, shell, output, post_login.as_deref(), &mut typed, replay_from);
