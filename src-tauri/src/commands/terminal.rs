@@ -383,11 +383,25 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
                     },
                 );
             }
+            TerminalEvent::EnvironmentRefused { names } => {
+                send_routed_json(
+                    &route,
+                    &EnvironmentRefusedMessage {
+                        environment_refused: names,
+                    },
+                );
+            }
             TerminalEvent::Exit { code } => {
                 send_routed_json(&route, &ExitMessage { exit_code: code });
             }
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EnvironmentRefusedMessage {
+    environment_refused: Vec<String>,
 }
 
 #[derive(Serialize)]

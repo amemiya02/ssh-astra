@@ -105,6 +105,7 @@ fn host(sshd: &Sshd) -> Host {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     }
 }
 
@@ -225,7 +226,10 @@ impl Durable {
                 Ok(Some(TerminalEvent::Replaying(replaying))) => self.replaying.push(replaying),
                 Ok(Some(TerminalEvent::Tmux(event))) => self.tmux.push(event),
                 Ok(Some(TerminalEvent::Health(_))) => {}
-                Ok(Some(event @ TerminalEvent::LoginCommandsStopped { .. })) => {
+                Ok(Some(
+                    event @ (TerminalEvent::LoginCommandsStopped { .. }
+                    | TerminalEvent::EnvironmentRefused { .. }),
+                )) => {
                     panic!("unexpected {event:?}")
                 }
                 Ok(None) | Err(_) => panic!("no {what}; output so far: {}", self.text()),

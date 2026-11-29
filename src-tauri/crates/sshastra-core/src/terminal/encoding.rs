@@ -21,6 +21,17 @@ pub enum TerminalBackspace {
     CtrlH,
 }
 
+/// What the Terminal sends when Delete (forward delete) is pressed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TerminalDelete {
+    /// `ESC [ 3 ~`, as xterm sends it.
+    #[default]
+    Vt220,
+    /// DEL (`0x7f`), for systems that read it as delete.
+    Del,
+}
+
 impl TerminalCharset {
     /// Latin-1 maps every byte to the matching Unicode code point. The WHATWG
     /// Latin-1 labels resolve to Windows-1252 in encoding_rs.

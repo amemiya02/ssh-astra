@@ -69,6 +69,7 @@ async fn sftp(sshd: &Sshd, dir: &Path) -> Arc<dyn RemoteFs> {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     };
     let connection = manager
         .connect(&host, Arc::new(Trusting(sshd.password)))

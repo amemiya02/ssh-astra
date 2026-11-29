@@ -48,6 +48,7 @@ fn draft(name: &str, port: u16) -> HostDraft {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     }
 }
 

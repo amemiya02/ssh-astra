@@ -110,6 +110,7 @@ impl Fixture {
             in_terminal_downloads: Default::default(),
             notes: String::new(),
             elevated_files: false,
+            terminal: Default::default(),
         };
         Self {
             manager: ConnectionManager::new(KnownHosts::new(dir.path().join("known_hosts"))),
@@ -177,6 +178,7 @@ fn draft(host: &Host) -> HostDraft {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     }
 }
 
@@ -440,6 +442,7 @@ fn behind(name: &str, jump: &Host) -> Host {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        terminal: Default::default(),
     }
 }
 
