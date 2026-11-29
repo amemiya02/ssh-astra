@@ -252,6 +252,29 @@ function importPreview(kind: string | undefined) {
       })],
       issues: [{ entry: "Local shell", dropped: true, problem: { kind: "windtermUnsupportedSession" } }],
     };
+    case "finalshell": return {
+      id: 17,
+      hosts: [importCandidate(0, "Web", {
+        groupPath: ["Work"],
+        issues: [
+          ...credentials("Web", "finalshellCredentials"),
+          { entry: "Web", dropped: false, problem: { kind: "finalshellUnsupportedSettings", settings: "description, proxy_id" } },
+        ],
+      })],
+      issues: [{ entry: "Office desktop", dropped: true, problem: { kind: "finalshellUnsupportedSession" } }],
+    };
+    case "electerm": return {
+      id: 18,
+      hosts: [importCandidate(0, "Gateway", {
+        groupPath: ["Work"],
+        issues: [
+          ...credentials("Gateway", "electermCredentials"),
+          { entry: "Gateway", dropped: false, problem: { kind: "electermUnsupportedTunnel" } },
+          { entry: "Gateway", dropped: false, problem: { kind: "electermUnsupportedSettings", settings: "connectionHoppings, proxy" } },
+        ],
+      })],
+      issues: [{ entry: "Switch", dropped: true, problem: { kind: "electermUnsupportedSession" } }],
+    };
     case "putty": return {
       id: 15, hosts: [importCandidate(0, "Staging server", { issues: credentials("Staging server", "puttyCredentials") })], issues: [],
     };
@@ -265,7 +288,9 @@ function importPreview(kind: string | undefined) {
 function recognizedSource(path: string) {
   const folder = path.endsWith(" Sessions");
   const format = path.endsWith(".csv") ? "csv" : path.endsWith(".reg") ? "putty" : path.endsWith(".sessions") ? "windterm"
-    : path === "/fixtures/Xshell Sessions" ? "xshell" : path === "/fixtures/SecureCRT Sessions" ? "securecrt" : null;
+    : path.endsWith("bookmarks.json") ? "electerm"
+    : path === "/fixtures/Xshell Sessions" ? "xshell" : path === "/fixtures/SecureCRT Sessions" ? "securecrt"
+    : path === "/fixtures/FinalShell Sessions" ? "finalshell" : null;
   return { folder, format };
 }
 
@@ -2842,9 +2867,39 @@ it("previews a recognized WindTerm session file with what it could not import", 
   await dismissImportToast();
 });
 
+it("previews a recognized electerm bookmarks export with what it could not import", async () => {
+  await openImportPicker();
+  importPath = "/fixtures/bookmarks.json";
+  await act(async () => dialogButton("Choose a file…").click());
+  expect(invoke).toHaveBeenCalledWith("hosts_import_preview", { source: { kind: "electerm", path: importPath } });
+  expect(dialog()?.textContent).toContain("Import from electerm");
+  expect(dialog()?.textContent).toContain("Gateway");
+  expect(dialog()?.textContent).toContain("Saved credentials were omitted.");
+  expect(dialog()?.textContent).toContain("Some SSH tunnels of this bookmark could not be imported");
+  expect(dialog()?.textContent).toContain("electerm settings omitted: connectionHoppings, proxy.");
+  expect(dialog()?.textContent).toContain("This electerm bookmark is not an SSH connection.");
+  await act(async () => dialogButton("Import").click());
+  expect(invoke).toHaveBeenCalledWith("hosts_import_commit", { id: 18, choices: { selected: [0], clash: "skip" } });
+  await dismissImportToast();
+});
+
+it("previews a recognized FinalShell conn folder with what it could not import", async () => {
+  await openImportPicker();
+  importPath = "/fixtures/FinalShell Sessions";
+  await act(async () => dialogButton("Choose a folder…").click());
+  expect(invoke).toHaveBeenCalledWith("hosts_import_preview", { source: { kind: "finalshell", path: importPath } });
+  expect(dialog()?.textContent).toContain("Import from FinalShell");
+  expect(dialog()?.textContent).toContain("FinalShell settings omitted: description, proxy_id.");
+  expect(dialog()?.textContent).toContain("This FinalShell connection uses a protocol other than SSH.");
+  await act(async () => dialogButton("Import").click());
+  expect(invoke).toHaveBeenCalledWith("hosts_import_commit", { id: 17, choices: { selected: [0], clash: "skip" } });
+  await dismissImportToast();
+});
+
 it.each([
   { name: "Xshell", kind: "xshell" },
   { name: "SecureCRT", kind: "securecrt" },
+  { name: "FinalShell", kind: "finalshell" },
 ])("recognizes a $name session folder and previews each session's issues", async ({ name, kind }) => {
   await openImportPicker();
   importPath = `/fixtures/${name} Sessions`;

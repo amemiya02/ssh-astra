@@ -1,0 +1,145 @@
+{
+  "bookmarkGroups": [
+    {
+      "id": "default",
+      "title": "default",
+      "bookmarkIds": ["bm-direct"],
+      "bookmarkGroupIds": []
+    },
+    {
+      "id": "grp-work",
+      "title": "Work",
+      "color": "#0088cc",
+      "bookmarkIds": ["bm-gateway", "bm-telnet"],
+      "bookmarkGroupIds": ["grp-production"]
+    },
+    {
+      "id": "grp-production",
+      "title": "Production",
+      "level": 2,
+      "bookmarkIds": ["bm-build", "bm-port"],
+      "bookmarkGroupIds": []
+    },
+    {
+      "id": "grp-blank",
+      "title": "",
+      "bookmarkIds": ["bm-blank-group"],
+      "bookmarkGroupIds": []
+    }
+  ],
+  "bookmarks": [
+    {
+      "id": "bm-direct",
+      "type": "ssh",
+      "title": "Direct",
+      "host": "direct.example.test",
+      "port": 22,
+      "username": "ops",
+      "authType": "password",
+      "password": "ELECTERM_TEST_SECRET_PASSWORD",
+      "enableSsh": true,
+      "enableSftp": true,
+      "useSshAgent": true,
+      "term": "xterm-256color",
+      "encode": "utf-8",
+      "envLang": "en_US.UTF-8",
+      "displayRaw": false,
+      "color": "#0088cc",
+      "runScripts": [{ "delay": 500, "script": "" }],
+      "sshTunnels": [],
+      "connectionHoppings": []
+    },
+    {
+      "id": "bm-build",
+      "type": "ssh",
+      "title": "Build server",
+      "host": "build.example.test",
+      "port": "2202",
+      "username": "builder",
+      "authType": "privateKey",
+      "privateKeyPath": "~/.ssh/build.key",
+      "passphrase": "ELECTERM_TEST_SECRET_PASSPHRASE",
+      "agentForward": true,
+      "proxyCommand": "cloudflared access ssh --hostname %h",
+      "sshTunnels": [
+        {
+          "sshTunnel": "forwardLocalToRemote",
+          "sshTunnelLocalHost": "127.0.0.1",
+          "sshTunnelLocalPort": 15432,
+          "sshTunnelRemoteHost": "db.internal",
+          "sshTunnelRemotePort": 5432,
+          "name": "Database"
+        },
+        {
+          "sshTunnel": "forwardRemoteToLocal",
+          "sshTunnelLocalPort": 3000,
+          "sshTunnelRemotePort": 9000
+        },
+        {
+          "sshTunnel": "dynamicForward",
+          "sshTunnelLocalHost": "127.0.0.1",
+          "sshTunnelLocalPort": 1080
+        }
+      ]
+    },
+    {
+      "id": "bm-gateway",
+      "title": "Gateway",
+      "host": "2001:db8::16",
+      "privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nELECTERMTESTKEY\n-----END OPENSSH PRIVATE KEY-----",
+      "startDirectory": "/srv/app",
+      "proxy": "socks5://127.0.0.1:1081",
+      "sshTunnels": [
+        {
+          "sshTunnel": "remoteDynamicForward",
+          "sshTunnelRemotePort": 1090
+        }
+      ],
+      "connectionHoppings": [
+        {
+          "host": "bastion.example.test",
+          "port": 22,
+          "username": "jump",
+          "password": "ELECTERM_TEST_SECRET_HOP"
+        }
+      ],
+      "quickCommands": [{ "name": "uptime", "command": "uptime" }]
+    },
+    {
+      "id": "bm-telnet",
+      "type": "telnet",
+      "title": "Switch",
+      "host": "switch.example.test",
+      "port": 23,
+      "password": "ELECTERM_TEST_SECRET_TELNET"
+    },
+    {
+      "id": "bm-web",
+      "type": "web",
+      "title": "Dashboard",
+      "url": "https://dashboard.example.test"
+    },
+    {
+      "id": "bm-port",
+      "type": "ssh",
+      "title": "Wrong port",
+      "host": "wrong.example.test",
+      "port": 70000,
+      "username": "ops"
+    },
+    {
+      "id": "bm-blank-group",
+      "type": "ssh",
+      "title": "Blank group",
+      "host": "blank.example.test",
+      "username": "ops"
+    },
+    {
+      "id": "bm-no-address",
+      "type": "ssh",
+      "title": "No address",
+      "host": "",
+      "username": "ops"
+    }
+  ]
+}

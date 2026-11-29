@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use sshastra_core::agent::{AgentPermission, OpenTerminal, TerminalOrigin};
 use sshastra_core::host_import::{
-    decode_text, parse_csv, parse_mobaxterm, parse_putty, parse_securecrt, parse_windterm,
-    parse_xshell, recognize_file, recognize_folder, ImportFormat, ImportIssue, ImportProblem,
-    ParsedConfig,
+    decode_text, parse_csv, parse_electerm, parse_finalshell, parse_mobaxterm, parse_putty,
+    parse_securecrt, parse_windterm, parse_xshell, recognize_file, recognize_folder, ImportFormat,
+    ImportIssue, ImportProblem, ParsedConfig,
 };
 use sshastra_core::hosts::{
     Bookmark, Group, GroupDefaults, GroupId, Host, HostDraft, HostId, HostStore, HostTagChange,
@@ -456,6 +456,8 @@ pub enum HostImportSource {
     Xshell { path: PathBuf },
     Securecrt { path: PathBuf },
     Windterm { path: PathBuf },
+    Finalshell { path: PathBuf },
+    Electerm { path: PathBuf },
 }
 
 /// A parsed import source waiting for the user's choices.
@@ -624,12 +626,19 @@ fn read_import_source(source: HostImportSource) -> std::io::Result<ParsedConfig>
         HostImportSource::Windterm { path } => {
             std::fs::read(path).map(|bytes| parse_windterm(&bytes, &local_username()))
         }
+        HostImportSource::Finalshell { path } => {
+            read_import_folder(&path, SessionFolderSource::Finalshell)
+        }
+        HostImportSource::Electerm { path } => {
+            std::fs::read(path).map(|bytes| parse_electerm(&bytes, &local_username()))
+        }
     }
 }
 
 enum SessionFolderSource {
     Xshell,
     Securecrt,
+    Finalshell,
 }
 
 fn read_import_folder(path: &Path, source: SessionFolderSource) -> std::io::Result<ParsedConfig> {
@@ -644,9 +653,14 @@ fn read_import_folder(path: &Path, source: SessionFolderSource) -> std::io::Resu
             ImportProblem::SecurecrtFile,
             ImportProblem::SecurecrtFolderLimit,
         ),
+        SessionFolderSource::Finalshell => (
+            ImportFormat::Finalshell,
+            ImportProblem::FinalshellFile,
+            ImportProblem::FinalshellFolderLimit,
+        ),
     };
     let layout = format.layout();
-    let snapshot = read_session_folder(path, &|name| layout.holds(name))?;
+    let snapshot = read_session_folder(path, &|name| layout.reads(name))?;
     let files = snapshot
         .files
         .iter()
@@ -655,6 +669,7 @@ fn read_import_folder(path: &Path, source: SessionFolderSource) -> std::io::Resu
     let mut parsed = match source {
         SessionFolderSource::Xshell => parse_xshell(files, &local_user),
         SessionFolderSource::Securecrt => parse_securecrt(files, &local_user),
+        SessionFolderSource::Finalshell => parse_finalshell(files, &local_user),
     };
     parsed
         .issues
@@ -873,6 +888,36 @@ mod source_import_tests {
     }
 
     #[test]
+    fn finalshell_source_reads_connections_and_folder_files_under_the_selected_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let conn = temp.path().join("conn");
+        fs::create_dir_all(conn.join("f1")).unwrap();
+        fs::write(
+            conn.join("f1/folder.json"),
+            r#"{"id":"f1","name":"Work","parent_id":"root"}"#,
+        )
+        .unwrap();
+        let connection = r#"{"name":"Web","host":"web.example.test","user_name":"ops","conection_type":100,"parent_id":"f1","password":"FINALSHELL_TEST_SECRET"}"#;
+        fs::write(conn.join("f1/a1_connect_config.json"), connection).unwrap();
+        fs::write(conn.join("config.json"), connection).unwrap();
+        assert_eq!(
+            recognize_source(&conn).unwrap(),
+            RecognizedSource {
+                folder: true,
+                format: Some(ImportFormat::Finalshell),
+            }
+        );
+        let source =
+            serde_json::from_value(serde_json::json!({ "kind": "finalshell", "path": conn }))
+                .unwrap();
+        let parsed = read_import_source(source).unwrap();
+        assert_eq!(parsed.hosts.len(), 1, "{:?}", parsed.issues);
+        assert_eq!(parsed.hosts[0].name, "Web");
+        assert_eq!(parsed.hosts[0].group_path, ["Work"]);
+        assert!(!format!("{parsed:?}").contains("FINALSHELL_TEST_SECRET"));
+    }
+
+    #[test]
     fn windterm_source_reads_its_session_file() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("user.sessions");
@@ -895,6 +940,31 @@ mod source_import_tests {
         assert_eq!(parsed.hosts[0].name, "Web");
         assert_eq!(parsed.hosts[0].group_path, ["Work", "Web"]);
         assert!(!format!("{parsed:?}").contains("WINDTERM_TEST_SECRET"));
+    }
+
+    #[test]
+    fn electerm_source_reads_its_bookmarks_export() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("bookmarks-2026-11-29-10-00-00.json");
+        fs::write(
+            &path,
+            r#"{"bookmarkGroups":[{"id":"g1","title":"Work","bookmarkIds":["b1"],"bookmarkGroupIds":[]}],"bookmarks":[{"id":"b1","type":"ssh","title":"Web","host":"web.example.test","username":"ops","password":"ELECTERM_TEST_SECRET"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            recognize_source(&path).unwrap(),
+            RecognizedSource {
+                folder: false,
+                format: Some(ImportFormat::Electerm),
+            }
+        );
+        let source =
+            serde_json::from_value(serde_json::json!({ "kind": "electerm", "path": path }))
+                .unwrap();
+        let parsed = read_import_source(source).unwrap();
+        assert_eq!(parsed.hosts[0].name, "Web");
+        assert_eq!(parsed.hosts[0].group_path, ["Work"]);
+        assert!(!format!("{parsed:?}").contains("ELECTERM_TEST_SECRET"));
     }
 }
 

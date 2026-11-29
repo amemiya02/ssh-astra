@@ -1,0 +1,12 @@
+{
+  "id": "fs000000000direct",
+  "name": "Direct",
+  "host": "direct.example.test",
+  "port": 22,
+  "user_name": "ops",
+  "password": "",
+  "save_password": false,
+  "authentication_type": 1,
+  "conection_type": 100,
+  "parent_id": "root"
+}

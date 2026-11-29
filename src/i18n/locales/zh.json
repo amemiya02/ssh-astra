@@ -390,7 +390,7 @@
     "connectFailed": "无法连接到 {{name}}：{{message}}",
     "import": {
       "action": "导入 Host…",
-      "keywords": "ssh config openssh csv 导入 putty mobaxterm mxtsessions xshell xsh securecrt ini windterm user.sessions 文件 文件夹 识别",
+      "keywords": "ssh config openssh csv 导入 putty mobaxterm mxtsessions xshell xsh securecrt ini windterm user.sessions finalshell conn connect_config electerm 书签 bookmarks json 文件 文件夹 识别",
       "pickerTitle": "导入 Host",
       "chooseSource": "选择要从哪里导入 Host。",
       "file": {
@@ -439,6 +439,20 @@
         "title": "从 WindTerm 导入",
         "nothing": "WindTerm 会话文件中没有可导入的主机。",
         "error": "无法导入 WindTerm 会话文件：{{message}}"
+      },
+      "finalshell": {
+        "name": "FinalShell",
+        "help": "FinalShell 的 conn 文件夹，其中是 _connect_config.json 文件。FinalShell 的文件夹将导入为分组。",
+        "title": "从 FinalShell 导入",
+        "nothing": "FinalShell 文件夹中没有可导入的主机。",
+        "error": "无法导入 FinalShell 文件夹：{{message}}"
+      },
+      "electerm": {
+        "name": "electerm",
+        "help": "electerm 导出的书签文件（bookmarks-….json）。书签分组将导入为嵌套分组。",
+        "title": "从 electerm 导入",
+        "nothing": "electerm 书签文件中没有可导入的主机。",
+        "error": "无法导入 electerm 书签文件：{{message}}"
       },
       "mobaxterm": {
         "name": "MobaXterm",
@@ -515,7 +529,27 @@
         "windtermCredentials": "已略过保存的凭据。",
         "windtermDefaultUser": "WindTerm 未保存用户名，已使用本地用户名。",
         "windtermKeyPath": "请在主机编辑器中选择可访问的私钥。",
-        "windtermUnsupportedSettings": "已略过 WindTerm 设置：{{settings}}。"
+        "windtermUnsupportedSettings": "已略过 WindTerm 设置：{{settings}}。",
+        "finalshellFile": "无法读取此 FinalShell 连接。",
+        "finalshellFolderLimit": "FinalShell 文件夹超过导入大小或嵌套深度限制。",
+        "finalshellSession": "此 FinalShell 连接的名称、地址或用户名无效。",
+        "finalshellUnsupportedSession": "此 FinalShell 连接使用的协议不是 SSH。",
+        "finalshellInvalidPort": "端口必须是 1 到 65535 之间的整数。",
+        "finalshellInvalidGroup": "此 FinalShell 连接所在的文件夹无效。",
+        "finalshellCredentials": "已略过保存的凭据。",
+        "finalshellDefaultUser": "FinalShell 未保存用户名，已使用本地用户名。",
+        "finalshellKeyPath": "请在主机编辑器中选择可访问的私钥。",
+        "finalshellUnsupportedSettings": "已略过 FinalShell 设置：{{settings}}。",
+        "electermFile": "请选择 electerm 导出的书签文件（bookmarks-….json）。",
+        "electermSession": "此 electerm 书签无效，或其名称、地址或用户名无效。",
+        "electermUnsupportedSession": "此 electerm 书签不是 SSH 连接。",
+        "electermInvalidPort": "端口必须是 1 到 65535 之间的整数。",
+        "electermInvalidGroup": "此 electerm 书签所在的分组没有有效的名称。",
+        "electermDefaultUser": "electerm 未保存用户名，已使用本地用户名。",
+        "electermCredentials": "已略过保存的凭据。",
+        "electermKeyPath": "请在主机编辑器中选择可访问的私钥。",
+        "electermUnsupportedTunnel": "此书签的部分 SSH 隧道无法导入（服务器端的 SOCKS 代理，或地址、端口无效）。",
+        "electermUnsupportedSettings": "已略过 electerm 设置：{{settings}}。"
       },
       "preview": {
         "description": "勾选要导入的 Host。选择“导入”之前不会保存任何内容。",

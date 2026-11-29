@@ -390,7 +390,7 @@
     "connectFailed": "無法連線到 {{name}}：{{message}}",
     "import": {
       "action": "匯入 Host…",
-      "keywords": "ssh config openssh csv 匯入 putty mobaxterm mxtsessions xshell xsh securecrt ini windterm user.sessions 檔案 資料夾 辨識",
+      "keywords": "ssh config openssh csv 匯入 putty mobaxterm mxtsessions xshell xsh securecrt ini windterm user.sessions finalshell conn connect_config electerm 書籤 bookmarks json 檔案 資料夾 辨識",
       "pickerTitle": "匯入 Host",
       "chooseSource": "選擇要從哪裡匯入 Host。",
       "file": {
@@ -439,6 +439,20 @@
         "title": "從 WindTerm 匯入",
         "nothing": "WindTerm 工作階段檔案中沒有可匯入的 Host。",
         "error": "無法匯入 WindTerm 工作階段檔案：{{message}}"
+      },
+      "finalshell": {
+        "name": "FinalShell",
+        "help": "FinalShell 的 conn 資料夾，其中是 _connect_config.json 檔案。FinalShell 的資料夾將匯入為群組。",
+        "title": "從 FinalShell 匯入",
+        "nothing": "FinalShell 資料夾中沒有可匯入的 Host。",
+        "error": "無法匯入 FinalShell 資料夾：{{message}}"
+      },
+      "electerm": {
+        "name": "electerm",
+        "help": "electerm 匯出的書籤檔案（bookmarks-….json）。書籤群組將匯入為巢狀群組。",
+        "title": "從 electerm 匯入",
+        "nothing": "electerm 書籤檔案中沒有可匯入的 Host。",
+        "error": "無法匯入 electerm 書籤檔案：{{message}}"
       },
       "mobaxterm": {
         "name": "MobaXterm",
@@ -515,7 +529,27 @@
         "windtermCredentials": "已略過儲存的憑證。",
         "windtermDefaultUser": "WindTerm 未儲存使用者名稱，已使用本機使用者名稱。",
         "windtermKeyPath": "請在 Host 編輯器中選擇可存取的私密金鑰。",
-        "windtermUnsupportedSettings": "已略過 WindTerm 設定：{{settings}}。"
+        "windtermUnsupportedSettings": "已略過 WindTerm 設定：{{settings}}。",
+        "finalshellFile": "無法讀取此 FinalShell 連線。",
+        "finalshellFolderLimit": "FinalShell 資料夾超過匯入大小或巢狀深度限制。",
+        "finalshellSession": "此 FinalShell 連線的名稱、位址或使用者名稱無效。",
+        "finalshellUnsupportedSession": "此 FinalShell 連線使用的通訊協定並非 SSH。",
+        "finalshellInvalidPort": "連接埠必須是 1 到 65535 之間的整數。",
+        "finalshellInvalidGroup": "此 FinalShell 連線所在的資料夾無效。",
+        "finalshellCredentials": "已略過儲存的憑證。",
+        "finalshellDefaultUser": "FinalShell 未儲存使用者名稱，已使用本機使用者名稱。",
+        "finalshellKeyPath": "請在 Host 編輯器中選擇可存取的私密金鑰。",
+        "finalshellUnsupportedSettings": "已略過 FinalShell 設定：{{settings}}。",
+        "electermFile": "請選擇 electerm 匯出的書籤檔案（bookmarks-….json）。",
+        "electermSession": "此 electerm 書籤無效，或其名稱、位址或使用者名稱無效。",
+        "electermUnsupportedSession": "此 electerm 書籤不是 SSH 連線。",
+        "electermInvalidPort": "連接埠必須是 1 到 65535 之間的整數。",
+        "electermInvalidGroup": "此 electerm 書籤所在的群組沒有有效的名稱。",
+        "electermDefaultUser": "electerm 未儲存使用者名稱，已使用本機使用者名稱。",
+        "electermCredentials": "已略過儲存的憑證。",
+        "electermKeyPath": "請在 Host 編輯器中選擇可存取的私密金鑰。",
+        "electermUnsupportedTunnel": "此書籤的部分 SSH 通道無法匯入（伺服器端的 SOCKS 代理，或位址、連接埠無效）。",
+        "electermUnsupportedSettings": "已略過 electerm 設定：{{settings}}。"
       },
       "preview": {
         "description": "勾選要匯入的 Host。選擇「匯入」之前不會儲存任何內容。",
