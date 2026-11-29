@@ -241,6 +241,17 @@ function importPreview(kind: string | undefined) {
     case "xshell": return {
       id: 14, hosts: [importCandidate(0, "Build server", { issues: credentials("Work/Build server.xsh", "xshellCredentials") })], issues: [],
     };
+    case "windterm": return {
+      id: 16,
+      hosts: [importCandidate(0, "Gateway", {
+        groupPath: ["Work"],
+        issues: [
+          ...credentials("Gateway", "windtermCredentials"),
+          { entry: "Gateway", dropped: false, problem: { kind: "windtermUnsupportedSettings", settings: "session.proxy, ssh.tunnels" } },
+        ],
+      })],
+      issues: [{ entry: "Local shell", dropped: true, problem: { kind: "windtermUnsupportedSession" } }],
+    };
     case "putty": return {
       id: 15, hosts: [importCandidate(0, "Staging server", { issues: credentials("Staging server", "puttyCredentials") })], issues: [],
     };
@@ -253,7 +264,7 @@ function importPreview(kind: string | undefined) {
 /** What `hosts_import_recognize` tells of each chosen path in these tests. */
 function recognizedSource(path: string) {
   const folder = path.endsWith(" Sessions");
-  const format = path.endsWith(".csv") ? "csv" : path.endsWith(".reg") ? "putty"
+  const format = path.endsWith(".csv") ? "csv" : path.endsWith(".reg") ? "putty" : path.endsWith(".sessions") ? "windterm"
     : path === "/fixtures/Xshell Sessions" ? "xshell" : path === "/fixtures/SecureCRT Sessions" ? "securecrt" : null;
   return { folder, format };
 }
@@ -2814,6 +2825,21 @@ it("asks for the source of a file it does not recognize and previews it as the c
   expect(dialog()?.textContent).toContain("Build server");
   expect(dialog()?.textContent).toContain("Some MobaXterm settings could not be imported.");
   await act(async () => dialogButton("Cancel").click());
+});
+
+it("previews a recognized WindTerm session file with what it could not import", async () => {
+  await openImportPicker();
+  importPath = "/fixtures/user.sessions";
+  await act(async () => dialogButton("Choose a file…").click());
+  expect(invoke).toHaveBeenCalledWith("hosts_import_preview", { source: { kind: "windterm", path: importPath } });
+  expect(dialog()?.textContent).toContain("Import from WindTerm");
+  expect(dialog()?.textContent).toContain("Gateway");
+  expect(dialog()?.textContent).toContain("Saved credentials were omitted.");
+  expect(dialog()?.textContent).toContain("WindTerm settings omitted: session.proxy, ssh.tunnels.");
+  expect(dialog()?.textContent).toContain("This WindTerm session uses a protocol other than SSH.");
+  await act(async () => dialogButton("Import").click());
+  expect(invoke).toHaveBeenCalledWith("hosts_import_commit", { id: 16, choices: { selected: [0], clash: "skip" } });
+  await dismissImportToast();
 });
 
 it.each([

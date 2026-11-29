@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use sshastra_core::agent::{AgentPermission, OpenTerminal, TerminalOrigin};
 use sshastra_core::host_import::{
-    decode_text, parse_csv, parse_mobaxterm, parse_putty, parse_securecrt, parse_xshell,
-    recognize_file, recognize_folder, ImportFormat, ImportIssue, ImportProblem, ParsedConfig,
+    decode_text, parse_csv, parse_mobaxterm, parse_putty, parse_securecrt, parse_windterm,
+    parse_xshell, recognize_file, recognize_folder, ImportFormat, ImportIssue, ImportProblem,
+    ParsedConfig,
 };
 use sshastra_core::hosts::{
     Bookmark, Group, GroupDefaults, GroupId, Host, HostDraft, HostId, HostStore, HostTagChange,
@@ -454,6 +455,7 @@ pub enum HostImportSource {
     Mobaxterm { path: PathBuf },
     Xshell { path: PathBuf },
     Securecrt { path: PathBuf },
+    Windterm { path: PathBuf },
 }
 
 /// A parsed import source waiting for the user's choices.
@@ -618,6 +620,9 @@ fn read_import_source(source: HostImportSource) -> std::io::Result<ParsedConfig>
         HostImportSource::Xshell { path } => read_import_folder(&path, SessionFolderSource::Xshell),
         HostImportSource::Securecrt { path } => {
             read_import_folder(&path, SessionFolderSource::Securecrt)
+        }
+        HostImportSource::Windterm { path } => {
+            std::fs::read(path).map(|bytes| parse_windterm(&bytes, &local_username()))
         }
     }
 }
@@ -865,6 +870,31 @@ mod source_import_tests {
         .unwrap();
         let parsed = read_import_source(HostImportSource::Csv { path }).unwrap();
         assert_eq!(parsed.hosts[0].name, "测试");
+    }
+
+    #[test]
+    fn windterm_source_reads_its_session_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("user.sessions");
+        fs::write(
+            &path,
+            r#"[{"session.label":"Web","session.group":"Work>Web","session.protocol":"SSH","session.target":"ops@web.example.test","session.autoLogin":"WINDTERM_TEST_SECRET"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            recognize_source(&path).unwrap(),
+            RecognizedSource {
+                folder: false,
+                format: Some(ImportFormat::Windterm),
+            }
+        );
+        let source =
+            serde_json::from_value(serde_json::json!({ "kind": "windterm", "path": path }))
+                .unwrap();
+        let parsed = read_import_source(source).unwrap();
+        assert_eq!(parsed.hosts[0].name, "Web");
+        assert_eq!(parsed.hosts[0].group_path, ["Work", "Web"]);
+        assert!(!format!("{parsed:?}").contains("WINDTERM_TEST_SECRET"));
     }
 }
 

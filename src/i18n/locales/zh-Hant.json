@@ -389,7 +389,7 @@
     "connectFailed": "無法連線到 {{name}}：{{message}}",
     "import": {
       "action": "匯入 Host…",
-      "keywords": "ssh config openssh csv 匯入 putty mobaxterm mxtsessions xshell xsh securecrt ini 檔案 資料夾 辨識",
+      "keywords": "ssh config openssh csv 匯入 putty mobaxterm mxtsessions xshell xsh securecrt ini windterm user.sessions 檔案 資料夾 辨識",
       "pickerTitle": "匯入 Host",
       "chooseSource": "選擇要從哪裡匯入 Host。",
       "file": {
@@ -431,6 +431,13 @@
         "title": "從 SecureCRT 匯入",
         "nothing": "SecureCRT 資料夾中沒有可匯入的 Host。",
         "error": "無法匯入 SecureCRT 資料夾：{{message}}"
+      },
+      "windterm": {
+        "name": "WindTerm",
+        "help": "WindTerm 的 user.sessions 檔案，位於其設定檔目錄的 terminal 資料夾中。Work>Production 這樣的群組將匯入為巢狀群組。",
+        "title": "從 WindTerm 匯入",
+        "nothing": "WindTerm 工作階段檔案中沒有可匯入的 Host。",
+        "error": "無法匯入 WindTerm 工作階段檔案：{{message}}"
       },
       "mobaxterm": {
         "name": "MobaXterm",
@@ -498,7 +505,16 @@
         "securecrtKeyPath": "請在 Host 編輯器中選擇可存取的私密金鑰。",
         "securecrtUnsupportedSettings": "部分 SecureCRT 設定無法匯入。",
         "securecrtUnsupportedFirewall": "無法匯入此 SecureCRT 工作階段的防火牆設定。",
-        "securecrtJumpHostUnavailable": "SecureCRT 跳板主機缺失、無法唯一識別，或其連線路徑無效。"
+        "securecrtJumpHostUnavailable": "SecureCRT 跳板主機缺失、無法唯一識別，或其連線路徑無效。",
+        "windtermFile": "請選擇 WindTerm 工作階段檔案（user.sessions）。",
+        "windtermSession": "此 WindTerm 工作階段無效，或其名稱、位址或使用者名稱無效。",
+        "windtermUnsupportedSession": "此 WindTerm 工作階段使用的通訊協定並非 SSH。",
+        "windtermInvalidPort": "連接埠必須是 1 到 65535 之間的整數。",
+        "windtermInvalidGroup": "WindTerm 群組路徑無效。",
+        "windtermCredentials": "已略過儲存的憑證。",
+        "windtermDefaultUser": "WindTerm 未儲存使用者名稱，已使用本機使用者名稱。",
+        "windtermKeyPath": "請在 Host 編輯器中選擇可存取的私密金鑰。",
+        "windtermUnsupportedSettings": "已略過 WindTerm 設定：{{settings}}。"
       },
       "preview": {
         "description": "勾選要匯入的 Host。選擇「匯入」之前不會儲存任何內容。",

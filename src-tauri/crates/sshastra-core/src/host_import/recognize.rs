@@ -9,7 +9,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{csv, decode_text, mobaxterm, putty, securecrt, xshell, SECURECRT_NON_SESSION_FILES};
+use super::{
+    csv, decode_text, mobaxterm, putty, securecrt, windterm, xshell, SECURECRT_NON_SESSION_FILES,
+};
 
 /// An app whose Hosts can be imported from a file or a folder (the `kind`
 /// of an import source over IPC).
@@ -21,6 +23,7 @@ pub enum ImportFormat {
     Mobaxterm,
     Xshell,
     Securecrt,
+    Windterm,
 }
 
 /// How a source is chosen: one file, or a folder of session files.
@@ -62,6 +65,7 @@ impl ImportFormat {
         Self::Mobaxterm,
         Self::Xshell,
         Self::Securecrt,
+        Self::Windterm,
     ];
 
     fn source(self) -> Source {
@@ -91,6 +95,10 @@ impl ImportFormat {
                     ignored: &SECURECRT_NON_SESSION_FILES,
                 },
                 looks_like: securecrt::looks_like_session,
+            },
+            Self::Windterm => Source {
+                layout: SourceLayout::File,
+                looks_like: windterm::looks_like_sessions,
             },
         }
     }

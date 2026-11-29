@@ -1,0 +1,69 @@
+[
+	{
+		"session.icon" : "session::square-darkcyan",
+		"session.keepAlive" : 30,
+		"session.label" : "Direct",
+		"session.port" : 22,
+		"session.protocol" : "SSH",
+		"session.target" : "ops@direct.example.test",
+		"session.uuid" : "0a7c2f4e-1b3d-4c5e-8f60-000000000001"
+	},
+	{
+		"session.autoLogin" : "WINDTERM_TEST_SECRET_build",
+		"session.group" : "Work>Production",
+		"session.icon" : "session::ubuntu",
+		"session.label" : "Build server",
+		"session.logFilePath" : "%n_%Y-%m-%d_%H-%M-%S.log",
+		"session.port" : 2202,
+		"session.protocol" : "SSH",
+		"session.proxy" : "None",
+		"session.system" : "Linux",
+		"session.target" : "builder@build.example.test",
+		"session.tcpKeepAlive" : true,
+		"session.uuid" : "0a7c2f4e-1b3d-4c5e-8f60-000000000002",
+		"ssh.agentForwarding" : true,
+		"ssh.identityFilePath" : "~/.ssh/build.key",
+		"ssh.sftp" : true,
+		"terminal.bellStyle" : 0,
+		"window.scrollbackLimit" : 20000
+	},
+	{
+		"session.group" : "Work",
+		"session.label" : "Gateway",
+		"session.oneKey" : "0a7c2f4e-1b3d-4c5e-8f60-0000000000ff",
+		"session.protocol" : "SSH",
+		"session.proxy" : "SOCKS5",
+		"session.target" : "[2001:db8::16]",
+		"session.uuid" : "0a7c2f4e-1b3d-4c5e-8f60-000000000003",
+		"ssh.identityFilePath" : "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIWINDTERMTESTKEY",
+		"ssh.tunnels" : "web:Local(localhost),8080,web.example.test:80;"
+	},
+	{
+		"process.arguments" : "-i -l",
+		"session.label" : "Local shell",
+		"session.protocol" : "Shell",
+		"session.target" : "/bin/bash",
+		"session.uuid" : "0a7c2f4e-1b3d-4c5e-8f60-000000000004"
+	},
+	{
+		"session.label" : "Wrong port",
+		"session.port" : 70000,
+		"session.protocol" : "SSH",
+		"session.target" : "ops@port.example.test",
+		"session.uuid" : "0a7c2f4e-1b3d-4c5e-8f60-000000000005"
+	},
+	{
+		"session.group" : "Work>>Broken",
+		"session.label" : "Empty group",
+		"session.protocol" : "SSH",
+		"session.target" : "ops@group.example.test",
+		"session.uuid" : "0a7c2f4e-1b3d-4c5e-8f60-000000000006"
+	},
+	{
+		"session.autoLogin" : "WINDTERM_TEST_SECRET_broken",
+		"session.label" : "No address",
+		"session.protocol" : "SSH",
+		"session.target" : "ops@",
+		"session.uuid" : "0a7c2f4e-1b3d-4c5e-8f60-000000000007"
+	}
+]

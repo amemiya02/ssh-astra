@@ -24,6 +24,9 @@ pub use recognize::{recognize_file, recognize_folder, ImportFormat, SourceLayout
 mod securecrt;
 pub use securecrt::{parse_securecrt, SECURECRT_NON_SESSION_FILES};
 
+mod windterm;
+pub use windterm::parse_windterm;
+
 mod xshell;
 pub use xshell::parse_xshell;
 
@@ -140,6 +143,18 @@ pub enum ImportProblem {
     SecurecrtUnsupportedSettings,
     SecurecrtUnsupportedFirewall,
     SecurecrtJumpHostUnavailable,
+    WindtermFile,
+    WindtermSession,
+    WindtermUnsupportedSession,
+    WindtermInvalidPort,
+    WindtermInvalidGroup,
+    WindtermCredentials,
+    WindtermDefaultUser,
+    WindtermKeyPath,
+    /// WindTerm settings left out, by name, comma separated.
+    WindtermUnsupportedSettings {
+        settings: String,
+    },
 }
 
 /// The outcome of parsing an import source.

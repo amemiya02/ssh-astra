@@ -389,7 +389,7 @@
     "connectFailed": "Could not connect to {{name}}: {{message}}",
     "import": {
       "action": "Import Hosts…",
-      "keywords": "ssh config openssh csv import putty mobaxterm mxtsessions xshell xsh securecrt ini file folder recognize",
+      "keywords": "ssh config openssh csv import putty mobaxterm mxtsessions xshell xsh securecrt ini windterm user.sessions file folder recognize",
       "pickerTitle": "Import Hosts",
       "chooseSource": "Choose where to import Hosts from.",
       "file": {
@@ -431,6 +431,13 @@
         "title": "Import from SecureCRT",
         "nothing": "The SecureCRT folder has no Hosts to import.",
         "error": "Could not import the SecureCRT folder: {{message}}"
+      },
+      "windterm": {
+        "name": "WindTerm",
+        "help": "WindTerm’s user.sessions file, in its profile’s terminal folder. Groups such as Work>Production become nested Groups.",
+        "title": "Import from WindTerm",
+        "nothing": "The WindTerm session file has no Hosts to import.",
+        "error": "Could not import the WindTerm session file: {{message}}"
       },
       "mobaxterm": {
         "name": "MobaXterm",
@@ -498,7 +505,16 @@
         "securecrtKeyPath": "Select an accessible private key in the Host editor.",
         "securecrtUnsupportedSettings": "Some SecureCRT settings could not be imported.",
         "securecrtUnsupportedFirewall": "The firewall configured for this SecureCRT session could not be imported.",
-        "securecrtJumpHostUnavailable": "The SecureCRT Jump host is missing, ambiguous, or part of an invalid route."
+        "securecrtJumpHostUnavailable": "The SecureCRT Jump host is missing, ambiguous, or part of an invalid route.",
+        "windtermFile": "Choose a WindTerm session file (user.sessions).",
+        "windtermSession": "This WindTerm session is invalid or has an invalid name, address, or username.",
+        "windtermUnsupportedSession": "This WindTerm session uses a protocol other than SSH.",
+        "windtermInvalidPort": "Port must be a whole number from 1 to 65535.",
+        "windtermInvalidGroup": "The WindTerm group path is invalid.",
+        "windtermCredentials": "Saved credentials were omitted.",
+        "windtermDefaultUser": "WindTerm had no saved username. The local username was used.",
+        "windtermKeyPath": "Select an accessible private key in the Host editor.",
+        "windtermUnsupportedSettings": "WindTerm settings omitted: {{settings}}."
       },
       "preview": {
         "description": "Check the Hosts to import. Nothing is saved until you choose Import.",
