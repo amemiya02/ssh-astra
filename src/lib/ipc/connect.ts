@@ -17,8 +17,11 @@ export type ConnectPrompt =
       /** Both may be empty. */
       name: string;
       instructions: string;
-      /** Answer each, in order. `echo: false` means a secret. */
-      prompts: { text: string; echo: boolean }[];
+      /**
+       * Answer each, in order. `echo: false` means a secret. `kind` is what the core reads the
+       * question as asking for (only `password` is ever answered with a saved password).
+       */
+      prompts: { text: string; echo: boolean; kind: "password" | "oneTimeCode" | "other" }[];
     }
   /**
    * The password `sudo` wants before Elevated file access starts, answered with a `password`

@@ -90,7 +90,7 @@ it("lists every step of every hop with its result, in order, and the error it en
 it("never keeps a typed password, passphrase or answer, even in memory", () => {
   const kbd: ConnectPrompt = {
     type: "keyboardInteractive", id: 3, host: "web.corp.lan", user: "tester", name: "", instructions: "",
-    prompts: [{ text: "Verification code:", echo: false }],
+    prompts: [{ text: "Verification code:", echo: false, kind: "oneTimeCode" }],
   };
   const passphrase: ConnectPrompt = { type: "passphrase", id: 4, keyPath: "/home/me/.ssh/id_ed25519", retry: true, canSave: false };
   const answers: [ConnectPrompt, PromptAnswer][] = [
