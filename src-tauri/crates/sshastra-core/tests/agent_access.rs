@@ -23,6 +23,9 @@ struct TestBackend<F> {
     reconnect_during_approval: bool,
     lose_publication_reply: bool,
     written: Mutex<Option<Vec<u8>>>,
+    /// Symbolic links on the fake Host, as (link, target) pairs.
+    links: Mutex<Vec<(String, String)>>,
+    link_during_approval: Option<(String, String)>,
 }
 
 impl<F> TestBackend<F> {
@@ -38,6 +41,8 @@ impl<F> TestBackend<F> {
             reconnect_during_approval: false,
             lose_publication_reply: false,
             written: Mutex::new(None),
+            links: Mutex::new(Vec::new()),
+            link_during_approval: None,
         }
     }
 }
@@ -114,6 +119,9 @@ impl<F: Fn() -> Vec<OpenTerminal> + Send + Sync> AgentBackend for TestBackend<F>
         Box::pin(async move {
             match self.file_approval {
                 Some(ReviewOutcome::Written) => {
+                    if let Some(link) = self.link_during_approval.clone() {
+                        self.links.lock().unwrap().push(link);
+                    }
                     if self.reconnect_during_approval {
                         self.generation.fetch_add(1, Ordering::Relaxed);
                     }
@@ -132,6 +140,37 @@ impl<F: Fn() -> Vec<OpenTerminal> + Send + Sync> AgentBackend for TestBackend<F>
                 Some(outcome) => Err(outcome),
                 None => std::future::pending().await,
             }
+        })
+    }
+
+    /// Resolves like the server's realpath: `..` and symbolic links, with
+    /// a missing last component allowed; paths under `/missing` do not exist.
+    fn resolve_path<'a>(
+        &'a self,
+        target: &'a ReadTarget,
+        path: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ReadError>> {
+        assert_eq!(target.host.to_string(), "build");
+        Box::pin(async move {
+            let mut resolved = Vec::new();
+            for part in path.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        resolved.pop();
+                    }
+                    part => {
+                        resolved.push(part.to_owned());
+                        let current = format!("/{}", resolved.join("/"));
+                        let links = self.links.lock().unwrap();
+                        if let Some((_, to)) = links.iter().find(|(from, _)| *from == current) {
+                            resolved = to[1..].split('/').map(str::to_owned).collect();
+                        }
+                    }
+                }
+            }
+            let resolved = format!("/{}", resolved.join("/"));
+            Ok((!resolved.starts_with("/missing")).then_some(resolved))
         })
     }
 
@@ -824,4 +863,135 @@ async fn reads_bounded_file_bytes_and_discards_results_when_the_connection_chang
             );
         }
     }
+}
+
+const PROTECTED: &str = "The path is protected from Agent access";
+
+fn tool_error_text(reply: &Value) -> Option<&str> {
+    (reply["result"]["isError"] == true)
+        .then(|| reply["result"]["content"][0]["text"].as_str())
+        .flatten()
+}
+
+async fn recorded_outcome(backend: &dyn AgentBackend, tool: &str, arguments: Value) -> Value {
+    let frame = json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{
+        "name":tool,"arguments":arguments
+    }})
+    .to_string();
+    let mut activity = None;
+    let reply = dispatch_recording(frame.as_bytes(), || true, backend, &mut activity)
+        .await
+        .unwrap();
+    assert_eq!(tool_error_text(&reply), Some(PROTECTED), "{tool} {reply}");
+    let directory = tempfile::tempdir().unwrap();
+    let log = AgentActivityLog::new(directory.path().join("agent-activity"));
+    let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
+    log.record(activity.unwrap(), now).unwrap();
+    serde_json::to_value(log.list(now, None).unwrap().records).unwrap()[0]["outcome"].clone()
+}
+
+#[tokio::test]
+async fn sensitive_paths_are_protected_for_every_file_tool_at_every_level() {
+    let paths = [
+        "/home/tester/.ssh",
+        "/home/tester/.ssh/id_ed25519",
+        "/root/.aws/credentials",
+        "/home/tester/.bash_history",
+        "/home/tester/.local/share/fish/fish_history",
+        "/home/tester/.password-store",
+        "/home/tester/.sshastra",
+        "/home/tester/.sshastra/terminal-helper",
+        "/home/tester/.sshastra-sudoers/candidate",
+        "/etc/shadow",
+        "/etc/ssh/ssh_host_ed25519_key",
+        "/srv/backup/ID_RSA",
+    ];
+    for permission in [AgentPermission::Read, AgentPermission::Approval] {
+        let mut backend = TestBackend::new(Vec::new);
+        backend.permission = permission;
+        // A Host whose user would approve every write still cannot reach them.
+        backend.file_approval = Some(ReviewOutcome::Written);
+        for path in paths {
+            for tool in ["list_directory", "read_file"] {
+                let arguments = json!({"terminalId":4,"path":path});
+                assert_eq!(
+                    recorded_outcome(&backend, tool, arguments).await,
+                    "protected"
+                );
+            }
+        }
+    }
+    let mut backend = TestBackend::new(Vec::new);
+    backend.permission = AgentPermission::Approval;
+    backend.file_approval = Some(ReviewOutcome::Written);
+    for path in paths.iter().skip(1) {
+        let arguments = json!({"terminalId":4,"path":path,"data":"//5h"});
+        assert_eq!(
+            recorded_outcome(&backend, "write_file", arguments).await,
+            "protected"
+        );
+    }
+    assert_eq!(*backend.written.lock().unwrap(), None);
+}
+
+#[tokio::test]
+async fn dot_dot_and_symbolic_links_cannot_reach_a_protected_path() {
+    let mut backend = TestBackend::new(Vec::new);
+    backend.permission = AgentPermission::Approval;
+    backend.file_approval = Some(ReviewOutcome::Written);
+    *backend.links.lock().unwrap() = vec![
+        ("/srv/keys".into(), "/home/tester/.ssh".into()),
+        ("/srv/notes.txt".into(), "/home/tester/.zsh_history".into()),
+        ("/srv/app".into(), "/home/tester/.sshastra".into()),
+    ];
+    for (tool, path) in [
+        ("list_directory", "/srv/keys"),
+        ("list_directory", "/srv/plain/../keys"),
+        ("list_directory", "/home/tester/docs/../.ssh"),
+        ("read_file", "/srv/keys/id_rsa"),
+        ("read_file", "/srv/notes.txt"),
+        ("read_file", "/srv/./app/durable/../helper"),
+    ] {
+        let reply = call(&backend, tool, json!({"terminalId":4,"path":path})).await;
+        assert_eq!(tool_error_text(&reply), Some(PROTECTED), "{tool} {path}");
+    }
+    for path in [
+        "/srv/keys/authorized_keys",
+        "/srv/notes.txt",
+        "/srv/app/new",
+    ] {
+        let reply = call(
+            &backend,
+            "write_file",
+            json!({"terminalId":4,"path":path,"data":"//5h"}),
+        )
+        .await;
+        assert_eq!(tool_error_text(&reply), Some(PROTECTED), "{path}");
+    }
+    assert_eq!(*backend.written.lock().unwrap(), None);
+
+    // The same resolution leaves ordinary paths readable.
+    let reply = call(
+        &backend,
+        "read_file",
+        json!({"terminalId":4,"path":"/srv/../sample"}),
+    )
+    .await;
+    assert_eq!(response_data(&reply)["data"], "synthetic file\n");
+}
+
+#[tokio::test]
+async fn a_link_made_while_the_user_decides_still_protects_the_target() {
+    let mut backend = TestBackend::new(Vec::new);
+    backend.permission = AgentPermission::Approval;
+    backend.file_approval = Some(ReviewOutcome::Written);
+    backend.link_during_approval = Some(("/sample".into(), "/home/tester/.ssh".into()));
+    let reply = call(
+        &backend,
+        "write_file",
+        json!({"terminalId":4,"path":"/sample/ log.bin","data":"//5h"}),
+    )
+    .await;
+    assert_eq!(tool_error_text(&reply), Some(PROTECTED));
+    assert_eq!(*backend.written.lock().unwrap(), None);
 }

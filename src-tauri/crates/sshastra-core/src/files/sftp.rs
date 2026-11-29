@@ -206,6 +206,31 @@ impl SftpFs {
         Ok(listing)
     }
 
+    /// The server's canonical form of `path` (SFTP realpath), `Some(None)` if
+    /// it does not exist; `None` if cancelled.
+    pub async fn agent_realpath(
+        connection: &Connection,
+        path: &str,
+        cancelled: oneshot::Receiver<()>,
+    ) -> FsResult<Option<Option<String>>> {
+        Self::scan(connection, cancelled, |stream| async move {
+            let session = raw_session(connection, path, stream).await?;
+            match session.realpath(path).await {
+                Ok(name) => name
+                    .files
+                    .into_iter()
+                    .next()
+                    .map(|file| Some(file.filename))
+                    .ok_or_else(|| FsError::Protocol("SFTP returned no real path".into())),
+                Err(e) => match error(path, e) {
+                    FsError::NotFound(_) => Ok(None),
+                    other => Err(other),
+                },
+            }
+        })
+        .await
+    }
+
     /// Reads a regular file prefix with one extra byte to detect truncation.
     pub async fn agent_read(
         connection: &Connection,

@@ -13,7 +13,8 @@ use sshastra_core::files::{
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::ssh::{
-    BoxFuture, ConnectionManager, HostKeyDecision, HostKeyPrompt, PasswordPrompt, Prompter, Secret,
+    BoxFuture, Connection, ConnectionManager, HostKeyDecision, HostKeyPrompt, PasswordPrompt,
+    Prompter, Secret,
 };
 use support::{Service, Sshd};
 use tokio::io::AsyncReadExt;
@@ -32,6 +33,12 @@ impl Prompter for Trusting {
 
 /// An SftpFs on the `ssh` server, with the temp dir holding its known_hosts.
 async fn sftp(sshd: &Sshd) -> (SftpFs, tempfile::TempDir) {
+    let (connection, dir) = connected(sshd).await;
+    (connection.open_sftp().await.unwrap(), dir)
+}
+
+/// A Connection to the `ssh` server, with the temp dir holding its known_hosts.
+async fn connected(sshd: &Sshd) -> (Arc<Connection>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let manager = ConnectionManager::new(KnownHosts::new(dir.path().join("known_hosts")));
     let host = Host {
@@ -71,7 +78,7 @@ async fn sftp(sshd: &Sshd) -> (SftpFs, tempfile::TempDir) {
         .connect(&host, Arc::new(Trusting(sshd.password)))
         .await
         .unwrap();
-    (connection.open_sftp().await.unwrap(), dir)
+    (connection, dir)
 }
 
 /// 2 MiB of writes in flight is what an upload over a 100 ms link needed to
@@ -475,4 +482,33 @@ async fn a_whole_file_is_written_and_read_back() {
         fs.write_file("/srv/files/hello.txt", b"x").await,
         Err(FsError::PermissionDenied(_))
     ));
+}
+
+/// Agent access checks its sensitive path rules against the server's own
+/// resolution of a path, links and `..` included.
+#[tokio::test]
+async fn agent_realpath_resolves_links_and_dot_dot_and_reports_missing_paths() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (connection, _dir) = connected(&sshd).await;
+    let real = |path: &'static str| {
+        let connection = connection.clone();
+        async move {
+            let (_keep, cancelled) = tokio::sync::oneshot::channel();
+            SftpFs::agent_realpath(&connection, path, cancelled)
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        real("/srv/files/docs-link").await.as_deref(),
+        Some("/srv/files/docs")
+    );
+    assert_eq!(
+        real("/srv/files/docs/./../hello.txt").await.as_deref(),
+        Some("/srv/files/hello.txt")
+    );
+    assert_eq!(real("/srv/files/nowhere/deeper").await, None);
 }

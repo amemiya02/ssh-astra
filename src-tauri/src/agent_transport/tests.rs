@@ -61,6 +61,14 @@ impl<F: Fn() -> Vec<OpenTerminal> + Send + Sync> AgentBackend for TestBackend<F>
     ) -> BoxFuture<'a, Result<Vec<u8>, ReadError>> {
         Box::pin(async { panic!("unexpected file read") })
     }
+
+    fn resolve_path<'a>(
+        &'a self,
+        _target: &'a ReadTarget,
+        _path: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ReadError>> {
+        Box::pin(async { panic!("unexpected path resolution") })
+    }
 }
 
 fn isolated_directory() -> tempfile::TempDir {

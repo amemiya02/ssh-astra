@@ -57,7 +57,8 @@
         "denied": "拒絕",
         "timedOut": "逾時",
         "failed": "失敗",
-        "unconfirmed": "未確認"
+        "unconfirmed": "未確認",
+        "protected": "受保護的路徑"
       }
     }
   },
