@@ -1058,3 +1058,166 @@ async fn folders_upload_and_download_byte_for_byte() {
         );
     }
 }
+
+/// What the Host itself says a folder's regular files add up to.
+fn size_on_server(b: &Backend, path: &str) -> u64 {
+    b.sshd
+        .run_as_tester(&format!(
+            "find '{path}' -type f -printf '%s\\n' | awk '{{s += $1}} END {{printf \"%.0f\", s}}'"
+        ))
+        .parse()
+        .unwrap()
+}
+
+fn cancel_never() -> tokio::sync::oneshot::Receiver<()> {
+    let (sender, cancelled) = tokio::sync::oneshot::channel();
+    std::mem::forget(sender);
+    cancelled
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_host_works_out_folder_sizes_as_a_walk_would_even_for_ten_thousand_files() {
+    let Some(backends) = backends().await else {
+        return;
+    };
+    for b in &backends {
+        let root = b.scratch().await;
+        make_tree(b, &root);
+        let tree = files::join(&root, "tree");
+        let expected = size_on_server(b, &tree);
+        assert_eq!(expected, 5 + 9 + 6);
+        assert_eq!(
+            b.fs.folder_size(&tree, cancel_never()).await,
+            Ok(Some(expected)),
+            "{}",
+            b.name
+        );
+        // Where the Host cannot, the panel walks the folder: the same answer.
+        assert_eq!(
+            files::folder_size_by_walking(b.fs.as_ref(), &tree).await,
+            Ok(expected),
+            "{}",
+            b.name
+        );
+
+        let many = "/srv/files/many";
+        let started = std::time::Instant::now();
+        let size = b.fs.folder_size(many, cancel_never()).await;
+        let took = started.elapsed();
+        assert_eq!(size, Ok(Some(size_on_server(b, many))), "{}", b.name);
+        assert!(took < Duration::from_secs(5), "{}: {took:?}", b.name);
+
+        // A folder the Host cannot read falls back to the walk, which says why.
+        assert_eq!(
+            b.fs.folder_size("/srv/files/locked", cancel_never()).await,
+            Err(FsError::PermissionDenied("/srv/files/locked".into())),
+            "{}",
+            b.name
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checksums_match_the_hosts_whichever_way_they_are_worked_out() {
+    let Some(backends) = backends().await else {
+        return;
+    };
+    for b in &backends {
+        let root = b.scratch().await;
+        let path = files::join(&root, "data.bin");
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        b.fs.write_file(&path, &data).await.unwrap();
+        let expected = b
+            .sshd
+            .run_as_tester(&format!("sha256sum < '{path}' | cut -d' ' -f1"))
+            .trim()
+            .to_owned();
+        assert_eq!(
+            b.fs.checksum(&path, cancel_never()).await,
+            Ok(Some(files::FileChecksum {
+                sha256: expected.clone(),
+                computed_by: files::ComputedBy::Host,
+            })),
+            "{}",
+            b.name
+        );
+        assert_eq!(
+            files::checksum_through(b.fs.as_ref(), &path).await,
+            Ok(files::FileChecksum {
+                sha256: expected,
+                computed_by: files::ComputedBy::ThisComputer,
+            }),
+            "{}",
+            b.name
+        );
+        let missing = files::join(&root, "missing");
+        assert!(
+            matches!(
+                b.fs.checksum(&missing, cancel_never()).await,
+                Err(FsError::NotFound(_))
+            ),
+            "{}",
+            b.name
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn owner_names_and_free_space_come_from_sftp_and_are_unknown_without_it() {
+    let Some([sftp, limited]) = backends().await else {
+        return;
+    };
+    let root = sftp.scratch().await;
+    let mine = files::join(&root, "mine.txt");
+    sftp.fs.write_file(&mine, b"x").await.unwrap();
+    for (path, file) in [("/srv/files", "hello.txt"), (root.as_str(), "mine.txt")] {
+        let entry = sftp
+            .fs
+            .list_dir(path)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|e| e.name == file)
+            .unwrap();
+        let names = sftp.fs.owner_names(entry.uid, entry.gid).await.unwrap();
+        let expected = sftp
+            .sshd
+            .run_as_tester(&format!("stat -c '%U %G' '{path}/{file}'"));
+        assert_eq!(
+            format!(
+                "{} {}\n",
+                names.user.unwrap_or_default(),
+                names.group.unwrap_or_default()
+            ),
+            expected
+        );
+    }
+    assert_eq!(
+        sftp.fs.owner_names(Some(424_242), Some(424_242)).await,
+        Ok(files::OwnerNames::default())
+    );
+
+    let space = sftp.fs.disk_space("/srv/files").await.unwrap().unwrap();
+    let df = sftp
+        .sshd
+        .run_as_tester("df -B1 --output=size,avail /srv/files | tail -n 1");
+    let [total, available]: [u64; 2] = df
+        .split_whitespace()
+        .map(|n| n.parse().unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert_eq!(space.total, total);
+    // Other tests write meanwhile.
+    assert!(
+        space.available.abs_diff(available) < 256 << 20,
+        "{space:?} {df}"
+    );
+
+    // Without SFTP the dialog shows the ids and "Unknown".
+    assert_eq!(
+        limited.fs.owner_names(Some(0), Some(0)).await,
+        Ok(files::OwnerNames::default())
+    );
+    assert_eq!(limited.fs.disk_space("/srv/files").await, Ok(None));
+}

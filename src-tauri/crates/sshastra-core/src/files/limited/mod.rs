@@ -283,6 +283,28 @@ exec mv -- "$1" "$2""#;
         ))
     }
 
+    fn folder_size<'a>(
+        &'a self,
+        path: &'a str,
+        cancelled: tokio::sync::oneshot::Receiver<()>,
+    ) -> BoxFuture<'a, FsResult<Option<u64>>> {
+        Box::pin(super::cancellable_scan(
+            cancelled,
+            super::properties::folder_size(self, &self.connection, path),
+        ))
+    }
+
+    fn checksum<'a>(
+        &'a self,
+        path: &'a str,
+        cancelled: tokio::sync::oneshot::Receiver<()>,
+    ) -> BoxFuture<'a, FsResult<Option<super::FileChecksum>>> {
+        Box::pin(super::cancellable_scan(
+            cancelled,
+            super::properties::checksum(self, &self.connection, path),
+        ))
+    }
+
     fn read_link<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<String>> {
         Box::pin(async move {
             let output = self
