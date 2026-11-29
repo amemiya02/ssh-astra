@@ -1218,6 +1218,25 @@
       "dynamic": "SOCKS5",
       "http": "HTTP CONNECT"
     },
+    "description": {
+      "sentences": "{{main}}{{reach}}",
+      "local": "連線至本機 {{from}} 的程式會經由 Host 連線至 {{to}}。",
+      "remote": "連線至 Host 上 {{from}} 的程式會經由這個連線連回本機的 {{to}}。",
+      "dynamic": "設定為使用本機 SOCKS5 代理 {{from}} 的程式可以經由 Host 存取任意位址。",
+      "http": "設定為使用本機 HTTP 代理 {{from}} 的程式可以經由 Host 存取任意位址。",
+      "audience": {
+        "local": {
+          "loopback": "只有本機上的程式能連線。",
+          "any": "任何能存取本機的裝置都能連線。",
+          "address": "能透過 {{address}} 存取本機的裝置都能連線。"
+        },
+        "host": {
+          "loopback": "只有 Host 上的程式能連線。",
+          "any": "任何能存取 Host 的裝置都能連線（需 Host 的 GatewayPorts 設定允許）。",
+          "address": "能透過 {{address}} 存取 Host 的裝置都能連線（需 Host 的 GatewayPorts 設定允許）。"
+        }
+      }
+    },
     "autoStartHint": "開啟終端機、啟動其他連接埠轉送，或選取「僅連線」時，會自動啟動此規則。",
     "autoStartBadge": "自動",
     "sidebar": {
