@@ -178,7 +178,7 @@ it("rebuilds a lost graphics context, then gives up on acceleration for the run 
     await write("\x1b]6973;prompt\x07$ ");
     marks.event({ type: "promptStart", promptId: 1 });
     await write("true\r\n\x1b]6973;start;1;true\x07");
-    marks.event({ type: "commandStart", commandLine: "true" });
+    marks.event({ type: "commandStart", commandLine: "true", trusted: true });
     await write("\x1b]6973;end;0\x07");
     marks.event({ type: "commandEnd", exitCode: 0 });
     await vi.waitFor(() => expect(ruler).toContain(colors.success));

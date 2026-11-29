@@ -59,10 +59,10 @@ use sshastra_core::terminal::tmux::{
 };
 use sshastra_core::terminal::{
     local_shell_command, local_shells, local_wsl_paths, ConnectionState, InTerminalTransfer,
-    LocalPty, LocalShell, LogOptions, OutputBuffer, OutputClock, OutputKind, OutputStatus,
-    SavedTerminalMetadata, ShellCommand, ShellIntegrationEvent, TerminalError, TerminalEvent,
-    TerminalId, TerminalLogs, TerminalOutput, TerminalRegistry, TerminalSettings, TerminalSize,
-    REPORT_CWD,
+    LocalPty, LocalShell, LogOptions, MarkerCheck, OutputBuffer, OutputClock, OutputKind,
+    OutputStatus, SavedTerminalMetadata, ShellCommand, ShellIntegrationEvent, TerminalError,
+    TerminalEvent, TerminalId, TerminalLogs, TerminalOutput, TerminalRegistry, TerminalSettings,
+    TerminalSize, REPORT_CWD,
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{Manager, State, Webview, WebviewWindow};
@@ -254,6 +254,10 @@ pub struct DurableAttach {
     /// in the shell there (`RemoteTerminalOptions::resume_integrated`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     integrated: Option<bool>,
+    /// The check value of the Shell integration hook in its shell
+    /// (`RemoteTerminalOptions::resume_check`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    check: Option<MarkerCheck>,
 }
 
 fn send_json(channel: &Channel<InvokeResponseBody>, message: &impl Serialize) {
@@ -298,13 +302,14 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
             TerminalEvent::OutputGap { missing } => {
                 send_routed_json(&route, &DurableMessage::OutputGap(missing));
             }
-            TerminalEvent::Durable { id, from } => {
+            TerminalEvent::Durable { id, from, check } => {
                 send_routed_json(
                     &route,
                     &DurableMessage::Durable(DurableAttach {
                         id,
                         from,
                         integrated: None,
+                        check,
                     }),
                 );
             }
@@ -571,10 +576,12 @@ pub async fn remote_terminal_open(
                 id,
                 from,
                 integrated,
+                check,
             }) => {
                 options.durable = Some(id);
                 options.resume_from = Some(from);
                 options.resume_integrated = integrated;
+                options.resume_check = check;
             }
             None => options.durable = Some(DurableId::random()),
         }
@@ -591,10 +598,7 @@ pub async fn remote_terminal_open(
             if let Some(metadata) = &observed {
                 metadata.observe(&event);
             }
-            if let TerminalEvent::ShellIntegration(ShellIntegrationEvent::CommandStart {
-                command_line: Some(command),
-            }) = &event
-            {
+            if let Some(command) = history_command(&event) {
                 command_history::record(&reconnect_app, &reconnect_host_id, command);
             }
             let reconnected = matches!(
@@ -618,6 +622,18 @@ pub async fn remote_terminal_open(
     let id = registry.insert_with_metadata(Box::new(terminal), output, metadata);
     track_terminal(&window, &registry, id, channel_route)?;
     Ok(OpenedRemoteTerminal { id, saved_host })
+}
+
+/// The command line Command history records for `event`: only one the
+/// Shell integration hook reported, never one output imitated.
+fn history_command(event: &TerminalEvent) -> Option<&str> {
+    match event {
+        TerminalEvent::ShellIntegration(ShellIntegrationEvent::CommandStart {
+            command_line: Some(command),
+            trusted: true,
+        }) => Some(command),
+        _ => None,
+    }
 }
 
 #[tauri::command]
@@ -1008,6 +1024,37 @@ pub async fn terminal_recording_stop(
 mod tests {
     use super::*;
     use sshastra_core::terminal::tmux::WindowId;
+
+    #[test]
+    fn command_history_records_only_command_lines_the_hook_reported() {
+        let started = |trusted| {
+            TerminalEvent::ShellIntegration(ShellIntegrationEvent::CommandStart {
+                command_line: Some("make".into()),
+                trusted,
+            })
+        };
+        assert_eq!(history_command(&started(true)), Some("make"));
+        assert_eq!(history_command(&started(false)), None);
+    }
+
+    #[test]
+    fn a_durable_terminal_message_carries_its_check_value_and_reads_it_back() {
+        let attach: DurableAttach = serde_json::from_str(
+            r#"{"id":"0123456789abcdef","from":7,"check":"0123456789abcdef0123456789abcdef"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            attach.check.as_ref().map(MarkerCheck::as_str),
+            Some("0123456789abcdef0123456789abcdef")
+        );
+        assert!(serde_json::to_string(&DurableMessage::Durable(attach))
+            .unwrap()
+            .contains(r#""check":"0123456789abcdef0123456789abcdef""#));
+        assert!(serde_json::from_str::<DurableAttach>(
+            r#"{"id":"0123456789abcdef","from":7,"check":"not-a-check"}"#
+        )
+        .is_err());
+    }
 
     #[test]
     fn tmux_view_changes_keep_their_wire_shape() {

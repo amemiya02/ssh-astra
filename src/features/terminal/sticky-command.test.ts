@@ -35,7 +35,7 @@ async function chunk(xterm: Terminal, marks: CommandMarks, text: string, events:
 /** Runs `line` at a `prompt` (which may span rows) and prints `lines` rows of output. */
 async function run(xterm: Terminal, marks: CommandMarks, line: string, lines: number, prompt = "$ ") {
   await chunk(xterm, marks, `\x1b]6973;prompt\x07${prompt}\x1b]6973;input\x07`, [{ type: "promptStart", promptId: 1 }]);
-  await chunk(xterm, marks, `${line}\r\n\x1b]6973;start;1;${line}\x07`, [{ type: "commandStart", commandLine: line }]);
+  await chunk(xterm, marks, `${line}\r\n\x1b]6973;start;1;${line}\x07`, [{ type: "commandStart", commandLine: line, trusted: true }]);
   const output = Array.from({ length: lines }, (_, i) => `${i + 1}\r\n`).join("");
   await chunk(xterm, marks, `${output}\x1b]6973;end;0\x07`, [{ type: "commandEnd", exitCode: 0 }]);
 }

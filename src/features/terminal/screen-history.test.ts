@@ -212,7 +212,7 @@ it("brings back Command marks, with their times, where the screen shows them", a
   disposers.push(() => marks.dispose());
   await write(source, "\x1b]6973;prompt\x07$ \x1b]6973;input\x07ls\r\n");
   marks.event({ type: "promptStart", promptId: 1 });
-  marks.event({ type: "commandStart", commandLine: "ls" });
+  marks.event({ type: "commandStart", commandLine: "ls", trusted: true });
   await write(source, "a b\r\n");
   marks.event({ type: "commandEnd", exitCode: 2 });
   await write(source, "$ ");
@@ -227,6 +227,9 @@ it("brings back Command marks, with their times, where the screen shows them", a
   await restoreSavedScreen(target, saved, new AbortController().signal, { onScreen: () => targetMarks.restore(saved.view.marks) });
   expect(targetMarks.commands().map(({ line, commandLine, exitCode }) => ({ line, commandLine, exitCode }))).toEqual(before);
   expect(targetMarks.outputText(targetMarks.commands()[0]!)).toBe("a b");
+  // A screen read back from disk vouches for no command line: Run again asks first.
+  expect(saved.view.marks?.[0]?.command).not.toHaveProperty("trusted");
+  expect(targetMarks.commands()[0]?.trusted).toBe(false);
 });
 
 it("hands a restored pane its screen until its Terminal opens, and only a restored pane", async () => {

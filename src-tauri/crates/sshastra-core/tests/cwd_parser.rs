@@ -4,7 +4,8 @@
 //! the hook is typed in.
 
 use sshastra_core::terminal::{
-    CwdParser, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, TerminalEvent,
+    CwdParser, MarkerCheck, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput,
+    TerminalEvent,
 };
 
 fn parse_all(chunks: &[&[u8]]) -> Vec<String> {
@@ -188,7 +189,8 @@ fn private_markers_preserve_order_even_when_every_byte_arrives_separately() {
                 status: ShellIntegrationStatus::Available
             },
             ShellIntegrationEvent::CommandStart {
-                command_line: Some("printf '%;'".into())
+                command_line: Some("printf '%;'".into()),
+                trusted: false,
             },
             ShellIntegrationEvent::CommandEnd { exit_code: 17 },
             ShellIntegrationEvent::PromptStart { prompt_id: 1 },
@@ -235,4 +237,188 @@ fn output_replayed_from_the_ready_marker_turns_shell_integration_on_and_shows_ev
     );
     // Only the first marker counts.
     assert!(out.feed(b"\x1b]6973;unsupported\x07").events.is_empty());
+}
+
+/// A Shell integration output reader for a hook typed in with this check value.
+fn checked() -> (ShellOutput, String) {
+    let mut out = ShellOutput::default();
+    let check = MarkerCheck::random();
+    out.set_check(Some(check.clone()));
+    out.assume_integrated();
+    (out, check.as_str().to_owned())
+}
+
+fn marker(payload: &str) -> Vec<u8> {
+    format!("\x1b]6973;{payload}\x07").into_bytes()
+}
+
+#[test]
+fn markers_with_the_terminals_check_value_are_trusted_and_the_check_never_reaches_the_screen() {
+    let (mut out, check) = checked();
+    let output = [
+        marker(&format!("start;1;{check};ls%20-a")),
+        b"one\r\n".to_vec(),
+        marker(&format!("end;{check};0")),
+        marker(&format!("prompt;{check}")),
+        b"$ ".to_vec(),
+        marker("input"),
+    ]
+    .concat();
+    let shown = out.feed(&output);
+    assert_eq!(
+        shown.events,
+        [
+            ShellIntegrationEvent::CommandStart {
+                command_line: Some("ls -a".into()),
+                trusted: true,
+            },
+            ShellIntegrationEvent::CommandEnd { exit_code: 0 },
+            ShellIntegrationEvent::PromptStart { prompt_id: 1 },
+        ]
+        .map(TerminalEvent::ShellIntegration)
+    );
+    assert_eq!(
+        String::from_utf8(shown.output).unwrap(),
+        "\x1b]6973;start;1;ls%20-a\x07one\r\n\x1b]6973;end;0\x07\x1b]6973;prompt\x07$ \x1b]6973;input\x07"
+    );
+}
+
+#[test]
+fn a_command_line_with_a_wrong_or_missing_check_value_is_untrusted() {
+    let (mut out, _) = checked();
+    let other = MarkerCheck::random();
+    for payload in [
+        "start;1;rm%20-rf%20~".to_owned(),
+        format!("start;1;{};rm%20-rf%20~", other.as_str()),
+        "start;1;;rm%20-rf%20~".to_owned(),
+    ] {
+        let shown = out.feed(&marker(&payload));
+        assert_eq!(
+            shown.events,
+            [TerminalEvent::ShellIntegration(
+                ShellIntegrationEvent::CommandStart {
+                    command_line: Some("rm -rf ~".into()),
+                    trusted: false,
+                }
+            )],
+            "{payload}"
+        );
+        assert_eq!(shown.output, marker("start;1;rm%20-rf%20~"), "{payload}");
+    }
+}
+
+#[test]
+fn prompt_and_end_markers_with_a_wrong_or_missing_check_value_are_ignored() {
+    let (mut out, _) = checked();
+    let other = MarkerCheck::random();
+    let forged = [
+        marker("prompt"),
+        marker(&format!("prompt;{}", other.as_str())),
+        marker("end;0"),
+        marker(&format!("end;{};0", other.as_str())),
+    ]
+    .concat();
+    let shown = out.feed(&[b"a".as_slice(), &forged, b"b"].concat());
+    assert!(shown.events.is_empty(), "{:?}", shown.events);
+    assert_eq!(shown.output, b"ab", "the screen never sees them either");
+}
+
+#[test]
+fn without_a_known_check_value_markers_are_read_but_no_command_line_is_trusted() {
+    let mut out = ShellOutput::default();
+    out.assume_integrated();
+    let shown = out.feed(&[marker("start;1;ls"), marker("end;2"), marker("prompt")].concat());
+    assert_eq!(
+        shown.events,
+        [
+            ShellIntegrationEvent::CommandStart {
+                command_line: Some("ls".into()),
+                trusted: false,
+            },
+            ShellIntegrationEvent::CommandEnd { exit_code: 2 },
+            ShellIntegrationEvent::PromptStart { prompt_id: 1 },
+        ]
+        .map(TerminalEvent::ShellIntegration)
+    );
+}
+
+#[test]
+fn a_checked_marker_cut_anywhere_keeps_its_check_off_the_screen() {
+    let mut probe = ShellOutput::default();
+    let check = MarkerCheck::random();
+    let whole = [
+        b"x".to_vec(),
+        marker(&format!("start;1;{};make", check.as_str())),
+        b"y".to_vec(),
+        marker(&format!("prompt;{}", check.as_str())),
+        b"z".to_vec(),
+    ]
+    .concat();
+    probe.set_check(Some(check.clone()));
+    probe.assume_integrated();
+    let expected = probe.feed(&whole);
+    for cut in 1..whole.len() {
+        let mut out = ShellOutput::default();
+        out.set_check(Some(check.clone()));
+        out.assume_integrated();
+        let (a, b) = whole.split_at(cut);
+        let (first, second) = (out.feed(a), out.feed(b));
+        let output = [first.output, second.output].concat();
+        assert_eq!(output, expected.output, "cut at {cut}");
+        assert!(
+            !String::from_utf8_lossy(&output).contains(check.as_str()),
+            "cut at {cut}"
+        );
+        assert_eq!(
+            [first.events, second.events].concat(),
+            expected.events,
+            "cut at {cut}"
+        );
+    }
+    assert_eq!(
+        String::from_utf8(expected.output).unwrap(),
+        "x\x1b]6973;start;1;make\x07y\x1b]6973;prompt\x07z"
+    );
+}
+
+#[test]
+fn only_an_unfinished_marker_is_held_back() {
+    let (mut out, _) = checked();
+    assert_eq!(out.feed(b"\x1b]0;title").output, b"\x1b]0;title");
+    assert!(!out.is_holding_back());
+    assert_eq!(out.feed(b"\x07$ \x1b]69").output, b"\x07$ ");
+    assert!(out.is_holding_back());
+    assert_eq!(out.feed(b"73;input\x07").output, marker("input"));
+    assert!(!out.is_holding_back());
+}
+
+#[test]
+fn held_output_shown_without_the_ready_marker_hides_the_check_value() {
+    let mut out = ShellOutput::default();
+    let line = out.install_hook();
+    let check = out.check().unwrap().as_str().to_owned();
+    assert!(line.contains(&check));
+    out.feed(line.as_bytes());
+    let shown = String::from_utf8(out.reveal()).unwrap();
+    assert!(!shown.contains(&check), "{shown}");
+    assert!(shown.contains("__sshastra_check="), "{shown}");
+}
+
+#[test]
+fn every_hook_typed_in_gets_a_new_check_value() {
+    let mut out = ShellOutput::default();
+    out.install_hook();
+    let first = out.check().cloned().unwrap();
+    out.install_hook();
+    assert_ne!(out.check(), Some(&first));
+    assert_eq!(first.as_str().len(), 32);
+}
+
+#[test]
+fn a_runaway_marker_is_not_held_back_once_it_is_too_long() {
+    let (mut out, _) = checked();
+    let runaway = [b"\x1b]6973;start;1;".as_slice(), &vec![b'a'; 10_000]].concat();
+    let shown = out.feed(&runaway);
+    assert_eq!(shown.output, runaway);
+    assert_eq!(out.feed(b"\x07$ ").output, b"\x07$ ");
 }

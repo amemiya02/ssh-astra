@@ -41,7 +41,7 @@ pub use output_buffer::{OutputBuffer, OutputSince};
 pub use output_time::OutputClock;
 pub use registry::{SavedTerminalMetadata, TerminalId, TerminalRegistry};
 pub use screen_snapshots::{ScreenSnapshot, ScreenSnapshots};
-pub use shell_integration::{CwdParser, ShellOutput, Shown, INJECTION, REPORT_CWD};
+pub use shell_integration::{injection, CwdParser, MarkerCheck, ShellOutput, Shown, REPORT_CWD};
 
 use serde::{Deserialize, Serialize};
 
@@ -134,10 +134,13 @@ pub enum TerminalEvent {
     /// This Terminal's shell is the Durable Terminal `id`. A restarted app
     /// attaches to it again from the helper's raw offset `from`, where the
     /// output worth showing on a new screen starts (after the hidden
-    /// Shell integration startup).
+    /// Shell integration startup). `check` is the check value of the
+    /// Shell integration hook in it, to read its markers with after that
+    /// restart (`RemoteTerminalOptions::resume_check`).
     Durable {
         id: crate::ssh::durable::DurableId,
         from: u64,
+        check: Option<MarkerCheck>,
     },
     /// `true` before output a restarted app replays from a Durable Terminal,
     /// `false` once it is all sent: the screen shows it without side effects
@@ -181,8 +184,12 @@ pub enum ShellIntegrationEvent {
         prompt_id: u64,
     },
     /// The command line can be unavailable when the shell omits it from history.
+    /// `trusted`: the marker carried this shell's check value
+    /// (`shell_integration::MarkerCheck`), so the hook, not output imitating
+    /// it, reported the command line.
     CommandStart {
         command_line: Option<String>,
+        trusted: bool,
     },
     CommandEnd {
         exit_code: u8,

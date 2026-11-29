@@ -44,7 +44,7 @@ export type ShellIntegrationStatus = "available" | "disabled" | "unsupported" | 
 export type ShellIntegrationEvent =
   | { type: "availability"; status: ShellIntegrationStatus }
   | { type: "promptStart"; promptId: number }
-  | { type: "commandStart"; commandLine: string | null }
+  | { type: "commandStart"; commandLine: string | null; trusted: boolean }
   | { type: "commandEnd"; exitCode: number };
 
 /** Whether a Connection state means the Terminal's shell is reachable. */
@@ -59,6 +59,11 @@ export function isUp(state: ConnectionState): state is Extract<ConnectionState, 
 export interface DurableTerminalRef {
   id: string;
   from: number;
+  /**
+   * The check value of the Shell integration hook in its shell (`sshastra_core::terminal::MarkerCheck`),
+   * so a restarted app trusts its command lines again. Kept with the pane, never in a saved screen.
+   */
+  check?: string;
 }
 
 /**

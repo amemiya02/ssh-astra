@@ -201,12 +201,16 @@ function parsePane(raw: unknown): SavedPane | undefined {
   }
 }
 
-/** A Durable Terminal id is 16 lowercase hex digits; its offset a whole number of bytes. */
+/**
+ * A Durable Terminal id is 16 lowercase hex digits; its offset a whole number of bytes; its
+ * Shell integration check value, if any, 32 lowercase hex digits.
+ */
 function parseDurable(raw: unknown): DurableTerminalRef | undefined {
   if (!isRecord(raw) || typeof raw.id !== "string" || !/^[0-9a-f]{16}$/.test(raw.id)) return undefined;
-  const { from } = raw;
+  const { from, check } = raw;
   if (typeof from !== "number" || !Number.isSafeInteger(from) || from < 0) return undefined;
-  return { id: raw.id, from };
+  const checked = typeof check === "string" && /^[0-9a-f]{32}$/.test(check);
+  return { id: raw.id, from, ...(checked && { check }) };
 }
 
 /** A tmux session as tmux reported it: an absolute socket path and whole numbers. */

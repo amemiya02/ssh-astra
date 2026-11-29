@@ -52,7 +52,7 @@ async function chunk(xterm: Terminal, marks: CommandMarks, text: string, events:
 
 async function begin(xterm: Terminal, marks: CommandMarks, line: string) {
   await chunk(xterm, marks, prompt, [{ type: "promptStart", promptId: 1 }]);
-  await chunk(xterm, marks, `${line}\r\n\x1b]6973;start;1;${line}\x07`, [{ type: "commandStart", commandLine: line }]);
+  await chunk(xterm, marks, `${line}\r\n\x1b]6973;start;1;${line}\x07`, [{ type: "commandStart", commandLine: line, trusted: true }]);
 }
 
 async function finish(xterm: Terminal, marks: CommandMarks, output: string, code: number) {

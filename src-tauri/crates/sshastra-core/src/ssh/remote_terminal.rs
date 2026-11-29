@@ -49,10 +49,10 @@ use crate::hosts::Host;
 use crate::terminal::tmux::client::{ResumeStart, TmuxClient};
 use crate::terminal::tmux::{PaneId, Piece, TmuxEvent, TmuxReply, TmuxSession, TmuxView};
 use crate::terminal::{
-    ConnectionState, IdlePrompt, InTerminalTransfer, OutputBuffer, OutputDecoder, OutputFlow,
-    Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, Terminal,
+    ConnectionState, IdlePrompt, InTerminalTransfer, MarkerCheck, OutputBuffer, OutputDecoder,
+    OutputFlow, Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, Terminal,
     TerminalBackspace, TerminalCharset, TerminalError, TerminalEvent, TerminalSize, TransferFilter,
-    TransferStep, INJECTION,
+    TransferStep,
 };
 use sshastra_terminal_helper::protocol::Welcome;
 
@@ -80,7 +80,7 @@ impl Default for ReconnectPolicy {
 pub struct RemoteTerminalOptions {
     pub reconnect: ReconnectPolicy,
     /// Type the ShellIntegration hook into each new shell and report its
-    /// directory (`terminal::INJECTION`).
+    /// directory (`terminal::injection`).
     pub shell_integration: bool,
     /// Command typed once into every new shell after startup.
     pub post_login_command: Option<String>,
@@ -110,6 +110,11 @@ pub struct RemoteTerminalOptions {
     /// byte instead of waiting for the hook's ready marker. `None` replays
     /// from the hook's startup as described above.
     pub resume_integrated: Option<bool>,
+    /// With `resume_from`: the check value of the Shell integration hook
+    /// running in that shell (an earlier [`TerminalEvent::Durable`]'s). Its
+    /// markers' command lines are trusted only with it; `None` reads them
+    /// all as untrusted.
+    pub resume_check: Option<MarkerCheck>,
     /// The buffer that records this Terminal's screen output. A Durable
     /// Terminal then keeps which raw offset each screen offset came from, so
     /// a saved screen knows where the output goes on
@@ -339,6 +344,7 @@ impl RemoteTerminal {
             durable,
             raw: options.resume_from.unwrap_or(0),
             resume_integrated: options.resume_integrated,
+            resume_check: options.resume_check,
             offsets: offsets.as_ref().map(|(_, table)| table.clone()),
             announce: None,
             replay_until: None,
@@ -911,6 +917,8 @@ struct Runner {
     raw: u64,
     /// [`RemoteTerminalOptions::resume_integrated`].
     resume_integrated: Option<bool>,
+    /// [`RemoteTerminalOptions::resume_check`].
+    resume_check: Option<MarkerCheck>,
     /// Where a saved screen's output goes on: one point per shell event.
     offsets: Option<OffsetTable>,
     /// A new Durable Terminal still to announce ([`TerminalEvent::Durable`])
@@ -950,12 +958,17 @@ impl Runner {
                 fresh = false;
                 let id = self.durable.as_ref().map(|(id, _)| id.clone());
                 if let Some(id) = id {
-                    (self.sink)(TerminalEvent::Durable { id, from: self.raw });
+                    (self.sink)(TerminalEvent::Durable {
+                        id,
+                        from: self.raw,
+                        check: self.resume_check.clone(),
+                    });
                 }
                 if !self.integration {
                     self.report_integration(ShellIntegrationStatus::Disabled);
                 }
                 let mut output = ShellOutput::new(self.charset, self.prompt_id);
+                output.set_check(self.resume_check.clone());
                 let mut decoder = OutputDecoder::new(self.charset);
                 if self.integration {
                     match self.resume_integrated {
@@ -1056,9 +1069,10 @@ impl Runner {
 
     /// Announces a new Durable Terminal once its startup is done: a
     /// restarted app replays its output from raw offset `from`.
-    fn announce_durable(&mut self, from: u64) {
+    /// `check` is its Shell integration hook's, if it has one.
+    fn announce_durable(&mut self, from: u64, check: Option<MarkerCheck>) {
         if let Some(id) = self.announce.take() {
-            (self.sink)(TerminalEvent::Durable { id, from });
+            (self.sink)(TerminalEvent::Durable { id, from, check });
         }
     }
 
@@ -1100,7 +1114,7 @@ impl Runner {
         // after its hidden startup, at the hook's ready marker.
         let mut replay_from = 0;
         if matches!(startup, Startup::Ready) {
-            self.announce_durable(replay_from);
+            self.announce_durable(replay_from, None);
         }
         // User input waits until startup input has been sent.
         let mut typed = Vec::new();
@@ -1195,7 +1209,8 @@ impl Runner {
                                 integrated,
                             );
                             startup = Startup::Ready;
-                            self.announce_durable(replay_from);
+                            let check = output.check().filter(|_| integrated).cloned();
+                            self.announce_durable(replay_from, check);
                         }
                         self.end_replay_at_offset(output, decoder);
                         self.write_tmux(shell);
@@ -1278,8 +1293,7 @@ impl Runner {
                 }
                 () = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
                     if matches!(startup, Startup::Waiting(_)) && self.integration {
-                        let _ = shell.write(INJECTION.as_bytes());
-                        output.hide_until_ready();
+                        let _ = shell.write(output.install_hook().as_bytes());
                         startup = Startup::InstallingHook(Instant::now() + READY_TIMEOUT);
                     } else {
                         if matches!(startup, Startup::InstallingHook(_)) {
@@ -1294,7 +1308,7 @@ impl Runner {
                             false,
                         );
                         startup = Startup::Ready;
-                        self.announce_durable(replay_from);
+                        self.announce_durable(replay_from, None);
                     }
                 },
                 () = tokio::time::sleep_until(self.tmux_deadline.unwrap_or_else(Instant::now)), if self.tmux_deadline.is_some() => {
@@ -1408,10 +1422,12 @@ impl Runner {
     }
 
     /// Notes that the screen so far came from the raw output before
-    /// `self.raw`, unless output is held back for the hook's ready marker.
+    /// `self.raw`, unless output is held back: for the hook's ready marker,
+    /// or the start of a marker (a restart going on from there would show
+    /// the rest of it, check value and all, as text).
     fn record_offset(&self, output: &ShellOutput) {
         if let Some(table) = &self.offsets {
-            if !output.is_hiding() {
+            if !output.is_hiding() && !output.is_holding_back() {
                 table.record(self.raw, output.is_integrated());
             }
         }

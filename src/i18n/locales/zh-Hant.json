@@ -1511,6 +1511,12 @@
       "copyOutput": "複製輸出",
       "copyCommandAndOutput": "複製命令和輸出",
       "rerun": "重新執行",
+      "rerunQuestion": {
+        "title": "重新執行這條命令？",
+        "description": "這條命令列是從 Terminal 的輸出中讀到的，Shell 整合無法確認這個 shell 執行過它。輸出可以在這裡顯示任何命令。",
+        "cancel": "取消",
+        "run": "執行"
+      },
       "fold": "摺疊輸出",
       "unfold": "展開輸出"
     },

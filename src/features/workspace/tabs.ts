@@ -833,7 +833,7 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
 }
 
 function sameDurable(a: DurableTerminalRef | undefined, b: DurableTerminalRef | undefined): boolean {
-  return a?.id === b?.id && a?.from === b?.from;
+  return a?.id === b?.id && a?.from === b?.from && a?.check === b?.check;
 }
 
 /** A user exit is a shell that ended with an exit code while its Connection, if any, was still up. */

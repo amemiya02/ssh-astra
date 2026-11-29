@@ -382,6 +382,20 @@ describe("a remote pane's Durable Terminal", () => {
     }
   });
 
+  it("keeps the check value of its Shell integration hook, and drops one that is not a check value", () => {
+    const checked = { ...durable, check: "0123456789abcdef0123456789abcdef" };
+    let state = tabsReducer(emptyTabs, { type: "open", tabId: "work", pane: newPane({ kind: "remote-terminal", host }, "a") });
+    state = tabsReducer(state, { type: "durableTerminal", paneId: "a", durable });
+    state = tabsReducer(state, { type: "durableTerminal", paneId: "a", durable: checked });
+    const saved = workspaceLayoutSetting.parse(JSON.parse(JSON.stringify(serializeWorkspaceLayout(state))));
+    expect(tabPanes(restoreWorkspaceLayout(saved, [host], "layout").tabs[0]!)[0]).toMatchObject({ durable: checked });
+
+    for (const check of ["0123456789ABCDEF0123456789ABCDEF", "0123", 7]) {
+      const raw = { activeId: "work", tabs: [{ id: "work", activePaneId: "a", layout: { type: "pane", pane: { id: "a", kind: "remote-terminal", hostId: "kept", durable: { ...durable, check } } } }] };
+      expect(workspaceLayoutSetting.parse(raw).tabs[0]?.layout, JSON.stringify(check)).toEqual({ type: "pane", pane: { id: "a", kind: "remote-terminal", hostId: "kept", durable } });
+    }
+  });
+
   it("is not copied to a duplicated tab, which starts shells of its own", () => {
     let state = tabsReducer(emptyTabs, { type: "open", tabId: "work", pane: newPane({ kind: "remote-terminal", host }, "a") });
     state = tabsReducer(state, { type: "durableTerminal", paneId: "a", durable });

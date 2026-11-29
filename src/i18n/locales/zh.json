@@ -1511,6 +1511,12 @@
       "copyOutput": "复制输出",
       "copyCommandAndOutput": "复制命令和输出",
       "rerun": "重新执行",
+      "rerunQuestion": {
+        "title": "重新执行这条命令？",
+        "description": "这条命令行是从 Terminal 的输出中读到的，Shell 集成无法确认这个 shell 执行过它。输出可以在这里显示任何命令。",
+        "cancel": "取消",
+        "run": "执行"
+      },
       "fold": "折叠输出",
       "unfold": "展开输出"
     },

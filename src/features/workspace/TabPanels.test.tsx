@@ -451,7 +451,7 @@ describe("tab status", () => {
     await shell({ type: "availability", status: "available" });
     await shell({ type: "promptStart", promptId: 1 });
     expect(status()).toBeUndefined();
-    await shell({ type: "commandStart", commandLine: "make" });
+    await shell({ type: "commandStart", commandLine: "make", trusted: true });
     expect(status()).toBe("running");
     expect(tab.getAttribute("aria-label")).toContain("Command running");
 
@@ -498,7 +498,7 @@ describe("tab status", () => {
     await emit({ cwd: "/srv/app" });
     await shell({ type: "promptStart", promptId: 1 });
     expect(title()).toBe("app");
-    await shell({ type: "commandStart", commandLine: "make test" });
+    await shell({ type: "commandStart", commandLine: "make test", trusted: true });
     expect(title()).toBe("app — make test");
     await shell({ type: "commandEnd", exitCode: 0 });
     expect(title()).toBe("app");

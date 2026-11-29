@@ -101,6 +101,7 @@ import { attachLocalEcho } from "./xterm-local-echo";
 import { attachTriggers } from "./xterm-triggers";
 import { durableClose } from "./durable-close";
 import { restoreSavedScreen, saveScreenWhenIdle, savedScreens } from "./screen-history";
+import { RerunQuestionDialog } from "./RerunQuestionDialog";
 
 /** Runs a Command mark shortcut; false leaves the key to the program. */
 function runCommandMarkShortcut(marks: CommandMarks, shortcut: TerminalCommand): boolean {
@@ -223,6 +224,7 @@ export function TerminalSurface({
   const marksRef = useRef<CommandMarks | null>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const rerunRef = useRef<((commandLine: string) => boolean) | null>(null);
+  const runAgainRef = useRef<((mark: CommandMark) => "ran" | "asking" | undefined) | null>(null);
   const fillRef = useRef<((text: string) => boolean) | null>(null);
   const { theme } = useTheme();
   const markColors = useMemo(() => commandMarkColors(theme), [theme]);
@@ -239,6 +241,8 @@ export function TerminalSurface({
     if (!active) setMarkMenu(undefined);
   }
   const [fix, setFix] = useState<CommandFix>();
+  /** A command line Run again waits to type until the user says so (`RerunQuestionDialog`). */
+  const [rerunQuestion, setRerunQuestion] = useState<string>();
   const [pathLink, setPathLink] = useState<PathLinkTarget>();
   /** An In-terminal download waiting to be accepted, by request id. */
   const [downloadQuestion, setDownloadQuestion] = useState<number | null>(null);
@@ -442,6 +446,15 @@ export function TerminalSurface({
     };
     const rerun = (commandLine: string) => typeAtPrompt(commandLine, true);
     rerunRef.current = rerun;
+    // Run again of a Command mark: a command line output may have imitated waits for the user's word.
+    const runAgain = (mark: CommandMark) => {
+      const { commandLine } = mark;
+      if (!commandLine) return;
+      if (mark.trusted) return rerun(commandLine) ? "ran" as const : undefined;
+      setRerunQuestion(commandLine);
+      return "asking" as const;
+    };
+    runAgainRef.current = runAgain;
     fillRef.current = (text) => typeAtPrompt(text, false);
     // The File panel's paths and `cd`, into this Terminal alone.
     const typeFromApp = (kind: PaneTypingKind, text: string): PaneTyped => {
@@ -483,6 +496,11 @@ export function TerminalSurface({
         if (!rerun(commandLine)) return false;
         xterm.focus();
         return true;
+      },
+      rerunCommand: (mark) => {
+        const outcome = runAgain(mark);
+        if (outcome === "ran") xterm.focus();
+        return outcome !== undefined;
       },
     });
     const completion = trackTerminalCompletion(xterm, {
@@ -644,7 +662,10 @@ export function TerminalSurface({
       if (!saved) return;
       const attachTo = restoredDurableRef.current;
       // A Durable Terminal's output goes on after its screen, or replays it all if the screen does not match.
-      const resume = attachTo && saved.durable?.id === attachTo.id ? saved.durable : undefined;
+      // The hook's check value stays with the pane, never in a saved screen.
+      const resume = attachTo && saved.durable?.id === attachTo.id
+        ? { ...saved.durable, ...(attachTo.check && { check: attachTo.check }) }
+        : undefined;
       if (attachTo && !resume) return;
       await restoreSavedScreen(xterm, saved, lifetime.signal, {
         triggers,
@@ -672,7 +693,7 @@ export function TerminalSurface({
       // The moved screen already ran its Triggers in the other Window.
       triggers.suspend();
       try {
-        await restoreTerminalScreen(xterm, moved, lifetime.signal, () => marks.restore(moved.marks));
+        await restoreTerminalScreen(xterm, moved, lifetime.signal, () => marks.restore(moved.marks, { keepTrust: true }));
       } finally {
         triggers.resume();
       }
@@ -1133,12 +1154,23 @@ export function TerminalSurface({
             }} />}
           {markMenu && active && <CommandMarkMenu {...markMenu} canRerun={atEmptyPrompt}
             output={() => marksRef.current?.outputText(markMenu.mark)}
-            rerun={(commandLine) => { rerunRef.current?.(commandLine); }}
+            rerun={(mark) => { runAgainRef.current?.(mark); }}
             onClose={() => {
               setMarkMenu(undefined);
               xtermRef.current?.focus();
             }} />}
         </XtermView>
+        <RerunQuestionDialog
+          commandLine={rerunQuestion}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            xtermRef.current?.focus();
+          }}
+          onAnswer={(run) => {
+            const commandLine = rerunQuestion;
+            setRerunQuestion(undefined);
+            if (run && commandLine !== undefined) rerunRef.current?.(commandLine);
+          }} />
         <DownloadAcceptDialog
           requestId={downloadQuestion}
           hostName={host.name}

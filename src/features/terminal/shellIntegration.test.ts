@@ -13,7 +13,7 @@ describe("Shell integration state", () => {
 
     terminals.input("pane-a", "a");
     expect(terminals.get("pane-a").atEmptyPrompt).toBe(false);
-    terminals.event("pane-a", { type: "commandStart", commandLine: "false" });
+    terminals.event("pane-a", { type: "commandStart", commandLine: "false", trusted: true });
     terminals.event("pane-a", { type: "commandEnd", exitCode: 1 });
     expect(terminals.get("pane-a").atEmptyPrompt).toBe(false);
     terminals.event("pane-a", { type: "promptStart", promptId: 1 });
@@ -25,7 +25,7 @@ describe("Shell integration state", () => {
     terminals.open("pane-a");
     terminals.event("pane-a", { type: "availability", status: "available" });
     terminals.event("pane-a", { type: "promptStart", promptId: 1 });
-    terminals.event("pane-a", { type: "commandStart", commandLine: "sleep 1" });
+    terminals.event("pane-a", { type: "commandStart", commandLine: "sleep 1", trusted: true });
     terminals.input("pane-a", "a");
     terminals.event("pane-a", { type: "commandEnd", exitCode: 0 });
     terminals.event("pane-a", { type: "promptStart", promptId: 1 });
@@ -45,7 +45,7 @@ describe("Shell integration state", () => {
     terminals.input("pane-a", "sleep 1");
     terminals.input("pane-a", "\r");
     terminals.input("pane-a", "s");
-    terminals.event("pane-a", { type: "commandStart", commandLine: "sleep 1" });
+    terminals.event("pane-a", { type: "commandStart", commandLine: "sleep 1", trusted: true });
     terminals.event("pane-a", { type: "commandEnd", exitCode: 0 });
     terminals.event("pane-a", { type: "promptStart", promptId: 1 });
     expect(terminals.get("pane-a").atEmptyPrompt).toBe(false);
