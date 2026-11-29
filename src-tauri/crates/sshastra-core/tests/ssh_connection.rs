@@ -1494,7 +1494,8 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
     let live = Arc::clone(&connection);
     let task = tokio::spawn(async move {
         // No system given: the sampler asks `uname -s` itself.
-        watch_resources(&live, None, stopped, interval, |event| {
+        let (_sections, sections) = watch::channel(Default::default());
+        watch_resources(&live, None, stopped, interval, sections, |event| {
             events.send(event).is_ok()
         })
         .await;
@@ -1561,6 +1562,114 @@ async fn resource_panel_samples_and_stops_its_process_when_hidden() {
     let gone = connection.exec(sampler_pids, EXEC).await.unwrap();
     assert_eq!(gone.status, 0);
     assert!(gone.stdout.is_empty(), "Sampler still running: {gone:?}");
+}
+
+#[tokio::test]
+async fn resource_panel_lists_processes_while_asked_and_signals_them() {
+    use sshastra_core::monitor::{
+        signal_process, watch_resources, ProcessSignal, ResourceEvent, ResourceInterval,
+        ResourceSection, ResourceSections, ResourceSnapshot, SignalError,
+    };
+    use tokio::sync::{mpsc, oneshot, watch};
+
+    // Not the `ssh` service, where another test counts samplers.
+    let Some(sshd) = support::sshd(Service::Jump) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let manager = ConnectionManager::new(KnownHosts::new(dir.path().join("known_hosts")));
+    let connection = manager
+        .connect(&host(&sshd), ScriptedPrompter::trusting(&sshd))
+        .await
+        .unwrap();
+    // A busy process of the login user, detached from the exec channel.
+    let started = connection
+        .exec(
+            "nohup sh -c 'while :; do :; done' >/dev/null 2>&1 & echo $!",
+            EXEC,
+        )
+        .await
+        .unwrap();
+    let busy: u32 = String::from_utf8_lossy(&started.stdout)
+        .trim()
+        .parse()
+        .unwrap();
+
+    let (_stop, stopped) = oneshot::channel();
+    let (_interval, interval) = watch::channel(ResourceInterval::OneSecond);
+    let (set_sections, sections) =
+        watch::channel(ResourceSections::from(vec![ResourceSection::Processes]));
+    let (events, mut snapshots) = mpsc::unbounded_channel();
+    let live = Arc::clone(&connection);
+    tokio::spawn(async move {
+        watch_resources(&live, None, stopped, interval, sections, |event| {
+            events.send(event).is_ok()
+        })
+        .await;
+    });
+    async fn snapshot(events: &mut mpsc::UnboundedReceiver<ResourceEvent>) -> ResourceSnapshot {
+        match tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await
+            .unwrap()
+        {
+            Some(ResourceEvent::Snapshot { snapshot }) => snapshot,
+            unexpected => panic!("expected a resource snapshot, got {unexpected:?}"),
+        }
+    }
+
+    let first = snapshot(&mut snapshots).await;
+    let processes = first.processes.expect("a process list");
+    let process = processes.iter().find(|p| p.pid == busy).unwrap();
+    assert_eq!(process.user, "tester");
+    assert_eq!(process.cpu_percent, None);
+    assert!(
+        process.command.contains("while :; do :; done"),
+        "{process:?}"
+    );
+    let sshd_process = processes.iter().find(|p| p.pid == 1).unwrap();
+    assert_eq!(sshd_process.user, "root");
+    assert!(sshd_process.memory > 0);
+
+    let second = snapshot(&mut snapshots).await;
+    let process = second
+        .processes
+        .unwrap()
+        .into_iter()
+        .find(|p| p.pid == busy)
+        .unwrap();
+    assert!(
+        process.cpu_percent.is_some_and(|percent| percent > 20.0),
+        "{process:?}"
+    );
+
+    // Collapsed: the next samples carry no list.
+    set_sections.send(ResourceSections::default()).unwrap();
+    snapshot(&mut snapshots).await;
+    assert_eq!(snapshot(&mut snapshots).await.processes, None);
+
+    // Another user's process: refused, and said so.
+    assert!(matches!(
+        signal_process(&connection, 1, ProcessSignal::Term).await,
+        Err(SignalError::PermissionDenied(1))
+    ));
+    signal_process(&connection, busy, ProcessSignal::Kill)
+        .await
+        .unwrap();
+    // Running, not just waiting to be reaped.
+    let alive = format!("ps -o stat= -p {busy} | grep -qv Z");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while connection.exec(&alive, EXEC).await.unwrap().status == 0 {
+        assert!(Instant::now() < deadline, "process {busy} still running");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(matches!(
+        signal_process(&connection, i32::MAX as u32, ProcessSignal::Term).await,
+        Err(SignalError::NoSuchProcess(_))
+    ));
+    assert!(matches!(
+        signal_process(&connection, 0, ProcessSignal::Term).await,
+        Err(SignalError::InvalidPid(0))
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]

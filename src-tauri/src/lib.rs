@@ -446,6 +446,8 @@ pub fn run() {
             commands::resources::terminal_resources_start,
             commands::resources::terminal_resources_set_interval,
             commands::resources::terminal_resources_stop,
+            commands::resources::terminal_resources_set_sections,
+            commands::resources::terminal_process_signal,
             commands::agent::terminal_agent_screen,
             commands::agent::review::terminal_agent_review_answer,
             commands::terminal::terminal_log_start,

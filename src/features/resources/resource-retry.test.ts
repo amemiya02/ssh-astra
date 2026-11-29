@@ -1,14 +1,19 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ResourceEvent, ResourceSnapshot } from "@/lib/ipc/resources";
+import type { ResourceEvent, ResourceSection, ResourceSnapshot } from "@/lib/ipc/resources";
 import type { ResourceInterval } from "./resource-settings";
 import { sampleResources, type ResourceStatus } from "./resource-retry";
 
 const snapshot = {} as ResourceSnapshot;
 
 function fakeWatch() {
-  const starts: { interval: ResourceInterval; emit(event: ResourceEvent): void; stop: () => void; setInterval: (i: ResourceInterval) => void }[] = [];
-  const watch = vi.fn((_id: number, interval: ResourceInterval, emit: (event: ResourceEvent) => void) => {
-    const subscription = { interval, emit, stop: vi.fn(), setInterval: vi.fn() };
+  const starts: {
+    interval: ResourceInterval; sections: readonly ResourceSection[]; emit(event: ResourceEvent): void;
+    stop: () => void; setInterval: (i: ResourceInterval) => void; setSections: (s: readonly ResourceSection[]) => void;
+  }[] = [];
+  const watch = vi.fn((
+    _id: number, interval: ResourceInterval, emit: (event: ResourceEvent) => void, sections: readonly ResourceSection[] = [],
+  ) => {
+    const subscription = { interval, sections, emit, stop: vi.fn(), setInterval: vi.fn(), setSections: vi.fn() };
     starts.push(subscription);
     return subscription;
   });
@@ -98,4 +103,17 @@ it("restarts at the current interval and stops cleanly while waiting", () => {
   const count = statuses.length;
   starts[1]!.emit({ type: "snapshot", snapshot });
   expect(statuses).toHaveLength(count);
+});
+
+it("asks a new sampler for the sections shown when it retries", () => {
+  const { starts, watch } = fakeWatch();
+  const sampler = sampleResources(7, 2, () => undefined, watch, ["processes"]);
+  expect(starts[0]!.sections).toEqual(["processes"]);
+  sampler.setSections([]);
+  expect(starts[0]!.setSections).toHaveBeenCalledWith([]);
+  starts[0]!.emit({ type: "unavailable" });
+  vi.advanceTimersByTime(2000);
+  expect(starts).toHaveLength(2);
+  expect(starts[1]!.sections).toEqual([]);
+  sampler.stop();
 });

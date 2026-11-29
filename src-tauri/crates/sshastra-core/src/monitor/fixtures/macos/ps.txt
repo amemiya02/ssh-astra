@@ -1,0 +1,7 @@
+    1 root             167:24.08  11760 /sbin/launchd
+  555 root              65:48.67   7312 /usr/libexec/logd
+  558 root               4:32.13   3680 /usr/libexec/UserEventAgent (System)
+ 7443 _windowserver    1472:19.75  51168 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon
+48461 alex             5633:01.68 3448896 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine --bundle /Users/alex/Library/Containers/com.example.vm/Data/Machines/Ubuntu.bundle --memory 8589934592 --cpus 4
+51022 alex               0:00.04   1296 -zsh
+51990 alex               0:00.00   1024 ps -ww -A -o pid= -o user= -o time= -o rss= -o args=

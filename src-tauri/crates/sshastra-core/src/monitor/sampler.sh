@@ -189,9 +189,10 @@ sample_disks() {
     '
 }
 
-# One newline requests one sample. Closing SSH stdin ends the loop even when
-# the machine is idle and there would be no subsequent stdout to break a pipe.
-while IFS= read -r sample; do
+# One line requests one sample, naming the optional sections to add (see
+# ResourceSections). Closing SSH stdin ends the loop even when the machine is
+# idle and there would be no subsequent stdout to break a pipe.
+while IFS= read -r sections; do
     case $system in
         linux) sample_linux ;;
         macos | freebsd) sample_bsd ;;
@@ -200,6 +201,7 @@ while IFS= read -r sample; do
             exit
             ;;
     esac
+    case " $sections " in *" processes "*) sample_processes ;; esac
     sample_disks
     printf 'end\n'
 done

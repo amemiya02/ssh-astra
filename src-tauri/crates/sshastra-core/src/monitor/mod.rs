@@ -10,14 +10,17 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::{sleep_until, timeout, Instant};
 
 use crate::hosts::DetectedOs;
-use crate::ssh::{shell_quote, Connection, ExecChannel};
+use crate::ssh::{shell_quote, Connection, ExecChannel, ExecError, ExecLimits};
 
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(6);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-const MAX_FRAME_BYTES: usize = 64 * 1024;
+/// Room for the process list: 2000 lines of at most about 360 bytes.
+const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_INTERFACES: usize = 512;
 const MAX_MOUNTS: usize = 5;
-const SAMPLER: &str = include_str!("sampler.sh");
+const MAX_PROCESSES: usize = 2000;
+const SIGNAL_TIMEOUT: Duration = Duration::from_secs(10);
+const SAMPLER: &str = concat!(include_str!("processes.sh"), include_str!("sampler.sh"));
 
 type Session = ExecChannel;
 
@@ -46,6 +49,53 @@ impl TryFrom<u8> for ResourceInterval {
 impl ResourceInterval {
     fn duration(self) -> Duration {
         Duration::from_secs(self as u64)
+    }
+}
+
+/// An optional part of a sample, read only while the panel shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResourceSection {
+    Processes,
+}
+
+impl ResourceSection {
+    /// The word naming it on the sampler's request line.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Processes => "processes",
+        }
+    }
+}
+
+/// The optional sections each sample adds; none by default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(from = "Vec<ResourceSection>")]
+pub struct ResourceSections(Vec<ResourceSection>);
+
+impl From<Vec<ResourceSection>> for ResourceSections {
+    fn from(mut sections: Vec<ResourceSection>) -> Self {
+        sections.sort_by_key(|section| section.word());
+        sections.dedup();
+        Self(sections)
+    }
+}
+
+impl ResourceSections {
+    pub fn contains(&self, section: ResourceSection) -> bool {
+        self.0.contains(&section)
+    }
+
+    /// The line that asks the sampler for one sample with these sections.
+    fn request(&self) -> String {
+        let mut line = self
+            .0
+            .iter()
+            .map(|section| section.word())
+            .collect::<Vec<_>>()
+            .join(" ");
+        line.push('\n');
+        line
     }
 }
 
@@ -104,6 +154,23 @@ pub struct ResourceSnapshot {
     pub disks: Vec<DiskUsage>,
     pub network: Vec<NetworkRate>,
     pub uptime_seconds: f64,
+    /// Every process the Host listed, when the processes section was asked
+    /// for and `ps` worked; `None` otherwise.
+    pub processes: Option<Vec<ProcessUsage>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessUsage {
+    pub pid: u32,
+    pub user: String,
+    /// The share of one core used since the previous sample (above 100 for
+    /// a process on several cores); `None` on its first sample.
+    pub cpu_percent: Option<f64>,
+    /// Resident memory in bytes.
+    pub memory: u64,
+    /// The command line, cut to 256 bytes on the Host.
+    pub command: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -136,6 +203,7 @@ pub async fn watch_resources(
     system: Option<ResourceSystem>,
     mut stopped: oneshot::Receiver<()>,
     mut interval: watch::Receiver<ResourceInterval>,
+    mut sections: watch::Receiver<ResourceSections>,
     mut emit: impl FnMut(ResourceEvent) -> bool,
 ) {
     if stopped.try_recv() != Err(oneshot::error::TryRecvError::Empty) {
@@ -160,7 +228,7 @@ pub async fn watch_resources(
     let result = tokio::select! {
         biased;
         _ = &mut stopped => None,
-        result = stream_samples(&mut channel, &mut interval, &mut emit) => Some(result),
+        result = stream_samples(&mut channel, &mut interval, &mut sections, &mut emit) => Some(result),
     };
     if result == Some(Err(())) {
         emit(ResourceEvent::Unavailable);
@@ -171,13 +239,15 @@ pub async fn watch_resources(
 async fn stream_samples(
     channel: &mut Session,
     interval: &mut watch::Receiver<ResourceInterval>,
+    sections: &mut watch::Receiver<ResourceSections>,
     emit: &mut impl FnMut(ResourceEvent) -> bool,
 ) -> Result<(), ()> {
     let mut previous = None;
     let mut buffer = Vec::new();
     loop {
         let started = Instant::now();
-        let frame = timeout(SAMPLE_TIMEOUT, next_frame(channel, &mut buffer))
+        let request = sections.borrow_and_update().request();
+        let frame = timeout(SAMPLE_TIMEOUT, next_frame(channel, &request, &mut buffer))
             .await
             .map_err(|_| ())??;
         match frame {
@@ -191,7 +261,7 @@ async fn stream_samples(
                 if !emit(ResourceEvent::Snapshot { snapshot }) {
                     return Ok(());
                 }
-                previous = Some(sample);
+                previous = Some(*sample);
             }
         }
         wait_for_sample(started, interval).await;
@@ -215,8 +285,12 @@ async fn wait_for_sample(started: Instant, interval: &mut watch::Receiver<Resour
     }
 }
 
-async fn next_frame(channel: &mut Session, buffer: &mut Vec<u8>) -> Result<Frame, ()> {
-    channel.data(&b"\n"[..]).await.map_err(|_| ())?;
+async fn next_frame(
+    channel: &mut Session,
+    request: &str,
+    buffer: &mut Vec<u8>,
+) -> Result<Frame, ()> {
+    channel.data(request.as_bytes()).await.map_err(|_| ())?;
     buffer.clear();
     loop {
         match channel.wait().await {
@@ -265,7 +339,7 @@ async fn close_sampler(channel: &mut Session) {
 
 enum Frame {
     Unsupported,
-    Snapshot(Sample),
+    Snapshot(Box<Sample>),
 }
 
 /// Linux and FreeBSD count CPU time in ticks, so use shows from the second
@@ -283,10 +357,18 @@ struct Sample {
     swap: Usage,
     disks: Vec<DiskUsage>,
     network: BTreeMap<String, (u64, u64)>,
+    processes: Option<BTreeMap<u32, ProcessSample>>,
     uptime_seconds: f64,
     /// Seconds on a clock that only moves forward, for rates; the uptime
     /// where the Host reports no finer clock.
     clock: f64,
+}
+
+struct ProcessSample {
+    cpu_seconds: f64,
+    memory_kib: u64,
+    user: String,
+    command: String,
 }
 
 impl Sample {
@@ -317,6 +399,23 @@ impl Sample {
                 }
             })
             .collect();
+        let processes = self.processes.as_ref().map(|processes| {
+            let before = previous.and_then(|prev| Some((prev.processes.as_ref()?, prev.clock)));
+            processes
+                .iter()
+                .map(|(&pid, process)| ProcessUsage {
+                    pid,
+                    user: process.user.clone(),
+                    cpu_percent: before.and_then(|(processes, clock)| {
+                        let used = process.cpu_seconds - processes.get(&pid)?.cpu_seconds;
+                        // Less time than before is another process with a reused id.
+                        (used >= 0.0).then(|| used / (self.clock - clock) * 100.0)
+                    }),
+                    memory: process.memory_kib.saturating_mul(1024),
+                    command: process.command.clone(),
+                })
+                .collect()
+        });
         ResourceSnapshot {
             cpu_percent,
             cores: self.cores,
@@ -326,6 +425,7 @@ impl Sample {
             disks: self.disks.clone(),
             network,
             uptime_seconds: self.uptime_seconds,
+            processes,
         }
     }
 }
@@ -353,17 +453,26 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
     if frame == b"unsupported\nend\n" {
         return Some(Frame::Unsupported);
     }
-    let body = str::from_utf8(frame)
-        .ok()?
-        .strip_prefix("snapshot\n")?
-        .strip_suffix("\nend\n")?;
+    let body = frame
+        .strip_prefix(b"snapshot\n")?
+        .strip_suffix(b"\nend\n")?;
     let (mut cpu, mut cores, mut load, mut memory, mut swap, mut uptime, mut clock) =
         (None, None, None, None, None, None, None);
     let mut network = BTreeMap::new();
     let mut disks = Vec::new();
     let mut mount_points = HashSet::new();
-    for line in body.lines() {
-        let (kind, fields) = line.split_once(' ')?;
+    let mut processes: Option<BTreeMap<u32, ProcessSample>> = None;
+    for line in body.split(|&byte| byte == b'\n') {
+        // A command line may be in any encoding, or cut inside a character.
+        if let Some(fields) = line.strip_prefix(b"proc ") {
+            let (pid, process) = process_line(&String::from_utf8_lossy(fields))?;
+            let processes = processes.get_or_insert_with(BTreeMap::new);
+            if processes.len() >= MAX_PROCESSES || processes.insert(pid, process).is_some() {
+                return None;
+            }
+            continue;
+        }
+        let (kind, fields) = str::from_utf8(line).ok()?.split_once(' ')?;
         match kind {
             "cpu" if cpu.is_none() => cpu = Some(Cpu::Ticks(numbers(fields)?)),
             "busy" if cpu.is_none() => {
@@ -436,7 +545,7 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
         }
     }
     let uptime_seconds = uptime?;
-    Some(Frame::Snapshot(Sample {
+    Some(Frame::Snapshot(Box::new(Sample {
         cpu: cpu?,
         cores: cores?,
         load: load?,
@@ -444,9 +553,37 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
         swap: swap?,
         disks,
         network,
+        processes,
         uptime_seconds,
         clock: clock.unwrap_or(uptime_seconds),
-    }))
+    })))
+}
+
+/// `<pid> <CPU seconds> <resident KiB> <user> <command>`
+fn process_line(fields: &str) -> Option<(u32, ProcessSample)> {
+    let mut fields = fields.splitn(5, ' ');
+    let pid: u32 = fields.next()?.parse().ok()?;
+    let cpu_seconds: f64 = fields.next()?.parse().ok()?;
+    let memory_kib = fields.next()?.parse().ok()?;
+    let user = fields.next()?;
+    if pid == 0 || !valid_decimal(cpu_seconds) || !valid_label(user, 64) {
+        return None;
+    }
+    let command = fields
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect();
+    Some((
+        pid,
+        ProcessSample {
+            cpu_seconds,
+            memory_kib,
+            user: user.into(),
+            command,
+        },
+    ))
 }
 
 fn numbers<T: str::FromStr + Default + Copy, const N: usize>(fields: &str) -> Option<[T; N]> {
@@ -479,6 +616,93 @@ fn use_kib(used: u64, total: u64) -> Option<Usage> {
         used: used.checked_mul(1024)?,
         total: total.checked_mul(1024)?,
     })
+}
+
+/// A signal the Resource panel can send to a process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProcessSignal {
+    Term,
+    Int,
+    Hup,
+    Kill,
+    Stop,
+    Cont,
+}
+
+impl ProcessSignal {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Term => "TERM",
+            Self::Int => "INT",
+            Self::Hup => "HUP",
+            Self::Kill => "KILL",
+            Self::Stop => "STOP",
+            Self::Cont => "CONT",
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SignalError {
+    /// The process belongs to another user (or is protected).
+    #[error("not permitted to signal process {0}")]
+    PermissionDenied(u32),
+    /// It ended before the signal arrived.
+    #[error("there is no process {0}")]
+    NoSuchProcess(u32),
+    #[error("{0} is not a process id that can be signalled")]
+    InvalidPid(u32),
+    /// `kill` failed some other way; its message.
+    #[error("kill failed: {0}")]
+    Failed(String),
+    #[error(transparent)]
+    Exec(#[from] ExecError),
+}
+
+/// The command that sends `signal` to `pid`: only a fixed signal name and a
+/// number, run by `/bin/sh` in the C locale whatever the login shell is.
+/// `None` for an id that would reach a process group or every process.
+fn signal_command(pid: u32, signal: ProcessSignal) -> Option<String> {
+    if pid == 0 || i32::try_from(pid).is_err() {
+        return None;
+    }
+    let script = format!("LC_ALL=C; export LC_ALL; kill -s {} {pid}", signal.name());
+    Some(format!("exec /bin/sh -c {}", shell_quote(&script)))
+}
+
+/// What `kill`'s exit status and message mean.
+fn signal_result(pid: u32, status: u32, stderr: &[u8]) -> Result<(), SignalError> {
+    if status == 0 {
+        return Ok(());
+    }
+    let message = String::from_utf8_lossy(stderr);
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("not permitted") || lower.contains("permission denied") {
+        Err(SignalError::PermissionDenied(pid))
+    } else if lower.contains("no such process") {
+        Err(SignalError::NoSuchProcess(pid))
+    } else {
+        Err(SignalError::Failed(
+            message.trim().chars().take(500).collect(),
+        ))
+    }
+}
+
+/// Sends `signal` to process `pid` on the Connection's Host as the login user.
+pub async fn signal_process(
+    connection: &Connection,
+    pid: u32,
+    signal: ProcessSignal,
+) -> Result<(), SignalError> {
+    let command = signal_command(pid, signal).ok_or(SignalError::InvalidPid(pid))?;
+    let output = connection
+        .exec(
+            &command,
+            ExecLimits::within(SIGNAL_TIMEOUT).with_output_limit(64 * 1024),
+        )
+        .await?;
+    signal_result(pid, output.status, &output.stderr)
 }
 
 #[cfg(test)]

@@ -28,7 +28,7 @@ it("watches only the visible Resource panel for the active Terminal and discards
     const stop = vi.fn();
     const setInterval = vi.fn();
     subscriptions.push({ id, interval, emit, stop, setInterval });
-    return { stop, setInterval };
+    return { stop, setInterval, setSections: vi.fn() };
   });
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const select = vi.fn();
@@ -75,7 +75,7 @@ it("watches only the visible Resource panel for the active Terminal and discards
 
     render(1, true, true);
     expect(subscriptions[0]!.stop).toHaveBeenCalledOnce();
-    act(() => setSetting(resourceSetting, { intervalSeconds: 1 }));
+    act(() => setSetting(resourceSetting, { intervalSeconds: 1, expanded: [] }));
     expect(subscriptions[0]!.setInterval).toHaveBeenCalledOnce();
     render(2, true);
     act(() => subscriptions[0]!.emit({ type: "unsupported" }));
@@ -88,7 +88,7 @@ it("watches only the visible Resource panel for the active Terminal and discards
       memory: { used: 2048, total: 4096 }, swap: { used: 0, total: 0 },
       disks: [{ mount: "/data files", used: 1024, total: 4096 }],
       network: [{ name: "eth0", receiveRate: 1024, sendRate: 2048 }],
-      uptimeSeconds: 3601,
+      uptimeSeconds: 3601, processes: null,
     };
     act(() => subscriptions[1]!.emit({ type: "snapshot", snapshot }));
     for (const value of ["12.5% · 4 cores", "0.15 / 0.25 / 0.5", "2 KiB / 4 KiB", "Swap", "/data files", "eth0", "RX 1 KiB/s · TX 2 KiB/s", "Uptime"]) {
@@ -178,7 +178,7 @@ it("retries a failed Resource panel, offers Retry past the last try, and starts 
   vi.useFakeTimers();
   const subscriptions: { id: number; emit(event: ResourceEvent): void; stop(): void }[] = [];
   vi.mocked(watchResources).mockImplementation((id, _interval, emit) => {
-    const subscription = { id, emit, stop: vi.fn(), setInterval: vi.fn() };
+    const subscription = { id, emit, stop: vi.fn(), setInterval: vi.fn(), setSections: vi.fn() };
     subscriptions.push(subscription);
     return subscription;
   });
