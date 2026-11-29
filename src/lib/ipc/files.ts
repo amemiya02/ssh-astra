@@ -101,6 +101,16 @@ export function openFiles(hostId: HostId): Promise<FsId> {
   return invoke<FsId>("files_open", { hostId });
 }
 
+/**
+ * Opens an Elevated file access session (ADR 0005) over the Host's live Connection: its
+ * sftp-server under `sudo`. `ask` answers sudo's password question (`sudoPassword`). Rejects with
+ * `notConnected`, `sudoUnavailable`, `sftpServerNotFound`, `sudoPasswordIncorrect`,
+ * `sudoRefused` / `sudoTimedOut` (`details.output`: what sudo said) or `cancelled`.
+ */
+export function openElevatedFiles(hostId: HostId, ask: (prompt: ConnectPrompt) => Promise<PromptAnswer>): Promise<FsId> {
+  return invoke<FsId>("files_open_elevated", { hostId, onPrompt: connectPromptChannel(ask) });
+}
+
 /** The optional operations the open file system `id` supports. */
 export function fileCapabilities(id: FsId): Promise<FsCapabilities> {
   return invoke<FsCapabilities>("files_capabilities", { id });

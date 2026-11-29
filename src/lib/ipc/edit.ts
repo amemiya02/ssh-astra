@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { FsId } from "./files";
 import type { HostId } from "./hosts";
 
 /** Mirrors `sshastra_core::edit::EditId`: one remote file open in the user's editor. */
@@ -28,15 +29,17 @@ export const maxEditSize = 10 * 1024 * 1024;
  * file that is already open shows it again and resolves to the same id. Rejects with `notFound`,
  * `permissionDenied`, `notConnected`, `notAFile`, `tooLarge` (over `maxEditSize`), `binary` (a NUL
  * byte near the start; pass `allowBinary` once the user agrees), `openFailed` (no application for
- * it), `io` or `protocol`.
+ * it), `io` or `protocol`. `elevatedFs`: the elevated File panel session it is opened from (ADR
+ * 0005); the edit reads and uploads through it only, apart from an ordinary edit of the path.
  */
 export async function openRemoteEdit(
   hostId: HostId,
   path: string,
   onEvent: (event: EditEvent) => void,
-  { allowBinary = false, application = null }: { allowBinary?: boolean; application?: string | null } = {},
+  { allowBinary = false, application = null, elevatedFs = null }:
+    { allowBinary?: boolean; application?: string | null; elevatedFs?: FsId | null } = {},
 ): Promise<EditId> {
-  return openEdit("edit_open", { hostId, path, allowBinary, application }, onEvent);
+  return openEdit("edit_open", { hostId, path, allowBinary, application, elevatedFs }, onEvent);
 }
 
 /** Opens the remote revision as a separate edit in `application`, leaving the original local copy in place. */
@@ -51,7 +54,7 @@ export function openRemoteEditConflictCopy(
 
 async function openEdit(
   command: "edit_open" | "edit_open_conflict_copy",
-  args: ({ hostId: HostId; path: string; allowBinary: boolean } | { id: EditId; conflictId: number })
+  args: ({ hostId: HostId; path: string; allowBinary: boolean; elevatedFs: FsId | null } | { id: EditId; conflictId: number })
     & { application: string | null },
   onEvent: (event: EditEvent) => void,
 ): Promise<EditId> {

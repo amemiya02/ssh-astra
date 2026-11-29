@@ -1,6 +1,6 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ConnectionStatus } from "@/features/workspace/tabs";
-import { readCommandError, type CommandError } from "@/lib/ipc/connect";
+import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { maxEditSize } from "@/lib/ipc/edit";
 import * as ipc from "@/lib/ipc/files";
 import type { FileEntry, FilePromise, FsCapabilities, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
@@ -20,7 +20,7 @@ export type FilesApi = Pick<
   typeof ipc,
   "openFiles" | "listFiles" | "closeFiles" | "createDir" | "createEmptyFile" | "renameFile" | "countFiles" | "deleteFiles" | "chmodFile"
   | "folderSize" | "searchNames" | "compressFiles" | "extractArchive"
-> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile">> & EditCommands;
+> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile" | "openElevatedFiles">> & EditCommands;
 
 /**
  * A file `open` did not open in the editor without asking: over the size limit (offer a download)
@@ -88,8 +88,23 @@ export interface FileBrowserState {
   selection: ReadonlySet<string>;
   filePromise(directory: string, names: readonly string[]): FilePromise | null;
 
-  /** Opens an SFTP session on the Host's live Connection, then lists where it was (first time: home). */
+  /**
+   * Opens an SFTP session on the Host's live Connection, then lists where it was (first time:
+   * home). With Elevated file access on for the Host, the session runs under `sudo`; if that
+   * fails the panel stays closed with the `error` (`elevationFailed`), never falling back.
+   */
   connect(): Promise<void>;
+  /** The open session's id while it is an Elevated file access session (ADR 0005), for its transfers and edits. */
+  elevatedFs: FsId | null;
+  /** Elevated file access is on for the Host but did not start; `error` says why. */
+  elevationFailed: boolean;
+  /** Tries Elevated file access again after it failed. */
+  retryElevation(): Promise<void>;
+  /** Opens an ordinary session as the login user instead, until the panel closes. */
+  openAsUser(): Promise<void>;
+  /** The password `sudo` asks for while elevation starts, until answered. */
+  sudoPrompt: ConnectPrompt | null;
+  answerSudoPrompt(answer: PromptAnswer): void;
   /**
    * The last directory change the user made here (never a refresh, reconnect, or one made for
    * the Terminal or a linked panel); `null` before the first.
@@ -168,6 +183,10 @@ export interface FileBrowserState {
   pasteCutEntries(): Promise<MoveFailure[]>;
   /** Moves dragged entries into a folder in their listing. Other drop targets are ignored. */
   dropIntoFolder(source: FileMove, folder: string): Promise<MoveFailure[]>;
+  /** A move (cut and paste, or a drop) in an elevated panel waiting for the user's yes. */
+  moveQuestion: { names: readonly string[]; destination: string } | null;
+  /** Runs the asked-about move (`true`) or drops it. */
+  answerMoveQuestion(confirm: boolean): void;
   clearMoveFailures(): void;
   /** Refreshes an affected directory when it is shown by this panel. */
   refreshAfterMove(directories: readonly string[]): Promise<void>;
@@ -236,8 +255,14 @@ export function createFileBrowserStore(
   editsForPanel = createSharedRemoteEdits(api),
   refreshHostAfterMove?: (directories: readonly string[]) => Promise<void>,
   onNavigate?: (path: string) => void,
+  /** Whether the Host has Elevated file access on (asked at each open). */
+  elevation?: () => boolean,
 ): StoreApi<FileBrowserState> {
   let fsId: FsId | null = null;
+  /** "Open as user" was chosen: ordinary sessions until the panel closes. */
+  let asUser = false;
+  let answerSudo: ((answer: PromptAnswer) => void) | null = null;
+  let answerMove: ((confirm: boolean) => void) | null = null;
   let opening: Promise<void> | null = null;
   /** Bumped by `disconnect`, so an open that finishes afterwards is closed again. */
   let openGeneration = 0;
@@ -440,7 +465,18 @@ export function createFileBrowserStore(
         ? { kind: "invalidName", message: name }
         : null;
 
+    /** Moving as root asks first (ADR 0005); an ordinary panel moves at once. */
     const move = async (source: FileMove, destination: string, folderLink = false): Promise<MoveFailure[]> => {
+      if (get().elevatedFs === null || source.names.length === 0) return moveNow(source, destination, folderLink);
+      answerMove?.(false);
+      const confirmed = await new Promise<boolean>((resolve) => {
+        answerMove = resolve;
+        set({ moveQuestion: { names: source.names, destination } });
+      });
+      return confirmed ? moveNow(source, destination, folderLink) : [];
+    };
+
+    const moveNow = async (source: FileMove, destination: string, folderLink = false): Promise<MoveFailure[]> => {
       const id = fsId;
       if (id === null || get().moving || source.names.length === 0 || !get().capabilities.rename) return [];
       const generation = openGeneration;
@@ -476,6 +512,9 @@ export function createFileBrowserStore(
 
     return {
       phase: "closed",
+      elevatedFs: null,
+      elevationFailed: false,
+      sudoPrompt: null,
       capabilities: allCapabilities,
       edits: [],
       editQuestion: null,
@@ -490,6 +529,7 @@ export function createFileBrowserStore(
       cut: null,
       moving: false,
       moveFailures: [],
+      moveQuestion: null,
       folderSizes: new Map(),
       search: null,
       revealedName: null,
@@ -518,9 +558,16 @@ export function createFileBrowserStore(
         if (get().phase === "open") return Promise.resolve();
         opening ??= (async () => {
           const mine = openGeneration;
-          set({ phase: "opening", error: null });
+          set({ phase: "opening", error: null, elevationFailed: false });
+          const elevate = !asUser && api.openElevatedFiles !== undefined && (elevation?.() ?? false);
+          const askSudo = (prompt: ConnectPrompt) => new Promise<PromptAnswer>((resolve) => {
+            if (prompt.type !== "sudoPassword" || mine !== openGeneration) return resolve(refusal(prompt));
+            answerSudo?.(refusal(prompt));
+            answerSudo = resolve;
+            set({ sudoPrompt: prompt });
+          });
           try {
-            const id = await api.openFiles(hostId);
+            const id = elevate && api.openElevatedFiles ? await api.openElevatedFiles(hostId, askSudo) : await api.openFiles(hostId);
             let capabilities = allCapabilities;
             try {
               if (api.fileCapabilities) capabilities = await api.fileCapabilities(id);
@@ -533,7 +580,7 @@ export function createFileBrowserStore(
               return;
             }
             fsId = id;
-            set({ phase: "open", capabilities });
+            set({ phase: "open", capabilities, elevatedFs: elevate ? id : null });
             const first = get().path === null;
             const target = located;
             located = null;
@@ -544,12 +591,37 @@ export function createFileBrowserStore(
               await list("", true);
             }
           } catch (e) {
-            if (mine === openGeneration) set({ phase: "closed", error: readCommandError(e) });
+            if (mine === openGeneration) {
+              const error = readCommandError(e);
+              // A Connection that went away is no failed elevation: the next one opens by itself.
+              set({ phase: "closed", error, elevationFailed: elevate && error.kind !== "notConnected" });
+            }
           } finally {
-            if (mine === openGeneration) opening = null;
+            if (mine === openGeneration) {
+              opening = null;
+              if (get().sudoPrompt !== null) set({ sudoPrompt: null });
+            }
           }
         })();
         return opening;
+      },
+
+      retryElevation() {
+        set({ elevationFailed: false });
+        return get().connect();
+      },
+
+      openAsUser() {
+        asUser = true;
+        set({ elevationFailed: false });
+        return get().connect();
+      },
+
+      answerSudoPrompt(answer) {
+        const resolve = answerSudo;
+        answerSudo = null;
+        set({ sudoPrompt: null });
+        resolve?.(answer);
       },
 
       navigate: (path, source = "user") => list(path, false, { userNavigation: source === "user" }),
@@ -597,18 +669,18 @@ export function createFileBrowserStore(
           } catch (e) {
             if (get().path === dir) set({ error: readCommandError(e) });
           }
-        } else if (entry.kind === "file" && entry.size > maxEditSize && !remoteEdits.isOpen(path)) {
+        } else if (entry.kind === "file" && entry.size > maxEditSize && !remoteEdits.isOpen(path, get().elevatedFs)) {
           set({ editQuestion: { path, name: entry.name, reason: "tooLarge" } });
-        } else if (isFileLike(entry)) await remoteEdits.open(path);
+        } else if (isFileLike(entry)) await remoteEdits.open(path, { elevatedFs: get().elevatedFs });
       },
 
       async openWith(entry, application) {
         const dir = get().path;
         if (dir === null || local || !isFileLike(entry)) return;
         const path = childPath(dir, entry.name);
-        if (entry.kind === "file" && entry.size > maxEditSize && !remoteEdits.isOpen(path)) {
+        if (entry.kind === "file" && entry.size > maxEditSize && !remoteEdits.isOpen(path, get().elevatedFs)) {
           set({ editQuestion: { path, name: entry.name, reason: "tooLarge" } });
-        } else await remoteEdits.open(path, { application });
+        } else await remoteEdits.open(path, { application, elevatedFs: get().elevatedFs });
       },
 
       locate(path, kind) {
@@ -621,16 +693,16 @@ export function createFileBrowserStore(
       },
 
       async editPath(path, size) {
-        if (size > maxEditSize && !remoteEdits.isOpen(path)) {
+        if (size > maxEditSize && !remoteEdits.isOpen(path, get().elevatedFs)) {
           set({ editQuestion: { path, name: path.slice(path.lastIndexOf("/") + 1), reason: "tooLarge" } });
-        } else await remoteEdits.open(path);
+        } else await remoteEdits.open(path, { elevatedFs: get().elevatedFs });
       },
 
       async answerEditQuestion(answer) {
         const question = get().editQuestion;
         set({ editQuestion: null });
         if (answer === "open" && question?.reason === "binary") {
-          await remoteEdits.open(question.path, { allowBinary: true, application: question.application });
+          await remoteEdits.open(question.path, { allowBinary: true, application: question.application, elevatedFs: get().elevatedFs });
         }
       },
 
@@ -694,6 +766,12 @@ export function createFileBrowserStore(
         return entry && isDirLike(entry) ? move(source, childPath(path, folder), entry.kind === "symlink") : [];
       },
       clearMoveFailures: () => set({ moveFailures: [] }),
+      answerMoveQuestion(confirm) {
+        const resolve = answerMove;
+        answerMove = null;
+        set({ moveQuestion: null });
+        resolve?.(confirm);
+      },
       async refreshAfterMove(directories) {
         if (fsId === null) return;
         const { path, loading } = get();
@@ -781,7 +859,10 @@ export function createFileBrowserStore(
         const folderSizes = retainFolderSizes([]);
         if (fsId !== null) void api.closeFiles(fsId).catch(() => {});
         fsId = null;
-        set({ phase: "closed", loading: false, folderSizes, search: null, revealedName: null });
+        const prompt = get().sudoPrompt;
+        if (prompt) get().answerSudoPrompt(refusal(prompt));
+        if (get().moveQuestion) get().answerMoveQuestion(false);
+        set({ phase: "closed", loading: false, folderSizes, search: null, revealedName: null, elevatedFs: null });
       },
 
       dispose() {
@@ -802,7 +883,8 @@ export function followConnection(store: StoreApi<FileBrowserState>, status: Conn
   const state = store.getState();
   if (status !== "connected") {
     if (state.phase !== "closed") state.disconnect();
-  } else if (shown) {
+  } else if (shown && !state.elevationFailed) {
+    // After a failed elevation only Retry or Open as user opens it: never ask sudo unbidden.
     void state.connect();
   }
 }

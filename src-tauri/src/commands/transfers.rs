@@ -13,8 +13,8 @@ use batches::{Summary, TransferBatches};
 
 use super::watch::Watcher;
 use sshastra_core::files::{
-    AfterQueue, ConflictAnswer, DiskFs, QueueMove, RemoteTransfer, Transfer, TransferHost,
-    TransferId, TransferQueue, TransferSettings,
+    AfterQueue, ConflictAnswer, DiskFs, FsRegistry, OpenRemote, QueueMove, RemoteTransfer,
+    Transfer, TransferHost, TransferId, TransferQueue, TransferSettings,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewWindow};
@@ -23,7 +23,7 @@ use crate::error::CommandResult;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use crate::transfer_activity::Activity;
 
-use super::files::live_sftp;
+use super::files::{elevated_session, live_sftp};
 use super::notifications::{show_in_background, show_now, NotificationLocale};
 
 /// The event every Window gets when the action after the queue changes (its payload, or
@@ -181,17 +181,33 @@ pub fn transfers_watch(
         .subscribe(window.label(), on_event, || transfers.queue.list())
 }
 
+/// What a transfer endpoint runs on: the elevated File panel session it
+/// names (ADR 0005), so what the panel shows is what moves; otherwise the
+/// Host's shared session. A claimed session that is not an open elevated one
+/// is dropped from the endpoint.
+fn remote_opener(app: &AppHandle, host: &mut TransferHost) -> OpenRemote {
+    match host.elevated_fs {
+        Some(id) if app.state::<FsRegistry>().elevated(id).is_some() => {
+            elevated_session(app.clone(), id)
+        }
+        _ => {
+            host.elevated_fs = None;
+            live_sftp(app.clone(), host.id.clone())
+        }
+    }
+}
+
 /// Queues uploading each local file or folder in `paths` into the remote
 /// directory `remote_dir` on `host`.
 #[tauri::command]
 pub async fn transfers_upload(
     app: AppHandle,
     transfers: State<'_, TransfersState>,
-    host: TransferHost,
+    mut host: TransferHost,
     paths: Vec<PathBuf>,
     remote_dir: String,
 ) -> Result<Vec<TransferId>, ()> {
-    let open = live_sftp(app.clone(), host.id.clone());
+    let open = remote_opener(&app, &mut host);
     let target = RemoteTransfer { host, open };
     Ok(transfers.enqueue(&app, |batch| {
         paths
@@ -207,11 +223,11 @@ pub async fn transfers_upload(
 pub async fn transfers_download(
     app: AppHandle,
     transfers: State<'_, TransfersState>,
-    host: TransferHost,
+    mut host: TransferHost,
     paths: Vec<String>,
     local_dir: PathBuf,
 ) -> Result<Vec<TransferId>, ()> {
-    let open = live_sftp(app.clone(), host.id.clone());
+    let open = remote_opener(&app, &mut host);
     let source = RemoteTransfer { host, open };
     Ok(transfers.enqueue(&app, |batch| {
         paths
@@ -226,17 +242,17 @@ pub async fn transfers_download(
 pub async fn transfers_copy_remote(
     app: AppHandle,
     transfers: State<'_, TransfersState>,
-    source: TransferHost,
+    mut source: TransferHost,
     paths: Vec<String>,
-    target: TransferHost,
+    mut target: TransferHost,
     remote_dir: String,
 ) -> Result<Vec<TransferId>, ()> {
     let source = RemoteTransfer {
-        open: live_sftp(app.clone(), source.id.clone()),
+        open: remote_opener(&app, &mut source),
         host: source,
     };
     let target = RemoteTransfer {
-        open: live_sftp(app.clone(), target.id.clone()),
+        open: remote_opener(&app, &mut target),
         host: target,
     };
     Ok(transfers.enqueue(&app, |batch| {

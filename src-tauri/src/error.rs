@@ -266,6 +266,16 @@ impl From<FsError> for CommandError {
             EnvironmentUnavailable(_) => Self::new("environmentUnavailable", &err),
             Protocol(_) | AtomicReplacementUnavailable => Self::new("protocol", &err),
             Io(_) => Self::new("io", &err),
+            SudoUnavailable => Self::new("sudoUnavailable", &err),
+            SftpServerNotFound => Self::new("sftpServerNotFound", &err),
+            SudoPasswordIncorrect => Self::new("sudoPasswordIncorrect", &err),
+            SudoRefused(output) => {
+                Self::new("sudoRefused", &err).with_details(json!({ "output": output }))
+            }
+            SudoTimedOut(output) => {
+                Self::new("sudoTimedOut", &err).with_details(json!({ "output": output }))
+            }
+            Cancelled => Self::new("cancelled", &err),
         }
     }
 }

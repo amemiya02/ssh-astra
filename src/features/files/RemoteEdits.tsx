@@ -11,6 +11,7 @@ import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { cn } from "@/lib/utils";
 import type { EditConflictAction, RemoteEditItem, RemoteEditKey } from "./sharedRemoteEdits";
 import type { FileBrowserState } from "./fileBrowserStore";
+import { ElevatedBadge } from "./elevated";
 import { errorText } from "./fileErrors";
 
 /**
@@ -34,6 +35,7 @@ export function RemoteEdits({ store, hostName }: { store: StoreApi<FileBrowserSt
         {edits.map((edit) => (
           <li key={edit.key} className="flex min-h-7 items-center gap-1.5 pl-1" title={edit.path}>
             <StatusIcon status={edit.status} />
+            {edit.elevated && <ElevatedBadge />}
             <div className="min-w-0 flex-1">
               <p className="truncate">{typeof edit.key === "number" ? t("files.edit.conflict.copyName", { name: edit.name }) : edit.name}</p>
               <p

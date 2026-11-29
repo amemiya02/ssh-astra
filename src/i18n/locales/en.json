@@ -267,7 +267,8 @@
       "terminalScheme": "Terminal colours",
       "defaultDirectory": "File panel folder",
       "inTerminalDownloads": "Downloads through the Terminal",
-      "notes": "Notes"
+      "notes": "Notes",
+      "elevatedFiles": "Elevated file access"
     },
     "noJumpHost": "None (connect directly)",
     "icons": {
@@ -600,7 +601,8 @@
       "terminalScheme": "Not set by this Group",
       "proxyHint": "A proxy applies only when the Host is the first hop.",
       "saveFailed": "Could not save the Group defaults: {{message}}"
-    }
+    },
+    "elevatedFilesHint": "File panels on this Host open through sudo, as root (or whom sudo runs commands as). sudo on the Host decides; SSH Astra asks for its password each time and never saves it."
   },
   "sftp": {
     "open": "Open SFTP workspace",
@@ -1078,7 +1080,28 @@
       "packed": "Packed folder transfers",
       "environment": "Environment variables in the path"
     },
-    "filterHint": "Type to filter, Esc to clear"
+    "filterHint": "Type to filter, Esc to clear",
+    "elevated": {
+      "badge": "sudo",
+      "badgeTitle": "Elevated file access: runs as root through sudo",
+      "note": "Runs as root through sudo on {{host}}.",
+      "moveOne": "Move “{{name}}” as root?",
+      "moveMany": "Move {{count}} items as root?",
+      "moveTo": "Into {{path}}",
+      "move": "Move",
+      "uploadTitle_one": "Upload {{count}} item as root?",
+      "uploadTitle_other": "Upload {{count}} items as root?",
+      "upload": "Upload",
+      "openAsUser": "Open as {{user}}",
+      "errors": {
+        "sudoUnavailable": "{{host}} has no sudo, so Elevated file access cannot start.",
+        "sftpServerNotFound": "{{host}} has no sftp-server program to run through sudo. Install the OpenSSH SFTP server package, or turn Elevated file access off.",
+        "sudoPasswordIncorrect": "sudo on {{host}} did not accept the password three times.",
+        "sudoRefused": "sudo on {{host}} refused to start the SFTP server. If it requires a terminal (requiretty), allow sftp-server without one.",
+        "sudoTimedOut": "sudo on {{host}} asked something other than the password, or did not answer in time.",
+        "cancelled": "Elevated file access was cancelled."
+      }
+    }
   },
   "transfers": {
     "title": "Transfers",
@@ -1145,7 +1168,8 @@
       "overwrite": "Replace",
       "skip": "Skip",
       "keepBoth": "Keep both",
-      "overwriteIfNewer": "Replace if newer"
+      "overwriteIfNewer": "Replace if newer",
+      "forAllElevated": "Skip or keep both for the rest of this batch (each replacement as root is asked)"
     },
     "order": "Order in queue",
     "moveFirst": "Move to top",
@@ -1913,6 +1937,14 @@
       "connected": "Connected again",
       "resumed": "Connected again, same shell",
       "failed": "Failed ({{kind}}): {{message}}"
+    },
+    "sudo": {
+      "title": "sudo password on {{host}}",
+      "description": "{{user}} opens these files through sudo on {{host}}: Elevated file access.",
+      "label": "Password for {{account}}",
+      "retry": "sudo did not accept the password. Try again.",
+      "neverSaved": "Never saved: SSH Astra asks each time Elevated file access starts.",
+      "submit": "Continue"
     }
   },
   "settings": {

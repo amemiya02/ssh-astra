@@ -267,7 +267,8 @@
       "terminalScheme": "终端配色",
       "defaultDirectory": "文件面板目录",
       "inTerminalDownloads": "经终端下载",
-      "notes": "备注"
+      "notes": "备注",
+      "elevatedFiles": "提权文件访问"
     },
     "noJumpHost": "无（直接连接）",
     "icons": {
@@ -600,7 +601,8 @@
       "terminalScheme": "此分组不设置",
       "proxyHint": "代理只在主机是第一跳时生效。",
       "saveFailed": "无法保存分组默认值：{{message}}"
-    }
+    },
+    "elevatedFilesHint": "此 Host 的 File panel 通过 sudo 以 root（或 sudo 执行命令时所用的用户）身份打开。是否允许由 Host 上的 sudo 决定；SSH Astra 每次都会询问其密码，且从不保存。"
   },
   "sftp": {
     "open": "打开 SFTP 工作区",
@@ -1078,7 +1080,28 @@
       "packed": "文件夹打包传输",
       "environment": "路径中的环境变量"
     },
-    "filterHint": "直接输入即可筛选，按 Esc 清除"
+    "filterHint": "直接输入即可筛选，按 Esc 清除",
+    "elevated": {
+      "badge": "sudo",
+      "badgeTitle": "提权文件访问：通过 sudo 以 root 身份运行",
+      "note": "在 {{host}} 上通过 sudo 以 root 身份执行。",
+      "moveOne": "以 root 身份移动“{{name}}”？",
+      "moveMany": "以 root 身份移动 {{count}} 项？",
+      "moveTo": "移到 {{path}}",
+      "move": "移动",
+      "uploadTitle_one": "以 root 身份上传 {{count}} 项？",
+      "uploadTitle_other": "以 root 身份上传 {{count}} 项？",
+      "upload": "上传",
+      "openAsUser": "以 {{user}} 身份打开",
+      "errors": {
+        "sudoUnavailable": "{{host}} 上没有 sudo，无法开始提权文件访问。",
+        "sftpServerNotFound": "{{host}} 上没有可通过 sudo 运行的 sftp-server 程序。请安装 OpenSSH SFTP 服务端软件包，或关闭提权文件访问。",
+        "sudoPasswordIncorrect": "{{host}} 上的 sudo 三次未接受该密码。",
+        "sudoRefused": "{{host}} 上的 sudo 拒绝启动 SFTP 服务端。如果它要求终端（requiretty），请允许 sftp-server 无需终端运行。",
+        "sudoTimedOut": "{{host}} 上的 sudo 询问了密码以外的问题，或未及时响应。",
+        "cancelled": "已取消提权文件访问。"
+      }
+    }
   },
   "transfers": {
     "title": "传输",
@@ -1145,7 +1168,8 @@
       "overwrite": "替换",
       "skip": "跳过",
       "keepBoth": "保留两份",
-      "overwriteIfNewer": "较新时替换"
+      "overwriteIfNewer": "较新时替换",
+      "forAllElevated": "本批其余文件同样跳过或都保留（以 root 身份替换的每个文件都会单独询问）"
     },
     "order": "队列顺序",
     "moveFirst": "移到队首",
@@ -1913,6 +1937,14 @@
       "connected": "已重新连接",
       "resumed": "已重新连接，沿用原来的 shell",
       "failed": "失败（{{kind}}）：{{message}}"
+    },
+    "sudo": {
+      "title": "{{host}} 上的 sudo 密码",
+      "description": "{{user}} 通过 {{host}} 上的 sudo 打开这些文件：提权文件访问。",
+      "label": "{{account}} 的密码",
+      "retry": "sudo 未接受该密码，请重试。",
+      "neverSaved": "不会保存：每次开始提权文件访问时 SSH Astra 都会询问。",
+      "submit": "继续"
     }
   },
   "settings": {

@@ -654,6 +654,24 @@ export function HostFormDialogContent({
               {!temporary && (
                 <div className="flex items-start gap-2">
                   <Checkbox
+                    id="host-form-elevated-files"
+                    checked={values.elevatedFiles}
+                    aria-describedby="host-form-elevated-files-hint"
+                    onCheckedChange={(checked) => setValues((v) => ({ ...v, elevatedFiles: checked === true }))}
+                  />
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="host-form-elevated-files" className="text-xs">
+                      {t("hosts.fields.elevatedFiles")}
+                    </Label>
+                    <p id="host-form-elevated-files-hint" className="text-muted-foreground text-xs">
+                      {t("hosts.elevatedFilesHint")}
+                    </p>
+                  </div>
+                </div>
+              )}
+              {!temporary && (
+                <div className="flex items-start gap-2">
+                  <Checkbox
                     id="host-form-durable-terminal"
                     checked={values.durableTerminal}
                     disabled={durable?.blocks}

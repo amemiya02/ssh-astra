@@ -19,7 +19,12 @@ export type ConnectPrompt =
       instructions: string;
       /** Answer each, in order. `echo: false` means a secret. */
       prompts: { text: string; echo: boolean }[];
-    };
+    }
+  /**
+   * The password `sudo` wants before Elevated file access starts, answered with a `password`
+   * answer and never saved. `askedFor`: whose password (the user, or root under `targetpw`).
+   */
+  | { type: "sudoPassword"; id: number; host: string; user: string; askedFor: string; retry: boolean };
 
 /** A step reported by `sshastra_core::ssh::ConnectProgress`. */
 export interface ConnectProgress {
@@ -72,6 +77,7 @@ export function refusal(prompt: ConnectPrompt): PromptAnswer {
     case "hostKey":
       return { type: "hostKey", decision: "reject" };
     case "password":
+    case "sudoPassword":
       return { type: "password", password: null };
     case "passphrase":
       return { type: "passphrase", passphrase: null };
