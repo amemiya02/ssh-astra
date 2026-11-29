@@ -386,9 +386,10 @@ async fn a_whole_file_is_written_and_read_back() {
             "{}",
             b.name
         );
+        let locked = files::join(&b.sshd.locked_folder(&root), "hello.txt");
         assert_eq!(
-            b.fs.write_file("/srv/files/hello.txt", b"x").await,
-            Err(FsError::PermissionDenied("/srv/files/hello.txt".into())),
+            b.fs.write_file(&locked, b"x").await,
+            Err(FsError::PermissionDenied(locked.clone())),
             "{}",
             b.name
         );
@@ -430,12 +431,15 @@ async fn creating_files_and_folders_never_replaces_anything() {
             b.fs.create_dir(&folder).await,
             Err(FsError::AlreadyExists(folder.clone()))
         );
+        let locked = b.sshd.locked_folder(&root);
+        let refused = files::join(&locked, "new");
         assert_eq!(
-            b.fs.create_dir("/srv/files/new").await,
-            Err(FsError::PermissionDenied("/srv/files/new".into())),
+            b.fs.create_dir(&refused).await,
+            Err(FsError::PermissionDenied(refused.clone())),
             "{}",
             b.name
         );
+        b.sshd.run_as_root(&format!("rm -r '{locked}'"));
         let entries = b.fs.list_dir(&root).await.unwrap();
         assert_eq!(names(&entries), ["dangling", "new file", "new folder"]);
     }
@@ -736,13 +740,15 @@ async fn renaming_moves_an_entry_but_never_over_another() {
             "{}",
             b.name
         );
+        let locked = b.sshd.locked_folder(&root);
+        let hello = files::join(&locked, "hello.txt");
         assert_eq!(
-            b.fs.rename("/srv/files/hello.txt", "/srv/files/bye.txt")
-                .await,
-            Err(FsError::PermissionDenied("/srv/files/hello.txt".into())),
+            b.fs.rename(&hello, &files::join(&locked, "bye.txt")).await,
+            Err(FsError::PermissionDenied(hello.clone())),
             "{}",
             b.name
         );
+        b.sshd.run_as_root(&format!("rm -r '{locked}'"));
         assert_eq!(
             names(&b.fs.list_dir(&root).await.unwrap()),
             ["new", "other"]
@@ -774,9 +780,10 @@ async fn deleting_removes_a_tree_but_never_what_its_links_point_to() {
             names(&fs.list_dir(&files::join(&root, "keep")).await.unwrap()),
             ["kept.txt"]
         );
+        let hello = files::join(&b.sshd.locked_folder(&root), "hello.txt");
         assert_eq!(
-            files::remove_tree(fs, "/srv/files/hello.txt").await,
-            Err(FsError::PermissionDenied("/srv/files/hello.txt".into())),
+            files::remove_tree(fs, &hello).await,
+            Err(FsError::PermissionDenied(hello.clone())),
             "{}",
             b.name
         );
@@ -806,9 +813,10 @@ async fn permissions_and_ownership_change_exactly_as_asked() {
         fs.set_permissions(&dir, 0o1777).await.unwrap();
         assert_eq!(fs.stat(&script).await.unwrap().permissions, Some(0o750));
         assert_eq!(fs.stat(&dir).await.unwrap().permissions, Some(0o1777));
+        let hello = files::join(&b.sshd.locked_folder(&root), "hello.txt");
         assert_eq!(
-            fs.set_permissions("/srv/files/hello.txt", 0o777).await,
-            Err(FsError::PermissionDenied("/srv/files/hello.txt".into())),
+            fs.set_permissions(&hello, 0o777).await,
+            Err(FsError::PermissionDenied(hello.clone())),
             "{}",
             b.name
         );

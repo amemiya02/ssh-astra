@@ -248,6 +248,19 @@ impl Sshd {
         compose(&["exec", "-T", self.service.name(), "bash", "-c", script])
             .unwrap_or_else(|e| panic!("script failed on {}: {e}", self.service.name()))
     }
+
+    /// A new root-owned folder under `parent` (a test's scratch directory)
+    /// that tester may only look into: `hello.txt` (0640, unreadable to
+    /// tester) and `docs/readme.txt`. For checks that a change is refused,
+    /// so none of them is ever tried on the shared `/srv/files`.
+    pub fn locked_folder(&self, parent: &str) -> String {
+        let path = format!("{parent}/locked-{}", uuid::Uuid::new_v4());
+        self.run_as_root(&format!(
+            "mkdir -p '{path}/docs' && echo hi > '{path}/hello.txt' && chmod 640 '{path}/hello.txt' \
+             && echo doc > '{path}/docs/readme.txt' && chmod 755 '{path}' '{path}/docs'"
+        ));
+        path
+    }
 }
 
 impl Sshd {

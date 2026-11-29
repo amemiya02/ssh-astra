@@ -480,10 +480,12 @@ async fn a_whole_file_is_written_and_read_back() {
         fs.read_file("/srv/files/nope").await,
         Err(FsError::NotFound(_))
     ));
+    let locked = sshd.locked_folder("/home/tester");
     assert!(matches!(
-        fs.write_file("/srv/files/hello.txt", b"x").await,
+        fs.write_file(&format!("{locked}/hello.txt"), b"x").await,
         Err(FsError::PermissionDenied(_))
     ));
+    sshd.run_as_root(&format!("rm -r '{locked}'"));
 }
 
 /// Agent access checks its sensitive path rules against the server's own
