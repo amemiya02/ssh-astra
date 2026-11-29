@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::{
-    decode_windows_text, portable_key_path, relative_session_path, ssh_address, valid_label,
-    ConfigHost, ImportIssue, ImportProblem, ParsedConfig,
+    decode_text, portable_key_path, relative_session_path, ssh_address, valid_label, ConfigHost,
+    ImportIssue, ImportProblem, ParsedConfig,
 };
 
 /// Built-in template and folder metadata filenames in a SecureCRT Sessions folder.
@@ -120,6 +120,16 @@ fn issue(entry: &str, dropped: bool, problem: ImportProblem) -> ImportIssue {
     }
 }
 
+/// The text is a SecureCRT session: it names a protocol or a host name.
+pub(super) fn looks_like_session(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.trim().split_once("\"=").is_some_and(|(field, _)| {
+            field.eq_ignore_ascii_case("S:\"Protocol Name")
+                || field.eq_ignore_ascii_case("S:\"Hostname")
+        })
+    })
+}
+
 fn parse_session(
     entry: &str,
     name: &str,
@@ -130,7 +140,7 @@ fn parse_session(
     if !valid_label(name) {
         return Err(ImportProblem::SecurecrtFile);
     }
-    let decoded = decode_windows_text(bytes).ok_or(ImportProblem::SecurecrtFile)?;
+    let decoded = decode_text(bytes).ok_or(ImportProblem::SecurecrtFile)?;
     let settings = Settings::parse(&decoded)?;
     if !settings
         .protocol

@@ -1,0 +1,144 @@
+//! Which app an import source comes from, told by its content.
+//!
+//! A new source is one [`ImportFormat`] variant with its entry in
+//! [`ImportFormat::source`] (its layout and the test of its text), plus a
+//! sample in `tests/host_import_recognize.rs`.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::{csv, decode_text, mobaxterm, putty, securecrt, xshell, SECURECRT_NON_SESSION_FILES};
+
+/// An app whose Hosts can be imported from a file or a folder (the `kind`
+/// of an import source over IPC).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ImportFormat {
+    Csv,
+    Putty,
+    Mobaxterm,
+    Xshell,
+    Securecrt,
+}
+
+/// How a source is chosen: one file, or a folder of session files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceLayout {
+    File,
+    /// One session per file with `extension` (any case) at any depth,
+    /// except the files named in `ignored` (any case).
+    Folder {
+        extension: &'static str,
+        ignored: &'static [&'static str],
+    },
+}
+
+impl SourceLayout {
+    /// `name` is a session file of this folder layout.
+    pub fn holds(&self, name: &str) -> bool {
+        let Self::Folder { extension, ignored } = self else {
+            return false;
+        };
+        Path::new(name)
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| value.eq_ignore_ascii_case(extension))
+            && !ignored.iter().any(|file| file.eq_ignore_ascii_case(name))
+    }
+}
+
+struct Source {
+    layout: SourceLayout,
+    /// The decoded text of a file (or of one session file) is this source's.
+    looks_like: fn(&str) -> bool,
+}
+
+impl ImportFormat {
+    pub const ALL: &'static [Self] = &[
+        Self::Csv,
+        Self::Putty,
+        Self::Mobaxterm,
+        Self::Xshell,
+        Self::Securecrt,
+    ];
+
+    fn source(self) -> Source {
+        match self {
+            Self::Csv => Source {
+                layout: SourceLayout::File,
+                looks_like: csv::has_host_header,
+            },
+            Self::Putty => Source {
+                layout: SourceLayout::File,
+                looks_like: putty::looks_like_export,
+            },
+            Self::Mobaxterm => Source {
+                layout: SourceLayout::File,
+                looks_like: mobaxterm::looks_like_export,
+            },
+            Self::Xshell => Source {
+                layout: SourceLayout::Folder {
+                    extension: "xsh",
+                    ignored: &[],
+                },
+                looks_like: xshell::looks_like_session,
+            },
+            Self::Securecrt => Source {
+                layout: SourceLayout::Folder {
+                    extension: "ini",
+                    ignored: &SECURECRT_NON_SESSION_FILES,
+                },
+                looks_like: securecrt::looks_like_session,
+            },
+        }
+    }
+
+    pub fn layout(self) -> SourceLayout {
+        self.source().layout
+    }
+
+    fn looks_like(self, bytes: &[u8]) -> bool {
+        decode_text(bytes).is_some_and(|text| (self.source().looks_like)(&text))
+    }
+}
+
+/// The file source whose content `bytes` is, if any.
+pub fn recognize_file(bytes: &[u8]) -> Option<ImportFormat> {
+    ImportFormat::ALL
+        .iter()
+        .copied()
+        .filter(|format| format.layout() == SourceLayout::File)
+        .find(|format| format.looks_like(bytes))
+}
+
+/// The folder source most of these files (paths relative to the folder)
+/// are sessions of, if any; the first listed wins a tie.
+pub fn recognize_folder<'a>(
+    files: impl IntoIterator<Item = (&'a Path, &'a [u8])>,
+) -> Option<ImportFormat> {
+    let mut sessions: HashMap<ImportFormat, usize> = HashMap::new();
+    for (path, bytes) in files {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        for &format in ImportFormat::ALL {
+            if format.layout().holds(name) && format.looks_like(bytes) {
+                *sessions.entry(format).or_default() += 1;
+            }
+        }
+    }
+    ImportFormat::ALL
+        .iter()
+        .copied()
+        .filter_map(|format| Some((format, *sessions.get(&format)?)))
+        .fold(
+            None,
+            |best: Option<(ImportFormat, usize)>, (format, count)| match best {
+                Some((_, most)) if most >= count => best,
+                _ => Some((format, count)),
+            },
+        )
+        .map(|(format, _)| format)
+}
