@@ -1,0 +1,4 @@
+9f3c2a1b7d4e	web	nginx:1.13		Up 3 hours	0.0.0.0:8080->80/tcp
+0a8d6f2c3e1b	migrate	10.0.4.12:5000/migrate:1.0		Exited (137) 2 weeks ago	
+c7b2e4f1a9d3	worker	worker:latest		Up 2 days (Paused)	
+d1e2f3a4b5c6	old	ubuntu:16.04		Dead	

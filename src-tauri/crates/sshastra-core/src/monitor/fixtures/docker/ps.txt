@@ -1,0 +1,6 @@
+9f3c2a1b7d4e	web	nginx:1.27-alpine	running	Up 3 hours	0.0.0.0:8080->80/tcp, :::8080->80/tcp
+41d0e8c6a2f9	db	postgres:16	running	Up 3 hours (healthy)	5432/tcp
+c7b2e4f1a9d3	worker	registry.example.com:5000/team/worker:2.4.1	paused	Up 2 days (Paused)	
+0a8d6f2c3e1b	migrate	registry.example.com:5000/team/migrate:2.4.1	exited	Exited (0) 5 minutes ago	
+e5b9c1d7f3a2	cron	alpine:3.20	restarting	Restarting (1) 12 seconds ago	
+3b6a9e2d8c4f	scratch	busybox	created	Created	

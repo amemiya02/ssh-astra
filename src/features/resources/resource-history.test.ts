@@ -5,7 +5,7 @@ import { recordResourceSample, resizeResourceHistory, type ResourceTrendSample }
 const snapshot: ResourceSnapshot = {
   cpuPercent: 12, cores: 4, load: [0.3, 0.4, 0.5],
   memory: { used: 3, total: 4 }, swap: { used: 0, total: 0 },
-  disks: [], network: [], processes: null, uptimeSeconds: 150,
+  disks: [], network: [], processes: null, containers: null, gpus: null, uptimeSeconds: 150,
 };
 
 it.each([[1, 300], [2, 150], [5, 60]] as const)(

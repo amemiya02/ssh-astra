@@ -223,20 +223,7 @@ mod recorded {
         request: &[u8],
     ) -> Vec<u8> {
         let dir = tempfile::tempdir().unwrap();
-        for (name, output) in tools {
-            let recorded = dir.path().join(format!("{name}.out"));
-            std::fs::write(&recorded, output).unwrap();
-            let stub = dir.path().join(name);
-            std::fs::write(
-                &stub,
-                format!(
-                    "#!/bin/sh\n[ \"$LC_ALL\" = C ] || exit 3\n/bin/cat '{}'\n",
-                    recorded.display()
-                ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        stub_tools(dir.path(), tools);
         let mut child = Command::new("/bin/sh")
             .arg("-c")
             .arg(script)
@@ -250,6 +237,65 @@ mod recorded {
             .unwrap();
         child.stdin.take().unwrap().write_all(request).unwrap();
         child.wait_with_output().unwrap().stdout
+    }
+
+    /// Writes a stub per tool that prints its recorded output, or, for an
+    /// output that is itself a script (`#!`), runs that script.
+    fn stub_tools(dir: &std::path::Path, tools: &[(&str, String)]) {
+        for (name, output) in tools {
+            let stub = dir.join(name);
+            let script = if output.starts_with("#!") {
+                output.clone()
+            } else {
+                let recorded = dir.join(format!("{name}.out"));
+                std::fs::write(&recorded, output).unwrap();
+                format!(
+                    "#!/bin/sh\n[ \"$LC_ALL\" = C ] || exit 3\n/bin/cat '{}'\n",
+                    recorded.display()
+                )
+            };
+            std::fs::write(&stub, script).unwrap();
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// A tool that fails with `message` on stderr, or, given `then`, fails
+    /// only when its arguments contain `when` and otherwise prints `then`.
+    pub fn failing(message: &str, when: Option<(&str, &str)>) -> String {
+        let fail = format!("/bin/cat >&2 <<'EOF'\n{message}EOF\nexit 1\n");
+        let checked = "#!/bin/sh\n[ \"$LC_ALL\" = C ] || exit 3\n";
+        match when {
+            None => format!("{checked}{fail}"),
+            Some((argument, then)) => format!(
+                "{checked}case \"$*\" in *{argument}*)\n{fail};;\nesac\n/bin/cat <<'EOF'\n{then}EOF\n"
+            ),
+        }
+    }
+
+    /// The lines one optional section's report prints, run with nothing but
+    /// the stubbed tools and awk on the PATH, so a tool left out is missing
+    /// even where the machine running the test has it.
+    pub fn section(call: &str, tools: &[(&str, String)]) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        stub_tools(dir.path(), tools);
+        let awk = ["/usr/bin/awk", "/bin/awk"]
+            .into_iter()
+            .find(|path| std::path::Path::new(path).exists())
+            .unwrap();
+        std::os::unix::fs::symlink(awk, dir.path().join("awk")).unwrap();
+        let script = format!(
+            "{}\nLC_ALL=C\nexport LC_ALL\n{call}\n",
+            include_str!("sections.sh")
+        );
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(script)
+            .env("PATH", dir.path())
+            .env("LC_ALL", "de_DE.UTF-8")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        output.stdout
     }
 
     /// Only the process listing, through the real script, as the core reads it.
@@ -737,4 +783,290 @@ fn the_sampler_lists_processes_only_when_asked() {
         panic!("{}", String::from_utf8_lossy(&frame));
     };
     assert_eq!(sample.snapshot(None).processes, None);
+}
+
+#[cfg(unix)]
+fn report(frame_lines: &[u8]) -> Sample {
+    let mut frame = FIRST.to_vec();
+    frame.splice(
+        frame.len() - 4..frame.len() - 4,
+        frame_lines.iter().copied(),
+    );
+    parsed(&frame)
+}
+
+#[cfg(unix)]
+fn containers_of(tools: &[(&str, String)], asked: bool) -> Option<ContainerReport> {
+    let call = if asked {
+        "report_containers sample"
+    } else {
+        "report_containers"
+    };
+    report(&recorded::section(call, tools))
+        .snapshot(None)
+        .containers
+}
+
+#[cfg(unix)]
+#[test]
+fn lists_docker_containers_from_recorded_output() {
+    let tools = [("docker", include_str!("fixtures/docker/ps.txt").to_owned())];
+    let Some(ContainerReport::Listed { containers }) = containers_of(&tools, true) else {
+        panic!("not listed");
+    };
+    let listed: Vec<_> = containers
+        .iter()
+        .map(|c| (c.id.as_str(), c.name.as_str(), c.state, c.status.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("9f3c2a1b7d4e", "web", ContainerState::Running, "Up 3 hours"),
+            (
+                "41d0e8c6a2f9",
+                "db",
+                ContainerState::Running,
+                "Up 3 hours (healthy)"
+            ),
+            (
+                "c7b2e4f1a9d3",
+                "worker",
+                ContainerState::Paused,
+                "Up 2 days (Paused)"
+            ),
+            (
+                "0a8d6f2c3e1b",
+                "migrate",
+                ContainerState::Exited,
+                "Exited (0) 5 minutes ago"
+            ),
+            (
+                "e5b9c1d7f3a2",
+                "cron",
+                ContainerState::Restarting,
+                "Restarting (1) 12 seconds ago"
+            ),
+            (
+                "3b6a9e2d8c4f",
+                "scratch",
+                ContainerState::Created,
+                "Created"
+            ),
+        ]
+    );
+    assert_eq!(containers[0].image, "nginx:1.27-alpine");
+    assert_eq!(containers[0].ports, "0.0.0.0:8080->80/tcp, :::8080->80/tcp");
+    assert_eq!(
+        containers[2].image,
+        "registry.example.com:5000/team/worker:2.4.1"
+    );
+    assert_eq!(containers[2].ports, "");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_older_docker_without_state_is_asked_again_and_its_status_read() {
+    use recorded::failing;
+
+    let old = failing(
+        include_str!("fixtures/docker/ps-old-error.txt"),
+        Some((".State", include_str!("fixtures/docker/ps-old.txt"))),
+    );
+    let Some(ContainerReport::Listed { containers }) = containers_of(&[("docker", old)], true)
+    else {
+        panic!("not listed");
+    };
+    let states: Vec<_> = containers
+        .iter()
+        .map(|c| (c.name.as_str(), c.state))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("web", ContainerState::Running),
+            ("migrate", ContainerState::Exited),
+            ("worker", ContainerState::Paused),
+            ("old", ContainerState::Dead),
+        ]
+    );
+    assert_eq!(containers[1].image, "10.0.4.12:5000/migrate:1.0");
+}
+
+#[cfg(unix)]
+#[test]
+fn docker_that_refuses_or_is_absent_is_a_note_or_nothing() {
+    use recorded::failing;
+
+    let denied = failing(include_str!("fixtures/docker/ps-denied.txt"), None);
+    assert_eq!(
+        containers_of(&[("docker", denied)], true),
+        Some(ContainerReport::Denied)
+    );
+    let stopped = failing(include_str!("fixtures/docker/ps-stopped.txt"), None);
+    assert_eq!(
+        containers_of(&[("docker", stopped.clone())], true),
+        Some(ContainerReport::Unavailable)
+    );
+    // Not asked for: docker is not run, only found.
+    assert_eq!(
+        containers_of(&[("docker", stopped)], false),
+        Some(ContainerReport::NotSampled)
+    );
+    assert_eq!(containers_of(&[], true), None);
+    assert_eq!(containers_of(&[], false), None);
+}
+
+#[cfg(unix)]
+fn gpus_of(tools: &[(&str, String)], asked: bool) -> Option<GpuReport> {
+    let call = if asked {
+        "report_gpus sample"
+    } else {
+        "report_gpus"
+    };
+    report(&recorded::section(call, tools)).snapshot(None).gpus
+}
+
+#[cfg(unix)]
+#[test]
+fn reads_nvidia_gpus_with_values_the_card_does_not_report_left_out() {
+    let tools = [(
+        "nvidia-smi",
+        include_str!("fixtures/nvidia/query.txt").to_owned(),
+    )];
+    let Some(GpuReport::Listed { gpus }) = gpus_of(&tools, true) else {
+        panic!("not listed");
+    };
+    assert_eq!(
+        gpus[0],
+        Gpu {
+            index: 0,
+            name: "NVIDIA A100-SXM4-80GB".into(),
+            utilization_percent: Some(87.0),
+            memory: Some(Usage {
+                used: 61_440 * 1024 * 1024,
+                total: 81_920 * 1024 * 1024
+            }),
+            temperature_celsius: Some(64.0),
+        }
+    );
+    assert_eq!(gpus[1].utilization_percent, Some(0.0));
+    assert_eq!(
+        gpus[2],
+        Gpu {
+            index: 2,
+            name: "NVIDIA GeForce GTX 1080".into(),
+            utilization_percent: None,
+            memory: Some(Usage {
+                used: 1024 * 1024 * 1024,
+                total: 8192 * 1024 * 1024
+            }),
+            temperature_celsius: None,
+        }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_older_nvidia_smi_is_asked_for_the_basic_fields() {
+    use recorded::failing;
+
+    let old = failing(
+        include_str!("fixtures/nvidia/query-old-error.txt"),
+        Some((
+            "temperature.gpu",
+            include_str!("fixtures/nvidia/query-basic.txt"),
+        )),
+    );
+    let Some(GpuReport::Listed { gpus }) = gpus_of(&[("nvidia-smi", old)], true) else {
+        panic!("not listed");
+    };
+    assert_eq!(gpus.len(), 2);
+    assert_eq!(gpus[0].name, "Tesla K80");
+    assert_eq!(gpus[0].utilization_percent, None);
+    assert_eq!(gpus[0].temperature_celsius, None);
+    assert_eq!(gpus[0].memory.unwrap().used, 2047 * 1024 * 1024);
+}
+
+#[cfg(unix)]
+#[test]
+fn nvidia_smi_without_a_driver_or_absent_is_a_note_or_nothing() {
+    use recorded::failing;
+
+    let failed = failing(include_str!("fixtures/nvidia/query-failed.txt"), None);
+    assert_eq!(
+        gpus_of(&[("nvidia-smi", failed.clone())], true),
+        Some(GpuReport::Unavailable)
+    );
+    assert_eq!(
+        gpus_of(&[("nvidia-smi", failed)], false),
+        Some(GpuReport::NotSampled)
+    );
+    assert_eq!(gpus_of(&[], true), None);
+}
+
+#[test]
+fn container_and_gpu_lines_are_checked() {
+    let ok = report_lines("containers listed\ncontainer a1\tweb\tnginx\t\tUp 1 second\t\n");
+    assert!(ok.is_some());
+    for bad in [
+        // A container without its report line, or with a non-listing one.
+        "container a1\tweb\tnginx\trunning\tUp\t\n",
+        "containers denied\ncontainer a1\tweb\tnginx\trunning\tUp\t\n",
+        // Too few fields, a bad id, two report lines, an unknown report.
+        "containers listed\ncontainer a1\tweb\tnginx\trunning\n",
+        "containers listed\ncontainer A-1\tweb\tnginx\trunning\tUp\t\n",
+        "containers listed\ncontainers listed\n",
+        "containers maybe\n",
+        "gpu 0\tA100\t1\t1\t1\t1\n",
+        "gpus listed\ngpu x\tA100\t1\t1\t1\t1\n",
+        "gpus listed\ngpu 0\tA100\t1\t9\t1\t1\n",
+    ] {
+        assert!(report_lines(bad).is_none(), "{bad:?}");
+    }
+    let too_many: String = (0..=MAX_CONTAINERS)
+        .map(|n| format!("container {n:x}\tc{n}\timage\trunning\tUp\t\n"))
+        .collect();
+    assert!(report_lines(&format!("containers listed\n{too_many}")).is_none());
+}
+
+fn report_lines(lines: &str) -> Option<Frame> {
+    parse_frame(&with_processes(FIRST, lines))
+}
+
+#[test]
+fn the_request_line_names_containers_and_gpus() {
+    let sections: ResourceSections =
+        serde_json::from_str(r#"["processes", "gpus", "containers"]"#).unwrap();
+    assert_eq!(sections.request(), "containers gpus processes\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_sampler_reports_containers_and_gpus_only_when_asked() {
+    use recorded::*;
+
+    let mut tools = macos();
+    tools.push(("docker", include_str!("fixtures/docker/ps.txt").to_owned()));
+    tools.push((
+        "nvidia-smi",
+        include_str!("fixtures/nvidia/query.txt").to_owned(),
+    ));
+    let frame = sample_with(SAMPLER, Some("macos"), &tools, b"containers gpus\n");
+    let Some(Frame::Snapshot(sample)) = parse_frame(&frame) else {
+        panic!("{}", String::from_utf8_lossy(&frame));
+    };
+    let snapshot = sample.snapshot(None);
+    assert!(
+        matches!(snapshot.containers, Some(ContainerReport::Listed { ref containers }) if containers.len() == 6)
+    );
+    assert!(matches!(snapshot.gpus, Some(GpuReport::Listed { ref gpus }) if gpus.len() == 3));
+
+    let idle = snapshot_of(&tools);
+    assert_eq!(idle.containers, Some(ContainerReport::NotSampled));
+    assert_eq!(idle.gpus, Some(GpuReport::NotSampled));
+}
+
+#[cfg(unix)]
+fn snapshot_of(tools: &[(&str, String)]) -> ResourceSnapshot {
+    recorded::snapshot(Some("macos"), tools).snapshot(None)
 }
