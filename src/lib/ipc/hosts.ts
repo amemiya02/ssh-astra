@@ -397,6 +397,20 @@ export type HostImportSource =
   | { kind: "xshell"; path: string }
   | { kind: "securecrt"; path: string };
 
+/** An app whose Hosts import from a file or folder (`sshastra_core::host_import::ImportFormat`). */
+export type ImportFormat = Exclude<HostImportSource["kind"], "sshConfig">;
+
+/** Which source a chosen file or folder is (`hosts_import_recognize`); `format` null: none recognized it. */
+export interface RecognizedSource {
+  folder: boolean;
+  format: ImportFormat | null;
+}
+
+/** Tells by its content which app the file or folder at `path` comes from; reads only. */
+export function recognizeImportSource(path: string): Promise<RecognizedSource> {
+  return invoke("hosts_import_recognize", { path });
+}
+
 /** Reads and parses the chosen source; saves nothing. A newer preview replaces this Window's last one. */
 export function previewHostImport(source: HostImportSource): Promise<ImportPreview> {
   return invoke("hosts_import_preview", { source });

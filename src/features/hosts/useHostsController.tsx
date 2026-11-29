@@ -9,7 +9,7 @@ import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { testHostConnection } from "@/lib/ipc/connections";
 import { clearHostAppFiles, endDurableTerminal, hostAppFiles, listDurableTerminals } from "@/lib/ipc/durable";
-import { durableTerminalSupport, isTemporaryHost, redetectHostOs, type Group, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportChoices, type ImportPreview, type TemporaryHost, cancelHostImport, previewHostImport } from "@/lib/ipc/hosts";
+import { durableTerminalSupport, isTemporaryHost, redetectHostOs, type Group, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportChoices, type ImportFormat, type ImportPreview, type TemporaryHost, cancelHostImport, previewHostImport } from "@/lib/ipc/hosts";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
 import { HostBatchDialogContent, type BatchQuestion } from "./HostBatchDialog";
 import { DurableTerminalsDialogContent, HostAppFilesDialogContent } from "./DurableDialogs";
@@ -61,6 +61,11 @@ export interface HostsController {
   dialogs: ReactNode;
 }
 
+/** The same chosen file or folder, read as source `kind` (~/.ssh/config has no other reading). */
+function readAs(source: HostImportSource, kind: ImportFormat): HostImportSource {
+  return source.kind === "sshConfig" ? source : { kind, path: source.path };
+}
+
 export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (host: Host) => void): HostsController {
   const { t } = useTranslation();
   const privacy = usePrivacy();
@@ -92,7 +97,7 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
       }),
     [],
   );
-  const [importDialog, setImportDialog] = useState<"source" | { preview: ImportPreview; source: HostImportSource["kind"] } | null>(null);
+  const [importDialog, setImportDialog] = useState<"source" | { preview: ImportPreview; source: HostImportSource } | null>(null);
   /** Counts the times the import dialog opened or closed, so a source read after it closed is dropped. */
   const importVisit = useRef(0);
   /** The outcome of the last export. */
@@ -182,7 +187,7 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
       void cancelHostImport().catch(() => {});
       return;
     }
-    setImportDialog({ preview, source: source.kind });
+    setImportDialog({ preview, source });
   };
 
   const commitImport = async (id: number, source: HostImportSource["kind"], choices: ImportChoices) => {
@@ -370,8 +375,9 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
           <ImportPreviewDialogContent
             key={importDialog.preview.id}
             preview={importDialog.preview}
-            source={importDialog.source}
-            onCommit={(choices) => commitImport(importDialog.preview.id, importDialog.source, choices)}
+            source={importDialog.source.kind}
+            onCommit={(choices) => commitImport(importDialog.preview.id, importDialog.source.kind, choices)}
+            onReadAs={(kind) => previewSource(readAs(importDialog.source, kind))}
             onCancel={() => closeImport(true)}
           />
         )}

@@ -58,6 +58,7 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
       ids?: string[];
       shellId?: string;
       source?: HostImportSource;
+      path?: string;
       draft?: HostDraft;
       onPrompt?: PromptChannel;
     }) => {
@@ -114,6 +115,7 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
       if (command === "window_incoming_tab_move") return incomingTabMovePayload;
       if (command === "window_complete_tab_move" && completeTabMoveFails) throw new Error("The tab could not move");
       if (command === "quit_live_connection_count") return liveConnectionCount;
+      if (command === "hosts_import_recognize") return recognizedSource(args?.path ?? "");
       if (command === "hosts_import_preview") return importPreview(args?.source?.kind);
       if (command === "hosts_import_cancel") return undefined;
       if (command === "hosts_import_commit") return {
@@ -246,6 +248,14 @@ function importPreview(kind: string | undefined) {
       id: 10, hosts: [importCandidate(0, "Imported Host", { proxyCommand: 'nc "%h" %p' })], issues: [],
     };
   }
+}
+
+/** What `hosts_import_recognize` tells of each chosen path in these tests. */
+function recognizedSource(path: string) {
+  const folder = path.endsWith(" Sessions");
+  const format = path.endsWith(".csv") ? "csv" : path.endsWith(".reg") ? "putty"
+    : path === "/fixtures/Xshell Sessions" ? "xshell" : path === "/fixtures/SecureCRT Sessions" ? "securecrt" : null;
+  return { folder, format };
 }
 
 let importPath: string | null;
@@ -2730,7 +2740,7 @@ async function dismissImportToast() {
 
 it("previews the OpenSSH config, then imports the checked Hosts and announces the result", async () => {
   await openImportPicker();
-  expect(dialog()?.textContent).toContain("CSV file");
+  expect(dialog()?.textContent).toContain("CSV, PuTTY, MobaXterm");
   await act(async () => dialogButton("Import ~/.ssh/config").click());
   expect(invoke).toHaveBeenCalledWith("hosts_import_preview", { source: { kind: "sshConfig" } });
   expect(invoke).not.toHaveBeenCalledWith("hosts_import_commit", expect.anything());
@@ -2746,18 +2756,19 @@ it("previews the OpenSSH config, then imports the checked Hosts and announces th
   await dismissImportToast();
 });
 
-it("keeps the import source picker on CSV cancellation and cancels a preview without saving", async () => {
+it("keeps the import source picker on cancellation and cancels a preview without saving", async () => {
   await openImportPicker();
-  const chooseCsv = dialogButton("CSV file…");
-  await act(async () => chooseCsv.click());
+  const chooseFile = dialogButton("Choose a file…");
+  await act(async () => chooseFile.click());
   expect(dialog()?.textContent).toContain("Choose where to import Hosts from.");
-  expect(invoke).not.toHaveBeenCalledWith("hosts_import_preview", expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith("hosts_import_recognize", expect.anything());
 
   importPath = "/fixtures/host-import.csv";
-  await act(async () => chooseCsv.click());
+  await act(async () => chooseFile.click());
   expect(openFileDialog).toHaveBeenCalledWith(expect.objectContaining({
-    multiple: false, directory: false, filters: [{ name: "CSV file", extensions: ["csv"] }],
+    title: "Choose a file to import Hosts from", multiple: false, directory: false,
   }));
+  expect(invoke).toHaveBeenCalledWith("hosts_import_recognize", { path: importPath });
   expect(invoke).toHaveBeenCalledWith("hosts_import_preview", { source: { kind: "csv", path: importPath } });
   expect(dialog()?.textContent).toContain("Import from a CSV file");
   expect(dialog()?.textContent).toContain("CSV Host");
@@ -2770,42 +2781,34 @@ it("keeps the import source picker on CSV cancellation and cancels a preview wit
   expect(invoke).not.toHaveBeenCalledWith("hosts_import_commit", expect.anything());
 });
 
-it("previews a selected PuTTY registry export with each Host's omitted settings", async () => {
+it("previews a recognized PuTTY registry export, reads it again as another source, and imports", async () => {
   await openImportPicker();
-  const choosePutty = dialogButton("PuTTY registry export…");
-  expect(choosePutty).toBeDefined();
-  await act(async () => choosePutty.click());
-  expect(dialog()?.textContent).toContain("Choose where to import Hosts from.");
-  expect(invoke).not.toHaveBeenCalledWith("hosts_import_preview", expect.anything());
-
   importPath = "/fixtures/putty-sessions.reg";
-  await act(async () => choosePutty.click());
-  expect(openFileDialog).toHaveBeenCalledWith(expect.objectContaining({
-    multiple: false, directory: false, filters: [{ name: "PuTTY registry export", extensions: ["reg"] }],
-  }));
+  await act(async () => dialogButton("Choose a file…").click());
   expect(invoke).toHaveBeenCalledWith("hosts_import_preview", { source: { kind: "putty", path: importPath } });
   expect(dialog()?.textContent).toContain("Import from PuTTY");
   expect(dialog()?.textContent).toContain("Staging server");
   expect(dialog()?.textContent).toContain("Saved credentials were omitted.");
   expect(dialog()?.querySelector("code")).toBeNull();
+
+  const readAs = (name: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>('[aria-label="Read as"] [role="radio"]')]
+    .find((option) => option.textContent === name)!;
+  await act(async () => readAs("MobaXterm").click());
+  expect(invoke).toHaveBeenCalledWith("hosts_import_preview", { source: { kind: "mobaxterm", path: importPath } });
+  expect(dialog()?.textContent).toContain("Import from MobaXterm");
+  await act(async () => readAs("PuTTY").click());
   await act(async () => dialogButton("Import").click());
   expect(invoke).toHaveBeenCalledWith("hosts_import_commit", { id: 15, choices: { selected: [0], clash: "skip" } });
   await dismissImportToast();
 });
 
-it("selects a MobaXterm session export and shows a line's issue on its Host", async () => {
+it("asks for the source of a file it does not recognize and previews it as the chosen one", async () => {
   await openImportPicker();
-  const chooseMoba = dialogButton("MobaXterm sessions…");
-  await act(async () => chooseMoba.click());
-  expect(dialog()?.textContent).toContain("Choose where to import Hosts from.");
-  expect(invoke).not.toHaveBeenCalledWith("hosts_import_preview", expect.anything());
-
   importPath = "/fixtures/lab.mxtsessions";
-  await act(async () => chooseMoba.click());
-  expect(openFileDialog).toHaveBeenCalledWith(expect.objectContaining({
-    multiple: false, directory: false,
-    filters: [{ name: "MobaXterm session export", extensions: ["mxtsessions", "moba"] }],
-  }));
+  await act(async () => dialogButton("Choose a file…").click());
+  expect(invoke).not.toHaveBeenCalledWith("hosts_import_preview", expect.anything());
+  expect(dialog()?.textContent).toContain("Could not tell which app lab.mxtsessions comes from. Choose its source.");
+  await act(async () => dialogButton("MobaXterm").click());
   expect(invoke).toHaveBeenCalledWith("hosts_import_preview", { source: { kind: "mobaxterm", path: importPath } });
   expect(dialog()?.textContent).toContain("Import from MobaXterm");
   expect(dialog()?.textContent).toContain("Build server");
@@ -2816,17 +2819,12 @@ it("selects a MobaXterm session export and shows a line's issue on its Host", as
 it.each([
   { name: "Xshell", kind: "xshell" },
   { name: "SecureCRT", kind: "securecrt" },
-])("selects a $name session folder and previews each session's issues", async ({ name, kind }) => {
+])("recognizes a $name session folder and previews each session's issues", async ({ name, kind }) => {
   await openImportPicker();
-  const chooseFolder = dialogButton(`${name} session folder…`);
-  await act(async () => chooseFolder.click());
-  expect(dialog()?.textContent).toContain("Choose where to import Hosts from.");
-  expect(invoke).not.toHaveBeenCalledWith("hosts_import_preview", expect.anything());
-
   importPath = `/fixtures/${name} Sessions`;
-  await act(async () => chooseFolder.click());
+  await act(async () => dialogButton("Choose a folder…").click());
   expect(openFileDialog).toHaveBeenCalledWith({
-    title: `Choose ${name === "Xshell" ? "an" : "a"} ${name} session folder`, multiple: false, directory: true,
+    title: "Choose a folder to import Hosts from", multiple: false, directory: true,
   });
   expect(invoke).toHaveBeenCalledWith("hosts_import_preview", { source: { kind, path: importPath } });
   expect(dialog()?.textContent).toContain(`Import from ${name}`);
