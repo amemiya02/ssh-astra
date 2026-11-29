@@ -1036,6 +1036,31 @@
       "skip": "Skip",
       "keepBoth": "Keep both",
       "overwriteIfNewer": "Replace if newer"
+    },
+    "order": "Order in queue",
+    "moveFirst": "Move to top",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "moveLast": "Move to bottom",
+    "afterQueue": {
+      "label": "When all transfers finish",
+      "none": "Do nothing",
+      "notify": "Notify me",
+      "quit": "Quit SSH Astra",
+      "setNotify": "Notify when all transfers finish",
+      "setQuit": "Quit when all transfers finish",
+      "failed": "Could not set what happens when the transfers finish."
+    },
+    "queueQuit": {
+      "title": "Transfers finished",
+      "countdown_one": "SSH Astra quits in {{count}} second.",
+      "countdown_other": "SSH Astra quits in {{count}} seconds.",
+      "stillRunning": "You asked to quit when the transfers finished, but quitting now also stops:",
+      "terminals_one": "{{count}} Terminal",
+      "terminals_other": "{{count}} Terminals",
+      "cancel": "Don't quit",
+      "quitNow": "Quit now",
+      "quit": "Quit"
     }
   },
   "forwards": {
@@ -1212,6 +1237,10 @@
     "trigger": {
       "title": "{{name}} on {{host}}",
       "untitled": "Trigger fired on {{host}}"
+    },
+    "transferQueue": {
+      "title": "Transfers finished",
+      "body": "Every transfer in the queue has finished."
     }
   },
   "status": {

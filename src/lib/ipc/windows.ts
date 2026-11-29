@@ -43,6 +43,11 @@ export function countLiveConnections(): Promise<number> {
   return invoke("quit_live_connection_count");
 }
 
+/** Terminals open in every Window, local and remote. */
+export function countOpenTerminals(): Promise<number> {
+  return invoke<number>("quit_open_terminal_count");
+}
+
 export function localizeQuitMenu(file: string, quit: string): Promise<void> {
   return invoke("quit_menu_localize", { file, quit });
 }

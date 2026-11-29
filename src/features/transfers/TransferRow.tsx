@@ -1,19 +1,22 @@
-import { ArrowDown, ArrowRight, ArrowUp, Check, FolderOpen, Pause, Play, RotateCw, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Check, FolderOpen, ListOrdered, Pause, Play, RotateCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { formatSize, formatSpeed } from "@/features/files/fileList";
 import { showToast } from "@/features/toasts/toastStore";
 import { privacyModeSetting, privateText, workspaceHostName } from "@/features/workspace/privacy-mode";
-import { revealDownload, type Transfer } from "@/lib/ipc/transfers";
+import { revealDownload, type QueueMove, type Transfer, type TransferId } from "@/lib/ipc/transfers";
 import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
-import { formatDuration, isFinished, timeLeft, transfersStore } from "./transfersStore";
+import { formatDuration, isFinished, timeLeft, transfersStore, type QueuePlace } from "./transfersStore";
 
-export function TransferRow({ transfer, speed, canReveal = false }: {
+export function TransferRow({ transfer, speed, canReveal = false, queuePlace }: {
   transfer: Transfer;
   speed: number | undefined;
   canReveal?: boolean;
+  /** Where a queued transfer stands in line (`queuePlaces`), for its order menu. */
+  queuePlace?: QueuePlace;
 }) {
   const { t, i18n } = useTranslation();
   const [privacyMode] = useSetting(privacyModeSetting);
@@ -111,6 +114,7 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
         {state.type !== "done" && !failed && !calculating && (
           <span className="text-muted-foreground text-xs tabular-nums">{percent}%</span>
         )}
+        {state.type === "queued" && <QueueOrderMenu id={transfer.id} place={queuePlace} />}
         {(state.type === "queued" || state.type === "running" || calculating || stalled) && (
           <IconButton
             label={t("transfers.pause")}
@@ -194,5 +198,37 @@ export function TransferRow({ transfer, speed, canReveal = false }: {
         </p>
       )}
     </li>
+  );
+}
+
+const queueMoves = [
+  { move: "first", label: "transfers.moveFirst", disabled: (place: QueuePlace) => place.first },
+  { move: "up", label: "transfers.moveUp", disabled: (place: QueuePlace) => place.first },
+  { move: "down", label: "transfers.moveDown", disabled: (place: QueuePlace) => place.last },
+  { move: "last", label: "transfers.moveLast", disabled: (place: QueuePlace) => place.last },
+] as const satisfies readonly { move: QueueMove; label: string; disabled(place: QueuePlace): boolean }[];
+
+/** A queued row's menu that moves it to the top or bottom of the line, or one place up or down. */
+function QueueOrderMenu({ id, place = { first: false, last: false } }: { id: TransferId; place?: QueuePlace }) {
+  const { t } = useTranslation();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton label={t("transfers.order")} className="size-6">
+          <ListOrdered />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {queueMoves.map(({ move, label, disabled }) => (
+          <DropdownMenuItem
+            key={move}
+            disabled={disabled(place)}
+            onSelect={() => void transfersStore.getState().move(id, move)}
+          >
+            {t(label)}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

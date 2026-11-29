@@ -49,6 +49,7 @@ import { MacosMenu } from "@/features/workspace/MacosMenu";
 import { paneNeighbors, resizePaneInDirection } from "@/features/workspace/pane-layout";
 import { privacyModeSetting, privateTarget, togglePrivacyMode, workspaceHostName } from "@/features/workspace/privacy-mode";
 import { QuitConfirmation } from "@/features/workspace/QuitConfirmation";
+import { QueueQuitDialog } from "@/features/transfers/QueueQuitDialog";
 import { useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { currentPlatform, paneFocusShortcuts, paneResizeShortcuts, paneSwapShortcuts, shortcutLabel, type WorkspaceCommand } from "@/features/workspace/shortcuts";
 import { TabPanels } from "@/features/workspace/TabPanels";
@@ -1053,6 +1054,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       />
       <AgentReviewDialog />
       <QuitConfirmation interruptions={interruptions} onWindowClosed={broadcast.stop} />
+      <QueueQuitDialog forwards={running.length} />
     </ShortcutCaptureContext.Provider>
   );
 }

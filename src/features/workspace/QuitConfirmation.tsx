@@ -4,9 +4,10 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { countLiveConnections, localizeQuitMenu, quitApplication, tryCloseWindow, windowSettingsSaved } from "@/lib/ipc/windows";
+import { countLiveConnections, localizeQuitMenu, tryCloseWindow, windowSettingsSaved } from "@/lib/ipc/windows";
 import { flushSettings, getSetting } from "@/lib/storage";
 import { InterruptionList } from "./InterruptionList";
+import { quitSshAstra } from "./quit";
 import type { InterruptionCounts } from "./interruption-counts";
 import { workspaceSetting } from "./workspace-prefs";
 
@@ -20,8 +21,7 @@ export function QuitConfirmation({ interruptions, onWindowClosed }: {
   const cancel = useRef<HTMLButtonElement>(null);
   async function quit() {
     try {
-      await flushSettings();
-      await quitApplication();
+      await quitSshAstra();
     } catch (error) {
       console.warn("Could not quit SSH Astra", error);
     }
