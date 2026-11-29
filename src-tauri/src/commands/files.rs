@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use sshastra_core::edit::Opener;
 use sshastra_core::files::{
-    self, DiskBrowser, FsCapabilities, FsError, FsId, FsRegistry, FsResult, HostFiles, Listing,
-    NameSearchMode, NameSearchResult, OpenRemote, PermissionChange, ProbedPath, RemoteFs, SftpFs,
+    self, DiskBrowser, DiskFs, FolderComparison, FsCapabilities, FsError, FsId, FsRegistry,
+    FsResult, HostFiles, Listing, NameSearchMode, NameSearchResult, OpenRemote, PermissionChange,
+    ProbedPath, RemoteFs, SftpFs,
 };
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::ConnectionManager;
@@ -20,6 +21,7 @@ use crate::windows;
 
 use super::connections::{schedule_os_detection, HostRoute};
 use super::edit::SystemOpener;
+use super::transfers::TransfersState;
 
 use crate::error::{CommandError, CommandResult};
 
@@ -400,6 +402,45 @@ where
     };
     registry.cancel_scan(id, request);
     result
+}
+
+/// Compares the local folder `local_path` with the remote folder
+/// `remote_path` of File panel `id`, following the upload exclude patterns.
+/// `on_progress` hears how many entries have been compared, at most every
+/// 100 ms. Cancelled like the other scans (`files_cancel_scan`), which
+/// returns `None`.
+#[tauri::command]
+pub async fn files_compare_folders(
+    registry: State<'_, FsRegistry>,
+    transfers: State<'_, TransfersState>,
+    id: FsId,
+    local_path: std::path::PathBuf,
+    remote_path: String,
+    on_start: Channel<u64>,
+    on_progress: Channel<u64>,
+) -> CommandResult<Option<FolderComparison>> {
+    let exclude = transfers.queue().upload_exclude();
+    let last = std::sync::Mutex::new(None::<std::time::Instant>);
+    let progress = move |count: u64| {
+        let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
+        if last.is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(100)) {
+            *last = Some(std::time::Instant::now());
+            let _ = on_progress.send(count);
+        }
+    };
+    scan(&registry, id, on_start, |fs, cancelled| async move {
+        files::compare_folders(
+            &DiskFs,
+            &local_path,
+            fs.as_ref(),
+            &remote_path,
+            &exclude,
+            cancelled,
+            &progress,
+        )
+        .await
+    })
+    .await
 }
 
 #[tauri::command]

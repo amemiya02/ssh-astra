@@ -1,5 +1,5 @@
 import { DndContext, PointerSensor, pointerWithin, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { ArrowDownToLine, ArrowUpToLine, Eye, EyeOff, Home, Laptop, Link2, Link2Off, LoaderCircle, RefreshCw, Server } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, Eye, EyeOff, FolderSync, Home, Laptop, Link2, Link2Off, LoaderCircle, RefreshCw, Server } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -23,6 +23,7 @@ import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { EditQuestionDialog } from "./EditQuestionDialog";
 import { FileBrowser, type FileExchange } from "./FileBrowser";
+import { FolderCompareDialog, type FolderPair } from "./FolderCompareDialog";
 import { useNativeFileDrag } from "./useNativeFileDrag";
 import { createFileBrowserStore } from "./fileBrowserStore";
 import type { ComparePlace } from "./file-compare";
@@ -160,6 +161,17 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, linked =
       setTransferError(readCommandError(error).message);
     });
   };
+  const [folderPair, setFolderPair] = useState<FolderPair | null>(null);
+  const compareFolders = remoteReady && localReady ? () => {
+    const localFolder = nativePath(localPath);
+    const remoteFolder = remotePath;
+    setFolderPair({
+      localPath: localPath,
+      remotePath: remoteFolder,
+      hostName,
+      compare: (signal, onProgress) => remote.getState().compareFolders(localFolder, remoteFolder, signal, onProgress),
+    });
+  } : undefined;
   const copyLocal = remoteReady && localReady ? (paths: string[]) => upload(paths.map(nativePath)) : undefined;
   const copyRemote = localReady && remoteReady ? download : undefined;
 
@@ -200,7 +212,7 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, linked =
               <div ref={remoteDrop} className="h-full">
                 <WorkspaceColumn store={remote} side="remote" name={hostName} copy={copyRemote}
                   dragSide={dragSide} osOver={osDrop.over && remoteReady} reconnect={reconnect} bookmarkHostId={host.id}
-                  connectionError={connectionError} comparePlace={{ kind: "host", host }} />
+                  connectionError={connectionError} comparePlace={{ kind: "host", host }} onCompareFolders={compareFolders} />
               </div>
             </ResizablePanel>
           </ResizablePanelGroup>
@@ -219,6 +231,7 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, linked =
       </p>}
       {transferError && <p role="alert" className="text-destructive border-t px-3 py-2 text-xs">{privateText(transferError, privacyMode)}</p>}
       <TransfersPanel dock="right" visible={active} />
+      <FolderCompareDialog pair={folderPair} onClose={() => setFolderPair(null)} />
       {active && <EditQuestionDialog store={remote} onDownload={(path) => {
         if (localReady) download([path]);
         else setTransferError(t("sftp.localUnavailable"));
@@ -243,7 +256,7 @@ function pauseText(t: TFunction, pause: LinkPause, names: Record<LinkPause["side
   }
 }
 
-function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect, connectionError, bookmarkHostId, comparePlace }: {
+function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect, connectionError, bookmarkHostId, comparePlace, onCompareFolders }: {
   store: FileBrowserStore;
   side: Side;
   name: string;
@@ -254,6 +267,8 @@ function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect,
   connectionError?: boolean;
   bookmarkHostId?: HostId;
   comparePlace: ComparePlace;
+  /** Compares the local folder shown with this (remote) column's folder; unset while either is not open. */
+  onCompareFolders?(): void;
 }) {
   const { t } = useTranslation();
   const phase = useStore(store, (s) => s.phase);
@@ -301,6 +316,11 @@ function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect,
           onClick={() => path !== null && copy?.([...selection].map((entry) => childPath(path, entry)))}>
           {local ? <ArrowUpToLine /> : <ArrowDownToLine />}
         </IconButton>
+        {!local && (
+          <IconButton label={t("files.folderCompare.open")} disabled={!onCompareFolders} onClick={() => onCompareFolders?.()}>
+            <FolderSync />
+          </IconButton>
+        )}
         <IconButton label={t("sftp.home")} disabled={!ready} onClick={() => void store.getState().navigate("~")}>
           <Home />
         </IconButton>

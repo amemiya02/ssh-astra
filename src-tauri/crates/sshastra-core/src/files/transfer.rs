@@ -820,6 +820,12 @@ impl TransferQueue {
         self.inner.lock().upload_exclude = ExcludeRules::new(patterns);
     }
 
+    /// The exclude patterns uploads follow now; a folder comparison follows
+    /// them too.
+    pub fn upload_exclude(&self) -> ExcludeRules {
+        self.inner.lock().upload_exclude.clone()
+    }
+
     /// Queues copying the local file or folder `local` into the remote
     /// directory `remote_dir`.
     pub fn upload(&self, open: OpenRemote, local: PathBuf, remote_dir: String) -> TransferId {

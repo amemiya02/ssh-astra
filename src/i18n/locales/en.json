@@ -995,6 +995,41 @@
       "close": "Close",
       "lines": "Differences"
     },
+    "folderCompare": {
+      "open": "Compare folders",
+      "title": "Compare folders",
+      "description": "Files are compared by size and modification time. The exclude patterns in the transfer settings apply.",
+      "running": "Comparing… {{compared, number}} entries so far",
+      "cancel": "Cancel",
+      "again": "Compare again",
+      "cancelled": "The comparison was cancelled.",
+      "failed": "The folders could not be compared: {{error}}",
+      "empty": "Both folders are empty.",
+      "emptyExcluded": "Nothing to compare: exclude patterns left out {{excluded, number}} entries.",
+      "filter": "Show",
+      "excluded": "{{excluded, number}} left out by exclude patterns",
+      "noneShown": "No entries in the categories shown.",
+      "folder": "Folder",
+      "list": "Differences",
+      "categories": {
+        "localOnly": "Only on this computer",
+        "remoteOnly": "Only on {{host}}",
+        "different": "Different",
+        "same": "Same"
+      },
+      "differences": {
+        "localOnly": "Only on this computer",
+        "remoteOnly": "Only on {{host}}",
+        "size": "Size differs",
+        "modified": "Time differs",
+        "kind": "File and folder",
+        "same": "Same"
+      },
+      "columns": {
+        "difference": "Difference",
+        "path": "Path"
+      }
+    },
     "preview": {
       "toggle": "Preview",
       "region": "File preview",

@@ -238,6 +238,45 @@ export function searchNames(
   return scanFiles("files_search_names", id, { path, query, mode }, signal);
 }
 
+/** Mirrors `sshastra_core::files::FileStat`. */
+export interface FileStat {
+  kind: FileKind;
+  size: number;
+  /** Seconds since the Unix epoch. */
+  modified: number | null;
+  permissions: number | null;
+}
+
+/** Mirrors `sshastra_core::files::Difference`. */
+export type FolderDifference = "localOnly" | "remoteOnly" | "size" | "modified" | "kind" | "same";
+
+/** Mirrors `sshastra_core::files::FolderEntry`: `path` is relative to both compared folders, `/`-separated. */
+export interface FolderEntry {
+  path: string;
+  difference: FolderDifference;
+  local: FileStat | null;
+  remote: FileStat | null;
+}
+
+/** Mirrors `sshastra_core::files::FolderComparison`; entries sorted by path. */
+export interface FolderComparison {
+  entries: FolderEntry[];
+  /** Entries the upload exclude patterns left out. */
+  excluded: number;
+}
+
+/**
+ * Compares the local folder `localPath` with the remote folder `remotePath` of File panel `id`.
+ * `onProgress` hears how many entries are compared so far. An aborted comparison returns `null`.
+ */
+export function compareFolders(
+  id: FsId, localPath: string, remotePath: string, signal: AbortSignal, onProgress: (compared: number) => void,
+): Promise<FolderComparison | null> {
+  const progress = new Channel<number>();
+  progress.onmessage = onProgress;
+  return scanFiles("files_compare_folders", id, { localPath, remotePath, onProgress: progress }, signal);
+}
+
 async function scanFiles<T>(
   command: string, id: FsId, args: Record<string, unknown>, signal: AbortSignal,
 ): Promise<T | null> {

@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
-import type { FileEntry } from "@/lib/ipc/files";
+import { compareFolders, type FileEntry } from "@/lib/ipc/files";
 import type { Host } from "@/lib/ipc/hosts";
 import { fileCompare } from "./file-compare";
 import { SftpWorkspace } from "./SftpWorkspace";
@@ -35,6 +35,10 @@ vi.mock("@/lib/ipc/files", () => {
     openLocalPath: vi.fn(() => Promise.resolve()),
     deleteLocalFiles: vi.fn(),
     deleteFiles: vi.fn(),
+    compareFolders: vi.fn(() => Promise.resolve({
+      entries: [{ path: "docs", difference: "localOnly", local: { kind: "dir", size: 0, modified: null, permissions: null }, remote: null }],
+      excluded: 0,
+    })),
   };
 });
 vi.mock("@/lib/ipc/transfers", async (original) => ({
@@ -154,5 +158,21 @@ describe("comparing files in the SFTP tab", () => {
     } finally {
       fileCompare.setState({ marked: null, shown: null });
     }
+  });
+});
+
+describe("comparing folders in the SFTP tab", () => {
+  it("compares the local folder shown with the remote folder shown", async () => {
+    await render(false, () => {});
+    const open = container.querySelector<HTMLButtonElement>("button[aria-label='Compare folders']")!;
+    expect(remote().contains(open)).toBe(true);
+    await act(async () => {
+      open.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(compareFolders).toHaveBeenCalledWith(2, "/Users/me", "/home/me", expect.any(AbortSignal), expect.any(Function));
+    const dialog = document.querySelector<HTMLElement>("[role='dialog']")!;
+    expect(dialog.textContent).toContain("docs");
+    expect(dialog.textContent).toContain("Only on this computer");
   });
 });

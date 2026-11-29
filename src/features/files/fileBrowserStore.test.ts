@@ -127,6 +127,18 @@ describe("fileBrowserStore", () => {
     });
   });
 
+  it("compares a local folder with a remote one through its open session", async () => {
+    const result = { entries: [], excluded: 0 };
+    const { api, store } = await connected({ compareFolders: vi.fn(() => Promise.resolve(result)) });
+    const signal = new AbortController().signal;
+    const progress = () => {};
+    await expect(store.getState().compareFolders("/Users/me/site", "/srv/site", signal, progress)).resolves.toBe(result);
+    expect(api.compareFolders).toHaveBeenCalledWith(7, "/Users/me/site", "/srv/site", signal, progress);
+
+    const closed = createFileBrowserStore(fakeApi({ compareFolders: vi.fn() }), "h1");
+    await expect(closed.getState().compareFolders("/a", "/b", signal, progress)).rejects.toMatchObject({ kind: "notOpen" });
+  });
+
   it("refuses operations the file system does not support without asking it", async () => {
     const { api, store } = await connected({
       fileCapabilities: vi.fn(() => Promise.resolve({
