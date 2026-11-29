@@ -6,6 +6,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import {
   concurrencyChoices,
   conflictDefaults,
+  defaultUploadExclude,
+  parseExcludePatterns,
   speedLimitChoices,
   transferSetting,
   type ConflictDefault,
@@ -14,6 +16,7 @@ import { formatSpeed } from "@/features/files/fileList";
 import { readCommandError } from "@/lib/ipc/connect";
 import { pickTerminalOutputDirectory } from "@/lib/ipc/terminal";
 import { useSetting } from "@/lib/storage";
+import { CommitField } from "./CommitField";
 import { SettingRow } from "./SettingRow";
 import { settingRows } from "./setting-rows";
 
@@ -35,6 +38,8 @@ export function TransfersSection() {
   const keep = settingRows.keepTransferMetadata;
   const skip = settingRows.skipIdenticalTransfers;
   const conflicts = settingRows.transferConflictAnswer;
+  const exclude = settingRows.uploadExclude;
+  const excludeIsDefault = settings.uploadExclude.join("\n") === defaultUploadExclude.join("\n");
   const onOff = [
     { value: "on", label: t("settings.on") },
     { value: "off", label: t("settings.off") },
@@ -114,6 +119,23 @@ export function TransfersSection() {
           options={onOff}
           onChange={(value) => setSettings({ ...settings, skipIdentical: value === "on" })}
         />
+      </SettingRow>
+      <SettingRow setting={exclude}>
+        <div className="flex min-w-0 max-w-80 flex-wrap items-center justify-end gap-2">
+          <CommitField
+            id="settings-transfers-upload-exclude"
+            label={t(exclude.title)}
+            value={settings.uploadExclude.join(", ")}
+            placeholder={t("settings.transfers.uploadExclude.none")}
+            onCommit={(raw) => setSettings({ ...settings, uploadExclude: parseExcludePatterns(raw) })}
+            className="h-8 w-64 font-mono"
+          />
+          {!excludeIsDefault && (
+            <Button variant="ghost" size="sm" onClick={() => setSettings({ ...settings, uploadExclude: [...defaultUploadExclude] })}>
+              {t("settings.transfers.uploadExclude.reset")}
+            </Button>
+          )}
+        </div>
       </SettingRow>
       <SettingRow setting={conflicts}>
         <Select

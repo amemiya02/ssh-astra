@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { transferSetting } from "./transfer-settings";
+import { parseExcludePatterns, transferSetting } from "./transfer-settings";
 
 describe("transfers settings section", () => {
   it("runs three transfers at once with the panel open by default", () => {
@@ -13,7 +13,20 @@ describe("transfers settings section", () => {
       conflictAnswer: "ask",
       inTerminalDownloadDirectory: null,
       speedLimit: 0,
+      uploadExclude: [".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv"],
     });
+  });
+
+  it("keeps the upload exclude patterns as typed, with the defaults for older settings", () => {
+    expect(transferSetting.parse({ concurrency: 5 }).uploadExclude).toContain("node_modules");
+    expect(transferSetting.parse({ uploadExclude: [] }).uploadExclude).toEqual([]);
+    expect(transferSetting.parse({ uploadExclude: ["*.log", " build/ ", "", 7] }).uploadExclude).toEqual(["*.log", "build/"]);
+    expect(transferSetting.parse({ uploadExclude: "*.log" }).uploadExclude).toContain(".git");
+  });
+
+  it("reads typed patterns separated by commas or line breaks", () => {
+    expect(parseExcludePatterns(" *.log, build/ ,\nnode_modules,, ")).toEqual(["*.log", "build/", "node_modules"]);
+    expect(parseExcludePatterns("")).toEqual([]);
   });
 
   it("keeps a speed limit in whole bytes per second, with none for anything else", () => {

@@ -114,3 +114,13 @@ it("offers no order menu for a transfer that is not queued", () => {
   const row = render(folder);
   expect(row.buttons()).not.toContain("Order in queue");
 });
+
+it("says how many entries an upload's exclude patterns skipped", () => {
+  const upload: Transfer = { ...folder, direction: "upload", bytesDone: 1024, bytesTotal: 1024, filesDone: 3, filesTotal: 3 };
+  const done = render({ ...upload, state: { type: "done" }, excluded: 2 });
+  expect(done.container.textContent).toContain("3 of 3 files · 2 items excluded");
+  const one = render({ ...upload, filesDone: 1, filesTotal: 1, excluded: 1 });
+  expect(one.container.textContent).toContain("1 KiB of 1 KiB · 1 item excluded");
+  const none = render(upload);
+  expect(none.container.textContent).not.toContain("excluded");
+});

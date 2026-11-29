@@ -1341,6 +1341,8 @@
     "dismiss": "移除",
     "progress": "{{done}} / {{total}}",
     "files": "{{done}} / {{total}} 個檔案",
+    "excluded_one": "已排除 {{shown}} 項",
+    "excluded_other": "已排除 {{shown}} 項",
     "timeLeft": "剩餘 {{time}}",
     "direction": {
       "upload": "上傳",
@@ -2909,6 +2911,12 @@
       "skipIdentical": {
         "label": "略過未變更的檔案",
         "description": "目標已有大小和修改時間都相同的檔案時，直接略過，不再詢問。保留時間時效果最好。"
+      },
+      "uploadExclude": {
+        "label": "上傳資料夾時排除",
+        "description": "上傳的資料夾中符合這些模式的項目會被略過，以逗號分隔。區分大小寫；* 和 ? 只比對名稱內的字元，** 比對任意層資料夾；模式中間含 / 時從上傳的資料夾開始比對，結尾的 / 只比對資料夾。",
+        "none": "不排除任何項目",
+        "reset": "還原預設"
       },
       "conflictAnswer": {
         "label": "檔案已存在時",

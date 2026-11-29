@@ -22,8 +22,8 @@ use tokio::sync::{oneshot, watch};
 
 use super::staged_write::{OpenedWrite, Partial, Side, StageLease, StageSlots, StagedWrite};
 use super::{
-    compare, join, numbered_name, Comparison, FileEntry, FileKind, FileStat, FsError, FsResult,
-    LocalFs, RemoteFs,
+    compare, join, numbered_name, Comparison, ExcludeRules, FileEntry, FileKind, FileStat, FsError,
+    FsResult, LocalFs, RemoteFs, DEFAULT_UPLOAD_EXCLUDE,
 };
 use crate::{
     hosts::HostId,
@@ -80,6 +80,8 @@ pub struct TransferSettings {
     /// The most bytes per second all running transfers move together; 0 is
     /// no limit.
     pub speed_limit: u64,
+    /// Patterns of entries a folder upload skips ([`ExcludeRules`]).
+    pub upload_exclude: Vec<String>,
 }
 
 impl Default for TransferSettings {
@@ -92,6 +94,10 @@ impl Default for TransferSettings {
             skip_identical: true,
             conflict_answer: ConflictDefault::Ask,
             speed_limit: 0,
+            upload_exclude: DEFAULT_UPLOAD_EXCLUDE
+                .iter()
+                .map(|pattern| (*pattern).to_owned())
+                .collect(),
         }
     }
 }
@@ -213,6 +219,14 @@ pub struct Transfer {
     pub bytes_total: u64,
     pub files_done: u64,
     pub files_total: u64,
+    /// Entries of an uploaded folder its exclude patterns skipped (an
+    /// excluded folder counts once, whatever it holds).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub excluded: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Transfer {
@@ -492,6 +506,8 @@ struct State {
     keep_metadata: bool,
     /// [`TransferSettings::skip_identical`].
     skip_identical: bool,
+    /// [`TransferSettings::upload_exclude`].
+    upload_exclude: ExcludeRules,
 }
 
 struct Entry {
@@ -698,6 +714,7 @@ impl TransferQueue {
                     pack_folders: TransferSettings::default().pack_folders,
                     keep_metadata: TransferSettings::default().keep_metadata,
                     skip_identical: TransferSettings::default().skip_identical,
+                    upload_exclude: ExcludeRules::new(&TransferSettings::default().upload_exclude),
                 }),
                 asking: tokio::sync::Mutex::new(()),
                 stages: StageSlots::default(),
@@ -795,6 +812,12 @@ impl TransferQueue {
     /// Whether a destination file the same as its source is skipped without asking.
     pub fn set_skip_identical(&self, on: bool) {
         self.inner.lock().skip_identical = on;
+    }
+
+    /// The patterns of entries a folder upload skips ([`ExcludeRules`]).
+    /// Applies to uploads whose walk starts afterwards.
+    pub fn set_upload_exclude(&self, patterns: &[String]) {
+        self.inner.lock().upload_exclude = ExcludeRules::new(patterns);
     }
 
     /// Queues copying the local file or folder `local` into the remote
@@ -1174,6 +1197,7 @@ impl TransferQueue {
             bytes_total: 0,
             files_done: 0,
             files_total: 0,
+            excluded: 0,
         };
         st.entries.insert(
             id,
@@ -1522,7 +1546,12 @@ impl Inner {
         control: &mut watch::Receiver<Control>,
     ) -> Result<(), Stop> {
         let found = |files| self.found(id, files);
-        let items = interruptible(control, true, walk(source, job.direction, &found)).await?;
+        let exclude = match job.direction {
+            TransferDirection::Upload => self.lock().upload_exclude.clone(),
+            _ => ExcludeRules::default(),
+        };
+        let (items, excluded) =
+            interruptible(control, true, walk(source, job.direction, &exclude, &found)).await?;
         if job.private && (items.len() != 1 || items[0].stat.is_none()) {
             return Err(FsError::InvalidName.into());
         }
@@ -1536,6 +1565,7 @@ impl Inner {
             if matches!(info.state, TransferState::Calculating { .. }) {
                 info.state = TransferState::Running;
             }
+            info.excluded = excluded;
             info.files_total = files.clone().count() as u64;
             info.bytes_total = files.clone().map(|(_, size)| size).sum();
             let done = files.filter(|(rel, _)| entry.done.contains(*rel));
@@ -2369,18 +2399,24 @@ fn check_download_name(name: &str) -> FsResult<()> {
 /// files are copied as files; symlinks to folders are not followed (they
 /// could loop), nor are sockets, devices and FIFOs. A folder's walk tells
 /// `found` how many files it has found: 0 first, then after each listing.
+/// Entries `exclude` matches are left out (an excluded folder unlisted);
+/// returns the items and how many entries were left out.
 async fn walk(
     source: &Side,
     direction: TransferDirection,
+    exclude: &ExcludeRules,
     found: &(dyn Fn(u64) + Sync),
-) -> FsResult<Vec<Item>> {
+) -> FsResult<(Vec<Item>, u64)> {
     let root = source.stat().await?;
     match root.kind {
         FileKind::File => {
-            return Ok(vec![Item {
-                rel: String::new(),
-                stat: Some(root),
-            }])
+            return Ok((
+                vec![Item {
+                    rel: String::new(),
+                    stat: Some(root),
+                }],
+                0,
+            ))
         }
         FileKind::Dir => {}
         _ => {
@@ -2393,6 +2429,7 @@ async fn walk(
     found(0);
     let mut items = Vec::new();
     let mut files = 0;
+    let mut excluded = 0;
     let mut dirs = vec![String::new()];
     while let Some(dir) = dirs.pop() {
         let mut entries = source.at(&dir).list_dir().await?;
@@ -2412,6 +2449,10 @@ async fn walk(
             } else {
                 format!("{dir}/{}", entry.name)
             };
+            if exclude.excludes(&rel, entry.kind == FileKind::Dir) {
+                excluded += 1;
+                continue;
+            }
             match (entry.kind, entry.link_target) {
                 (FileKind::Dir, _) => {
                     dirs.push(rel);
@@ -2439,7 +2480,7 @@ async fn walk(
         }
         found(files);
     }
-    Ok(items)
+    Ok((items, excluded))
 }
 
 /// Makes the destination a directory; an existing one is merged into.
