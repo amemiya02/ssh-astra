@@ -93,6 +93,8 @@ export interface HostDraft {
   inTerminalDownloads?: InTerminalDownloads;
   /** The user's free-text notes, searched with the Host list; absent is none. Privacy mode hides them in lists. */
   notes?: string;
+  /** File panels open with Elevated file access: the Host's sftp-server under `sudo` (ADR 0005). Off when absent. */
+  elevatedFiles?: boolean;
 }
 
 /** What happens when a program on a Host offers files through the Terminal (`sshastra_core::hosts::InTerminalDownloads`). */

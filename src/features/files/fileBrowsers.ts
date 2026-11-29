@@ -1,4 +1,5 @@
 import type { StoreApi } from "zustand/vanilla";
+import { hostsStore } from "@/features/hosts/hostsStore";
 import { followTerminalDirectory } from "@/features/terminal/shellIntegration";
 import { transfersStore } from "@/features/transfers/transfersStore";
 import type { ConnectionStatus } from "@/features/workspace/tabs";
@@ -37,6 +38,8 @@ export function createFileBrowsers(
   followDirectory?: (paneId: string, path: string) => void,
   /** Where the directories panels stay in count as the Host's recent directories. */
   visits?: DirectoryVisits,
+  /** Whether a Host's File panels open with Elevated file access. */
+  elevatedFiles?: (hostId: HostId) => boolean,
 ): FileBrowsers {
   const panes = new Map<string, {
     hostId: HostId;
@@ -73,7 +76,7 @@ export function createFileBrowsers(
         const store = createFileBrowserStore(api, hostId, startPath, undefined, editsForPanel, refreshHostAfterMove, (path) => {
           const shown = visible.get(paneId);
           if (shown && (panes.get(paneId)?.status ?? shown) === "connected") followDirectory?.(paneId, path);
-        });
+        }, elevatedFiles && (() => elevatedFiles(hostId)));
         const stopVisits = visits && followDirectoryVisits(store, hostId, `files:${paneId}`, visits);
         pane = { hostId, store, stopVisits };
         panes.set(paneId, pane);
@@ -111,4 +114,4 @@ export function createFileBrowsers(
 /** The app's File panels, over the real SFTP and remote edit commands. */
 export const fileBrowsers = createFileBrowsers({ ...ipc, ...editIpc }, sharedRemoteEdits, transfersStore, (paneId, path) => {
   if (getSetting(filesSetting).terminalFollowsFilePanel) followTerminalDirectory(paneId, path);
-}, directoryVisits);
+}, directoryVisits, (hostId) => hostsStore.getState().tree.hosts.some((host) => host.id === hostId && host.elevatedFiles === true));

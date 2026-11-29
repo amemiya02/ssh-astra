@@ -462,6 +462,7 @@ pub fn run() {
             commands::text_file::text_file_save,
             commands::clipboard::terminal_save_clipboard_image,
             commands::files::files_open,
+            commands::files::files_open_elevated,
             commands::files::files_connect,
             commands::files::files_local_open,
             commands::files::files_local_delete,

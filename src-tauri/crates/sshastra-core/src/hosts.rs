@@ -35,7 +35,7 @@ pub use transfer::{ImportSummary, EXPORT_FORMAT};
 /// The file format version this build writes, to the store and to export
 /// files. Bump it together with a migration step in [`migrate`], which reads
 /// both.
-pub(crate) const CURRENT_VERSION: u32 = 27;
+pub(crate) const CURRENT_VERSION: u32 = 28;
 
 /// The port a Host uses when neither it nor any of its Groups sets one.
 pub const DEFAULT_PORT: u16 = 22;
@@ -343,6 +343,11 @@ pub struct Host {
     /// The user's free-text notes, searched with the Host list. Added in version 27.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    /// Every File panel on this Host opens as the user `sudo` runs
+    /// `sftp-server` as (Elevated file access, ADR 0005). Grants nothing by
+    /// itself: `sudo` on the Host decides. Added in version 28.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elevated_files: bool,
 }
 
 /// What happens when a program on a Host offers files to download through
@@ -449,6 +454,9 @@ pub struct HostDraft {
     /// Free-text notes; blank keeps none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    /// File panels open with Elevated file access.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elevated_files: bool,
 }
 
 impl HostDraft {
@@ -508,6 +516,7 @@ impl HostDraft {
             durable_terminal: self.durable_terminal,
             in_terminal_downloads: self.in_terminal_downloads,
             notes: self.notes.trim().to_owned(),
+            elevated_files: self.elevated_files,
         })
     }
 }
@@ -1246,6 +1255,7 @@ impl HostStore {
                 durable_terminal: false,
                 in_terminal_downloads: Default::default(),
                 notes: String::new(),
+                elevated_files: false,
             }
             .into_host(id)?;
             host.group_id = library.import_group_path(&entry.group_path)?;
@@ -1514,8 +1524,9 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         // v25 adds the kept answer for In-terminal downloads, ask by default.
         // v26 adds Group defaults; older Groups have none, and every older
         // Host sets its own user and port. v27 adds Host notes, empty when absent.
+        // v28 adds Elevated file access, off by default.
         2 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21
-        | 22 | 23 | 24 | 25 | 26 | CURRENT_VERSION => {
+        | 22 | 23 | 24 | 25 | 26 | 27 | CURRENT_VERSION => {
             let FileV2 { groups, hosts } = serde_json::from_str(text).map_err(corrupt)?;
             Ok(Library { groups, hosts })
         }
@@ -1572,6 +1583,10 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         // Nor could it record an answer for downloads.
         if version < 25 {
             host.in_terminal_downloads = InTerminalDownloads::Ask;
+        }
+        // Nor ask for sudo on the user's behalf.
+        if version < 28 {
+            host.elevated_files = false;
         }
         host.tags = normalize_tags(&host.tags);
         bookmarks::retain_valid(&mut host.bookmarks);

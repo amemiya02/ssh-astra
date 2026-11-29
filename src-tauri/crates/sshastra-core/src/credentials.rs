@@ -116,6 +116,11 @@ pub struct MemoryVault {
 }
 
 impl MemoryVault {
+    /// Whether it holds no secret at all.
+    pub fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(HostId, CredentialKind), String>> {
         self.entries.lock().unwrap_or_else(|p| p.into_inner())
     }

@@ -75,7 +75,8 @@ import { OpenWithMenu } from "./OpenWithMenu";
 import { fileCompare, sameFile, type CompareFile, type ComparePlace } from "./file-compare";
 import type { FileMove, FolderSize, SelectMode } from "./fileBrowserStore";
 import { errorText, operationErrorText } from "./fileErrors";
-import { FileOperationDialog, MoveFailureDialog, type FileOperation } from "./FileOperationDialogs";
+import { FileOperationDialog, MoveFailureDialog, MoveQuestionDialog, type FileOperation } from "./FileOperationDialogs";
+import { ElevatedHostContext } from "./elevated-host";
 import { FileBookmarks } from "./FileBookmarks";
 import { FileNameSearch } from "./FileNameSearch";
 import { filesSetting } from "./file-prefs";
@@ -176,6 +177,7 @@ export function FileBrowser({
   const [searchOpen, setSearchOpen] = useState(false);
   const moveFailures = useStore(store, (s) => s.moveFailures);
   const previewOpen = useStore(store, (s) => s.previewOpen);
+  const elevated = useStore(store, (s) => s.elevatedFs !== null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const panel = useRef<HTMLDivElement>(null);
   const dragged = useRef<FileMove | undefined>(undefined);
@@ -282,9 +284,11 @@ export function FileBrowser({
       {enableMove && moveFailures.length > 0 && (
         <MoveFailureDialog failures={moveFailures} onClose={store.getState().clearMoveFailures} />
       )}
+      <MoveQuestionDialog store={store} />
     </div>
   );
-  if (!enableMove || remoteClipboard) return browser;
+  const marked = <ElevatedHostContext.Provider value={elevated ? hostName : null}>{browser}</ElevatedHostContext.Provider>;
+  if (!enableMove || remoteClipboard) return marked;
   return (
     <DndContext sensors={sensors} collisionDetection={pointerWithin}
       onDragStart={(event) => {
@@ -301,7 +305,7 @@ export function FileBrowser({
         if (source && folder !== undefined) void store.getState().dropIntoFolder(source, folder);
       }}
     >
-      {browser}
+      {marked}
     </DndContext>
   );
 }
@@ -330,6 +334,7 @@ function PathBar({ store, focusPanel, onOperation, searchOpen, onToggleSearch, b
   const path = useStore(store, (s) => s.path);
   const canGoBack = useStore(store, (s) => s.canGoBack);
   const canGoForward = useStore(store, (s) => s.canGoForward);
+  const elevated = useStore(store, (s) => s.elevatedFs !== null);
   const [draft, setDraft] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const breadcrumb = useRef<HTMLElement>(null);
@@ -428,7 +433,9 @@ function PathBar({ store, focusPanel, onOperation, searchOpen, onToggleSearch, b
                     {index > 0 && <ChevronRight aria-hidden="true" className="text-muted-foreground size-3" />}
                     <Button type="button" variant="ghost" size="xs" title={crumb.path}
                       aria-current={index === crumbs.length - 1 ? "location" : undefined}
-                      className="text-muted-foreground aria-[current=location]:text-foreground max-w-36 px-1 font-mono focus-visible:ring-inset"
+                      className={cn("text-muted-foreground aria-[current=location]:text-foreground max-w-36 px-1 font-mono focus-visible:ring-inset",
+                        // An elevated panel's root segment is tinted: every path here is root's.
+                        elevated && index === 0 && "bg-warning/15 text-warning aria-[current=location]:text-warning")}
                       onClick={() => navigate(() => store.getState().navigate(crumb.path))}
                     >
                       <span className="truncate">{crumb.name}</span>

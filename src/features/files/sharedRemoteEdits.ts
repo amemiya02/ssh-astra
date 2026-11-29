@@ -2,6 +2,7 @@ import { showToast } from "@/features/toasts/toastStore";
 import { readCommandError, type CommandError } from "@/lib/ipc/connect";
 import * as ipc from "@/lib/ipc/edit";
 import type { EditEvent, EditId } from "@/lib/ipc/edit";
+import type { FsId } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import { getSetting } from "@/lib/storage";
 import { filesSetting } from "./file-prefs";
@@ -11,7 +12,10 @@ export type EditCommands = Pick<typeof ipc,
   "openRemoteEdit" | "closeRemoteEdit" | "retryRemoteEdit" | "overwriteRemoteEdit" | "openRemoteEditConflictCopy"
 >;
 
-/** The original uses its remote path. Each separately opened copy uses its edit ID. */
+/**
+ * The original uses its remote path (`sudo:` and the path for an elevated edit). Each separately
+ * opened copy uses its edit ID.
+ */
 export type RemoteEditKey = string | EditId;
 export type EditConflictAction = "overwrite" | "openRemote" | "cancel";
 
@@ -26,12 +30,18 @@ export interface RemoteEditItem {
   error: CommandError | null;
   /** The application the user chose with "Open with" (null: the system default); absent: the one the settings give. */
   application?: string | null;
+  /** Reads and uploads through an elevated File panel session (ADR 0005). */
+  elevated?: boolean;
 }
 
-/** How `open` opens a file: `allowBinary` after the user agreed; `application` as in `RemoteEditItem`. */
+/**
+ * How `open` opens a file: `allowBinary` after the user agreed; `application` as in
+ * `RemoteEditItem`; `elevatedFs`, the panel's elevated session to edit through.
+ */
 export interface OpenEditOptions {
   allowBinary?: boolean;
   application?: string | null;
+  elevatedFs?: FsId | null;
 }
 
 /** The application the settings give a Remote edit of `path` (`editApplication`). */
@@ -41,6 +51,8 @@ type Panel = (item: RemoteEditItem) => void;
 
 interface SharedEdit {
   item: RemoteEditItem;
+  /** The elevated session it was opened through, if any. */
+  elevatedFs: FsId | null;
   panels: Set<Panel>;
   opening?: Promise<void>;
   resolving?: boolean;
@@ -50,6 +62,9 @@ function publish(edit: SharedEdit, change: Partial<RemoteEditItem>) {
   edit.item = { ...edit.item, ...change };
   for (const panel of edit.panels) panel(edit.item);
 }
+
+/** An edit's key: its path, or for an elevated edit `sudo:` and the path (never a remote path, which starts with `/`). */
+const elevatedKey = (path: string, elevatedFs: FsId | null) => elevatedFs === null ? path : `sudo:${path}`;
 
 /** Share each temp file's event channel and release it after the last pane. */
 export function createSharedRemoteEdits(
@@ -98,12 +113,17 @@ export function createSharedRemoteEdits(
     const chosenApplication = ({ application, path }: RemoteEditItem) =>
       application === undefined ? applicationFor(path) : application;
 
-    async function open(path: string, { allowBinary = false, application }: OpenEditOptions = {}) {
-      const key = keyFor(path);
+    async function open(path: string, { allowBinary = false, application, elevatedFs = null }: OpenEditOptions = {}) {
+      const itemKey = elevatedKey(path, elevatedFs);
+      const key = keyFor(itemKey);
       let existing = edits.get(key);
       if (!existing) {
         existing = {
-          item: { key: path, path, name: path.slice(path.lastIndexOf("/") + 1), id: null, status: "opening", conflictId: null, error: null },
+          item: {
+            key: itemKey, path, name: path.slice(path.lastIndexOf("/") + 1), id: null, status: "opening", conflictId: null, error: null,
+            ...(elevatedFs !== null && { elevated: true }),
+          },
+          elevatedFs,
           panels: new Set(),
         };
         edits.set(key, existing);
@@ -124,6 +144,7 @@ export function createSharedRemoteEdits(
           // Opening again brings the existing temp file to the foreground.
           const id = await api.openRemoteEdit(hostId, path, (event) => onEditEvent(edit, event), {
             allowBinary, application: chosenApplication(edit.item),
+            ...(edit.elevatedFs !== null && { elevatedFs: edit.elevatedFs }),
           });
           publish(edit, { id, status: edit.item.status === "opening" ? "editing" : edit.item.status });
         } catch (cause) {
@@ -162,6 +183,7 @@ export function createSharedRemoteEdits(
           }, chosenApplication(edit.item));
           const copy: SharedEdit = {
             item: { ...edit.item, key: copyId, id: copyId, status: "editing", conflictId: null, error: null },
+            elevatedFs: edit.elevatedFs,
             panels: new Set(edit.panels),
           };
           handleCopyEvent = (event) => onEditEvent(copy, event);
@@ -185,12 +207,14 @@ export function createSharedRemoteEdits(
     return {
       open,
       resolveConflict,
-      isOpen: (path: string) => edits.get(keyFor(path))?.item.id != null,
+      isOpen: (path: string, elevatedFs: FsId | null = null) => edits.get(keyFor(elevatedKey(path, elevatedFs)))?.item.id != null,
       async retry(key: RemoteEditKey) {
         const edit = edits.get(keyFor(key));
         if (!edit?.panels.has(panel)) return;
         if (edit.item.id === null) {
-          return typeof key === "string" ? open(key, { application: edit.item.application }) : undefined;
+          return typeof key === "string"
+            ? open(edit.item.path, { application: edit.item.application, elevatedFs: edit.elevatedFs })
+            : undefined;
         }
         if (edit.item.conflictId !== null) return;
         publish(edit, { status: "uploading", error: null });

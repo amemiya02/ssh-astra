@@ -144,6 +144,7 @@ fn host(sshd: &Sshd, auth: HostAuth) -> Host {
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
+        elevated_files: false,
         group_id: None,
     }
 }

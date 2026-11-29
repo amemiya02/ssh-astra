@@ -24,6 +24,7 @@
 mod agent_forward;
 mod auth;
 pub mod durable;
+mod elevated;
 mod exec;
 mod handshake;
 mod held;
@@ -168,6 +169,20 @@ pub struct PassphrasePrompt {
     pub can_save: bool,
 }
 
+/// A request for the password `sudo` wants before Elevated file access
+/// starts (ADR 0005). The answer is never saved, whatever `Secret::save` says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SudoPasswordPrompt {
+    pub host: String,
+    /// The login user `sudo` runs for.
+    pub user: String,
+    /// The account whose password `sudo` asks for: the user, or root under
+    /// `targetpw` / `rootpw`.
+    pub asked_for: String,
+    /// The previous password was wrong.
+    pub retry: bool,
+}
+
 /// A typed password or passphrase, and whether the user asked to save it in
 /// the CredentialVault. It is saved only once it proves right.
 #[derive(Clone, PartialEq, Eq)]
@@ -249,6 +264,11 @@ pub trait Prompter: Send + Sync {
         &self,
         prompt: KeyboardInteractivePrompt,
     ) -> BoxFuture<'_, Option<Vec<String>>> {
+        let _ = prompt;
+        Box::pin(async { None })
+    }
+    /// The password `sudo` asks for to start Elevated file access.
+    fn sudo_password(&self, prompt: SudoPasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
         let _ = prompt;
         Box::pin(async { None })
     }
@@ -649,6 +669,7 @@ impl ConnectionManager {
             durable_terminal: false,
             in_terminal_downloads: Default::default(),
             notes: String::new(),
+            elevated_files: false,
         }
         .into_host(HostId::generate())?;
         Ok(TemporaryHost {
