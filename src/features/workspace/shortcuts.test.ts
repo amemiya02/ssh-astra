@@ -6,6 +6,7 @@ import {
   shortcutsUnderGlobal,
   editShortcut,
   matchFileHistoryShortcut,
+  matchFilePreviewShortcut,
   matchFileTerminalShortcut,
   matchShortcut,
   matchUnclaimedShortcut,
@@ -372,6 +373,19 @@ describe("File panel Terminal path shortcuts", () => {
       }
       expect(shortcutLabel("fileInsertPath", platform)).toBe(insertLabel);
       expect(shortcutLabel("fileTerminalCd", platform)).toBe(cdLabel);
+    }
+  });
+});
+
+describe("File panel preview shortcut", () => {
+  it("toggles the preview with Cmd+Y on macOS and Alt+P elsewhere, no window or Terminal shortcut taking it", () => {
+    const cases = [["mac", chord("y", { metaKey: true }), "⌘Y"], ["other", chord("p", { altKey: true }), "Alt+P"]] as const;
+    for (const [platform, key, label] of cases) {
+      expect(matchFilePreviewShortcut(key, platform)).toBe("filePreview");
+      expect(matchFilePreviewShortcut({ ...key, shiftKey: true }, platform)).toBeNull();
+      expect(matchShortcut(key, platform, "app")).toBeNull();
+      expect(matchTerminalShortcut(key, platform)).toBeNull();
+      expect(shortcutLabel("filePreview", platform)).toBe(label);
     }
   });
 });

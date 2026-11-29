@@ -12,6 +12,7 @@ import {
   type RemoteEditItem,
   type RemoteEditKey,
 } from "./sharedRemoteEdits";
+import { failedPreview, maxPreviewSize, previewOf, previewTarget, type FilePreview } from "./filePreview";
 import { archiveFolderName, childPath, expandPathVariables, isDirLike, isFileLike, parentPath, pathVariables } from "./fileList";
 
 /** The SFTP, file operation and remote edit commands a File panel uses (`@/lib/ipc/files`, `@/lib/ipc/edit`); a fake in tests. */
@@ -19,7 +20,7 @@ export type FilesApi = Pick<
   typeof ipc,
   "openFiles" | "listFiles" | "closeFiles" | "createDir" | "createEmptyFile" | "renameFile" | "countFiles" | "deleteFiles" | "chmodFile"
   | "folderSize" | "searchNames" | "compressFiles" | "extractArchive"
-> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable">> & EditCommands;
+> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile">> & EditCommands;
 
 /**
  * A file `open` did not open in the editor without asking: over the size limit (offer a download)
@@ -162,6 +163,16 @@ export interface FileBrowserState {
   /** The result selected by a search, including a hidden entry while it remains selected. */
   revealedName: string | null;
   revealSearchMatch(match: NameMatch): Promise<void>;
+  /**
+   * The preview beside the list is shown (in memory, per panel). Only when the API can read
+   * files (`readFile`); `togglePreview` does nothing otherwise.
+   */
+  previewOpen: boolean;
+  /** The API can read files, so the preview is offered at all. */
+  canPreview: boolean;
+  /** What the preview shows: the one selected file, `null` while none is (or the preview is closed). */
+  preview: FilePreview | null;
+  togglePreview(): void;
   /** Closes the SFTP session (the Connection dropped, or the pane closed); keeps the path for `connect`. Edits stay open. */
   disconnect(): void;
   /** The pane closed: disconnects and closes every edit. */
@@ -213,7 +224,39 @@ export function createFileBrowserStore(
   const history: string[] = [];
   let historyIndex = -1;
 
-  return createStore<FileBrowserState>()((set, get) => {
+  /** The file the preview shows or reads, as `path`, size and time; a change reads it again. */
+  let previewKey: string | null = null;
+
+  return createStore<FileBrowserState>()((set, get, storeApi) => {
+    /** Keeps `preview` on the one selected file while the preview is open. */
+    const followSelection = () => {
+      const { previewOpen, phase, path, entries, selection } = get();
+      const target = previewOpen && phase === "open" ? previewTarget(path, entries, selection) : null;
+      const key = target && `${target.path}\0${target.entry.size}\0${target.entry.modified}`;
+      if (key === previewKey) return;
+      previewKey = key;
+      if (!target) {
+        if (get().preview !== null) set({ preview: null });
+        return;
+      }
+      const { path: file, entry: { name, size, kind } } = target;
+      const read = api.readFile;
+      const id = fsId;
+      if (kind === "file" && size > maxPreviewSize) {
+        set({ preview: { state: "tooLarge", path: file, name } });
+        return;
+      }
+      if (!read || id === null) return;
+      set({ preview: { state: "loading", path: file, name } });
+      read(id, file).then(
+        (bytes) => previewOf(file, name, bytes),
+        (failure: unknown) => failedPreview(file, name, failure),
+      ).then((preview) => {
+        if (previewKey === key) set({ preview });
+      });
+    };
+    storeApi.subscribe(followSelection);
+
     const stopFolderSize = (name: string) => {
       folderSizeScans.get(name)?.abort();
       folderSizeScans.delete(name);
@@ -414,6 +457,13 @@ export function createFileBrowserStore(
       search: null,
       revealedName: null,
       filter: "",
+      previewOpen: false,
+      canPreview: api.readFile !== undefined,
+      preview: null,
+
+      togglePreview() {
+        if (api.readFile) set({ previewOpen: !get().previewOpen });
+      },
 
       filePromise(directory, names) {
         const { path, entries } = get();

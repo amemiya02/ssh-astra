@@ -64,9 +64,9 @@ describe("recording a two-stroke shortcut", () => {
     expect(button.textContent).toBe("⌘J");
 
     act(() => button.click());
-    press("y", "KeyY", { metaKey: true });
+    press("u", "KeyU", { metaKey: true });
     press("Escape", "Escape");
-    expect(save).toHaveBeenLastCalledWith("shortcuts", { newTab: { code: "KeyY", key: "y", mods: ["meta"] } });
+    expect(save).toHaveBeenLastCalledWith("shortcuts", { newTab: { code: "KeyU", key: "u", mods: ["meta"] } });
   });
 
   it("reports a prefix conflict with another action's chord", () => {
