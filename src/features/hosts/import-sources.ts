@@ -14,6 +14,7 @@ export const importFormats: readonly { kind: ImportFormat; layout: SourceLayout 
   { kind: "windterm", layout: "file" },
   { kind: "xshell", layout: "folder" },
   { kind: "securecrt", layout: "folder" },
+  { kind: "finalshell", layout: "folder" },
 ];
 
 export function formatsWithLayout(layout: SourceLayout): ImportFormat[] {

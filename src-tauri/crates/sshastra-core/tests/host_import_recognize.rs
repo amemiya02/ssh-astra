@@ -39,6 +39,20 @@ fn sample(format: ImportFormat) -> Sample {
             ),
         ]),
         ImportFormat::Windterm => Sample::File(include_bytes!("fixtures/windterm-user.sessions")),
+        ImportFormat::Finalshell => Sample::Folder(&[
+            (
+                "Work/folder.json",
+                br#"{"id":"fs00000folderwork","name":"Work","parent_id":"root"}"#,
+            ),
+            (
+                "Work/fs0000000000build_connect_config.json",
+                include_bytes!("fixtures/finalshell-build.json"),
+            ),
+            (
+                "fs000000000direct_connect_config.json",
+                include_bytes!("fixtures/finalshell-direct.json"),
+            ),
+        ]),
     }
 }
 
@@ -124,6 +138,11 @@ fn session_files_are_recognized_only_inside_their_folder_source() {
         include_bytes!("fixtures/securecrt-build.ini"),
     )];
     assert_eq!(recognize_folder(renamed.iter().copied()), None);
+    let named_otherwise: &[(&Path, &[u8])] = &[(
+        Path::new("build.json"),
+        include_bytes!("fixtures/finalshell-build.json"),
+    )];
+    assert_eq!(recognize_folder(named_otherwise.iter().copied()), None);
     let empty: &[(&Path, &[u8])] = &[(Path::new("Notes/readme.txt"), b"hello")];
     assert_eq!(recognize_folder(empty.iter().copied()), None);
 }

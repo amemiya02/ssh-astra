@@ -1,0 +1,21 @@
+{
+  "id": "fs0000000000build",
+  "name": "Build server",
+  "host": "build.example.test",
+  "port": 2202,
+  "user_name": "builder",
+  "password": "FINALSHELL_TEST_SECRET_build",
+  "save_password": true,
+  "authentication_type": 1,
+  "conection_type": 100,
+  "parent_id": "fs00000folderprod",
+  "proxy_id": "fs00000000proxy01",
+  "description": "Nightly builds",
+  "secret_key_id": "",
+  "delete_time": 0,
+  "custom_size": false,
+  "exec_channel_enable": true,
+  "terminal_encoding": "UTF-8",
+  "backspace_key_sequence": 2,
+  "delete_key_sequence": 3
+}

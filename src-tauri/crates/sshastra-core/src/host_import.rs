@@ -12,6 +12,9 @@ use crate::forward::ForwardDraft;
 mod csv;
 pub use csv::parse_csv;
 
+mod finalshell;
+pub use finalshell::parse_finalshell;
+
 mod mobaxterm;
 pub use mobaxterm::parse_mobaxterm;
 
@@ -153,6 +156,19 @@ pub enum ImportProblem {
     WindtermKeyPath,
     /// WindTerm settings left out, by name, comma separated.
     WindtermUnsupportedSettings {
+        settings: String,
+    },
+    FinalshellFile,
+    FinalshellFolderLimit,
+    FinalshellSession,
+    FinalshellUnsupportedSession,
+    FinalshellInvalidPort,
+    FinalshellInvalidGroup,
+    FinalshellCredentials,
+    FinalshellDefaultUser,
+    FinalshellKeyPath,
+    /// FinalShell settings left out, by name, comma separated.
+    FinalshellUnsupportedSettings {
         settings: String,
     },
 }

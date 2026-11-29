@@ -9,6 +9,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::finalshell::{self, FINALSHELL_CONNECTION_SUFFIX, FINALSHELL_FOLDER_FILE};
 use super::{
     csv, decode_text, mobaxterm, putty, securecrt, windterm, xshell, SECURECRT_NON_SESSION_FILES,
 };
@@ -24,31 +25,48 @@ pub enum ImportFormat {
     Xshell,
     Securecrt,
     Windterm,
+    Finalshell,
 }
 
 /// How a source is chosen: one file, or a folder of session files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceLayout {
     File,
-    /// One session per file with `extension` (any case) at any depth,
-    /// except the files named in `ignored` (any case).
+    /// One session per file whose name ends in `suffix` (lower case, any
+    /// case in the name) at any depth, except the files named in `ignored`
+    /// (any case). The files named in `described_by` (any case) describe
+    /// the folders, and the parser reads them too.
     Folder {
-        extension: &'static str,
+        suffix: &'static str,
         ignored: &'static [&'static str],
+        described_by: &'static [&'static str],
     },
 }
 
 impl SourceLayout {
     /// `name` is a session file of this folder layout.
     pub fn holds(&self, name: &str) -> bool {
-        let Self::Folder { extension, ignored } = self else {
+        let Self::Folder {
+            suffix, ignored, ..
+        } = self
+        else {
             return false;
         };
-        Path::new(name)
-            .extension()
-            .and_then(|value| value.to_str())
-            .is_some_and(|value| value.eq_ignore_ascii_case(extension))
+        name.len() > suffix.len()
+            && name.to_ascii_lowercase().ends_with(suffix)
             && !ignored.iter().any(|file| file.eq_ignore_ascii_case(name))
+    }
+
+    /// `name` is a file the parser of this folder layout reads: a session
+    /// file or a file describing folders.
+    pub fn reads(&self, name: &str) -> bool {
+        let Self::Folder { described_by, .. } = self else {
+            return false;
+        };
+        self.holds(name)
+            || described_by
+                .iter()
+                .any(|file| file.eq_ignore_ascii_case(name))
     }
 }
 
@@ -66,6 +84,7 @@ impl ImportFormat {
         Self::Xshell,
         Self::Securecrt,
         Self::Windterm,
+        Self::Finalshell,
     ];
 
     fn source(self) -> Source {
@@ -84,21 +103,31 @@ impl ImportFormat {
             },
             Self::Xshell => Source {
                 layout: SourceLayout::Folder {
-                    extension: "xsh",
+                    suffix: ".xsh",
                     ignored: &[],
+                    described_by: &[],
                 },
                 looks_like: xshell::looks_like_session,
             },
             Self::Securecrt => Source {
                 layout: SourceLayout::Folder {
-                    extension: "ini",
+                    suffix: ".ini",
                     ignored: &SECURECRT_NON_SESSION_FILES,
+                    described_by: &[],
                 },
                 looks_like: securecrt::looks_like_session,
             },
             Self::Windterm => Source {
                 layout: SourceLayout::File,
                 looks_like: windterm::looks_like_sessions,
+            },
+            Self::Finalshell => Source {
+                layout: SourceLayout::Folder {
+                    suffix: FINALSHELL_CONNECTION_SUFFIX,
+                    ignored: &[],
+                    described_by: &[FINALSHELL_FOLDER_FILE],
+                },
+                looks_like: finalshell::looks_like_connection,
             },
         }
     }

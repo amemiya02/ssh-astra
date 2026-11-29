@@ -328,7 +328,11 @@ export type ImportProblem =
     | "securecrtUnsupportedFirewall" | "securecrtJumpHostUnavailable" }
   | { kind: "windtermFile" | "windtermSession" | "windtermUnsupportedSession" | "windtermInvalidPort"
     | "windtermInvalidGroup" | "windtermCredentials" | "windtermDefaultUser" | "windtermKeyPath" }
-  | { kind: "windtermUnsupportedSettings"; settings: string };
+  | { kind: "windtermUnsupportedSettings"; settings: string }
+  | { kind: "finalshellFile" | "finalshellFolderLimit" | "finalshellSession" | "finalshellUnsupportedSession"
+    | "finalshellInvalidPort" | "finalshellInvalidGroup" | "finalshellCredentials" | "finalshellDefaultUser"
+    | "finalshellKeyPath" }
+  | { kind: "finalshellUnsupportedSettings"; settings: string };
 
 /** One thing an import left out (`sshastra_core::host_import::ImportIssue`). */
 export interface ImportIssue {
@@ -399,7 +403,8 @@ export type HostImportSource =
   | { kind: "mobaxterm"; path: string }
   | { kind: "xshell"; path: string }
   | { kind: "securecrt"; path: string }
-  | { kind: "windterm"; path: string };
+  | { kind: "windterm"; path: string }
+  | { kind: "finalshell"; path: string };
 
 /** An app whose Hosts import from a file or folder (`sshastra_core::host_import::ImportFormat`). */
 export type ImportFormat = Exclude<HostImportSource["kind"], "sshConfig">;
