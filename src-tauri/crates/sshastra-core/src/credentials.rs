@@ -26,6 +26,8 @@ pub enum CredentialKind {
     ProxyPassword,
     /// The password for the app-wide outbound proxy.
     GlobalProxyPassword,
+    /// The Sync target's passphrase (ADR 0003), under [`Self::sync_owner`].
+    SyncPassphrase,
 }
 
 impl CredentialKind {
@@ -41,6 +43,11 @@ impl CredentialKind {
         HostId::from("global-outbound-proxy".to_owned())
     }
 
+    /// The application-wide account for the Sync target's secrets.
+    pub fn sync_owner() -> HostId {
+        HostId::from("sync-target".to_owned())
+    }
+
     /// The account name of `host`'s entry of this kind in the system store,
     /// e.g. `<host id>:password`.
     pub fn account(self, host: &HostId) -> String {
@@ -49,6 +56,7 @@ impl CredentialKind {
             CredentialKind::KeyPassphrase => "key-passphrase",
             CredentialKind::ProxyPassword => "proxy-password",
             CredentialKind::GlobalProxyPassword => "global-proxy-password",
+            CredentialKind::SyncPassphrase => "sync-passphrase",
         };
         format!("{host}:{kind}")
     }

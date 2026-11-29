@@ -66,6 +66,7 @@ impl SettingsError {
 pub struct SettingsStore {
     path: PathBuf,
     sections: Map<String, Value>,
+    generation: u64,
 }
 
 impl SettingsStore {
@@ -83,7 +84,18 @@ impl SettingsStore {
             }),
         }
         .inspect_err(|error| error.log_file_error("read"))?;
-        Ok(Self { path, sections })
+        Ok(Self {
+            path,
+            sections,
+            generation: 0,
+        })
+    }
+
+    /// Counts the saves of portable sections since the store was opened, so
+    /// that a sync round can tell whether a synced setting changed while it
+    /// ran. Local sections (window layouts, recent use) do not count.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Every saved section by name (without `version`).
@@ -98,7 +110,11 @@ impl SettingsStore {
         }
         let mut sections = self.sections.clone();
         sections.insert(section.to_owned(), value);
-        self.save(sections)
+        self.save(sections)?;
+        if crate::sync::Portability::table().is_portable(section) {
+            self.generation += 1;
+        }
+        Ok(())
     }
 
     /// A section as `T`. A missing section, or one that does not fit `T`,
