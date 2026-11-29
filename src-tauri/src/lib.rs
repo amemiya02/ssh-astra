@@ -372,6 +372,7 @@ pub fn run() {
             commands::hosts::group_move,
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             launch::take_launches,
+            launch::ssh_link_parse,
             commands::connections::connections_watch,
             commands::connections::host_connect,
             commands::connections::host_test_connection,

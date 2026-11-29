@@ -16,6 +16,9 @@ import type { TerminalId } from "@/lib/ipc/terminal";
 import { setSetting } from "@/lib/storage";
 import { CommandPalette, type CommandPaletteProps } from "./CommandPalette";
 
+const parseSshLink = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/ipc/launches", () => ({ parseSshLink }));
+
 beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.ResizeObserver ??= class {
@@ -36,6 +39,7 @@ let root: ReturnType<typeof createRoot>;
 const props = {
   onOpenHost: vi.fn(),
   onQuickConnect: vi.fn(),
+  onNewHostFrom: vi.fn(),
   onActivateTab: vi.fn(),
   onFocusPane: vi.fn(),
   onOpenChange: vi.fn(),
@@ -269,5 +273,36 @@ describe("recent directories", () => {
     } finally {
       unregister();
     }
+  });
+});
+
+describe("pasted ssh commands and links", () => {
+  it("connects to a plain command and offers a new Host from it, naming what it leaves out", () => {
+    render();
+    search("ssh -v -p 2222 deploy@new.example.test");
+    const [connect, newHost] = options();
+    expect(connect?.textContent).toBe("Connect to deploy@new.example.test:2222leaves out -v");
+    expect(newHost?.textContent).toBe("New Host from ssh command: deploy@new.example.test:2222leaves out -v");
+    act(() => newHost!.click());
+    expect(props.onNewHostFrom).toHaveBeenCalledWith(expect.objectContaining({
+      target: { user: "deploy", address: "new.example.test", port: 2222 }, unsupported: ["-v"],
+    }));
+  });
+
+  it("offers only a new Host when the command needs more than Quick connect holds", () => {
+    render();
+    search("ssh -J web -L 8080:localhost:80 deploy@app.example.test");
+    expect(options().map((row) => row.getAttribute("data-value"))).toEqual(["action:newHostFromCommand"]);
+  });
+
+  it("reads an ssh:// link with the core's link parser", async () => {
+    parseSshLink.mockResolvedValue({ user: "deploy", address: "link.example.test", port: 2200 });
+    render();
+    search("ssh://deploy:secret@link.example.test:2200");
+    await act(async () => {});
+    expect(parseSshLink).toHaveBeenCalledWith("ssh://deploy:secret@link.example.test:2200");
+    expect(options()[0]?.textContent).toBe("Connect to deploy@link.example.test:2200");
+    act(() => options()[0]!.click());
+    expect(props.onQuickConnect).toHaveBeenCalledWith({ user: "deploy", address: "link.example.test", port: 2200 });
   });
 });

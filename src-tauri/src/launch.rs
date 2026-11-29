@@ -128,6 +128,17 @@ pub(crate) fn take_launches(
     pending.take(window.label())
 }
 
+/// Reads an `ssh://` link typed into Home or the command palette with the same parser as a
+/// launched link: only its destination, any password dropped. An omitted user is the local user.
+#[tauri::command]
+pub(crate) fn ssh_link_parse(link: String) -> Option<ssh_link::SshLinkTarget> {
+    let link = link.trim();
+    let local_user = (!link.contains('@'))
+        .then(|| whoami::username().ok())
+        .flatten();
+    ssh_link::parse(link, local_user.as_deref())
+}
+
 #[cfg(feature = "e2e")]
 pub(super) fn e2e_context(mut context: tauri::Context<tauri::Wry>) -> tauri::Context<tauri::Wry> {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -156,4 +167,19 @@ pub(super) fn e2e_context(mut context: tauri::Context<tauri::Wry>) -> tauri::Con
     // A restart with the same sandbox uses the same single-instance endpoint.
     config.identifier = format!("{}.e2e.s{:016x}", config.identifier, namespace.finish());
     context
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ssh_link_parse;
+
+    #[test]
+    fn a_typed_link_keeps_only_its_destination() {
+        let target = ssh_link_parse("  ssh://deploy:secret@example.test:2222 ".into()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&target).unwrap(),
+            serde_json::json!({"address": "example.test", "port": 2222, "user": "deploy"})
+        );
+        assert!(ssh_link_parse("ssh deploy@example.test".into()).is_none());
+    }
 }

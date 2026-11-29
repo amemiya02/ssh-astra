@@ -7,7 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConnectionDot } from "@/features/connect/ConnectionDot";
 import type { HostConnection } from "@/features/connect/hostConnection";
+import { usePastedSsh } from "@/features/connect/pasted-ssh";
 import { connectionSearch } from "@/features/connect/quick-connect";
+import { SshCommandNotes } from "@/features/connect/SshCommandNotes";
+import type { SshCommandHost } from "@/features/connect/ssh-command";
 import { HostMonogram } from "@/features/hosts/HostMonogram";
 import { OpenSshMissing } from "@/features/hosts/openSshSync";
 import { Highlighted } from "@/features/hosts/HostList";
@@ -88,7 +91,11 @@ export function HomeView({ active, controller, connections, onOpenLocalTerminal,
 
   const searching = query.trim() !== "";
   const filtering = searching || selectedTag !== null;
-  const { exact: exactHost, quick } = connectionSearch(tree.hosts, query);
+  const { exact: exactHost, quick: typed } = connectionSearch(tree.hosts, query);
+  // A pasted `ssh` command or `ssh://` link: Quick connect when it holds only a destination.
+  const pasted = usePastedSsh(query, tree.hosts);
+  const fromCommand = pasted.kind === "command" ? pasted.host : undefined;
+  const quick = pasted.kind === "link" ? pasted.target : fromCommand?.quick ? fromCommand.target : typed;
   const exact = selectedTag === null || hasHostTag(exactHost?.tags, selectedTag) ? exactHost : undefined;
   const sortHistory = sort === "recent" ? recent : undefined;
   const sortedTree = useMemo(() => sortHostTree(tree, sort, sortHistory), [tree, sort, sortHistory]);
@@ -100,6 +107,10 @@ export function HomeView({ active, controller, connections, onOpenLocalTerminal,
   const runQuickConnect = (target: QuickConnectTarget) => {
     setQuery("");
     onQuickConnect(target);
+  };
+  const newHostFrom = (command: SshCommandHost) => {
+    setQuery("");
+    controller.newHostFrom(command);
   };
 
   return (
@@ -129,6 +140,9 @@ export function HomeView({ active, controller, connections, onOpenLocalTerminal,
                   if (quick) {
                     event.preventDefault();
                     runQuickConnect(quick);
+                  } else if (fromCommand) {
+                    event.preventDefault();
+                    newHostFrom(fromCommand);
                   } else if (first) {
                     event.preventDefault();
                     actions.open(first);
@@ -174,6 +188,16 @@ export function HomeView({ active, controller, connections, onOpenLocalTerminal,
             {t("quickConnect.connectTo", { target: privateTarget(quick, privacyMode) })}
           </Button>
         )}
+        {fromCommand && (
+          <div className="grid gap-2">
+            <Button variant={quick ? "ghost" : "outline"} className="w-fit" onClick={() => newHostFrom(fromCommand)}>
+              <Plus aria-hidden />
+              {t("sshCommand.newHost")}
+            </Button>
+            <SshCommandNotes host={fromCommand} />
+          </div>
+        )}
+        {pasted.kind === "unreadable" && <p className="text-muted-foreground text-xs">{t("sshCommand.unreadable")}</p>}
         {exact && (
           <div className={hostLayout}>
             <HomeHost host={exact} listView={listView} privacyMode={privacyMode} controller={controller} connection={connections.get(exact.id)} />
@@ -191,7 +215,7 @@ export function HomeView({ active, controller, connections, onOpenLocalTerminal,
               <p className="text-muted-foreground max-w-prose text-pretty">{t("home.emptyBody")}</p>
             </div>
           )
-        ) : sections.length === 0 && !quick && !exact ? (
+        ) : sections.length === 0 && !quick && !exact && pasted.kind === "none" ? (
           <div className="flex flex-col items-start gap-2 py-8">
             <Search className="text-muted-foreground size-5" aria-hidden />
             <h2 className="font-semibold">{t("hosts.noResultsTitle")}</h2>

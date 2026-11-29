@@ -12,7 +12,9 @@ import {
 } from "@/components/ui/command";
 import { ConnectionDot } from "@/features/connect/ConnectionDot";
 import type { HostConnection } from "@/features/connect/hostConnection";
+import { usePastedSsh } from "@/features/connect/pasted-ssh";
 import { connectionSearch } from "@/features/connect/quick-connect";
+import type { SshCommandHost } from "@/features/connect/ssh-command";
 import { recentDirectories, recentDirectoriesSetting } from "@/features/files/recent-directories";
 import { HostMonogram } from "@/features/hosts/HostMonogram";
 import { recentHostIds, recentHostsSetting } from "@/features/hosts/host-history";
@@ -52,6 +54,8 @@ export interface CommandPaletteProps {
   commandsHostId?: HostId;
   onOpenHost(host: Host): void;
   onQuickConnect(target: QuickConnectTarget): void;
+  /** Opens the Host editor filled from a pasted `ssh` command. */
+  onNewHostFrom(command: SshCommandHost): void;
   onActivateTab(id: string): void;
   /** Shows a pane, activating its tab (so a Terminal waiting to be shown connects). */
   onFocusPane(paneId: string): void;
@@ -102,7 +106,7 @@ export function CommandPalette({ open, onOpenChange, ...props }: CommandPaletteP
 }
 
 function PaletteContent({
-  tabs, openHosts, connections, commandsPaneId, commandsHostId, onOpenHost, onQuickConnect, onActivateTab, onFocusPane, close,
+  tabs, openHosts, connections, commandsPaneId, commandsHostId, onOpenHost, onQuickConnect, onNewHostFrom, onActivateTab, onFocusPane, close,
 }: Omit<CommandPaletteProps, "open" | "onOpenChange"> & { close(): void }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
@@ -116,6 +120,7 @@ function PaletteContent({
   const { status: shellStatus, atEmptyPrompt } = useShellIntegration(commandsPaneId ?? "");
   const newTab = useRef(false);
   const { scope, text } = paletteScope(query);
+  const pasted = usePastedSsh(scope === "all" ? query : "", hosts);
 
   const rows = useMemo((): Row[] => {
     const recency = new Map(recentHostIds(recent).map((id, i) => [id, i]));
@@ -178,14 +183,30 @@ function PaletteContent({
   const sections = useMemo(() => {
     const ranked = rankPalette(rows, query);
     if (scope === "all") {
-      const { exact, quick } = connectionSearch(hosts, query);
+      const { exact, quick: typed } = connectionSearch(hosts, query);
       const exactIndex = exact ? ranked.findIndex(({ entry }) => entry.host?.id === exact.id) : -1;
       if (exactIndex > 0) ranked.unshift(ranked.splice(exactIndex, 1)[0]!);
+      const command = pasted.kind === "command" ? pasted.host : undefined;
+      const quick = pasted.kind === "link" ? pasted.target : command?.quick ? command.target : typed;
+      const leavesOut = command?.unsupported.length
+        ? t("sshCommand.leavesOut", { list: privacy.text(command.unsupported.join(" ")) })
+        : undefined;
+      if (command) {
+        const entry: Row = {
+          id: "action:newHostFromCommand",
+          group: "actions",
+          title: t("sshCommand.paletteNewHost", { target: privacy.target(command.target) }),
+          note: leavesOut,
+          run: () => onNewHostFrom(command),
+        };
+        ranked.unshift({ entry, id: entry.id, titleMatches: [] });
+      }
       if (quick) {
         const entry: Row = {
           id: "action:quickConnect",
           group: "actions",
           title: t("quickConnect.connectTo", { target: privacy.target(quick) }),
+          note: leavesOut,
           run: () => onQuickConnect(quick),
         };
         ranked.unshift({ entry, id: entry.id, titleMatches: [] });
@@ -204,7 +225,7 @@ function PaletteContent({
       else out.push({ section, items: [item] });
     }
     return out;
-  }, [rows, query, scope, text, hosts, onQuickConnect, privacy, t]);
+  }, [rows, query, scope, text, hosts, pasted, onQuickConnect, onNewHostFrom, privacy, t]);
 
   /** What `@` shows instead of a list when the focused Terminal has no Command marks. */
   let commandsMessage: string | undefined;

@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
 import { startI18n } from "@/i18n";
 import type { Group, Host } from "@/lib/ipc/hosts";
+import { parseSshCommand, sshCommandHost } from "@/features/connect/ssh-command";
 import { HostFormDialogContent } from "./HostDialogs";
 
 type EditorProps = ComponentProps<typeof HostFormDialogContent>;
@@ -486,6 +487,63 @@ describe("Host editor", () => {
       allowLegacyAlgorithms: false,
       openOnStartup: false,
     }, "prod");
+  });
+});
+
+describe("Host editor filled from an ssh command", () => {
+  const bastion: Host = { ...host, id: "bastion-id", name: "bastion", address: "10.0.0.1" };
+
+  function paste(text: string) {
+    const input = field("Fill from an ssh command") as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("fills a new Host, lists what it leaves out and saves its Port forwards with it", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ host: undefined, hosts: [bastion], save });
+
+    paste("ssh -i ~/.ssh/work -J bastion -L 8080:localhost:80 -o StrictHostKeyChecking=no -p 2200 deploy@app.example.test");
+    expect((field("Address") as HTMLInputElement).value).toBe("app.example.test");
+    expect((field("Port") as HTMLInputElement).value).toBe("2200");
+    expect((field("User") as HTMLInputElement).value).toBe("deploy");
+    const dialog = document.querySelector('[role="dialog"]')!.textContent!;
+    expect(dialog).toContain("-L 8080:localhost:80");
+    expect(dialog).toContain("-o StrictHostKeyChecking=no");
+
+    act(() => (field("Name") as HTMLInputElement).focus());
+    await act(async () => button("Save").click());
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        address: "app.example.test", port: 2200, user: "deploy", jumpHost: "bastion-id",
+        auth: { type: "key", identityFile: "~/.ssh/work" },
+      }),
+      undefined,
+      [{ label: "", autoStart: true, type: "local", bindAddress: "", bindPort: 8080, remoteHost: "localhost", remotePort: 80 }],
+    );
+  });
+
+  it("names a Jump host that matches no saved Host", async () => {
+    await renderEditor({ host: undefined, hosts: [] });
+    paste("ssh -J gateway user@host");
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain("Jump host “gateway” matches no saved Host.");
+  });
+
+  it("starts from the command Home or the palette passed in", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    const seed = sshCommandHost(parseSshCommand("ssh -D 1080 -v root@seed.example.test")!, [])!;
+    await renderEditor({ host: undefined, seed, save });
+    expect((field("Address") as HTMLInputElement).value).toBe("seed.example.test");
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain("-v");
+    await act(async () => button("Save").click());
+    expect(save.mock.calls[0]?.[2]).toEqual([{ label: "", autoStart: true, type: "dynamic", bindAddress: "", bindPort: 1080 }]);
+  });
+
+  it("is not offered when editing a saved Host", async () => {
+    await renderEditor();
+    expect([...document.querySelectorAll("label")].some((label) => label.textContent === "Fill from an ssh command")).toBe(false);
   });
 });
 

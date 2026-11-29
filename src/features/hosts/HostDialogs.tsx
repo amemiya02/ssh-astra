@@ -17,9 +17,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ConnectErrorPanel } from "@/features/connect/ConnectErrorPanel";
 import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
 import { ProxyFields } from "@/features/connect/ProxyFields";
+import { SshCommandNotes } from "@/features/connect/SshCommandNotes";
+import { usePastedSsh } from "@/features/connect/pasted-ssh";
+import type { SshCommandHost } from "@/features/connect/ssh-command";
 import { inheritedProxyForm, type ProxyField } from "@/features/connect/proxy-form";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import type { testHostConnection } from "@/lib/ipc/connections";
+import type { ForwardDraft } from "@/lib/ipc/forwards";
 import { agentPermissions, hostIcons, inTerminalDownloadAnswers, isTemporaryHost, type DetectedOs, type DurableSupport, type Group, type GroupId, type Host, type HostDefaultField, type HostDraft, type HostId, type TerminalBackspace, type TerminalCharset } from "@/lib/ipc/hosts";
 import { cn } from "@/lib/utils";
 import { ansiHues } from "@/theme/monogram-ink";
@@ -127,6 +131,7 @@ export function HostFormDialogContent({
   groups = [],
   groupId = null,
   groupName,
+  seed,
   save,
   testConnection,
   redetectOs,
@@ -143,7 +148,9 @@ export function HostFormDialogContent({
   groupId?: GroupId | null;
   /** The current Group or, when creating a Host, the selected Group. */
   groupName?: string;
-  save: (draft: HostDraft, id?: HostId) => Promise<Host>;
+  /** A new Host filled from a pasted `ssh` command (its Port forwards are saved with it). */
+  seed?: SshCommandHost;
+  save: (draft: HostDraft, id?: HostId, forwards?: readonly ForwardDraft[]) => Promise<Host>;
   testConnection: typeof testHostConnection;
   redetectOs: (id: HostId) => Promise<void>;
   /** Whether this Host can have Durable Terminals; absent offers them unchecked. */
@@ -155,7 +162,7 @@ export function HostFormDialogContent({
   const { prefs: { importedSchemes } } = useTerminalPrefs();
   const temporary = host !== undefined && isTemporaryHost(host);
   const [values, setValues] = useState<HostFormValues>(() => {
-    if (!host) return emptyHostForm;
+    if (!host) return seed?.form ?? emptyHostForm;
     const initial = hostFormFrom(host, importedSchemes);
     return temporary ? { ...initial, name: "" } : initial;
   });
@@ -164,7 +171,35 @@ export function HostFormDialogContent({
   const [saveError, setSaveError] = useState<{ message: string; field?: keyof typeof advancedFieldIds } | null>(null);
   const [saving, setSaving] = useState(false);
   const [osRequest, setOsRequest] = useState<"idle" | "requesting" | "failed">("idle");
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(seed !== undefined && !seed.quick);
+  /** A new Host's pasted `ssh` command and what it gave. */
+  const [command, setCommand] = useState("");
+  const [fromCommand, setFromCommand] = useState(seed);
+  const pasted = usePastedSsh(command, hosts);
+  /** The command text last applied: a change to the Host list alone never overwrites edits. */
+  const [appliedCommand, setAppliedCommand] = useState("");
+  if (pasted.kind === "command" && appliedCommand !== command) {
+    setAppliedCommand(command);
+    const { form, quick } = pasted.host;
+    // The name follows the command until the user types one of their own.
+    const previousName = fromCommand?.form.name ?? "";
+    setFromCommand(pasted.host);
+    setValues((v) => ({
+      ...v,
+      name: v.name === "" || v.name === previousName ? form.name : v.name,
+      address: form.address,
+      port: form.port,
+      user: form.user,
+      jumpHost: form.jumpHost,
+      authType: form.authType,
+      identityFile: form.identityFile,
+      identitiesOnly: form.identitiesOnly,
+      forwardAgent: form.forwardAgent,
+      allowLegacyAlgorithms: form.allowLegacyAlgorithms,
+      keepaliveSeconds: form.keepaliveSeconds,
+    }));
+    if (!quick) setAdvancedOpen(true);
+  }
   const [connectionTest, setConnectionTest] = useState<ConnectionTestState | null>(null);
   const [testPrompt, setTestPrompt] = useState<{ prompt: ConnectPrompt; answer(answer: PromptAnswer): void } | null>(null);
   const testAbort = useRef<AbortController | null>(null);
@@ -273,7 +308,7 @@ export function HostFormDialogContent({
           const draft = validate("save");
           if (!draft) return;
           setSaving(true);
-          save(draft, host?.id).then(onSaved, (e: unknown) => {
+          (fromCommand && !host ? save(draft, undefined, fromCommand.forwards) : save(draft, host?.id)).then(onSaved, (e: unknown) => {
             const error = readCommandError(e);
             const field = error.kind === "invalid" && error.details?.field;
             const advancedField = typeof field === "string" && Object.hasOwn(advancedFieldIds, field)
@@ -297,6 +332,35 @@ export function HostFormDialogContent({
         </DialogHeader>
         <section aria-labelledby="host-form-basic" className="grid gap-3.5">
           <h3 id="host-form-basic" className="text-sm font-semibold">{t("hosts.basicInfo")}</h3>
+          {!host && (
+            <div className="grid gap-1.5">
+              <Label htmlFor="host-form-ssh-command" className="text-xs">{t("sshCommand.field")}</Label>
+              <Input
+                id="host-form-ssh-command"
+                className="h-8 font-mono"
+                dir="ltr"
+                value={command}
+                placeholder={t("sshCommand.placeholder")}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-describedby="host-form-ssh-command-notes"
+                onChange={(event) => {
+                  setCommand(event.target.value);
+                  if (!event.target.value.trim()) {
+                    setFromCommand(undefined);
+                    setAppliedCommand("");
+                  }
+                }}
+              />
+              <div id="host-form-ssh-command-notes">
+                {command.trim() !== "" && (pasted.kind === "none" || pasted.kind === "unreadable") && (
+                  <p className="text-muted-foreground text-xs">{t("sshCommand.unreadable")}</p>
+                )}
+                {fromCommand && <SshCommandNotes host={fromCommand} />}
+              </div>
+            </div>
+          )}
           {fields.map(({ field, inputMode }) => {
             const id = `host-form-${field}`;
             const error = errors[field];

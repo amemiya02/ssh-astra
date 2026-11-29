@@ -3,12 +3,14 @@ import { useTranslation } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
 import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
 import { connectionsStore, useConnections } from "@/features/connect/connectionsStore";
+import type { SshCommandHost } from "@/features/connect/ssh-command";
 import { usePaletteActions } from "@/features/palette/palette-actions";
 import { showToast } from "@/features/toasts/toastStore";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { testHostConnection } from "@/lib/ipc/connections";
 import { clearHostAppFiles, endDurableTerminal, hostAppFiles, listDurableTerminals } from "@/lib/ipc/durable";
+import type { ForwardDraft } from "@/lib/ipc/forwards";
 import { durableTerminalSupport, isTemporaryHost, redetectHostOs, type Group, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportChoices, type ImportFormat, type ImportPreview, type TemporaryHost, cancelHostImport, previewHostImport } from "@/lib/ipc/hosts";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
 import { HostBatchDialogContent, type BatchQuestion } from "./HostBatchDialog";
@@ -49,6 +51,8 @@ export interface HostsController {
   selectGroup(id: GroupId): void;
   renamingGroupId: string | null;
   newHost(): void;
+  /** Opens the Host editor filled from a pasted `ssh` command. */
+  newHostFrom(command: SshCommandHost): void;
   openTemporaryHostEditor(host: TemporaryHost): void;
   createGroup(parentId: string | null): Promise<void>;
   /** Opens the source picker for importing Hosts. */
@@ -75,6 +79,8 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
   const hostSelection = "groupId" in selection ? emptyHostSelection : selection;
   /** The Host editor: "new", a Host being edited, or closed. */
   const [editing, setEditing] = useState<Host | "new" | null>(null);
+  /** What a new Host starts from: a pasted `ssh` command. */
+  const [seed, setSeed] = useState<SshCommandHost | undefined>();
   const [removing, setRemoving] = useState<Removal | null>(null);
   const [batch, setBatch] = useState<BatchQuestion | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
@@ -287,10 +293,23 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
   };
 
   const temporary = editing && editing !== "new" && isTemporaryHost(editing) ? editing : undefined;
-  /** Saves the editor; a new Host goes into the selected Group, last. */
-  const save = (draft: HostDraft, id?: HostId) => {
+  /**
+   * Saves the editor; a new Host goes into the selected Group, last, then the Port forwards a
+   * pasted command brought. A rule that cannot be saved is reported; the Host stays saved.
+   */
+  const save = async (draft: HostDraft, id?: HostId, forwards: readonly ForwardDraft[] = []) => {
     if (temporary) return store().saveTemporaryHost(temporary.id, draft);
-    return store().saveHost(draft, id, id ? undefined : selectedGroupId);
+    const saved = await store().saveHost(draft, id, id ? undefined : selectedGroupId);
+    let failed = 0;
+    for (const forward of forwards) {
+      try {
+        await store().saveForward(saved.id, forward);
+      } catch {
+        failed += 1;
+      }
+    }
+    if (failed) setActionError(t("sshCommand.forwardsFailed", { count: failed, host: saved.name }));
+    return saved;
   };
 
   const messages = (actionError || notice) && (
@@ -317,6 +336,7 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
             hosts={editing === "new" ? tree.hosts : tree.hosts.filter((h) => h.id !== editing.id)}
             groups={tree.groups}
             groupId={editing === "new" ? selectedGroupId : null}
+            seed={editing === "new" ? seed : undefined}
             groupName={tree.groups.find((group) => group.id === (editing === "new" ? selectedGroupId : editing.groupId))?.name}
             save={save}
             testConnection={testHostConnection}
@@ -435,7 +455,14 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
     selectedGroupId,
     selectGroup,
     renamingGroupId,
-    newHost: () => setEditing("new"),
+    newHost: () => {
+      setSeed(undefined);
+      setEditing("new");
+    },
+    newHostFrom: (command) => {
+      setSeed(command);
+      setEditing("new");
+    },
     openTemporaryHostEditor: setEditing,
     createGroup,
     openImport,

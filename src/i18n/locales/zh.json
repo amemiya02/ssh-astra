@@ -3075,6 +3075,18 @@
       "run": "运行"
     }
   },
+  "sshCommand": {
+    "field": "从 ssh 命令填写",
+    "placeholder": "ssh -p 2222 -J bastion user@host",
+    "unreadable": "SSH Astra 无法把这段文字读作 ssh 命令。",
+    "forwards": "端口转发，随 Host 一起保存，连接时启动：",
+    "unmatchedJump": "跳板机“{{jump}}”与已保存的 Host 都对不上。请先保存它，或在“跳板机”中选择一个。",
+    "unsupported": "未支持、已略去的参数：",
+    "forwardsFailed": "{{host}} 已保存，但命令中有 {{count}} 条端口转发未能保存。",
+    "newHost": "用这条命令新建 Host",
+    "paletteNewHost": "用 ssh 命令新建 Host：{{target}}",
+    "leavesOut": "略去 {{list}}"
+  },
   "quickConnect": {
     "connectTo": "连接到 {{target}}",
     "saveAsHost": "保存为主机",
