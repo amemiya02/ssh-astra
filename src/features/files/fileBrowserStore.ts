@@ -3,7 +3,7 @@ import type { ConnectionStatus } from "@/features/workspace/tabs";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { maxEditSize } from "@/lib/ipc/edit";
 import * as ipc from "@/lib/ipc/files";
-import type { AutoUploadId, AutoUploadReport, AutoUploadStop, FileEntry, FilePromise, FolderComparison, FsCapabilities, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
+import type { AutoUploadId, AutoUploadReport, AutoUploadStop, FileChecksum, FileEntry, FileProperties, FilePromise, FolderComparison, FsCapabilities, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import type { TransferHost } from "@/lib/ipc/transfers";
 import {
@@ -21,7 +21,7 @@ export type FilesApi = Pick<
   typeof ipc,
   "openFiles" | "listFiles" | "closeFiles" | "createDir" | "createEmptyFile" | "renameFile" | "countFiles" | "deleteFiles" | "chmodFile"
   | "folderSize" | "searchNames" | "compressFiles" | "extractArchive"
-> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile" | "copyEntry" | "createSymlink" | "openElevatedFiles" | "compareFolders" | "startAutoUpload" | "stopAutoUpload">> & EditCommands;
+> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile" | "fileProperties" | "fileChecksum" | "copyEntry" | "createSymlink" | "openElevatedFiles" | "compareFolders" | "startAutoUpload" | "stopAutoUpload">> & EditCommands;
 
 /**
  * A file `open` did not open in the editor without asking: over the size limit (offer a download)
@@ -259,6 +259,18 @@ export interface FileBrowserState {
    * API cannot compare folders.
    */
   compareFolders(localPath: string, path: string, signal: AbortSignal, onProgress: (compared: number) => void): Promise<FolderComparison | null>;
+  /**
+   * The names of `uid` / `gid` and the free space where the entry `name` of the folder shown
+   * lives, for the Properties dialog; each `null` when the server cannot say (or on failure).
+   */
+  properties(name: string, uid: number | null, gid: number | null): Promise<FileProperties>;
+  /** The API can work out checksums, so Properties offers one. */
+  canChecksum: boolean;
+  /**
+   * The SHA-256 of the entry `name` of the folder shown; `null` once `signal` aborts. Rejects
+   * with the `CommandError`, or `notOpen` while none is open or the API has no checksums.
+   */
+  checksum(name: string, signal: AbortSignal): Promise<FileChecksum | null>;
   /** At most one auto-upload per panel; `null` while off. */
   autoUpload: AutoUploadState | null;
   /** The API can auto-upload, so it is offered at all. */
@@ -662,6 +674,26 @@ export function createFileBrowserStore(
 
       read(path) {
         return api.readFile && fsId !== null ? api.readFile(fsId, path) : Promise.reject(notOpen);
+      },
+
+      async properties(name, uid, gid) {
+        const path = get().path;
+        const unknown: FileProperties = { owner: null, group: null, disk: null };
+        if (!api.fileProperties || fsId === null || path === null) return unknown;
+        try {
+          return await api.fileProperties(fsId, childPath(path, name), uid, gid);
+        } catch {
+          return unknown;
+        }
+      },
+
+      canChecksum: api.fileChecksum !== undefined,
+
+      checksum(name, signal) {
+        const path = get().path;
+        return api.fileChecksum && fsId !== null && path !== null
+          ? api.fileChecksum(fsId, childPath(path, name), signal)
+          : Promise.reject(notOpen);
       },
 
       compareFolders(localPath, path, signal, onProgress) {

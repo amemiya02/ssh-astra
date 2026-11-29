@@ -20,6 +20,7 @@ mod live;
 mod local;
 mod mux;
 mod packed;
+mod properties;
 mod registry;
 mod sftp;
 mod staged_write;
@@ -48,6 +49,10 @@ pub use live::LiveHostFs;
 pub use local::{DiskBrowser, DiskFs, LocalFs};
 pub use mux::SftpMux;
 pub use packed::{PackedKeep, PackedPublished, PackedRead, PackedWrite};
+pub use properties::{
+    checksum_through, folder_size_by_walking, ids_request, names_reply, ComputedBy, DiskSpace,
+    FileChecksum, OwnerNames,
+};
 pub use registry::{FsId, FsRegistry};
 pub use sftp::{SftpFs, SymlinkOrder};
 pub use staged_write::StagedRemoteWrite;
@@ -415,6 +420,33 @@ pub trait RemoteFs: Send + Sync {
         cancelled: oneshot::Receiver<()>,
     ) -> BoxFuture<'a, FsResult<Option<u64>>> {
         Box::pin(cancellable_scan(cancelled, sum_folder(self, path)))
+    }
+
+    /// The SHA-256 of the file `path` (following a symlink to one). The
+    /// default reads it through this computer ([`checksum_through`]).
+    /// Sending or dropping the cancellation sender stops it and returns `None`.
+    fn checksum<'a>(
+        &'a self,
+        path: &'a str,
+        cancelled: oneshot::Receiver<()>,
+    ) -> BoxFuture<'a, FsResult<Option<FileChecksum>>> {
+        Box::pin(cancellable_scan(cancelled, checksum_through(self, path)))
+    }
+
+    /// The names of the user `uid` and the group `gid` on the Host; `None`
+    /// for one it has no name for, or all of them when it cannot say.
+    fn owner_names(
+        &self,
+        _uid: Option<u32>,
+        _gid: Option<u32>,
+    ) -> BoxFuture<'_, FsResult<OwnerNames>> {
+        Box::pin(async { Ok(OwnerNames::default()) })
+    }
+
+    /// The size and free space of the file system holding `path`; `None`
+    /// when the server cannot say.
+    fn disk_space<'a>(&'a self, _path: &'a str) -> BoxFuture<'a, FsResult<Option<DiskSpace>>> {
+        Box::pin(async { Ok(None) })
     }
 
     /// Finds descendant names on SFTP within a bounded scan, without traversing symlinks.

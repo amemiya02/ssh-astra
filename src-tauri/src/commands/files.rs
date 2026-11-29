@@ -397,6 +397,51 @@ pub async fn files_folder_size(
     .await
 }
 
+/// Works out the SHA-256 of a file: by the Host where it can, else read
+/// through this computer. Cancelled like the other scans
+/// (`files_cancel_scan`), which returns `None`.
+#[tauri::command]
+pub async fn files_checksum(
+    registry: State<'_, FsRegistry>,
+    id: FsId,
+    path: String,
+    on_start: Channel<u64>,
+) -> CommandResult<Option<files::FileChecksum>> {
+    scan(&registry, id, on_start, |fs, cancelled| async move {
+        fs.checksum(&path, cancelled).await
+    })
+    .await
+}
+
+/// What the Properties dialog shows beyond a listing entry.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileProperties {
+    owner: Option<String>,
+    group: Option<String>,
+    disk: Option<files::DiskSpace>,
+}
+
+/// The names of `uid` / `gid` and the free space of the file system
+/// holding `path`; each `null` when the server cannot say.
+#[tauri::command]
+pub async fn files_properties(
+    registry: State<'_, FsRegistry>,
+    id: FsId,
+    path: String,
+    uid: Option<u32>,
+    gid: Option<u32>,
+) -> CommandResult<FileProperties> {
+    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
+    let (names, disk) = tokio::join!(fs.owner_names(uid, gid), fs.disk_space(&path));
+    let names = names?;
+    Ok(FileProperties {
+        owner: names.user,
+        group: names.group,
+        disk: disk?,
+    })
+}
+
 #[tauri::command]
 pub async fn files_search_names(
     registry: State<'_, FsRegistry>,
