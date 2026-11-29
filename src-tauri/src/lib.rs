@@ -496,6 +496,7 @@ pub fn run() {
             commands::files::files_capabilities,
             commands::files::files_environment_variable,
             commands::files::files_cancel_scan,
+            commands::files::files_compare_folders,
             commands::files::files_delete,
             commands::files::files_chmod,
             commands::files::files_close,
