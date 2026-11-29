@@ -17,7 +17,7 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession, NSDraggingSource,
-    NSEvent, NSEventMask, NSEventType, NSImage, NSImageNameMultipleDocuments, NSView,
+    NSEvent, NSEventMask, NSEventType, NSImage, NSImageNameMultipleDocuments, NSView, NSWorkspace,
 };
 use objc2_app_kit::{NSFilePromiseProvider, NSFilePromiseProviderDelegate};
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGMouseButton};
@@ -473,6 +473,114 @@ pub(super) fn start(
         handoff.started();
         session.setAnimatesToStartingPositionsOnCancelOrFail(false);
         delivery.watch_escape();
+    })
+}
+
+define_class!(
+    // The dragging source of a staged drag (local files) is only called on the AppKit thread.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Arc<Report>]
+    struct LocalDragSource;
+
+    unsafe impl NSObjectProtocol for LocalDragSource {}
+
+    unsafe impl NSDraggingSource for LocalDragSource {
+        #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
+        fn allowed(
+            &self,
+            _session: &NSDraggingSession,
+            context: NSDraggingContext,
+        ) -> NSDragOperation {
+            // Copy only, so Finder never moves a staged file away on the same volume.
+            if context == NSDraggingContext::OutsideApplication {
+                NSDragOperation::Copy
+            } else {
+                NSDragOperation::None
+            }
+        }
+
+        #[unsafe(method(draggingSession:endedAtPoint:operation:))]
+        fn ended(&self, _session: &NSDraggingSession, _point: NSPoint, operation: NSDragOperation) {
+            self.ivars()
+                .finish(Ok(operation.contains(NSDragOperation::Copy)));
+            LOCAL_DRAG.with_borrow_mut(|active| *active = None);
+        }
+    }
+);
+
+thread_local! {
+    static LOCAL_DRAG: RefCell<Option<Retained<LocalDragSource>>> = const { RefCell::new(None) };
+}
+
+/// Starts a system drag of local files (a staged drag out, ADR 0008) from the
+/// mouse press still held in `window`. Reports `Ok(false)` without a drag
+/// when the button is no longer held.
+pub(super) fn start_files(
+    window: WebviewWindow,
+    paths: Vec<std::path::PathBuf>,
+    report: Arc<Report>,
+) -> tauri::Result<()> {
+    window.with_webview(move |webview| {
+        let finish = |result| report.finish(result);
+        let Some(mtm) = MainThreadMarker::new() else {
+            return finish(Ok(false));
+        };
+        // Tauri supplies the WKWebView pointer while its main-thread closure is running.
+        let Some(view) = (unsafe { webview.inner().cast::<NSView>().as_ref() }) else {
+            return finish(Ok(false));
+        };
+        let Some(number) = view.window().map(|window| window.windowNumber()) else {
+            return finish(Ok(false));
+        };
+        let held = NSEvent::pressedMouseButtons() & 1 != 0;
+        let event = MOUSE_DOWN.with_borrow(|mouse| {
+            mouse
+                .as_ref()
+                .filter(|down| down.windowNumber() == number)
+                .cloned()
+        });
+        let (true, Some(event), false) = (held, event, DRAG.with_borrow(Option::is_some)) else {
+            return finish(Ok(false));
+        };
+        if LOCAL_DRAG.with_borrow(Option::is_some) {
+            return finish(Ok(false));
+        }
+        let point = view.convertPoint_fromView(event.locationInWindow(), None);
+        let workspace = NSWorkspace::sharedWorkspace();
+        let items: Vec<Retained<NSDraggingItem>> = paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                let path = NSString::from_str(&path.to_string_lossy());
+                let url = NSURL::fileURLWithPath(&path);
+                let item = NSDraggingItem::initWithPasteboardWriter(
+                    NSDraggingItem::alloc(),
+                    ProtocolObject::from_ref(&*url),
+                );
+                let offset = (index.min(4) * 6) as f64;
+                let frame = NSRect::new(
+                    NSPoint::new(point.x - 16.0 + offset, point.y - 16.0 - offset),
+                    NSSize::new(32.0, 32.0),
+                );
+                let icon = workspace.iconForFile(&path);
+                unsafe { item.setDraggingFrame_contents(frame, Some(icon.as_ref())) };
+                item
+            })
+            .collect();
+        let this = LocalDragSource::alloc(mtm).set_ivars(report.clone());
+        let source: Retained<LocalDragSource> = unsafe { msg_send![super(this), init] };
+        LOCAL_DRAG.with_borrow_mut(|active| *active = Some(source.clone()));
+        let items = NSArray::from_retained_slice(&items);
+        let drag_source: &ProtocolObject<dyn NSDraggingSource> = ProtocolObject::from_ref(&*source);
+        // AppKit requires the original mouse-down event; it may return nil.
+        let session: Option<Retained<NSDraggingSession>> = unsafe {
+            msg_send![view, beginDraggingSessionWithItems: &*items, event: &*event, source: drag_source]
+        };
+        if session.is_none() {
+            LOCAL_DRAG.with_borrow_mut(|active| *active = None);
+            finish(Err(FsError::Io("AppKit could not start the file drag".into())));
+        }
     })
 }
 

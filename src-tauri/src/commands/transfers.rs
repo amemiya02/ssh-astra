@@ -248,6 +248,61 @@ pub async fn transfers_download(
     }))
 }
 
+/// A staged drag out (ADR 0008): its folder and the downloads filling it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedDragOut {
+    id: files::DragStageId,
+    transfers: Vec<TransferId>,
+}
+
+/// Queues downloading each remote file or folder in `paths` (absolute) on
+/// `host` into a new staging folder of this run, for a system drag once
+/// they are done (`files_drag_out_staged`).
+#[tauri::command]
+pub async fn files_drag_out_stage(
+    app: AppHandle,
+    transfers: State<'_, TransfersState>,
+    staging: State<'_, files::DragStaging>,
+    mut host: TransferHost,
+    paths: Vec<String>,
+) -> CommandResult<StagedDragOut> {
+    let (id, folder) = staging
+        .create()
+        .map_err(|error| FsError::Io(error.to_string()))?;
+    let open = remote_opener(&app, &mut host);
+    let source = RemoteTransfer { host, open };
+    let transfers = transfers.enqueue(&app, |batch| {
+        paths
+            .into_iter()
+            .map(|path| batch.download_from(source.clone(), path, folder.clone()))
+            .collect()
+    });
+    Ok(StagedDragOut { id, transfers })
+}
+
+/// Drags what the staged drag `id` holds out of `window`, while the press
+/// that asked for it is still held; `true` once a target took a copy.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[tauri::command]
+pub async fn files_drag_out_staged(
+    window: WebviewWindow,
+    staging: State<'_, files::DragStaging>,
+    id: files::DragStageId,
+) -> CommandResult<bool> {
+    let items = staging.items(id).ok_or_else(CommandError::not_open)?;
+    if items.is_empty() {
+        return Ok(false);
+    }
+    crate::file_drag::start_files(window, items).await
+}
+
+/// Deletes the staged drag `id` and its files.
+#[tauri::command]
+pub fn files_drag_out_discard(staging: State<'_, files::DragStaging>, id: files::DragStageId) {
+    staging.discard(id);
+}
+
 /// Syncs the checked `entries` of a comparison of the local folder
 /// `local_path` with the remote folder `remote_path` on `host`
 /// (`files::plan_sync`): deletes first (only with `delete`, which the user

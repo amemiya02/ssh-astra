@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { connectPromptChannel, type ConnectPrompt, type PromptAnswer } from "./connect";
 import type { HostId } from "./hosts";
-import type { TransferHost } from "./transfers";
+import type { TransferHost, TransferId } from "./transfers";
 
 /** Mirrors `sshastra_core::files::FsId`: one open remote file system (a File panel's SFTP session). */
 export type FsId = number;
@@ -21,6 +21,30 @@ export function dragFileOut(file: FilePromise, gesture: number, onStart: () => v
 
 export function cancelFileDragExit(gesture: number): Promise<void> {
   return invoke("files_cancel_drag_exit", { gesture });
+}
+
+/** Mirrors `sshastra_core::files::DragStageId`: one staged drag out (ADR 0008). */
+export type DragStageId = number;
+
+/** A staged drag out: its folder in this run's temp folder and the downloads filling it. */
+export interface StagedDragOut {
+  id: DragStageId;
+  transfers: TransferId[];
+}
+
+/** Downloads remote `paths` (absolute) on `host` into a new staging folder for a later system drag. */
+export function stageDragOut(host: TransferHost, paths: string[]): Promise<StagedDragOut> {
+  return invoke("files_drag_out_stage", { host, paths });
+}
+
+/** Drags the staged files out while the pointer press is held; `true` once a target took a copy. */
+export function dragStagedOut(id: DragStageId): Promise<boolean> {
+  return invoke("files_drag_out_staged", { id });
+}
+
+/** Deletes a staged drag's files. */
+export function discardDragOut(id: DragStageId): Promise<void> {
+  return invoke("files_drag_out_discard", { id });
 }
 
 /** Mirrors `sshastra_core::files::FileKind`. */

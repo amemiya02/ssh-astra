@@ -66,6 +66,7 @@ import { matchFileHistoryShortcut, matchFileClipboardShortcut, matchFilePreviewS
 import type { CommandError } from "@/lib/ipc/connect";
 import type { ArchiveTools, FileEntry, FilePromise, FsCapabilities } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
+import type { TransferHost } from "@/lib/ipc/transfers";
 import { copyTextWithToast } from "@/features/toasts/copyFeedback";
 import { showToast } from "@/features/toasts/toastStore";
 import { privacyModeSetting } from "@/features/workspace/privacy-mode";
@@ -84,7 +85,7 @@ import { FileNameSearch } from "./FileNameSearch";
 import { filesSetting } from "./file-prefs";
 import { recentDirectories, recentDirectoriesSetting } from "./recent-directories";
 import type { FileTerminal } from "./terminalPaths";
-import { useNativeFileDrag } from "./useNativeFileDrag";
+import { useNativeFileDrag, type DragOutSource } from "./useNativeFileDrag";
 import { compressFormats, compressTools, extractTarget, missingTool, type ArchiveTool } from "./archive-formats";
 import {
   childPath,
@@ -156,6 +157,7 @@ export function FileBrowser({
   bookmarkHostId,
   terminal,
   comparePlace,
+  dragOutHost,
 }: {
   store: FileBrowserStore;
   hostName: string;
@@ -166,6 +168,8 @@ export function FileBrowser({
   bookmarkHostId?: HostId;
   terminal?: FileTerminal;
   comparePlace?: ComparePlace;
+  /** The remote Host, for staging a drag out of the Window (ADR 0008). */
+  dragOutHost?: TransferHost;
 }) {
   const { t, i18n } = useTranslation();
   const path = useStore(store, (s) => s.path);
@@ -271,7 +275,7 @@ export function FileBrowser({
         <FileTable key={`table:${path}`} store={store} path={path}
           onOperation={setOperation} onDownload={onDownload} exchange={exchange}
           enableMove={enableMove} onPaste={paste} remoteClipboard={remoteClipboard} capabilities={capabilities} terminal={terminal}
-          comparePlace={comparePlace} />
+          comparePlace={comparePlace} dragOutHost={remote ? dragOutHost : undefined} />
       )}
             </div>
             {previewOpen && <FilePreviewPane store={store} hostName={hostName} />}
@@ -305,8 +309,9 @@ export function FileBrowser({
         nativeDrag.track(event);
       }}
       onDragCancel={() => { nativeDrag.stop(); dragged.current = undefined; }}
-      onDragEnd={({ over }) => {
-        nativeDrag.stop();
+      onDragEnd={(event) => {
+        nativeDrag.finish(event);
+        const { over } = event;
         const source = dragged.current;
         dragged.current = undefined;
         const folder = over?.data.current?.folder as string | undefined;
@@ -530,6 +535,7 @@ function FileTable({
   capabilities,
   terminal,
   comparePlace,
+  dragOutHost,
 }: {
   store: FileBrowserStore;
   path: string;
@@ -542,6 +548,7 @@ function FileTable({
   capabilities: FsCapabilities;
   terminal?: FileTerminal;
   comparePlace?: ComparePlace;
+  dragOutHost?: TransferHost;
 }) {
   const { t, i18n } = useTranslation();
   const shortcuts = useResolvedShortcuts();
@@ -900,6 +907,7 @@ function FileTable({
                             exchange={exchange}
                             dragPaths={paths}
                             filePromise={() => store.getState().filePromise(path, names)}
+                            dragOut={dragOutHost && (() => ({ host: dragOutHost, paths: names.map((name) => childPath(path, name)) }))}
                             paneId={remoteClipboard?.paneId}
                             move={canStartMove ? { directory: path, names } : undefined}
                             cut={cutNames.has(entry.name)}
@@ -1079,6 +1087,7 @@ function FileRow({
   exchange,
   dragPaths,
   filePromise,
+  dragOut,
   onCopy,
   paneId,
   move,
@@ -1115,6 +1124,7 @@ function FileRow({
   exchange?: FileExchange;
   dragPaths?: string[];
   filePromise(): FilePromise | null;
+  dragOut?: () => DragOutSource;
   onCopy?: () => void;
   paneId?: string;
   move?: FileMove;
@@ -1132,7 +1142,7 @@ function FileRow({
   const dir = isDirLike(entry);
   const { setNodeRef: setDragRef, listeners, isDragging } = useDraggable({
     id, disabled: (!dragPaths && !move) || !!nameEditor,
-    data: { side: exchange?.side, paths: dragPaths, move, paneId, filePromise },
+    data: { side: exchange?.side, paths: dragPaths, move, paneId, filePromise, dragOut },
   });
   const { setNodeRef: setDropRef, isOver } = useDroppable({
     id, disabled: !move || !dir || !!nameEditor, data: { folder: entry.name, directory: path, paneId } satisfies FilePanelDropTarget,

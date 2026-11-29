@@ -13,6 +13,7 @@ pub mod hosts;
 pub mod known_hosts;
 pub mod monitor;
 pub mod proxy;
+pub mod run_folder;
 pub mod settings;
 pub mod snippets;
 pub mod ssh;

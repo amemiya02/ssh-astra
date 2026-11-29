@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { useFilePanelDock } from "@/features/shell/file-panel-dock";
 import { TransfersPanel } from "@/features/transfers/TransfersPanel";
+import { DragOutShelf } from "./DragOutShelf";
 import { cn } from "@/lib/utils";
 
 interface FilePanelProps {
@@ -45,6 +46,7 @@ export function FilePanel({ actions, children, footer, tabbed }: FilePanelProps)
         </div>
         <TransfersPanel dock={dock} visible={!collapsed} />
       </div>
+      <DragOutShelf />
       {footer}
     </>
   );

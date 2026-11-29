@@ -1370,7 +1370,16 @@
     "downloadTitle": "Download to…",
     "dragOut": {
       "copied": "Copied {{name}}",
-      "failed": "Could not copy {{name}}. {{error}}"
+      "failed": "Could not copy {{name}}. {{error}}",
+      "stageFailed": "Could not get the files ready to drag out. {{error}}",
+      "title": "Drag out",
+      "downloading_one": "Getting “{{name}}” ready to drag…",
+      "downloading_other": "Getting {{count}} items ready to drag…",
+      "ready_one": "Drag “{{name}}” to the desktop or a folder",
+      "ready_other": "Drag {{count}} items to the desktop or a folder",
+      "downloadFailed": "Some files did not download. Retry them in Transfers.",
+      "discard": "Discard the copy",
+      "dropped": "Copied to where it was dropped"
     },
     "dropHere": "Drop to upload to {{path}}",
     "capabilities": {

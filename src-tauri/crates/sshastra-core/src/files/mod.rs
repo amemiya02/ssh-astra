@@ -10,6 +10,7 @@
 mod archive;
 mod auto_upload;
 mod compare;
+mod drag_staging;
 mod environment;
 mod exclude;
 mod folder_compare;
@@ -36,6 +37,7 @@ pub use auto_upload::{
     WatchEvent, AUTO_UPLOAD_DEBOUNCE,
 };
 pub use compare::{compare, Comparison};
+pub use drag_staging::{DragStageId, DragStaging};
 pub use environment::is_variable_name;
 pub use exclude::{ExcludeRules, DEFAULT_UPLOAD_EXCLUDE};
 pub use folder_compare::{

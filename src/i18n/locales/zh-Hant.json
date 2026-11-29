@@ -1370,7 +1370,16 @@
     "downloadTitle": "下載到…",
     "dragOut": {
       "copied": "已複製 {{name}}",
-      "failed": "無法複製 {{name}}。{{error}}"
+      "failed": "無法複製 {{name}}。{{error}}",
+      "stageFailed": "無法準備要拖出的檔案。{{error}}",
+      "title": "拖出",
+      "downloading_one": "正在準備拖出「{{name}}」…",
+      "downloading_other": "正在準備拖出 {{count}} 個項目…",
+      "ready_one": "把「{{name}}」拖到桌面或資料夾",
+      "ready_other": "把 {{count}} 個項目拖到桌面或資料夾",
+      "downloadFailed": "部分檔案沒有下載成功，可在傳輸列表中重試。",
+      "discard": "捨棄副本",
+      "dropped": "已複製到放下的位置"
     },
     "dropHere": "放開以上傳至 {{path}}",
     "capabilities": {
