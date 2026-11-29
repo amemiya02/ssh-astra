@@ -212,6 +212,10 @@ _Avoid_: SCP mode, fallback mode
 A list of how a folder on this computer and a folder on a Host differ, entry by entry: only on one side, a different size or modification time, a file on one side and a folder on the other, or the same. Contents are not read. Entries the transfer exclude patterns match are left out.
 _Avoid_: Diff, folder sync
 
+**Sync (of a Folder comparison)**:
+Copying the checked entries of a Folder comparison one way (upload or download) or both ways, where the newer file wins, as one batch of transfers. Deleting what is only on the destination is off unless asked for and confirmed. A file on one side and a folder on the other is never synced.
+_Avoid_: Mirror, backup
+
 **Port forward**:
 A saved rule on a Host that tunnels traffic through its Connection. The available kinds are local, remote, SOCKS5, and HTTP CONNECT. A rule marked "start when connected" (auto-start) runs whenever its Host connects. Its listening port may be an automatic port (saved as 0): this computer, or the server for a remote rule, chooses one each time it starts. An on-demand rule (not remote) listens with no Connection ("waiting") and connects when a program arrives, letting the Connection go once idle; its auto-start means it starts when the app opens.
 _Avoid_: Tunnel, port mapping

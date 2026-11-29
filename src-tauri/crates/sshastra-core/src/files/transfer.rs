@@ -460,6 +460,9 @@ pub struct TransferQueue {
     /// The batch this handle's enqueues join ([`Self::batch`]); `None`: each
     /// enqueue is a batch of its own.
     batch: Option<u64>,
+    /// The answer this handle's transfers give every conflict
+    /// ([`Self::batch_answering`]).
+    standing: Option<ConflictAction>,
 }
 
 struct Inner {
@@ -515,6 +518,8 @@ struct Entry {
     job: Job,
     /// The batch it was queued in ([`TransferQueue::batch`]).
     batch: u64,
+    /// [`TransferQueue::batch_answering`]'s answer to every conflict.
+    standing: Option<ConflictAction>,
     /// Files (relative paths) finished in earlier attempts; a retry skips them.
     done: HashSet<String>,
     completed_bytes: u64,
@@ -723,6 +728,7 @@ impl TransferQueue {
                 after_queue: Mutex::new(None),
             }),
             batch: None,
+            standing: None,
         }
     }
 
@@ -735,6 +741,18 @@ impl TransferQueue {
         Self {
             inner: Arc::clone(&self.inner),
             batch: Some(st.next_batch),
+            standing: None,
+        }
+    }
+
+    /// A new batch ([`Self::batch`]) whose transfers settle every conflict
+    /// with `action`, before [`TransferSettings::conflict_answer`] and
+    /// without asking: a sync, whose user already chose what wins. Through
+    /// an elevated session an overwrite is still asked about.
+    pub fn batch_answering(&self, action: ConflictAction) -> Self {
+        Self {
+            standing: Some(action),
+            ..self.batch()
         }
     }
 
@@ -1216,6 +1234,7 @@ impl TransferQueue {
                 },
                 job,
                 batch,
+                standing: self.standing,
                 done: HashSet::new(),
                 completed_bytes: 0,
                 active: HashMap::new(),
@@ -1891,8 +1910,10 @@ impl Inner {
                         ConflictAction::Overwrite | ConflictAction::OverwriteIfNewer
                     )
             };
-            st.conflict_default
+            entry
+                .standing
                 .filter(may_stand)
+                .or(st.conflict_default.filter(may_stand))
                 .or_else(|| st.answer_all.get(&entry.batch).copied().filter(may_stand))
         };
         if let Some(action) = standing() {

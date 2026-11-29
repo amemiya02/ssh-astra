@@ -1064,6 +1064,41 @@
       "columns": {
         "difference": "差异",
         "path": "路径"
+      },
+      "sync": {
+        "direction": "同步方向",
+        "directions": {
+          "upload": "上传到 {{host}}",
+          "download": "下载到这台电脑",
+          "newer": "双向，较新的为准"
+        },
+        "deleteRemote": "删除仅在 {{host}} 上的条目",
+        "deleteLocal": "删除仅在这台电脑上的条目",
+        "run_one": "同步 {{count, number}} 个条目",
+        "run_other": "同步 {{count, number}} 个条目",
+        "checkAll": "勾选显示的全部条目",
+        "notSyncable": {
+          "kind": "一侧是文件、另一侧是文件夹的条目不会同步。",
+          "same": "两侧已相同。"
+        },
+        "confirmRemote_one": "删除 {{host}} 上的 {{count, number}} 个条目？",
+        "confirmRemote_other": "删除 {{host}} 上的 {{count, number}} 个条目？",
+        "confirmLocal_one": "删除这台电脑上的 {{count, number}} 个条目？",
+        "confirmLocal_other": "删除这台电脑上的 {{count, number}} 个条目？",
+        "confirmDescription_one": "文件夹会连同其中的全部内容一起删除，无法撤销。之后复制 {{count, number}} 个条目。",
+        "confirmDescription_other": "文件夹会连同其中的全部内容一起删除，无法撤销。之后复制 {{count, number}} 个条目。",
+        "confirm_one": "删除 {{count, number}} 个并同步",
+        "confirm_other": "删除 {{count, number}} 个并同步",
+        "syncing": "正在同步…",
+        "failed": "无法开始同步：{{error}}",
+        "queued_one": "已加入 {{count, number}} 个传输",
+        "queued_other": "已加入 {{count, number}} 个传输",
+        "removed_one": "已删除 {{count, number}} 个",
+        "removed_other": "已删除 {{count, number}} 个",
+        "left_one": "{{count, number}} 个保持不变",
+        "left_other": "{{count, number}} 个保持不变",
+        "notRemoved_one": "{{count, number}} 个无法删除",
+        "notRemoved_other": "{{count, number}} 个无法删除"
       }
     },
     "preview": {

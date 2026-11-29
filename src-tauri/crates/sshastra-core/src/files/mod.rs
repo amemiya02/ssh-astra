@@ -12,6 +12,7 @@ mod compare;
 mod environment;
 mod exclude;
 mod folder_compare;
+mod folder_sync;
 mod limited;
 mod live;
 mod local;
@@ -29,6 +30,10 @@ pub use environment::is_variable_name;
 pub use exclude::{ExcludeRules, DEFAULT_UPLOAD_EXCLUDE};
 pub use folder_compare::{
     compare_folders, compare_listings, Difference, FolderComparison, FolderEntry, ListingComparison,
+};
+pub use folder_sync::{
+    plan_sync, queue_planned, remove_planned, sync_folders, LeftEntry, SyncDirection, SyncFailure,
+    SyncLeft, SyncPlan, SyncReport,
 };
 pub use limited::LimitedFs;
 pub use live::LiveHostFs;
@@ -57,7 +62,7 @@ use crate::ssh::BoxFuture;
 /// What a path is. A symlink is reported as such by [`RemoteFs::list_dir`]
 /// (with its target's kind in [`FileEntry::link_target`]); [`RemoteFs::stat`]
 /// follows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FileKind {
     File,
@@ -68,7 +73,7 @@ pub enum FileKind {
 }
 
 /// A path's metadata.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileStat {
     pub kind: FileKind,

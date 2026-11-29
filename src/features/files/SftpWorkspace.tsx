@@ -18,7 +18,7 @@ import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from
 import * as edit from "@/lib/ipc/edit";
 import * as files from "@/lib/ipc/files";
 import { isTemporaryHost, type Host, type HostId } from "@/lib/ipc/hosts";
-import { transferHost } from "@/lib/ipc/transfers";
+import { syncFolders, transferHost } from "@/lib/ipc/transfers";
 import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { EditQuestionDialog } from "./EditQuestionDialog";
@@ -170,6 +170,7 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, linked =
       remotePath: remoteFolder,
       hostName,
       compare: (signal, onProgress) => remote.getState().compareFolders(localFolder, remoteFolder, signal, onProgress),
+      sync: (entries, direction, deletes) => syncFolders(transferHost(host), localFolder, remoteFolder, entries, direction, deletes),
     });
   } : undefined;
   const copyLocal = remoteReady && localReady ? (paths: string[]) => upload(paths.map(nativePath)) : undefined;
