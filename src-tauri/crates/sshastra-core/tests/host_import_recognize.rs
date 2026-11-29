@@ -39,6 +39,7 @@ fn sample(format: ImportFormat) -> Sample {
             ),
         ]),
         ImportFormat::Windterm => Sample::File(include_bytes!("fixtures/windterm-user.sessions")),
+        ImportFormat::Electerm => Sample::File(include_bytes!("fixtures/electerm-bookmarks.json")),
         ImportFormat::Finalshell => Sample::Folder(&[
             (
                 "Work/folder.json",
@@ -100,6 +101,14 @@ fn recognizes_a_single_mobaxterm_session_export() {
 }
 
 #[test]
+fn recognizes_an_empty_electerm_export() {
+    assert_eq!(
+        recognize_file(b"{\"bookmarkGroups\": [], \"bookmarks\": []}"),
+        Some(ImportFormat::Electerm)
+    );
+}
+
+#[test]
 fn recognizes_a_utf16_csv() {
     let mut bytes = vec![0xff, 0xfe];
     for unit in "Name,Address,Username\nweb,web.example.test,ops\n".encode_utf16() {
@@ -119,6 +128,8 @@ fn does_not_recognize_other_content() {
         b"[Settings]\nFont=Consolas\n",
         b"[]",
         b"[{\"name\": \"web\", \"host\": \"web.example.test\"}]",
+        b"{\"bookmarks\": \"none\"}",
+        b"{\"bookmarks\": [{\"name\": \"web\"}]}",
         &[0x00, 0x01, 0x02, 0xff, 0x00],
     ] {
         assert_eq!(recognize_file(bytes), None, "{:?}", String::from_utf8_lossy(bytes));

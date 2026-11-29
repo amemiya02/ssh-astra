@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use sshastra_core::agent::{AgentPermission, OpenTerminal, TerminalOrigin};
 use sshastra_core::host_import::{
-    decode_text, parse_csv, parse_finalshell, parse_mobaxterm, parse_putty, parse_securecrt,
-    parse_windterm, parse_xshell, recognize_file, recognize_folder, ImportFormat, ImportIssue,
-    ImportProblem, ParsedConfig,
+    decode_text, parse_csv, parse_electerm, parse_finalshell, parse_mobaxterm, parse_putty,
+    parse_securecrt, parse_windterm, parse_xshell, recognize_file, recognize_folder, ImportFormat,
+    ImportIssue, ImportProblem, ParsedConfig,
 };
 use sshastra_core::hosts::{
     Bookmark, Group, GroupDefaults, GroupId, Host, HostDraft, HostId, HostStore, HostTagChange,
@@ -457,6 +457,7 @@ pub enum HostImportSource {
     Securecrt { path: PathBuf },
     Windterm { path: PathBuf },
     Finalshell { path: PathBuf },
+    Electerm { path: PathBuf },
 }
 
 /// A parsed import source waiting for the user's choices.
@@ -627,6 +628,9 @@ fn read_import_source(source: HostImportSource) -> std::io::Result<ParsedConfig>
         }
         HostImportSource::Finalshell { path } => {
             read_import_folder(&path, SessionFolderSource::Finalshell)
+        }
+        HostImportSource::Electerm { path } => {
+            std::fs::read(path).map(|bytes| parse_electerm(&bytes, &local_username()))
         }
     }
 }
@@ -936,6 +940,31 @@ mod source_import_tests {
         assert_eq!(parsed.hosts[0].name, "Web");
         assert_eq!(parsed.hosts[0].group_path, ["Work", "Web"]);
         assert!(!format!("{parsed:?}").contains("WINDTERM_TEST_SECRET"));
+    }
+
+    #[test]
+    fn electerm_source_reads_its_bookmarks_export() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("bookmarks-2026-11-29-10-00-00.json");
+        fs::write(
+            &path,
+            r#"{"bookmarkGroups":[{"id":"g1","title":"Work","bookmarkIds":["b1"],"bookmarkGroupIds":[]}],"bookmarks":[{"id":"b1","type":"ssh","title":"Web","host":"web.example.test","username":"ops","password":"ELECTERM_TEST_SECRET"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            recognize_source(&path).unwrap(),
+            RecognizedSource {
+                folder: false,
+                format: Some(ImportFormat::Electerm),
+            }
+        );
+        let source =
+            serde_json::from_value(serde_json::json!({ "kind": "electerm", "path": path }))
+                .unwrap();
+        let parsed = read_import_source(source).unwrap();
+        assert_eq!(parsed.hosts[0].name, "Web");
+        assert_eq!(parsed.hosts[0].group_path, ["Work"]);
+        assert!(!format!("{parsed:?}").contains("ELECTERM_TEST_SECRET"));
     }
 }
 

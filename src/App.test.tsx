@@ -263,6 +263,18 @@ function importPreview(kind: string | undefined) {
       })],
       issues: [{ entry: "Office desktop", dropped: true, problem: { kind: "finalshellUnsupportedSession" } }],
     };
+    case "electerm": return {
+      id: 18,
+      hosts: [importCandidate(0, "Gateway", {
+        groupPath: ["Work"],
+        issues: [
+          ...credentials("Gateway", "electermCredentials"),
+          { entry: "Gateway", dropped: false, problem: { kind: "electermUnsupportedTunnel" } },
+          { entry: "Gateway", dropped: false, problem: { kind: "electermUnsupportedSettings", settings: "connectionHoppings, proxy" } },
+        ],
+      })],
+      issues: [{ entry: "Switch", dropped: true, problem: { kind: "electermUnsupportedSession" } }],
+    };
     case "putty": return {
       id: 15, hosts: [importCandidate(0, "Staging server", { issues: credentials("Staging server", "puttyCredentials") })], issues: [],
     };
@@ -276,6 +288,7 @@ function importPreview(kind: string | undefined) {
 function recognizedSource(path: string) {
   const folder = path.endsWith(" Sessions");
   const format = path.endsWith(".csv") ? "csv" : path.endsWith(".reg") ? "putty" : path.endsWith(".sessions") ? "windterm"
+    : path.endsWith("bookmarks.json") ? "electerm"
     : path === "/fixtures/Xshell Sessions" ? "xshell" : path === "/fixtures/SecureCRT Sessions" ? "securecrt"
     : path === "/fixtures/FinalShell Sessions" ? "finalshell" : null;
   return { folder, format };
@@ -2851,6 +2864,22 @@ it("previews a recognized WindTerm session file with what it could not import", 
   expect(dialog()?.textContent).toContain("This WindTerm session uses a protocol other than SSH.");
   await act(async () => dialogButton("Import").click());
   expect(invoke).toHaveBeenCalledWith("hosts_import_commit", { id: 16, choices: { selected: [0], clash: "skip" } });
+  await dismissImportToast();
+});
+
+it("previews a recognized electerm bookmarks export with what it could not import", async () => {
+  await openImportPicker();
+  importPath = "/fixtures/bookmarks.json";
+  await act(async () => dialogButton("Choose a file…").click());
+  expect(invoke).toHaveBeenCalledWith("hosts_import_preview", { source: { kind: "electerm", path: importPath } });
+  expect(dialog()?.textContent).toContain("Import from electerm");
+  expect(dialog()?.textContent).toContain("Gateway");
+  expect(dialog()?.textContent).toContain("Saved credentials were omitted.");
+  expect(dialog()?.textContent).toContain("Some SSH tunnels of this bookmark could not be imported");
+  expect(dialog()?.textContent).toContain("electerm settings omitted: connectionHoppings, proxy.");
+  expect(dialog()?.textContent).toContain("This electerm bookmark is not an SSH connection.");
+  await act(async () => dialogButton("Import").click());
+  expect(invoke).toHaveBeenCalledWith("hosts_import_commit", { id: 18, choices: { selected: [0], clash: "skip" } });
   await dismissImportToast();
 });
 
