@@ -23,6 +23,8 @@
 //! - [`REPORT_CWD`] asks any POSIX-ish shell for one report, for shells the
 //!   injection does not cover (the File panel's "sync" button).
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 /// The random value a Terminal's hook prints in its markers (see the module
@@ -220,6 +222,11 @@ impl ShellOutput {
         self.held.is_some()
     }
 
+    /// Whether the start of a possible marker waits for its end.
+    pub fn is_holding_back(&self) -> bool {
+        !self.carry.is_empty()
+    }
+
     /// Takes the next ready (or unsupported) marker as the hook's, showing
     /// everything: for output replayed from the marker on, in a shell whose
     /// hook was typed in before (a Durable Terminal the app attaches to
@@ -254,7 +261,11 @@ impl ShellOutput {
         let carried = std::mem::take(&mut self.carry);
         // Indices into `input`: the held back start of a sequence, then `bytes`.
         let offset = carried.len();
-        let input = [carried.as_slice(), bytes].concat();
+        let input: Cow<[u8]> = if carried.is_empty() {
+            Cow::Borrowed(bytes)
+        } else {
+            Cow::Owned([carried.as_slice(), bytes].concat())
+        };
         let mut out = Vec::with_capacity(input.len());
         let mut copied = 0;
         let mut shown_from = None;

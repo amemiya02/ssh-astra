@@ -1422,10 +1422,12 @@ impl Runner {
     }
 
     /// Notes that the screen so far came from the raw output before
-    /// `self.raw`, unless output is held back for the hook's ready marker.
+    /// `self.raw`, unless output is held back: for the hook's ready marker,
+    /// or the start of a marker (a restart going on from there would show
+    /// the rest of it, check value and all, as text).
     fn record_offset(&self, output: &ShellOutput) {
         if let Some(table) = &self.offsets {
-            if !output.is_hiding() {
+            if !output.is_hiding() && !output.is_holding_back() {
                 table.record(self.raw, output.is_integrated());
             }
         }

@@ -385,8 +385,11 @@ fn a_checked_marker_cut_anywhere_keeps_its_check_off_the_screen() {
 fn only_an_unfinished_marker_is_held_back() {
     let (mut out, _) = checked();
     assert_eq!(out.feed(b"\x1b]0;title").output, b"\x1b]0;title");
+    assert!(!out.is_holding_back());
     assert_eq!(out.feed(b"\x07$ \x1b]69").output, b"\x07$ ");
+    assert!(out.is_holding_back());
     assert_eq!(out.feed(b"73;input\x07").output, marker("input"));
+    assert!(!out.is_holding_back());
 }
 
 #[test]
