@@ -162,6 +162,42 @@ async fn detects_debian_once_per_saved_host_until_explicit_redetection() {
     assert_eq!(sshd.command_sessions(), before + 2);
 }
 
+#[tokio::test]
+async fn a_host_that_takes_its_user_and_port_from_its_group_connects() {
+    use sshastra_core::hosts::{GroupDefaults, HostDraft, HostStore};
+
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HostStore::open(dir.path().join("hosts.json")).unwrap();
+    let group = store.create_group("Docker", None).unwrap();
+    store
+        .set_group_defaults(
+            &group.id,
+            GroupDefaults {
+                user: Some(sshd.user.into()),
+                port: Some(sshd.port),
+                ..GroupDefaults::default()
+            },
+        )
+        .unwrap();
+    let mut draft: HostDraft =
+        serde_json::from_value(serde_json::to_value(host(&sshd)).unwrap()).unwrap();
+    draft.user = String::new();
+    draft.port = 0;
+    let saved = store.create(draft, Some(group.id)).unwrap();
+
+    let hops = store.jump_chain(&saved.id).unwrap();
+    let manager = ConnectionManager::new(KnownHosts::new(dir.path().join("known_hosts")));
+    let connection = manager
+        .connect(&hops[0], ScriptedPrompter::trusting(&sshd))
+        .await
+        .unwrap();
+    let output = connection.exec("whoami", EXEC).await.unwrap();
+    assert_eq!(output.stdout, format!("{}\n", sshd.user).into_bytes());
+}
+
 fn host(sshd: &Sshd) -> Host {
     host_at(&sshd.host, sshd.port, sshd.user)
 }

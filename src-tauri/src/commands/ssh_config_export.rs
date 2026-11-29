@@ -361,7 +361,7 @@ pub fn ssh_config_export_enable(
         hosts.with(|store| {
             hosts
                 .open_ssh()
-                .enable(window.label(), approval, store.list(), settings)
+                .enable(window.label(), approval, &store.resolved_hosts(), settings)
         })
     })?;
     let hosts = hosts.inner().clone();

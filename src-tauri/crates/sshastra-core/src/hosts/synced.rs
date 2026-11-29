@@ -49,6 +49,15 @@ impl HostStore {
                 }
             }
         }
+        let mut groups = groups;
+        // A Group default naming a Host that is gone (deleted elsewhere) is dropped.
+        for group in &mut groups {
+            if let Some(jump) = &group.defaults.jump_host {
+                if !hosts.iter().any(|host| &host.id == jump) {
+                    group.defaults.jump_host = None;
+                }
+            }
+        }
         let library = Library { groups, hosts };
         validate(&library)?;
         self.save(library)
@@ -75,7 +84,7 @@ fn validate(library: &Library) -> Result<(), HostStoreError> {
     }
     for host in &library.hosts {
         library.check_group(host.group_id.as_ref())?;
-        chain(&library.hosts, &host.id)?;
+        chain(library, &host.id)?;
     }
     Ok(())
 }

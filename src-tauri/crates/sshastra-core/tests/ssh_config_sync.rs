@@ -256,3 +256,63 @@ fn config_provenance_stays_in_the_local_host_library() {
         .iter()
         .all(|host| host.open_ssh_source.is_none()));
 }
+
+#[test]
+fn a_linked_host_keeps_leaving_its_user_to_its_group_until_the_config_changes_it() {
+    use sshastra_core::hosts::GroupDefaults;
+
+    let home = tempfile::tempdir().unwrap();
+    let ssh = home.path().join(".ssh");
+    fs::create_dir(&ssh).unwrap();
+    let source = ssh.join("config");
+    let read = || {
+        read_user_config(
+            home.path(),
+            &ParseContext {
+                local_user: "tester".into(),
+            },
+        )
+        .unwrap()
+    };
+    fs::write(
+        &source,
+        "Host linked\n HostName old.example.net\n User alice\n",
+    )
+    .unwrap();
+    let mut store = HostStore::open(home.path().join("hosts.json")).unwrap();
+    store.import_open_ssh(read()).unwrap();
+    let linked = store.list()[0].clone();
+    let group = store.create_group("Ops", None).unwrap();
+    store
+        .set_group_defaults(
+            &group.id,
+            GroupDefaults {
+                user: Some("ops".into()),
+                ..GroupDefaults::default()
+            },
+        )
+        .unwrap();
+    store.move_host(&linked.id, Some(group.id), 0).unwrap();
+    let mut draft: HostDraft =
+        serde_json::from_value(serde_json::to_value(&linked).unwrap()).unwrap();
+    draft.user = String::new();
+    store.upsert(Some(linked.id.clone()), draft).unwrap();
+
+    fs::write(
+        &source,
+        "Host linked\n HostName new.example.net\n User alice\n",
+    )
+    .unwrap();
+    store.sync_open_ssh(&read()).unwrap();
+    let resolved = store.resolve(&linked.id).unwrap().host;
+    assert_eq!(resolved.address, "new.example.net");
+    assert_eq!(resolved.user, "ops");
+
+    fs::write(
+        &source,
+        "Host linked\n HostName new.example.net\n User bob\n",
+    )
+    .unwrap();
+    store.sync_open_ssh(&read()).unwrap();
+    assert_eq!(store.resolve(&linked.id).unwrap().host.user, "bob");
+}

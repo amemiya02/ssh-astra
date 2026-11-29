@@ -479,6 +479,10 @@ Selecting a single word faintly washes its other whole-word copies on the screen
 - **States:** `accent` on hover, `selected` when selected; search matches are bolded in foreground.
 - **Sorting:** The header's sort menu offers manual order, name, address and last connected. Only manual order supports drag and drop, and search results keep dragging disabled.
 
+### Inherited values
+
+In the Host editor and the Group defaults dialog, a field a Group fills in shows the Group's value as its placeholder and a muted `text-xs` line under it, "From Group “Name”: value". Once the field holds its own value, the line says it replaces the Group's, with a link-style "Use Group value" button that clears the field.
+
 ### Tag filters
 
 The Host list and Home put a horizontally scrolling strip of Tag buttons below search when saved Hosts have Tags. The 24px buttons use the `muted` fill, a border, 6px corners and `text-xs`. The active button uses `selected` fill and exposes its pressed state to assistive technologies. All Tags clears the filter. A selected Tag narrows the results alongside the search, opens matching Groups in the Host list and leaves dragging disabled. Home shows Recent again when the filter and search are cleared.

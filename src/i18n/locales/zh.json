@@ -535,6 +535,21 @@
       "cleared": "已从 {{host}} 删除 {{dir}}。",
       "failed": "无法在 Host 上查看：{{message}}",
       "clearFailed": "无法清除应用文件：{{message}}"
+    },
+    "inherited": {
+      "from": "来自分组“{{group}}”",
+      "fromValue": "来自分组“{{group}}”：{{value}}",
+      "overrides": "替代分组“{{group}}”的值",
+      "reset": "改用分组的值"
+    },
+    "groupDefaults": {
+      "action": "分组默认值…",
+      "title": "“{{name}}”的默认值",
+      "description": "此分组及其子分组中的主机，留空的字段使用这里的值。这里留空的字段交给外层分组或全局设置。",
+      "noJumpHost": "此分组不设置",
+      "terminalScheme": "此分组不设置",
+      "proxyHint": "代理只在主机是第一跳时生效。",
+      "saveFailed": "无法保存分组默认值：{{message}}"
     }
   },
   "sftp": {

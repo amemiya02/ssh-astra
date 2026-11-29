@@ -535,6 +535,21 @@
       "cleared": "已從 {{host}} 刪除 {{dir}}。",
       "failed": "無法在 Host 上查看：{{message}}",
       "clearFailed": "無法清除應用程式檔案：{{message}}"
+    },
+    "inherited": {
+      "from": "來自群組「{{group}}」",
+      "fromValue": "來自群組「{{group}}」：{{value}}",
+      "overrides": "取代群組「{{group}}」的值",
+      "reset": "改用群組的值"
+    },
+    "groupDefaults": {
+      "action": "群組預設值…",
+      "title": "「{{name}}」的預設值",
+      "description": "此群組及其子群組中的主機，留空的欄位使用這裡的值。這裡留空的欄位交給外層群組或全域設定。",
+      "noJumpHost": "此群組不設定",
+      "terminalScheme": "此群組不設定",
+      "proxyHint": "代理只在主機是第一跳時生效。",
+      "saveFailed": "無法儲存群組預設值：{{message}}"
     }
   },
   "sftp": {

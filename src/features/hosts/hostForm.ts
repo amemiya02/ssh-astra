@@ -1,5 +1,5 @@
 import { parseProxyForm, proxyFormFrom, type ProxyField, type ProxyFormValues } from "@/features/connect/proxy-form";
-import type { AgentPermission, Host, HostAuth, HostDraft, HostIcon, InTerminalDownloads, TerminalBackspace, TerminalCharset } from "@/lib/ipc/hosts";
+import type { AgentPermission, Host, HostAuth, HostDefaultField, HostDraft, HostIcon, InTerminalDownloads, TerminalBackspace, TerminalCharset } from "@/lib/ipc/hosts";
 import type { AnsiHue } from "@/theme/monogram-ink";
 import { isTerminalColorScheme, type ImportedTerminalScheme, type TerminalColorScheme } from "@/theme/terminal-themes";
 
@@ -57,7 +57,7 @@ export type HostFormResult =
 export const emptyHostForm: HostFormValues = {
   name: "",
   address: "",
-  port: "22",
+  port: "",
   user: "",
   tags: [],
   jumpHost: "",
@@ -74,16 +74,21 @@ export const emptyHostForm: HostFormValues = {
   terminalBackspace: "del",
 };
 
+/**
+ * The form for editing `host`. What it takes from its Groups (`host.inherited`) is left blank,
+ * so saving keeps it inherited.
+ */
 export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTerminalScheme[] = []): HostFormValues {
+  const inherits = (field: HostDefaultField) => host.inherited?.[field] !== undefined;
   const form: HostFormValues = {
     name: host.name,
     address: host.address,
-    port: String(host.port),
-    user: host.user,
-    tags: host.tags ?? [],
+    port: inherits("port") ? "" : String(host.port),
+    user: inherits("user") ? "" : host.user,
+    tags: inherits("tags") ? [] : host.tags ?? [],
     icon: host.icon,
     color: host.color,
-    jumpHost: host.jumpHost ?? "",
+    jumpHost: inherits("jumpHost") ? "" : host.jumpHost ?? "",
     authType: host.auth.type,
     identityFile: host.auth.type === "key" ? host.auth.identityFile : "",
     identitiesOnly: host.identitiesOnly ?? false,
@@ -96,30 +101,39 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
     terminalCharset: host.terminalCharset ?? emptyHostForm.terminalCharset,
     terminalBackspace: host.terminalBackspace ?? emptyHostForm.terminalBackspace,
   };
-  if (host.proxy) form.proxy = proxyFormFrom(host.proxy);
-  if (isTerminalColorScheme(host.terminalScheme, importedSchemes)) form.terminalScheme = host.terminalScheme;
+  if (host.proxy && !inherits("proxy")) form.proxy = proxyFormFrom(host.proxy);
+  if (!inherits("terminalScheme") && isTerminalColorScheme(host.terminalScheme, importedSchemes)) {
+    form.terminalScheme = host.terminalScheme;
+  }
   if (host.defaultDirectory) form.defaultDirectory = host.defaultDirectory;
-  if (host.keepaliveSeconds !== undefined) form.keepaliveSeconds = String(host.keepaliveSeconds);
+  if (host.keepaliveSeconds !== undefined && !inherits("keepaliveSeconds")) form.keepaliveSeconds = String(host.keepaliveSeconds);
   if (host.postLoginCommand) form.postLoginCommand = host.postLoginCommand;
   return form;
 }
 
-/** Validates the form. The backend checks Jump host loops. */
-export function parseHostForm(values: HostFormValues, purpose: "save" | "test" = "save"): HostFormResult {
+/**
+ * Validates the form. A blank port is left to the Host's Groups (else 22), and so is a blank
+ * user when `inherits.user` says a Group gives one. The backend checks Jump host loops.
+ */
+export function parseHostForm(
+  values: HostFormValues,
+  purpose: "save" | "test" = "save",
+  inherits: { user?: boolean } = {},
+): HostFormResult {
   const errors: HostFormErrors = {};
   const name = values.name.trim();
   const address = values.address.trim();
   const user = values.user.trim();
-  const portText = values.port.trim() || "22";
+  const portText = values.port.trim();
   const identityFile = values.identityFile.trim();
   const keepaliveText = values.keepaliveSeconds?.trim() ?? "";
   const keepaliveSeconds = Number(keepaliveText);
 
   if (purpose === "save" && !name) errors.name = "required";
   if (!address) errors.address = "required";
-  if (!user) errors.user = "required";
+  if (!user && !inherits.user) errors.user = "required";
   const port = /^\d+$/.test(portText) ? Number(portText) : NaN;
-  if (!(port >= 1 && port <= 65535)) errors.port = "port";
+  if (portText && !(port >= 1 && port <= 65535)) errors.port = "port";
   if (values.authType === "key" && !identityFile) errors.identityFile = "required";
   if (keepaliveText && (!/^\d+$/.test(keepaliveText) || keepaliveSeconds > 0xffff_ffff)) {
     errors.keepaliveSeconds = "keepaliveSeconds";
@@ -131,7 +145,7 @@ export function parseHostForm(values: HostFormValues, purpose: "save" | "test" =
   const jumpHost = values.jumpHost || null;
   const auth: HostAuth = values.authType === "key" ? { type: "key", identityFile } : { type: values.authType };
   const draft: HostDraft = {
-    name: name || address, address, port, user, auth, jumpHost,
+    name: name || address, address, ...(portText ? { port } : {}), user, auth, jumpHost,
     identitiesOnly: values.identitiesOnly,
     forwardAgent: values.forwardAgent,
     allowLegacyAlgorithms: values.allowLegacyAlgorithms,

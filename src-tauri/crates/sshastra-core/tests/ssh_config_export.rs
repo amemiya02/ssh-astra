@@ -357,3 +357,50 @@ fn an_equivalent_global_include_counts_when_the_fragment_does_not_exist() {
     assert!(ssh.join("ssh-astra.conf").exists());
     assert_eq!(fs::read_to_string(ssh.join("config")).unwrap(), config);
 }
+
+#[test]
+fn a_host_writes_the_user_port_and_jump_host_it_takes_from_its_group() {
+    use sshastra_core::hosts::GroupDefaults;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut hosts = HostStore::open(dir.path().join("hosts.json")).unwrap();
+    let edge = hosts.upsert(None, host("Edge", "192.0.2.1")).unwrap();
+    let group = hosts.create_group("Behind edge", None).unwrap();
+    hosts
+        .set_group_defaults(
+            &group.id,
+            GroupDefaults {
+                user: Some("ops".into()),
+                port: Some(2200),
+                jump_host: Some(edge.id),
+                keepalive_seconds: Some(5),
+                ..GroupDefaults::default()
+            },
+        )
+        .unwrap();
+    let mut app = host("App", "192.0.2.3");
+    app.user = String::new();
+    app.port = 0;
+    hosts.create(app, Some(group.id)).unwrap();
+
+    let fragment = generate(
+        &hosts.resolved_hosts(),
+        &Default::default(),
+        &ConnectionSettings::default(),
+    );
+    assert!(fragment.report.issues.is_empty(), "{:?}", fragment.report);
+    let path = dir.path().join("generated.conf");
+    fs::write(&path, fragment.text).unwrap();
+    let output = ssh_config(&path, "app");
+    for expected in [
+        "port 2200",
+        "user ops",
+        "proxyjump edge",
+        "serveraliveinterval 5",
+    ] {
+        assert!(
+            output.lines().any(|line| line == expected),
+            "missing {expected} in {output}"
+        );
+    }
+}

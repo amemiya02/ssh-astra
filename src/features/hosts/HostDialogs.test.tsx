@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
 import { startI18n } from "@/i18n";
-import type { Host } from "@/lib/ipc/hosts";
+import type { Group, Host } from "@/lib/ipc/hosts";
 import { HostFormDialogContent } from "./HostDialogs";
 
 type EditorProps = ComponentProps<typeof HostFormDialogContent>;
@@ -166,7 +166,7 @@ describe("Host editor", () => {
 
     expect(testConnection).toHaveBeenCalledWith(expect.objectContaining({
       address: "staging.local", auth: { type: "password" },
-    }), "prod", expect.any(Function));
+    }), "prod", expect.any(Function), null);
     expect(save).not.toHaveBeenCalled();
     expect([...document.querySelectorAll('[role="status"]')].map((status) => status.textContent)).toContain("Testing connection…");
     expect(button("Test connection").disabled).toBe(true);
@@ -469,5 +469,49 @@ describe("Host editor", () => {
       allowLegacyAlgorithms: false,
       openOnStartup: false,
     }, "prod");
+  });
+});
+
+describe("Host editor in a Group with defaults", () => {
+  const groups: Group[] = [{ id: "g-prod", name: "Servers", parentId: null, defaults: { user: "ops", port: 2200 } }];
+  const inGroup: Host = { ...host, groupId: "g-prod", user: "ops", port: 2200, inherited: { user: "g-prod", port: "g-prod" } };
+
+  it("shows where an inherited value comes from and saves it as still inherited", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(inGroup);
+    await renderEditor({ host: inGroup, groups, save });
+
+    expect((field("User") as HTMLInputElement).value).toBe("");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("From Group “Servers”: ops");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("From Group “Servers”: 2200");
+    await act(async () => button("Save").click());
+
+    expect(save.mock.calls[0]![0]).toMatchObject({ user: "" });
+    expect("port" in save.mock.calls[0]![0]).toBe(false);
+  });
+
+  it("puts a value the Host sets back to the Group's with one click", async () => {
+    await renderEditor({ host: { ...host, groupId: "g-prod", user: "root" }, groups });
+
+    const user = field("User") as HTMLInputElement;
+    expect(user.value).toBe("root");
+    act(() => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((item) => item.textContent === "Use Group value" && item.getAttribute("aria-describedby")?.includes("user"))!
+      .click());
+    expect(user.value).toBe("");
+  });
+
+  it("needs a user only when no Group gives one", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ host: undefined, groups, groupId: "g-prod", save });
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const [label, value] of [["Name", "new"], ["Address", "new.local"]] as const) {
+      act(() => {
+        const input = field(label);
+        setValue.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await act(async () => button("Save").click());
+    expect(save.mock.calls[0]![0]).toMatchObject({ name: "new", user: "" });
   });
 });

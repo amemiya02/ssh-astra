@@ -300,7 +300,7 @@ fn a_version_4_file_is_migrated_with_no_default_directories() {
     store.upsert(None, draft("new")).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 25);
+    assert_eq!(json["version"], 26);
 }
 
 #[test]
@@ -458,14 +458,6 @@ fn incomplete_hosts_are_rejected_and_not_saved() {
             address: "".into(),
             ..draft("x")
         },
-        HostDraft {
-            user: "".into(),
-            ..draft("x")
-        },
-        HostDraft {
-            port: 0,
-            ..draft("x")
-        },
     ] {
         assert!(matches!(
             store.upsert(None, bad),
@@ -476,6 +468,25 @@ fn incomplete_hosts_are_rejected_and_not_saved() {
 }
 
 #[test]
+fn a_host_may_leave_its_user_and_port_to_its_groups() {
+    let (_dir, path) = store_path();
+    let mut store = HostStore::open(&path).unwrap();
+    let saved = store
+        .upsert(
+            None,
+            HostDraft {
+                user: " ".into(),
+                port: 0,
+                ..draft("x")
+            },
+        )
+        .unwrap();
+    let reopened = HostStore::open(&path).unwrap();
+    let host = reopened.get(&saved.id).unwrap();
+    assert_eq!((host.user.as_str(), host.port), ("", 0));
+}
+
+#[test]
 fn the_file_is_versioned_json() {
     let (_dir, path) = store_path();
     let mut store = HostStore::open(&path).unwrap();
@@ -483,7 +494,7 @@ fn the_file_is_versioned_json() {
 
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 25);
+    assert_eq!(json["version"], 26);
     assert_eq!(json["hosts"][0]["name"], "web");
     assert_eq!(json["hosts"][0]["auth"]["type"], "password");
 }
@@ -636,7 +647,7 @@ fn a_draft_cannot_test_a_jump_route_that_leads_back_to_its_edited_host() {
     let a = store.upsert(None, draft("a")).unwrap();
     let b = store.upsert(None, via("b", &a)).unwrap();
 
-    let result = store.draft_jump_chain(Some(a.id.clone()), via("edited a", &b));
+    let result = store.draft_jump_chain(Some(a.id.clone()), via("edited a", &b), None);
     match result {
         Err(HostStoreError::JumpHostCycle(names)) => {
             assert_eq!(names, ["edited a", "b", "edited a"])

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use super::watch::Watcher;
 use sshastra_core::agent::AgentPermission;
-use sshastra_core::hosts::{Host, HostDraft, HostId};
+use sshastra_core::hosts::{GroupId, Host, HostDraft, HostId, ResolvedHost};
 use sshastra_core::ssh::{
     ConnectError, Connection, ConnectionManager, ConnectionSettings, HeldConnections, HeldEvent,
     Prompter, QuickConnectTarget, TemporaryHost,
@@ -192,18 +192,18 @@ pub fn temporary_host_save(
     temporary: State<'_, TemporaryHosts>,
     host_id: HostId,
     mut draft: HostDraft,
-) -> CommandResult<Host> {
+) -> CommandResult<ResolvedHost> {
     draft.agent_access = AgentPermission::Off;
     let saved = temporary.with(|entries| {
         let route = entries
             .get(&host_id)
             .ok_or_else(CommandError::temporary_host_unavailable)?;
         let saved = hosts.edit(|store| {
-            let hops = store.draft_jump_chain(Some(host_id.clone()), draft.clone())?;
-            let saved = store.insert(host_id.clone(), draft)?;
+            let hops = store.draft_jump_chain(Some(host_id.clone()), draft.clone(), None)?;
+            store.insert(host_id.clone(), draft)?;
             connections.preserve_temporary_host_trust(&route.host);
             route.saved.get_or_init(|| hops);
-            Ok(saved)
+            Ok(store.resolve(&host_id)?)
         })?;
         entries.remove(&host_id);
         Ok::<_, CommandError>(saved)
@@ -338,18 +338,20 @@ pub async fn host_connect(
     Ok(())
 }
 
-/// Tests the Host editor's draft over a private route, then disconnects.
+/// Tests the Host editor's draft over a private route, then disconnects. A
+/// new Host's draft takes the defaults of `group_id`, where it will be saved.
 #[tauri::command]
 pub async fn host_test_connection(
     window: WebviewWindow,
     hosts: State<'_, HostsState>,
     id: Option<HostId>,
     draft: HostDraft,
+    group_id: Option<GroupId>,
     on_prompt: Channel<PromptRequest>,
 ) -> CommandResult<()> {
     let app = window.app_handle();
     hosts.open_ssh().wait_for_startup().await;
-    let mut hops = hosts.with(|store| Ok(store.draft_jump_chain(id, draft)?))?;
+    let mut hops = hosts.with(|store| Ok(store.draft_jump_chain(id, draft, group_id)?))?;
     let host = hops.pop().expect("a jump chain ends with the draft Host");
     let prompter = Arc::new(ChannelPrompter::new(windows::prompts(&window)?, on_prompt));
     configured_connections(app)

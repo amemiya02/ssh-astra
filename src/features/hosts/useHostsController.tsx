@@ -9,11 +9,12 @@ import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { testHostConnection } from "@/lib/ipc/connections";
 import { clearHostAppFiles, endDurableTerminal, hostAppFiles, listDurableTerminals } from "@/lib/ipc/durable";
-import { durableTerminalSupport, isTemporaryHost, redetectHostOs, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportReport, type TemporaryHost } from "@/lib/ipc/hosts";
+import { durableTerminalSupport, isTemporaryHost, redetectHostOs, type Group, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportReport, type TemporaryHost } from "@/lib/ipc/hosts";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
 import { HostBatchDialogContent, type BatchQuestion } from "./HostBatchDialog";
 import { DurableTerminalsDialogContent, HostAppFilesDialogContent } from "./DurableDialogs";
 import { ConfirmRemoveDialogContent, HostFormDialogContent, type Removal } from "./HostDialogs";
+import { GroupDefaultsDialogContent } from "./GroupDefaultsDialog";
 import type { HostBatchActions, HostListActions } from "./HostList";
 import { HostImportDialogContent } from "./HostImportDialog";
 import { ImportReportDialogContent } from "./ImportReportDialog";
@@ -71,6 +72,8 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
   const [removing, setRemoving] = useState<Removal | null>(null);
   const [batch, setBatch] = useState<BatchQuestion | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  /** The Group whose defaults are being edited. */
+  const [defaultsGroup, setDefaultsGroup] = useState<Group | null>(null);
   /** The Durable Terminal list or the app files of a Host, while open. */
   const [durableDialog, setDurableDialog] = useState<{ kind: "terminals" | "files"; host: Host } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -226,6 +229,7 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
     remove: setRemoving,
     createGroup: (parentId) => void createGroup(parentId),
     startRename: setRenamingGroupId,
+    editGroupDefaults: setDefaultsGroup,
     rename: (id, name) => {
       setRenamingGroupId(null);
       void attempt(() => store().renameGroup(id, name));
@@ -254,14 +258,9 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
 
   const temporary = editing && editing !== "new" && isTemporaryHost(editing) ? editing : undefined;
   /** Saves the editor; a new Host goes into the selected Group, last. */
-  const save = async (draft: HostDraft, id?: HostId) => {
+  const save = (draft: HostDraft, id?: HostId) => {
     if (temporary) return store().saveTemporaryHost(temporary.id, draft);
-    const host = await store().saveHost(draft, id);
-    if (!id && selectedGroupId) {
-      const index = store().tree.hosts.filter((h) => h.groupId === selectedGroupId).length;
-      await attempt(() => store().move({ kind: "host", id: host.id, parentId: selectedGroupId, index }));
-    }
-    return host;
+    return store().saveHost(draft, id, id ? undefined : selectedGroupId);
   };
 
   const messages = (actionError || notice) && (
@@ -286,6 +285,8 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
           <HostFormDialogContent
             host={editing === "new" ? undefined : tree.hosts.find((host) => host.id === editing.id) ?? editing}
             hosts={editing === "new" ? tree.hosts : tree.hosts.filter((h) => h.id !== editing.id)}
+            groups={tree.groups}
+            groupId={editing === "new" ? selectedGroupId : null}
             groupName={tree.groups.find((group) => group.id === (editing === "new" ? selectedGroupId : editing.groupId))?.name}
             save={save}
             testConnection={testHostConnection}
@@ -342,6 +343,18 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
           <HostImportDialogContent onImport={importSource} onClose={() => setImportDialog(null)} />
         ) : importDialog && (
           <ImportReportDialogContent {...importDialog} onClose={() => setImportDialog(null)} />
+        )}
+      </Dialog>
+      <Dialog open={defaultsGroup !== null} onOpenChange={(open) => !open && setDefaultsGroup(null)}>
+        {defaultsGroup && (
+          <GroupDefaultsDialogContent
+            key={defaultsGroup.id}
+            group={tree.groups.find((group) => group.id === defaultsGroup.id) ?? defaultsGroup}
+            groups={tree.groups}
+            hosts={tree.hosts}
+            save={(id, defaults) => store().setGroupDefaults(id, defaults)}
+            onClose={() => setDefaultsGroup(null)}
+          />
         )}
       </Dialog>
       <Dialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
