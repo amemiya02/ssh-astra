@@ -13,13 +13,14 @@ use batches::{Summary, TransferBatches};
 
 use super::watch::Watcher;
 use sshastra_core::files::{
-    AfterQueue, ConflictAnswer, DiskFs, FsRegistry, OpenRemote, QueueMove, RemoteTransfer,
-    Transfer, TransferHost, TransferId, TransferQueue, TransferSettings,
+    self, AfterQueue, ConflictAnswer, DiskBrowser, DiskFs, FolderEntry, FsError, FsRegistry,
+    OpenRemote, QueueMove, RemoteTransfer, SyncDirection, SyncReport, Transfer, TransferHost,
+    TransferId, TransferQueue, TransferSettings,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewWindow};
 
-use crate::error::CommandResult;
+use crate::error::{CommandError, CommandResult};
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use crate::transfer_activity::Activity;
 
@@ -88,7 +89,15 @@ impl TransfersState {
         app: &AppHandle,
         start: impl FnOnce(&TransferQueue) -> Vec<TransferId>,
     ) -> Vec<TransferId> {
-        let batch = self.queue.batch();
+        self.enqueue_batch(app, self.queue.batch(), start)
+    }
+
+    fn enqueue_batch(
+        &self,
+        app: &AppHandle,
+        batch: TransferQueue,
+        start: impl FnOnce(&TransferQueue) -> Vec<TransferId>,
+    ) -> Vec<TransferId> {
         let (ids, summary) = self.batches.track(|| start(&batch));
         if let Some(summary) = summary {
             notify_batch(app, summary);
@@ -237,6 +246,45 @@ pub async fn transfers_download(
             .map(|path| batch.download_from(source.clone(), path, local_dir.clone()))
             .collect()
     }))
+}
+
+/// Syncs the checked `entries` of a comparison of the local folder
+/// `local_path` with the remote folder `remote_path` on `host`
+/// (`files::plan_sync`): deletes first (only with `delete`, which the user
+/// confirmed), then every copy as one batch whose conflicts the direction
+/// settles.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn transfers_sync_folders(
+    app: AppHandle,
+    transfers: State<'_, TransfersState>,
+    mut host: TransferHost,
+    local_path: PathBuf,
+    remote_path: String,
+    entries: Vec<FolderEntry>,
+    direction: SyncDirection,
+    delete: bool,
+) -> CommandResult<SyncReport> {
+    let plan = files::plan_sync(&entries, direction, delete).map_err(CommandError::from)?;
+    let open = remote_opener(&app, &mut host);
+    let remote = RemoteTransfer { host, open };
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|e| CommandError::from(FsError::Io(e.to_string())))?;
+    let mut report = files::remove_planned(
+        &plan,
+        &remote,
+        &local_path,
+        &remote_path,
+        &DiskBrowser::new(home),
+    )
+    .await;
+    let batch = transfers.queue.batch_answering(direction.conflict_action());
+    report.queued = transfers.enqueue_batch(&app, batch, |batch| {
+        files::queue_planned(batch, &plan, &remote, &local_path, &remote_path)
+    });
+    Ok(report)
 }
 
 /// Queues copying each source path into a directory on another Host.

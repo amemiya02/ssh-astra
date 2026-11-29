@@ -3510,3 +3510,266 @@ async fn a_transfer_held_back_by_a_low_speed_limit_is_not_stalled() {
         assert!(!states_of(&h, id).contains(&TransferState::Stalled));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Sync from a folder comparison.
+
+#[tokio::test]
+async fn a_batch_with_a_standing_answer_settles_its_conflicts_whatever_the_default() {
+    let h = conflicting_upload();
+    h.queue.set_conflict_default(Some(ConflictAction::Skip));
+    let batch = h.queue.batch_answering(ConflictAction::Overwrite);
+    let id = batch.upload(h.opener(), PathBuf::from("/up"), "/".to_owned());
+    h.until_state(id, TransferState::Done).await;
+    for name in ["a", "b", "c"] {
+        assert_eq!(
+            h.remote.read(&format!("/up/{name}")).as_deref(),
+            Some(b"new".as_slice())
+        );
+    }
+    // Another batch keeps to the default.
+    h.local.file("/up/a", "newer");
+    let id = h.upload("/up", "/");
+    h.until_state(id, TransferState::Done).await;
+    assert_eq!(h.remote.read("/up/a").as_deref(), Some(b"new".as_slice()));
+}
+
+fn timed(fs: &MemoryFs, path: &str, data: &str, modified: u64) {
+    fs.file(path, data);
+    fs.touch(path, modified);
+}
+
+/// Two folders, `/l` and `/r`, with one entry of each kind of difference.
+fn folders_to_sync() -> Harness {
+    let h = Harness::new();
+    let (l, r) = (&h.local, &h.remote);
+    l.dir("/l");
+    r.dir("/r");
+    timed(l, "/l/same", "aaa", 10);
+    timed(r, "/r/same", "aaa", 10);
+    // Newer here.
+    timed(l, "/l/changed", "new!", 20);
+    timed(r, "/r/changed", "old", 10);
+    // Newer on the Host.
+    timed(l, "/l/stale", "old", 5);
+    timed(r, "/r/stale", "newer", 15);
+    timed(l, "/l/mine", "m", 1);
+    l.dir("/l/mine_dir");
+    timed(l, "/l/mine_dir/x", "x", 1);
+    timed(r, "/r/theirs", "t", 1);
+    r.dir("/r/theirs_dir");
+    timed(r, "/r/theirs_dir/y", "y", 1);
+    timed(l, "/l/kind", "file", 1);
+    r.dir("/r/kind");
+    // Sizes differ, times the same: neither is newer.
+    timed(l, "/l/tie", "1", 7);
+    timed(r, "/r/tie", "22", 7);
+    // Never checked.
+    timed(l, "/l/unchecked", "u", 30);
+    timed(r, "/r/unchecked", "uu", 3);
+    h
+}
+
+async fn compare_synced(h: &Harness) -> sshastra_core::files::FolderComparison {
+    let (_keep, cancelled) = tokio::sync::oneshot::channel();
+    sshastra_core::files::compare_folders(
+        &*h.local as &dyn LocalFs,
+        Path::new("/l"),
+        &*h.remote as &dyn RemoteFs,
+        "/r",
+        &sshastra_core::files::ExcludeRules::default(),
+        cancelled,
+        &|_| {},
+    )
+    .await
+    .unwrap()
+    .unwrap()
+}
+
+/// Syncs every entry of a fresh comparison but `unchecked`, then waits for the queue.
+async fn sync_all_but_unchecked(
+    h: &Harness,
+    direction: sshastra_core::files::SyncDirection,
+    delete: bool,
+) -> sshastra_core::files::SyncReport {
+    let entries: Vec<_> = compare_synced(h)
+        .await
+        .entries
+        .into_iter()
+        .filter(|entry| entry.path != "unchecked")
+        .collect();
+    let report = sshastra_core::files::sync_folders(
+        &h.queue,
+        remote_endpoint(&h.remote, "host", "Host"),
+        Path::new("/l"),
+        "/r",
+        &*h.local as &dyn RemoteFs,
+        &entries,
+        direction,
+        delete,
+    )
+    .await
+    .unwrap();
+    h.until_settled().await;
+    report
+}
+
+fn differences_after(
+    comparison: &sshastra_core::files::FolderComparison,
+) -> Vec<(String, sshastra_core::files::Difference)> {
+    comparison
+        .entries
+        .iter()
+        .map(|entry| (entry.path.clone(), entry.difference))
+        .collect()
+}
+
+fn left_after(
+    report: &sshastra_core::files::SyncReport,
+) -> Vec<(&str, sshastra_core::files::SyncLeft)> {
+    report
+        .left
+        .iter()
+        .map(|left| (left.path.as_str(), left.reason))
+        .collect()
+}
+
+#[tokio::test]
+async fn syncing_up_makes_the_host_folder_match_and_deletes_only_what_was_checked() {
+    use sshastra_core::files::{Difference::*, SyncDirection, SyncLeft};
+    let h = folders_to_sync();
+    let report = sync_all_but_unchecked(&h, SyncDirection::Upload, true).await;
+
+    assert_eq!(report.removed, 2);
+    assert!(report.failures.is_empty());
+    assert_eq!(
+        left_after(&report),
+        vec![("kind", SyncLeft::Kind), ("same", SyncLeft::Same)]
+    );
+    assert_eq!(
+        h.remote.read("/r/stale").as_deref(),
+        Some(b"old".as_slice())
+    );
+    assert_eq!(
+        h.remote.read("/r/unchecked").as_deref(),
+        Some(b"uu".as_slice())
+    );
+    assert_eq!(
+        h.local.read("/l/unchecked").as_deref(),
+        Some(b"u".as_slice())
+    );
+    assert_eq!(h.remote.read("/r/theirs"), None);
+    assert!(h.remote.tree("/r/theirs_dir").is_empty());
+    assert_eq!(
+        differences_after(&compare_synced(&h).await),
+        vec![
+            ("changed".into(), Same),
+            ("kind".into(), Kind),
+            ("mine".into(), Same),
+            ("mine_dir/x".into(), Same),
+            ("same".into(), Same),
+            ("stale".into(), Same),
+            ("tie".into(), Same),
+            ("unchecked".into(), Size),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn syncing_down_makes_the_local_folder_match_and_deletes_nothing_by_default() {
+    use sshastra_core::files::{Difference::*, SyncDirection, SyncLeft};
+    let h = folders_to_sync();
+    let report = sync_all_but_unchecked(&h, SyncDirection::Download, false).await;
+
+    assert_eq!(report.removed, 0);
+    assert_eq!(
+        left_after(&report),
+        vec![
+            ("kind", SyncLeft::Kind),
+            ("mine", SyncLeft::NotDeleted),
+            ("mine_dir", SyncLeft::NotDeleted),
+            ("same", SyncLeft::Same),
+        ]
+    );
+    assert_eq!(
+        h.local.read("/l/changed").as_deref(),
+        Some(b"old".as_slice())
+    );
+    assert_eq!(
+        differences_after(&compare_synced(&h).await),
+        vec![
+            ("changed".into(), Same),
+            ("kind".into(), Kind),
+            ("mine".into(), LocalOnly),
+            ("mine_dir".into(), LocalOnly),
+            ("same".into(), Same),
+            ("stale".into(), Same),
+            ("theirs".into(), Same),
+            ("theirs_dir/y".into(), Same),
+            ("tie".into(), Same),
+            ("unchecked".into(), Size),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn syncing_both_ways_copies_the_newer_side_and_leaves_what_it_cannot_tell() {
+    use sshastra_core::files::{Difference::*, SyncDirection, SyncLeft};
+    let h = folders_to_sync();
+    // Delete is ignored both ways: nothing is only on the side that loses.
+    let report = sync_all_but_unchecked(&h, SyncDirection::Newer, true).await;
+
+    assert_eq!(report.removed, 0);
+    assert_eq!(
+        left_after(&report),
+        vec![
+            ("kind", SyncLeft::Kind),
+            ("same", SyncLeft::Same),
+            ("tie", SyncLeft::Undecided),
+        ]
+    );
+    assert_eq!(
+        h.remote.read("/r/changed").as_deref(),
+        Some(b"new!".as_slice())
+    );
+    assert_eq!(
+        h.local.read("/l/stale").as_deref(),
+        Some(b"newer".as_slice())
+    );
+    assert_eq!(
+        differences_after(&compare_synced(&h).await),
+        vec![
+            ("changed".into(), Same),
+            ("kind".into(), Kind),
+            ("mine".into(), Same),
+            ("mine_dir/x".into(), Same),
+            ("same".into(), Same),
+            ("stale".into(), Same),
+            ("theirs".into(), Same),
+            ("theirs_dir/y".into(), Same),
+            ("tie".into(), Size),
+            ("unchecked".into(), Size),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_sync_refuses_an_entry_path_outside_the_compared_folders() {
+    use sshastra_core::files::SyncDirection;
+    let h = folders_to_sync();
+    let mut entries = compare_synced(&h).await.entries;
+    entries[0].path = "../escape".into();
+    let result = sshastra_core::files::sync_folders(
+        &h.queue,
+        remote_endpoint(&h.remote, "host", "Host"),
+        Path::new("/l"),
+        "/r",
+        &*h.local as &dyn RemoteFs,
+        &entries,
+        SyncDirection::Upload,
+        true,
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(h.queue.list().is_empty());
+}
