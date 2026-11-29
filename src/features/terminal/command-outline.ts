@@ -6,8 +6,13 @@ export interface CommandOutlineSource {
   marks: Pick<CommandMarks, "commands" | "subscribe" | "outputText" | "canFold" | "folded" | "fold" | "unfold" | "foldAll" | "unfoldAll" | "screenText">;
   /** Scrolls the Terminal to the command and highlights it for a moment; false if it cannot be shown. */
   reveal(mark: CommandMark): boolean;
-  /** Types the command line plus Enter, only at an empty prompt; true once sent. */
+  /** Types the app's own command line plus Enter, only at an empty prompt; true once sent. */
   rerun(commandLine: string): boolean;
+  /**
+   * Run again: types a mark's command line plus Enter at an empty prompt, first asking when it is
+   * not `trusted`. True once sent, or once the question takes the keyboard.
+   */
+  rerunCommand(mark: CommandMark): boolean;
 }
 
 /** The Command mark store of every mounted remote Terminal, by pane id. */

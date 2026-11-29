@@ -10,7 +10,8 @@ interface ItemsProps {
   output(): string | undefined;
   /** Whether the Terminal shows an empty prompt to run the command at. */
   canRerun: boolean;
-  rerun(commandLine: string): void;
+  /** Run again: types the mark's command line, asking first when it is not `trusted`. */
+  rerun(mark: CommandMark): void;
   /** Folds or unfolds the command's output. */
   folds: CommandFolds;
 }
@@ -59,7 +60,7 @@ export function CommandMarkMenuItems({ mark, output, canRerun, rerun, folds }: I
             <FoldVertical />{t("terminal.commandMark.fold")}
           </DropdownMenuItem>
         )}
-      <DropdownMenuItem disabled={!commandLine || !canRerun} onSelect={() => { if (commandLine) rerun(commandLine); }}>
+      <DropdownMenuItem disabled={!commandLine || !canRerun} onSelect={() => { if (commandLine) rerun(mark); }}>
         <RotateCcw />{t("terminal.commandMark.rerun")}
       </DropdownMenuItem>
     </>

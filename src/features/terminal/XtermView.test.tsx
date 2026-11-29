@@ -652,14 +652,14 @@ it("clears the Terminal display and scrollback without typing a shell command", 
 it("folds and unfolds every command's output from the right-click menu", async () => {
   const { terminal, cleanup } = mountTerminal(createBroadcast());
   const marks = attachCommandMarks(terminal);
-  const unregister = commandOutlines.register("source", { marks, reveal: () => false, rerun: () => false });
+  const unregister = commandOutlines.register("source", { marks, reveal: () => false, rerun: () => false, rerunCommand: () => false });
   const write = (text: string) => act(async () => new Promise<void>((resolve) => terminal.write(text, resolve)));
   const shown = () => Array.from({ length: 4 }, (_, i) => terminal.buffer.normal.getLine(i)?.translateToString(true));
   try {
     await write("\x1b]6973;prompt\x07$ ");
     marks.event({ type: "promptStart", promptId: 1 });
     await write("seq 2\r\n\x1b]6973;start;1;seq 2\x07");
-    marks.event({ type: "commandStart", commandLine: "seq 2" });
+    marks.event({ type: "commandStart", commandLine: "seq 2", trusted: true });
     await write("1\r\n2\r\n\x1b]6973;end;0\x07");
     marks.event({ type: "commandEnd", exitCode: 0 });
     await write("\x1b]6973;prompt\x07$ ");
@@ -1956,7 +1956,7 @@ it("marks every match in the scrollbar beside the Command mark ticks", async () 
     await write("\x1b]6973;prompt\x07$ ");
     marks.event({ type: "promptStart", promptId: 1 });
     await write("grep -c needle\r\n\x1b]6973;start;1;grep -c needle\x07");
-    marks.event({ type: "commandStart", commandLine: "grep -c needle" });
+    marks.event({ type: "commandStart", commandLine: "grep -c needle", trusted: true });
     await write("needle\r\nhay\r\nneedle\r\n\x1b]6973;end;0\x07");
     marks.event({ type: "commandEnd", exitCode: 0 });
     await vi.waitFor(() => expect(ruler).toContain(colors.success));

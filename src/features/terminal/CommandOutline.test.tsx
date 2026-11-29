@@ -17,7 +17,7 @@ beforeAll(() => {
 
 afterEach(() => setSetting(privacyModeSetting, false));
 
-const mark: CommandMark = { line: 1, commandLine: "ping 10.9.8.7", startedAt: 1, endedAt: 2, exitCode: 0 };
+const mark: CommandMark = { line: 1, commandLine: "ping 10.9.8.7", trusted: true, startedAt: 1, endedAt: 2, exitCode: 0 };
 
 function source(commands: CommandMark[]): CommandOutlineSource {
   return {
@@ -35,6 +35,7 @@ function source(commands: CommandMark[]): CommandOutlineSource {
     },
     reveal: () => true,
     rerun: () => false,
+    rerunCommand: () => false,
   };
 }
 

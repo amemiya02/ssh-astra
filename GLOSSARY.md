@@ -93,7 +93,7 @@ An SFTP tab's local and remote columns moving together: entering a folder on one
 _Avoid_: Sync browsing, which suggests copying files
 
 **Command mark**:
-The place of one executed command in a Terminal's screen history: its prompt, command line, directory, where its output starts and ends, its start and end times and its exit code. It comes from Shell integration, or from prompt markers (OSC 133 / 633) the user's shell already sends for other terminals, and goes away when its lines are trimmed from the screen history. Without either, pressing Enter off the start of a line records a low-confidence mark that only command jumps use.
+The place of one executed command in a Terminal's screen history: its prompt, command line, directory, where its output starts and ends, its start and end times and its exit code. It comes from Shell integration, or from prompt markers (OSC 133 / 633) the user's shell already sends for other terminals, and goes away when its lines are trimmed from the screen history. Without either, pressing Enter off the start of a line records a low-confidence mark that only command jumps use. Its command line is trusted only when Shell integration's marker carried the shell's check value (a random value new for every hook typed in); output can draw any other marker, so Run again asks before typing an untrusted command line.
 _Avoid_: Block, cell
 
 **Folded command**:

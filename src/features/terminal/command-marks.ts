@@ -8,6 +8,12 @@ export interface CommandMark {
   /** The buffer line of its prompt. */
   readonly line: number;
   readonly commandLine: string | null;
+  /**
+   * The command line came from this Terminal's Shell integration hook, its marker carrying the
+   * shell's check value. Output can imitate any other (OSC 133 / 633, or markers without the
+   * value), so Run again asks before typing it.
+   */
+  readonly trusted: boolean;
   /** The directory reported at its prompt. */
   readonly cwd?: string;
   /** Epoch milliseconds. */
@@ -26,7 +32,7 @@ interface Cell {
 export interface CommandMarkSnapshot {
   prompt: Cell;
   cwd?: string;
-  command?: Cell & { commandLine: string | null; startedAt: number };
+  command?: Cell & { commandLine: string | null; startedAt: number; trusted?: true };
   end?: Cell & { exitCode?: number; endedAt: number };
   /** Its output was folded; the screen it travels with shows it unfolded. */
   folded?: true;
@@ -50,7 +56,7 @@ interface Position {
 interface Mark {
   prompt: Position;
   cwd?: string;
-  command?: Position & { commandLine: string | null; startedAt: number };
+  command?: Position & { commandLine: string | null; startedAt: number; trusted: boolean };
   end?: Position & { exitCode?: number; endedAt: number };
   /** Its output rows taken out of the screen, and the blank row left in their place. */
   fold?: { marker: IMarker; rows: HiddenRow[] };
@@ -175,6 +181,7 @@ export function attachCommandMarks(xterm: Terminal, options: CommandMarkOptions 
   const viewOf = (mark: Mark): CommandMark => ({
     get line() { return mark.prompt.marker.line; },
     get commandLine() { return mark.command?.commandLine ?? null; },
+    get trusted() { return mark.command?.trusted ?? false; },
     get cwd() { return mark.cwd; },
     get startedAt() { return mark.command?.startedAt ?? 0; },
     get endedAt() { return mark.end?.endedAt; },
@@ -253,7 +260,7 @@ export function attachCommandMarks(xterm: Terminal, options: CommandMarkOptions 
         const url = fields.find((field) => field.startsWith("cmdline_url="));
         const typed = shell.input && textBetween(cell(shell.input), cursor()).trim();
         const commandLine = shell.commandLine ?? (url && percentDecode(url.slice("cmdline_url=".length))) ?? typed;
-        last.command = { ...position, commandLine: commandLine || null, startedAt: Date.now() };
+        last.command = { ...position, commandLine: commandLine || null, startedAt: Date.now(), trusted: false };
         watch(last, position);
         changed();
       }
@@ -296,7 +303,7 @@ export function attachCommandMarks(xterm: Terminal, options: CommandMarkOptions 
       return;
     }
     if (event.type === "commandStart" && last && !last.command && position) {
-      last.command = { ...position, commandLine: event.commandLine, startedAt: Date.now() };
+      last.command = { ...position, commandLine: event.commandLine, startedAt: Date.now(), trusted: event.trusted };
       watch(last, position);
       changed();
       return;
@@ -631,15 +638,22 @@ export function attachCommandMarks(xterm: Terminal, options: CommandMarkOptions 
         ...marks.map((mark) => ({
           prompt: cell(mark.prompt),
           cwd: mark.cwd,
-          command: mark.command && { ...cell(mark.command), commandLine: mark.command.commandLine, startedAt: mark.command.startedAt },
+          command: mark.command && {
+            ...cell(mark.command), commandLine: mark.command.commandLine, startedAt: mark.command.startedAt,
+            ...(mark.command.trusted && { trusted: true as const }),
+          },
           end: mark.end && { ...cell(mark.end), exitCode: mark.end.exitCode, endedAt: mark.end.endedAt },
           ...(open.has(mark) && { folded: true as const }),
         })),
         ...guesses.map((mark) => ({ prompt: cell(mark.prompt), guess: true as const })),
       ];
     },
-    /** Call once the moved screen is written, before it is resized to its new home. */
-    restore(snapshot: readonly CommandMarkSnapshot[] | undefined) {
+    /**
+     * Call once the moved screen is written, before it is resized to its new home. Command lines
+     * stay trusted only with `keepTrust`: a Tab move, whose marks this app made a moment ago,
+     * not a screen saved to disk.
+     */
+    restore(snapshot: readonly CommandMarkSnapshot[] | undefined, { keepTrust = false }: { keepTrust?: boolean } = {}) {
       const toFold: Mark[] = [];
       for (const saved of snapshot ?? []) {
         const prompt = at(saved.prompt);
@@ -655,7 +669,10 @@ export function attachCommandMarks(xterm: Terminal, options: CommandMarkOptions 
         }
         const mark = add(prompt, saved.cwd);
         if (saved.command && command) {
-          mark.command = { ...command, commandLine: saved.command.commandLine, startedAt: saved.command.startedAt };
+          mark.command = {
+            ...command, commandLine: saved.command.commandLine, startedAt: saved.command.startedAt,
+            trusted: keepTrust && saved.command.trusted === true,
+          };
           watch(mark, command);
         }
         if (saved.end && end) {

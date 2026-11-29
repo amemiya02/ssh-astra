@@ -1511,6 +1511,12 @@
       "copyOutput": "Copy output",
       "copyCommandAndOutput": "Copy command and output",
       "rerun": "Run again",
+      "rerunQuestion": {
+        "title": "Run this command again?",
+        "description": "This command line was read from the Terminal's output, and Shell integration could not confirm that this shell ran it. Output can show any command here.",
+        "cancel": "Cancel",
+        "run": "Run"
+      },
       "fold": "Fold output",
       "unfold": "Unfold output"
     },

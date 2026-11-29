@@ -50,7 +50,7 @@ async function chunk(xterm: Terminal, marks: CommandMarks, text: string, events:
 /** Runs `line` at a prompt, printing `count` numbered rows from `from`, and shows the next prompt. */
 async function run(xterm: Terminal, marks: CommandMarks, line: string, count: number, from: number) {
   await chunk(xterm, marks, prompt, [{ type: "promptStart", promptId: 1 }]);
-  await chunk(xterm, marks, `${line}\r\n\x1b]6973;start;1;${line}\x07`, [{ type: "commandStart", commandLine: line }]);
+  await chunk(xterm, marks, `${line}\r\n\x1b]6973;start;1;${line}\x07`, [{ type: "commandStart", commandLine: line, trusted: true }]);
   await chunk(xterm, marks, `${numbered(count, from)}\x1b]6973;end;0\x07`, [{ type: "commandEnd", exitCode: 0 }]);
 }
 

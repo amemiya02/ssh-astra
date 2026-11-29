@@ -130,6 +130,7 @@ it("keeps the Command outline unmounted until it is the shown tab, and opens it 
     },
     reveal: () => false,
     rerun: () => false,
+    rerunCommand: () => false,
   });
   const select = vi.fn();
   const expand = vi.fn();

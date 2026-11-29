@@ -125,10 +125,11 @@ function marksSource(commands: CommandMark[], reveal = vi.fn(() => true)): Comma
     },
     reveal,
     rerun: () => false,
+    rerunCommand: () => false,
   };
 }
 
-const mark = (commandLine: string | null, line: number): CommandMark => ({ line, commandLine, startedAt: line, endedAt: line + 1, exitCode: 0 });
+const mark = (commandLine: string | null, line: number): CommandMark => ({ line, commandLine, trusted: true, startedAt: line, endedAt: line + 1, exitCode: 0 });
 
 it("explains @ when no Terminal with Command marks is focused", () => {
   render();
@@ -239,7 +240,7 @@ describe("recent directories", () => {
   it("offers them only while the Terminal waits at an empty prompt", () => {
     const unregister = commandOutlines.register("pane", marksSource([]));
     try {
-      shellIntegration.event("pane", { type: "commandStart", commandLine: "top" });
+      shellIntegration.event("pane", { type: "commandStart", commandLine: "top", trusted: true });
       render({ commandsPaneId: "pane", commandsHostId: "web" });
       expect(options().some((node) => node.dataset.value?.startsWith("directory:"))).toBe(false);
     } finally {

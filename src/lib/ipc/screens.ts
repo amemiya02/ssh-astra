@@ -10,7 +10,7 @@ export interface ScreenSnapshot {
   /** The serialized screen and scrollback. */
   screen: string;
   /** For a Durable Terminal: where its output goes on after this screen. */
-  durable?: Required<DurableTerminalAttach>;
+  durable?: Required<Omit<DurableTerminalAttach, "check">>;
   /** The front end's own state kept with the screen; repaired when read. */
   view: unknown;
 }

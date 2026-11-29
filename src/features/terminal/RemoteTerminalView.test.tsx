@@ -608,7 +608,7 @@ it("follows the File panel only on its own ready Terminal, even with Broadcast e
     await navigate("/soon-after");
     expect(followCalls()).toHaveLength(1);
 
-    shell({ type: "commandStart", commandLine: null });
+    shell({ type: "commandStart", commandLine: null, trusted: true });
     await navigate("/busy");
     shell({ type: "commandEnd", exitCode: 0 });
     act(() => onEvent.onmessage({ cwd: "/home/me/docs" }));
@@ -779,7 +779,7 @@ it("reports a long-running shell command only after that shell reports its exit 
     const notifications = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "notification_show");
 
     shell({ type: "availability", status: "available" });
-    shell({ type: "commandStart", commandLine: "sleep 3; false" });
+    shell({ type: "commandStart", commandLine: "sleep 3; false", trusted: true });
     clock.mockReturnValue(4_000);
     expect(notifications()).toEqual([]);
     shell({ type: "commandEnd", exitCode: 1 });
@@ -788,12 +788,12 @@ it("reports a long-running shell command only after that shell reports its exit 
       body: "sleep 3; false · Exit code 1",
     }]]);
 
-    shell({ type: "commandStart", commandLine: "sleep 1" });
+    shell({ type: "commandStart", commandLine: "sleep 1", trusted: true });
     clock.mockReturnValue(5_000);
     shell({ type: "commandEnd", exitCode: 0 });
     expect(notifications()).toHaveLength(1);
 
-    shell({ type: "commandStart", commandLine: "sleep 4" });
+    shell({ type: "commandStart", commandLine: "sleep 4", trusted: true });
     emit({ connection: { state: "reconnecting", attempt: 1, attempts: 3 } });
     emit({ connection: { state: "connected" } });
     shell({ type: "availability", status: "available" });
@@ -801,7 +801,7 @@ it("reports a long-running shell command only after that shell reports its exit 
     shell({ type: "commandEnd", exitCode: 0 });
     expect(notifications()).toHaveLength(1);
 
-    shell({ type: "commandStart", commandLine: null });
+    shell({ type: "commandStart", commandLine: null, trusted: true });
     clock.mockReturnValue(12_000);
     shell({ type: "commandEnd", exitCode: 127 });
     expect(notifications().at(-1)).toEqual(["notification_show", {
@@ -809,14 +809,14 @@ it("reports a long-running shell command only after that shell reports its exit 
       body: "Exit code 127",
     }]);
 
-    shell({ type: "commandStart", commandLine: "sleep 3" });
+    shell({ type: "commandStart", commandLine: "sleep 3", trusted: true });
     clock.mockReturnValue(15_000);
     focus.mockReturnValue(true);
     shell({ type: "commandEnd", exitCode: 0 });
     expect(notifications()).toHaveLength(2);
 
     focus.mockReturnValue(false);
-    shell({ type: "commandStart", commandLine: "exit" });
+    shell({ type: "commandStart", commandLine: "exit", trusted: true });
     clock.mockReturnValue(18_000);
     emit({ exitCode: 0 });
     expect(notifications()).toHaveLength(2);
@@ -1008,7 +1008,7 @@ it("notifies for its tab's own settings and points the notification at the tab",
 
     // A short command in a hidden tab of the focused window: the tab's setting wins over the threshold.
     emit({ shellIntegration: { type: "availability", status: "available" } });
-    emit({ shellIntegration: { type: "commandStart", commandLine: "ls" } });
+    emit({ shellIntegration: { type: "commandStart", commandLine: "ls", trusted: true } });
     clock.mockReturnValue(1_200);
     emit({ shellIntegration: { type: "commandEnd", exitCode: 0 } });
     expect(notifications()).toEqual([["notification_show", {
@@ -1029,7 +1029,7 @@ it("notifies for its tab's own settings and points the notification at the tab",
 
     // Shown in the focused window: nothing.
     activity.updateWorkspace("work", ["other", "work"], new Map([["work", { finish: true, output: true }]]));
-    emit({ shellIntegration: { type: "commandStart", commandLine: "ls" } });
+    emit({ shellIntegration: { type: "commandStart", commandLine: "ls", trusted: true } });
     emit({ shellIntegration: { type: "commandEnd", exitCode: 0 } });
     emit(Array.from(new TextEncoder().encode("line 3\r\n")));
     expect(notifications()).toHaveLength(2);
@@ -1327,7 +1327,7 @@ describe("a Durable Terminal", () => {
       view.emit({ durable: saved });
       view.emit({ shellIntegration: { type: "availability", status: "available" } });
       await view.output("\x1b[?2004h$ ");
-      view.emit({ shellIntegration: { type: "commandStart", commandLine: "make" } });
+      view.emit({ shellIntegration: { type: "commandStart", commandLine: "make", trusted: true } });
       view.connection({ state: "reconnecting", attempt: 1, attempts: 3 });
       expect(view.container.textContent).toContain("Reconnecting… try 1 of 3");
       view.connection({ state: "resumed" });
@@ -1362,7 +1362,7 @@ describe("a Durable Terminal", () => {
       view.emit({ replaying: true });
       view.emit({ outputGap: 4096 });
       view.emit({ shellIntegration: { type: "availability", status: "available" } });
-      view.emit({ shellIntegration: { type: "commandStart", commandLine: "make" } });
+      view.emit({ shellIntegration: { type: "commandStart", commandLine: "make", trusted: true } });
       await view.output("built while away\r\n");
       clock.mockReturnValue(9_000);
       view.emit({ shellIntegration: { type: "commandEnd", exitCode: 0 } });
@@ -1372,7 +1372,7 @@ describe("a Durable Terminal", () => {
       expect(view.screen()).toContain("Some output is missing here");
       expect(view.screen()).toContain("built while away");
 
-      view.emit({ shellIntegration: { type: "commandStart", commandLine: "make" } });
+      view.emit({ shellIntegration: { type: "commandStart", commandLine: "make", trusted: true } });
       clock.mockReturnValue(15_000);
       view.emit({ shellIntegration: { type: "commandEnd", exitCode: 0 } });
       expect(notifications()).toHaveLength(1);

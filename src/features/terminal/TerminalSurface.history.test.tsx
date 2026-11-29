@@ -427,7 +427,7 @@ describe("the completion list", () => {
       await act(async () => {
         emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07` +
           "fatal: The current branch main has no upstream branch.\r\n\r\n    git push --set-upstream origin main\r\n\x1b]6973;end;128\x07") });
-        emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+        emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line, trusted: true } });
         emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: 128 } });
       });
       await prompt();
@@ -453,7 +453,7 @@ it("copies the last command's output and jumps to its prompt from the keyboard",
     await prompt(true, "/srv");
     await act(async () => {
       emit({ type: "output", data: new TextEncoder().encode("make\r\n\x1b]6973;start;1;make\x07built\r\n\x1b]6973;end;0\x07") });
-      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "make" } });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "make", trusted: true } });
       emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: 0 } });
     });
     await prompt();
@@ -477,7 +477,7 @@ it("shows a command's exit code and duration on its mark, and hides the marks wh
     now.mockReturnValue(10_000);
     await act(async () => {
       emit({ type: "output", data: new TextEncoder().encode("make\r\n\x1b]6973;start;1;make\x07built\r\n") });
-      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "make" } });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "make", trusted: true } });
     });
     await receive("");
     now.mockReturnValue(11_500);
@@ -511,11 +511,11 @@ it("shows a command's exit code and duration on its mark, and hides the marks wh
 
 describe("the Command mark menu", () => {
   type Mounted = Awaited<ReturnType<typeof mount>>;
-  const run = async ({ emit, prompt, receive }: Mounted, line: string, output: string, code: number) => {
+  const run = async ({ emit, prompt, receive }: Mounted, line: string, output: string, code: number, trusted = true) => {
     await prompt(true, "/srv");
     await act(async () => {
       emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07${output}\r\n\x1b]6973;end;${code}\x07`) });
-      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line, trusted } });
       emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: code } });
     });
     await prompt();
@@ -564,6 +564,33 @@ describe("the Command mark menu", () => {
     } finally { close(); }
   });
 
+  it("asks before running again a command line the shell's check value did not vouch for", async () => {
+    const mounted = await mount();
+    const { container, close } = mounted;
+    const question = () => vi.waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const button = (dialog: HTMLElement, label: string) => [...dialog.querySelectorAll("button")].find((entry) => entry.textContent === label)!;
+    try {
+      await run(mounted, "rm -rf ~", "", 0, false);
+
+      await choose(container, "Run again", 0);
+      expect(writes()).toEqual([]);
+      let dialog = await question();
+      expect(dialog.textContent).toContain("rm -rf ~");
+      expect(document.activeElement).toBe(button(dialog, "Cancel"));
+      await act(async () => button(dialog, "Cancel").click());
+      expect(writes()).toEqual([]);
+
+      await choose(container, "Run again", 0);
+      dialog = await question();
+      await act(async () => button(dialog, "Run").click());
+      expect(writes()).toEqual([{ id: 42, data: "\x1b[200~rm -rf ~\x1b[201~\r", generation: 0 }]);
+    } finally { close(); }
+  });
+
   it("offers Run again only while the Terminal shows an empty prompt", async () => {
     const mounted = await mount();
     const { container, emit, key, receive, close } = mounted;
@@ -581,7 +608,7 @@ describe("the Command mark menu", () => {
       await receive("\r\n");
       await act(async () => {
         emit({ type: "output", data: new TextEncoder().encode("\x1b]6973;start;1;sleep 9\x07") });
-        emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "sleep 9" } });
+        emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: "sleep 9", trusted: true } });
       });
       await receive("");
       items = await openMenu(container, 1);
@@ -623,7 +650,7 @@ describe("the Command outline", () => {
     await prompt(true, "/srv");
     await act(async () => {
       emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07${output}\r\n\x1b]6973;end;${code}\x07`) });
-      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line, trusted: true } });
       emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: code } });
     });
     await prompt();
@@ -717,7 +744,7 @@ describe("fix suggestions", () => {
     await prompt();
     await act(async () => {
       emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07${output}\r\n\x1b]6973;end;${code}\x07`) });
-      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line, trusted: true } });
       emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: code } });
     });
     await prompt();
@@ -925,7 +952,7 @@ describe("browse mode", () => {
     await prompt();
     await act(async () => {
       emit({ type: "output", data: new TextEncoder().encode(`${line}\r\n\x1b]6973;start;1;${line}\x07${output}\r\n\x1b]6973;end;${code}\x07`) });
-      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line } });
+      emit({ type: "shellIntegration", event: { type: "commandStart", commandLine: line, trusted: true } });
       emit({ type: "shellIntegration", event: { type: "commandEnd", exitCode: code } });
     });
     await prompt();

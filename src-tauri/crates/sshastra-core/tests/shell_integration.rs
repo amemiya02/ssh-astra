@@ -471,7 +471,10 @@ async fn checks_its_markers(user: &str) {
         assert!(plain, "{payload:?}");
     }
     let hex = regex::Regex::new("[0-9a-f]{32}").unwrap();
-    assert!(!hex.is_match(&text), "no check value in the output: {text:?}");
+    assert!(
+        !hex.is_match(&text),
+        "no check value in the output: {text:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

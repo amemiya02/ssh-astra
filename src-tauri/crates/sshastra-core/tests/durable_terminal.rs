@@ -617,10 +617,12 @@ async fn a_dropped_connection_resumes_the_same_shell_with_the_output_it_missed()
         })
         .await;
     // Its hook's markers still carry the check value the Terminal knows.
-    assert!(shell.integration.contains(&ShellIntegrationEvent::CommandStart {
-        command_line: Some("cd /srv/files/docs".into()),
-        trusted: true,
-    }));
+    assert!(shell
+        .integration
+        .contains(&ShellIntegrationEvent::CommandStart {
+            command_line: Some("cd /srv/files/docs".into()),
+            trusted: true,
+        }));
 
     // A shell that ends while the Connection is away ends the Terminal with
     // its code; no new shell takes its place.

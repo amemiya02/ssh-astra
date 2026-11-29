@@ -44,7 +44,7 @@ async function chunk(xterm: Terminal, marks: CommandMarks, text: string, events:
 async function run(xterm: Terminal, marks: CommandMarks, line: string, output: string, code: number, cwd = "/home/me") {
   await chunk(xterm, marks, prompt, [{ type: "promptStart", promptId: 1 }], cwd);
   await chunk(xterm, marks, `${line}\r\n${start(line)}${output}${end(code)}`, [
-    { type: "commandStart", commandLine: line },
+    { type: "commandStart", commandLine: line, trusted: true },
     { type: "commandEnd", exitCode: code },
   ], cwd);
 }
@@ -53,7 +53,7 @@ it("records each command where its markers were drawn, with its command line, di
   const { xterm, marks } = screen();
   const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
   await chunk(xterm, marks, prompt, [{ type: "promptStart", promptId: 1 }], "/home/me");
-  await chunk(xterm, marks, `ls\r\n${start("ls")}a\r\n`, [{ type: "commandStart", commandLine: "ls" }], "/home/me");
+  await chunk(xterm, marks, `ls\r\n${start("ls")}a\r\n`, [{ type: "commandStart", commandLine: "ls", trusted: true }], "/home/me");
   now.mockReturnValue(1_500);
   await chunk(xterm, marks, `b\r\n${end(0)}`, [{ type: "commandEnd", exitCode: 0 }], "/home/me");
   now.mockRestore();
@@ -72,7 +72,7 @@ it("finds the command a screen line belongs to, from its prompt to where it ende
   const { xterm, marks } = screen(30);
   await run(xterm, marks, "make", "a\r\nb\r\n", 2, "/home/me/proj");
   await chunk(xterm, marks, `\r\n\r\n${prompt}`, [{ type: "promptStart", promptId: 2 }], "/tmp");
-  await chunk(xterm, marks, `tail -f log\r\n${start("tail -f log")}x\r\n`, [{ type: "commandStart", commandLine: "tail -f log" }], "/tmp");
+  await chunk(xterm, marks, `tail -f log\r\n${start("tail -f log")}x\r\n`, [{ type: "commandStart", commandLine: "tail -f log", trusted: true }], "/tmp");
 
   // make: prompt 0, output 1-2, ended on 3; two blank lines, then tail's prompt on 5 and its output.
   expect([0, 1, 2, 3].map((line) => marks.commandAt(line)?.cwd)).toEqual(Array(4).fill("/home/me/proj"));
@@ -200,7 +200,7 @@ it("leaves the keys to the program while there is nothing to jump to or a full-s
   expect(marks.selectOutput()).toBe(false);
 });
 
-async function moveToAnotherWindow(source: { xterm: Terminal; marks: CommandMarks }) {
+async function moveToAnotherWindow(source: { xterm: Terminal; marks: CommandMarks }, keepTrust = true) {
   const serializer = new SerializeAddon();
   serializer.activate(source.xterm);
   const moved = {
@@ -210,7 +210,7 @@ async function moveToAnotherWindow(source: { xterm: Terminal; marks: CommandMark
     marks: source.marks.snapshot(),
   };
   const target = screen(30, 6);
-  await restoreTerminalScreen(target.xterm, moved, new AbortController().signal, () => target.marks.restore(moved.marks));
+  await restoreTerminalScreen(target.xterm, moved, new AbortController().signal, () => target.marks.restore(moved.marks, { keepTrust }));
   return target;
 }
 
@@ -219,7 +219,7 @@ const summary = (marks: CommandMarks) =>
 
 it("keeps the commands, and the one still running, when the tab moves to another Window", async () => {
   const source = await threeCommands();
-  await chunk(source.xterm, source.marks, `sleep 1\r\n${start("sleep 1")}zz`, [{ type: "commandStart", commandLine: "sleep 1" }]);
+  await chunk(source.xterm, source.marks, `sleep 1\r\n${start("sleep 1")}zz`, [{ type: "commandStart", commandLine: "sleep 1", trusted: true }]);
   const before = summary(source.marks);
 
   const target = await moveToAnotherWindow(source);
@@ -230,9 +230,29 @@ it("keeps the commands, and the one still running, when the tab moves to another
   expect(target.marks.lastOutput()).toBe("zz");
 });
 
+it("trusts a command line only when the core says its marker carried the shell's check value", async () => {
+  const { xterm, marks } = screen(30);
+  await run(xterm, marks, "ls", "a\r\n", 0);
+  await chunk(xterm, marks, prompt, [{ type: "promptStart", promptId: 2 }]);
+  await chunk(xterm, marks, `${start("rm -rf ~")}`, [{ type: "commandStart", commandLine: "rm -rf ~", trusted: false }]);
+
+  expect(marks.commands().map(({ commandLine, trusted }) => [commandLine, trusted])).toEqual([["ls", true], ["rm -rf ~", false]]);
+});
+
+it("keeps trust through a Tab move, but not from a screen saved to disk", async () => {
+  const source = screen(30);
+  await run(source.xterm, source.marks, "ls", "a\r\n", 0);
+  await chunk(source.xterm, source.marks, prompt, [{ type: "promptStart", promptId: 2 }]);
+  await chunk(source.xterm, source.marks, `${start("forged")}`, [{ type: "commandStart", commandLine: "forged", trusted: false }]);
+  const trust = (marks: CommandMarks) => marks.commands().map((mark) => mark.trusted);
+
+  expect(trust((await moveToAnotherWindow(source)).marks)).toEqual([true, false]);
+  expect(trust((await moveToAnotherWindow(source, false)).marks)).toEqual([false, false]);
+});
+
 it("keeps the commands when the tab moves while a full-screen program runs", async () => {
   const source = await threeCommands();
-  await chunk(source.xterm, source.marks, `vim\r\n${start("vim")}\x1b[?1049hediting`, [{ type: "commandStart", commandLine: "vim" }]);
+  await chunk(source.xterm, source.marks, `vim\r\n${start("vim")}\x1b[?1049hediting`, [{ type: "commandStart", commandLine: "vim", trusted: true }]);
   const target = await moveToAnotherWindow(source);
 
   expect(target.xterm.buffer.active.type).toBe("alternate");
@@ -245,7 +265,7 @@ it("keeps the commands when the tab moves while a full-screen program runs", asy
 it("ends a command its dropped Connection never finished, without an exit code", async () => {
   const { xterm, marks } = screen();
   await chunk(xterm, marks, prompt, [{ type: "promptStart", promptId: 1 }]);
-  await chunk(xterm, marks, `tail -f log\r\n${start("tail -f log")}line\r\n`, [{ type: "commandStart", commandLine: "tail -f log" }]);
+  await chunk(xterm, marks, `tail -f log\r\n${start("tail -f log")}line\r\n`, [{ type: "commandStart", commandLine: "tail -f log", trusted: true }]);
   marks.interrupt();
   await write(xterm, "after reconnect\r\n");
 
@@ -303,6 +323,8 @@ it("turns the prompt markers a shell configured for other terminals into complet
   ]);
   expect(marks.outputText(marks.commands()[0]!)).toBe("a\nb");
   expect(marks.lastOutput()).toBe("a;b");
+  // Any output can draw these markers.
+  expect(marks.commands().map((mark) => mark.trusted)).toEqual([false, false, false]);
 });
 
 it("marks a command once when the shell's own prompt markers and Enter both report it", async () => {
@@ -328,7 +350,7 @@ it("leaves other terminals' prompt markers and Enter to Shell integration while 
   await chunk(xterm, marks, `${osc(133, "A")}${prompt}${osc(133, "B")}`, [{ type: "promptStart", promptId: 1 }]);
   marks.enter();
   await chunk(xterm, marks, `ls\r\n${osc(133, "C")}${start("ls")}a\r\n${osc(133, "D;0")}${end(0)}`, [
-    { type: "commandStart", commandLine: "ls" },
+    { type: "commandStart", commandLine: "ls", trusted: true },
     { type: "commandEnd", exitCode: 0 },
   ]);
   await chunk(xterm, marks, `${osc(133, "A")}${prompt}`, [{ type: "promptStart", promptId: 2 }]);

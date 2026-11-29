@@ -35,7 +35,7 @@ async function chunk(xterm: Terminal, marks: CommandMarks, text: string, events:
 async function run(xterm: Terminal, marks: CommandMarks, line: string, output: string) {
   await chunk(xterm, marks, prompt, [{ type: "promptStart", promptId: 1 }]);
   await chunk(xterm, marks, `${line}\r\n${start(line)}${output}${end(0)}`, [
-    { type: "commandStart", commandLine: line },
+    { type: "commandStart", commandLine: line, trusted: true },
     { type: "commandEnd", exitCode: 0 },
   ]);
 }

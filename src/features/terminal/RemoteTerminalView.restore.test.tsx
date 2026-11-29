@@ -109,6 +109,19 @@ it("attaches a restored Durable Terminal right where its saved screen ends, with
   expect(pane.text()).toBe("before restart\n$");
 });
 
+it("hands the pane's Shell integration check value on with either way of attaching, never from the saved screen", async () => {
+  const check = "0123456789abcdef0123456789abcdef";
+  const saved = await restoredPane(
+    "restored-checked",
+    snapshot({ id: durableId, from: 4096, integrated: true }),
+    { id: durableId, from: 12, check },
+  );
+  expect(saved.attach).toEqual({ id: durableId, from: 4096, integrated: true, check });
+  vi.mocked(invoke).mockClear();
+  const replayed = await restoredPane("replayed-checked", snapshot(), { id: durableId, from: 12, check });
+  expect(replayed.attach).toEqual({ id: durableId, from: 12, check });
+});
+
 it("replays a Durable Terminal from its start when the saved screen does not end in its output", async () => {
   const pane = await restoredPane("restored-other-durable", snapshot(), { id: durableId, from: 12 });
   expect(pane.attach).toEqual({ id: durableId, from: 12 });

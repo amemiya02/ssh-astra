@@ -31,7 +31,7 @@ export interface SavedScreenView {
 export interface SavedScreen {
   size: TerminalSize;
   screen: string;
-  durable?: Required<DurableTerminalAttach>;
+  durable?: Required<Omit<DurableTerminalAttach, "check">>;
   view: SavedScreenView;
 }
 
@@ -104,10 +104,13 @@ const positive = (value: unknown): value is number => typeof value === "number" 
 const toWallClock = (time: number) => time + performance.timeOrigin;
 const fromWallClock = (time: number) => time - performance.timeOrigin;
 
+/** A file on disk vouches for no command line, so a saved mark keeps no trust (`CommandMark.trusted`). */
 function markToWallClock(mark: CommandMarkSnapshot): CommandMarkSnapshot {
+  const command = mark.command && { ...mark.command, startedAt: toWallClock(mark.command.startedAt) };
+  delete command?.trusted;
   return {
     ...mark,
-    ...(mark.command && { command: { ...mark.command, startedAt: toWallClock(mark.command.startedAt) } }),
+    ...(command && { command }),
     ...(mark.end && { end: { ...mark.end, endedAt: toWallClock(mark.end.endedAt) } }),
   };
 }

@@ -55,7 +55,7 @@ describe("decodeTerminalMessage for Shell integration", () => {
     const markers = [
       { type: "availability", status: "available" },
       { type: "promptStart", promptId: 1 },
-      { type: "commandStart", commandLine: "false" },
+      { type: "commandStart", commandLine: "false", trusted: true },
       { type: "commandEnd", exitCode: 1 },
     ] as const;
     for (const marker of markers) {
