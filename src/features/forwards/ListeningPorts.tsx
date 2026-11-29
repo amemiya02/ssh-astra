@@ -101,7 +101,8 @@ export function ListeningPorts({ host, shown, statusOf, starting, onForward, onS
           <ul aria-label={t("forwards.listening.listLabel", { host: hostName })} className="mt-2 divide-y border-y">
             {listed.map((port) => {
               const rule = listeningPortRule(host.forwards, port);
-              const running = rule !== undefined && statusOf(rule).state === "running";
+              // A waiting on-demand rule already listens here too.
+              const running = rule !== undefined && ["running", "waiting"].includes(statusOf(rule).state);
               const programs = port.processes.map((name) => privacy.text(name)).join(", ");
               const isIgnored = ignored.includes(port.port);
               const exposed = exposedDataService(port);

@@ -388,6 +388,7 @@ pub fn run() {
             commands::hosts::hosts_export,
             commands::hosts::hosts_import,
             commands::forwards::forwards_watch,
+            commands::forwards::forwards_prompts,
             commands::forwards::forward_save,
             commands::forwards::forward_delete,
             commands::forwards::forward_start,

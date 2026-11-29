@@ -85,6 +85,11 @@ export function runningForwards(state: Pick<ForwardsState, "states">): ForwardEv
   return Object.values(state.states).filter((event) => event.status.state === "running");
 }
 
+/** On-demand rules listening with no Connection, in the order they started. */
+export function waitingForwards(state: Pick<ForwardsState, "states">): ForwardEvent[] {
+  return Object.values(state.states).filter((event) => event.status.state === "waiting");
+}
+
 /** The app's forwards store, backed by the Tauri PortForwarder commands. */
 export const forwardsStore = createForwardsStore(ipc, (reason) => {
   showToast((t) => t("toast.forwardFailed", { reason }), "error");

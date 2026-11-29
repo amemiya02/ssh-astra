@@ -558,6 +558,7 @@ impl Config<'_> {
                 Some(kind) => host.forwards.push(ForwardDraft {
                     label: String::new(),
                     auto_start: true,
+                    on_demand: false,
                     kind,
                 }),
                 None => notes.push(ImportProblem::InvalidValue {

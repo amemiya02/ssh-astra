@@ -15,9 +15,10 @@ import { FilePanelContent, type FilePanelPane } from "@/features/files/FilePanel
 import { terminalCwds } from "@/features/files/terminalCwds";
 import { useRetainRemoteFilePanels } from "@/features/files/use-retain-remote-file-panels";
 import { fileBrowsers } from "@/features/files/fileBrowsers";
-import { forwardsStore, runningForwards, useForwards } from "@/features/forwards/forwardsStore";
+import { forwardsStore, runningForwards, useForwards, waitingForwards } from "@/features/forwards/forwardsStore";
 import { activeConnections, forwardStatusText, runningRules } from "@/features/forwards/status";
 import { ForwardsSidebar } from "@/features/forwards/ForwardsSidebar";
+import { ForwardPrompts } from "@/features/forwards/ForwardPrompts";
 import { HomeView } from "@/features/home/HomeView";
 import { rememberHostOpened, useRecordHostConnections } from "@/features/hosts/host-history";
 import { OpenSshStartupOffer } from "@/features/hosts/openSshSync";
@@ -751,6 +752,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   const running = useMemo(() => runningForwards({ states: forwardStates }), [forwardStates]);
   const connected = useMemo(() => activeConnections(connectedHosts(state), running, hosts, held), [state, running, hosts, held]);
   const forwards = runningRules(running, hosts).map(({ rule, port }) => forwardStatusText(rule, t, privacyMode, port));
+  const waiting = runningRules(waitingForwards({ states: forwardStates }), hosts)
+    .map(({ rule, port }) => forwardStatusText(rule, t, privacyMode, port));
   const reconnecting = reconnectingHosts(state);
   // "Connect only" Hosts can be disconnected from the palette.
   const heldHosts = useMemo(() => hosts.filter((host) => held.includes(host.id)), [hosts, held]);
@@ -949,6 +952,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
             connected,
             reconnecting,
             forwards,
+            waitingForwards: waiting,
             transfers,
             updateNotice: <UpdateNotice interruptions={interruptions} />,
             activeRemote: focusedPane?.kind === "remote-terminal" ? focusedPane.host : null,
@@ -1066,6 +1070,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       <AgentReviewDialog />
       <QuitConfirmation interruptions={interruptions} onWindowClosed={broadcast.stop} />
       <QueueQuitDialog forwards={running.length} />
+      {isTauri() && <ForwardPrompts />}
     </ShortcutCaptureContext.Provider>
   );
 }

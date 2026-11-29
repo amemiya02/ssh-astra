@@ -845,6 +845,8 @@
     "loading": "正在读取资源…",
     "unsupported": "此系统不支持。",
     "unavailable": "无法读取资源。",
+    "retrying": "无法读取资源。正在重试（第 {{attempt}} 次，共 {{attempts}} 次）…",
+    "retry": "重试",
     "waiting": "正在测量…",
     "sampleInterval": "采样间隔",
     "sampleSeconds_one": "{{count}} 秒",
@@ -1289,7 +1291,9 @@
     "fields": {
       "label": "名称",
       "type": "类型",
-      "autoStart": "连接时自动启动"
+      "autoStart": "连接时自动启动",
+      "onDemand": "按需连接",
+      "autoStartOnDemand": "SSH Astra 打开时启动"
     },
     "labelPlaceholder": "可选",
     "automaticPort": "自动",
@@ -1314,6 +1318,7 @@
       "stopped": "已停止",
       "starting": "启动中",
       "running": "运行中",
+      "waiting": "等待中",
       "failed": "出错"
     },
     "restartHint": "修改将在下次启动时生效。",
@@ -1398,6 +1403,10 @@
     },
     "autoStartHint": "每当这个 Host 连接时运行：打开终端、启动其他端口转发或「仅连接」。",
     "autoStartBadge": "自动",
+    "onDemandHint": "一直监听，但只在有程序连接到这里时才连接 Host，没有程序使用一分钟后断开。",
+    "autoStartOnDemandHint": "SSH Astra 打开时开始监听；只在有程序需要时才连接 Host。",
+    "onDemandBadge": "按需",
+    "waitingError": "上次为程序连接失败：{{reason}}",
     "listening": {
       "title": "监听端口",
       "lead": "{{host}} 正在监听的 TCP 端口，标签页显示时每隔几秒检查一次。",
@@ -1519,6 +1528,8 @@
     "forwards": "端口转发：{{list}}",
     "forwardsCount_one": "{{count}} 个端口转发",
     "forwardsCount_other": "{{count}} 个端口转发",
+    "forwardsWaitingCount": "{{count}} 个等待中",
+    "forwardsWaiting": "等待程序连接：{{list}}",
     "forwardsLocal": "{{from}} → {{to}}",
     "forwardsRemote": "Host 上 {{from}} → {{to}}",
     "forwardsDynamic": "SOCKS {{from}}",

@@ -124,8 +124,21 @@ describe("parseForwardForm", () => {
     expect(forwardFormFrom(local)).toMatchObject({ bindPort: "15432", autoPort: false });
   });
 
+  it("saves on demand for a rule listening here, never for a remote forward", () => {
+    const values = { ...forwardFormFrom(local), onDemand: true };
+    expect(values.onDemand).toBe(true);
+    const parsed = parseForwardForm(values);
+    expect(parsed.ok && parsed.draft.onDemand).toBe(true);
+    const plain = parseForwardForm(forwardFormFrom(local));
+    expect(plain.ok && "onDemand" in plain.draft).toBe(false);
+    const remoteParsed = parseForwardForm({ ...forwardFormFrom(remote), onDemand: true });
+    expect(remoteParsed.ok && "onDemand" in remoteParsed.draft).toBe(false);
+    expect(forwardFormFrom({ ...dynamic, onDemand: true }).onDemand).toBe(true);
+    expect(emptyForwardForm("local").onDemand).toBe(false);
+  });
+
   it("round-trips saved rules of every kind through the form", () => {
-    for (const rule of [local, remote, dynamic, { ...dynamic, bindPort: 0 }]) {
+    for (const rule of [local, remote, dynamic, { ...dynamic, bindPort: 0 }, { ...local, onDemand: true }]) {
       const draft: Partial<PortForward> = { ...rule };
       delete draft.id;
       expect(parseForwardForm(forwardFormFrom(rule))).toEqual({ ok: true, draft });

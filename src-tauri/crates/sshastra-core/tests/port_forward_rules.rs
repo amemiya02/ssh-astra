@@ -46,6 +46,7 @@ fn local(bind_port: u16, remote_host: &str, remote_port: u16) -> ForwardDraft {
     ForwardDraft {
         label: String::new(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Local {
             bind_address: "127.0.0.1".into(),
             bind_port,
@@ -219,7 +220,7 @@ fn hosts_saved_before_port_forwards_existed_have_none() {
     store.upsert(None, draft("new")).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 28);
+    assert_eq!(json["version"], 29);
     assert_eq!(json["hosts"][0]["forwards"], serde_json::json!([]));
 }
 
@@ -247,6 +248,7 @@ fn remote(bind_port: u16, local_host: &str, local_port: u16) -> ForwardDraft {
     ForwardDraft {
         label: String::new(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Remote {
             bind_address: String::new(),
             bind_port,
@@ -260,6 +262,7 @@ fn dynamic(bind_port: u16) -> ForwardDraft {
     ForwardDraft {
         label: String::new(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Dynamic {
             bind_address: String::new(),
             bind_port,
@@ -347,6 +350,7 @@ fn a_listening_port_of_zero_is_saved_as_an_automatic_port_for_every_kind() {
     let http = ForwardDraft {
         label: String::new(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Http {
             bind_address: String::new(),
             bind_port: 0,
@@ -384,6 +388,7 @@ fn auto_start_is_saved_with_the_rule() {
                 None,
                 ForwardDraft {
                     auto_start: true,
+                    on_demand: false,
                     ..dynamic(1080)
                 },
             )
@@ -411,6 +416,81 @@ fn rules_saved_before_auto_start_existed_do_not_auto_start() {
     store.upsert(None, draft("new")).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 28);
+    assert_eq!(json["version"], 29);
     assert_eq!(json["hosts"][0]["forwards"][0]["autoStart"], false);
+}
+
+#[test]
+fn on_demand_is_saved_with_the_rule_and_off_by_default() {
+    let (_dir, path) = store_path();
+    let (plain, on_demand) = {
+        let mut store = HostStore::open(&path).unwrap();
+        let host = store.upsert(None, draft("db")).unwrap();
+        let plain = store.save_forward(&host.id, None, dynamic(1080)).unwrap();
+        let on_demand = store
+            .save_forward(
+                &host.id,
+                None,
+                ForwardDraft {
+                    on_demand: true,
+                    ..local(15432, "db", 5432)
+                },
+            )
+            .unwrap();
+        (plain, on_demand)
+    };
+
+    assert!(!plain.on_demand);
+    assert!(on_demand.on_demand);
+    let reopened = HostStore::open(&path).unwrap();
+    let rules = &reopened.list()[0].forwards;
+    assert!(!rules[0].on_demand);
+    assert!(rules[1].on_demand);
+    let json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let stored = &json["hosts"][0]["forwards"];
+    assert!(stored[0].get("onDemand").is_none(), "{stored}");
+    assert_eq!(stored[1]["onDemand"], true);
+}
+
+#[test]
+fn a_draft_without_on_demand_is_not_on_demand() {
+    let draft: ForwardDraft = serde_json::from_str(
+        r#"{"label":"","autoStart":false,"type":"dynamic","bindAddress":"","bindPort":1080}"#,
+    )
+    .unwrap();
+    assert!(!draft.on_demand);
+}
+
+#[test]
+fn a_remote_rule_cannot_be_on_demand() {
+    let (_dir, path) = store_path();
+    let mut store = HostStore::open(&path).unwrap();
+    let host = store.upsert(None, draft("db")).unwrap();
+
+    match store.save_forward(
+        &host.id,
+        None,
+        ForwardDraft {
+            on_demand: true,
+            ..remote(9000, "127.0.0.1", 80)
+        },
+    ) {
+        Err(HostStoreError::Invalid(field)) => assert_eq!(field, "onDemand"),
+        other => panic!("expected Invalid(onDemand), got {other:?}"),
+    }
+}
+
+#[test]
+fn rules_saved_before_on_demand_existed_are_not_on_demand() {
+    let (_dir, path) = store_path();
+    // An older file could not ask for it, even with the field written in.
+    fs::write(
+        &path,
+        r#"{"version":28,"groups":[],"hosts":[{"id":"h1","name":"old","address":"a","port":22,"user":"u","auth":{"type":"password"},"jumpHost":null,"groupId":null,"forwards":[{"id":"f1","label":"","autoStart":false,"onDemand":true,"type":"local","bindAddress":"127.0.0.1","bindPort":8080,"remoteHost":"web","remotePort":80}]}]}"#,
+    )
+    .unwrap();
+
+    let store = HostStore::open(&path).unwrap();
+    assert!(!store.list()[0].forwards[0].on_demand);
 }

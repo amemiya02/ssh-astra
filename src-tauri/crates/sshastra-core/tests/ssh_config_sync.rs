@@ -44,6 +44,7 @@ fn changing_user_config_updates_linked_hosts_and_offers_new_aliases() {
             ForwardDraft {
                 label: "Astra only".into(),
                 auto_start: false,
+                on_demand: false,
                 kind: ForwardKind::Dynamic {
                     bind_address: "127.0.0.1".into(),
                     bind_port: 1080,
@@ -373,6 +374,7 @@ fn a_remote_forward_on_port_zero_in_the_user_config_syncs_as_an_automatic_port()
         let draft = ForwardDraft {
             label: rule.label,
             auto_start: rule.auto_start,
+            on_demand: false,
             kind: rule.kind,
         };
         store.save_forward(&copy.id, None, draft).unwrap();

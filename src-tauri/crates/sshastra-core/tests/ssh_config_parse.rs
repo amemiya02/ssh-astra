@@ -101,6 +101,7 @@ impl With for ConfigHost {
         self.forwards.push(ForwardDraft {
             label: String::new(),
             auto_start: true,
+            on_demand: false,
             kind,
         });
         self

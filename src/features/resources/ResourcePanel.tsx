@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import { formatSize } from "@/features/files/fileList";
-import { watchResources, type ResourceEvent, type ResourceSnapshot, type ResourceUsage } from "@/lib/ipc/resources";
+import type { ResourceSnapshot, ResourceUsage } from "@/lib/ipc/resources";
 import type { TerminalId } from "@/lib/ipc/terminal";
 import { getSetting, useSetting, watchSetting } from "@/lib/storage";
 import { resourceIntervals, resourceSetting } from "./resource-settings";
 import { recordResourceSample, resizeResourceHistory, type ResourceHistories, type ResourceTrendSample } from "./resource-history";
+import { sampleResources, type ResourceStatus } from "./resource-retry";
 import { ResourceTrends } from "./ResourceTrends";
 
 export function ResourcePanel({ terminalId, generation, histories }: {
@@ -15,7 +17,8 @@ export function ResourcePanel({ terminalId, generation, histories }: {
 }) {
   const { t } = useTranslation();
   const [{ intervalSeconds }, setSettings] = useSetting(resourceSetting);
-  const [event, setEvent] = useState<ResourceEvent>();
+  const [event, setEvent] = useState<ResourceStatus>();
+  const sampler = useRef<{ retry(): void }>(null);
   const [history, setHistory] = useState<readonly ResourceTrendSample[]>([]);
   useEffect(() => {
     let visible = true;
@@ -31,7 +34,7 @@ export function ResourcePanel({ terminalId, generation, histories }: {
       histories.set(terminalId, { generation, interval: activeInterval, samples });
       setHistory(samples);
     };
-    const subscription = watchResources(terminalId, activeInterval, (next) => {
+    const subscription = sampleResources(terminalId, activeInterval, (next) => {
       if (!visible) return;
       setEvent(next);
       if (next.type === "snapshot") {
@@ -44,8 +47,10 @@ export function ResourcePanel({ terminalId, generation, histories }: {
       if (samples.length) storeHistory(resizeResourceHistory(samples, performance.now(), intervalSeconds));
       subscription.setInterval(intervalSeconds);
     });
+    sampler.current = subscription;
     return () => {
       visible = false;
+      sampler.current = null;
       unwatch();
       subscription.stop();
     };
@@ -76,10 +81,17 @@ export function ResourcePanel({ terminalId, generation, histories }: {
           <ResourceTrends history={history} />
         </>
       ) : (
-        <p className="text-muted-foreground p-4 text-sm" role="status">{t(
-          event?.type === "unsupported" ? "resources.unsupported"
-            : event?.type === "unavailable" ? "resources.unavailable" : "resources.loading",
-        )}</p>
+        <div className="text-muted-foreground space-y-3 p-4 text-sm" role="status">
+          <p>{event?.type === "unsupported" ? t("resources.unsupported")
+            : event?.type === "retrying" ? t("resources.retrying", { attempt: event.attempt, attempts: event.attempts })
+              : event?.type === "failed" ? t("resources.unavailable") : t("resources.loading")}</p>
+          {event?.type === "failed" && (
+            <Button size="sm" variant="outline" onClick={() => {
+              setEvent(undefined);
+              sampler.current?.retry();
+            }}>{t("resources.retry")}</Button>
+          )}
+        </div>
       )}
     </>
   );

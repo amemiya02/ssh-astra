@@ -10,7 +10,9 @@ mod http;
 mod listening;
 mod socks;
 
-pub use forwarder::{Endpoint, ForwardError, ForwardEvent, ForwardStatus, PortForwarder};
+pub use forwarder::{
+    Connector, Endpoint, ForwardError, ForwardEvent, ForwardStatus, PortForwarder, ON_DEMAND_IDLE,
+};
 pub use listening::{listening_ports, parse_listening_ports, ListeningPort, PortDiscovery};
 
 use std::fmt;
@@ -112,6 +114,13 @@ pub struct PortForward {
     /// Start the rule whenever its Host connects (see
     /// [`PortForwarder::start_auto`]).
     pub auto_start: bool,
+    /// On demand: its listening end stays open with no Connection, which is
+    /// made when the first program connects and let go once the last one has
+    /// closed and the rule has been idle a while (see
+    /// [`PortForwarder::start_on_demand`]). Never for a remote forward.
+    /// Added in HostStore version 29; absent means off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_demand: bool,
     #[serde(flatten)]
     pub kind: ForwardKind,
 }
@@ -124,6 +133,8 @@ pub struct ForwardDraft {
     pub label: String,
     #[serde(default)]
     pub auto_start: bool,
+    #[serde(default)]
+    pub on_demand: bool,
     #[serde(flatten)]
     pub kind: ForwardKind,
 }
@@ -169,6 +180,10 @@ impl ForwardDraft {
                 local_port,
                 ..
             } => {
+                // The server listens, so there is nothing here to wait on.
+                if self.on_demand {
+                    return Err("onDemand");
+                }
                 *local_host = local_host.trim().to_owned();
                 if local_host.is_empty() {
                     return Err("localHost");
@@ -183,6 +198,7 @@ impl ForwardDraft {
             id,
             label: self.label.trim().to_owned(),
             auto_start: self.auto_start,
+            on_demand: self.on_demand,
             kind,
         })
     }
