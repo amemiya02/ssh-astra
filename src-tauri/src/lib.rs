@@ -287,6 +287,7 @@ pub fn run() {
         .manage(TerminalRegistry::default())
         .manage(ClipboardImages::default())
         .manage(ConnectionsState::default())
+        .manage(commands::host_run::HostRuns::default())
         .manage(commands::durable::DurableSupportState::default())
         .manage(TemporaryHosts::default())
         .manage(commands::backup::BackupState::default())
@@ -336,6 +337,8 @@ pub fn run() {
             commands::snippets::snippet_delete,
             commands::snippets::snippets_export,
             commands::snippets::snippets_import,
+            commands::host_run::host_run_start,
+            commands::host_run::host_run_stop,
             commands::backup::backup_export,
             commands::backup::backup_open,
             commands::backup::backup_restore,
