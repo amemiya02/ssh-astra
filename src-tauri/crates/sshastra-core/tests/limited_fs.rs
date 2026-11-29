@@ -551,6 +551,31 @@ async fn a_copy_never_replaces_what_is_there_nor_goes_into_itself() {
             files::copy_entry(b.fs.as_ref(), &tree, &inside).await,
             Err(FsError::CopyIntoItself(inside.clone()))
         );
+        // Through a link to the folder, or `..`, it is still inside.
+        let linked = files::join(&root, "tree-link");
+        b.fs.create_symlink(&tree, &linked).await.unwrap();
+        for into in [
+            files::join(&linked, "private/copy"),
+            files::join(&root, "tree/private/../copy"),
+        ] {
+            assert!(
+                matches!(
+                    files::copy_entry(b.fs.as_ref(), &tree, &into).await,
+                    Err(FsError::CopyIntoItself(_))
+                ),
+                "{} {into}",
+                b.name
+            );
+            assert!(
+                matches!(
+                    files::copy_through(b.fs.as_ref(), &tree, &into).await,
+                    Err(FsError::CopyIntoItself(_))
+                ),
+                "{} {into}",
+                b.name
+            );
+        }
+        b.fs.remove_file(&linked).await.unwrap();
         let missing = files::join(&root, "missing");
         assert!(matches!(
             files::copy_entry(b.fs.as_ref(), &missing, &files::join(&root, "x")).await,
