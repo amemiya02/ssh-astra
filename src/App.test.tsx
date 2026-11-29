@@ -218,7 +218,7 @@ function importCandidate(index: number, name: string, extra: Record<string, unkn
 }
 
 /** What `hosts_import_preview` returns for each source in these tests. */
-function importPreview(kind: string) {
+function importPreview(kind: string | undefined) {
   const credentials = (entry: string, problem: string) => [{ entry, dropped: false, problem: { kind: problem } }];
   switch (kind) {
     case "csv": return {
