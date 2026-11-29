@@ -2,7 +2,7 @@
 //! versioned JSON file in the app's config directory, replaced atomically on
 //! every change. Credentials are never stored here.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -19,11 +19,15 @@ use crate::terminal::{TerminalBackspace, TerminalCharset};
 
 mod batch;
 mod bookmarks;
+mod import_preview;
 mod open_ssh;
 mod synced;
 mod transfer;
 pub use batch::HostTagChange;
 pub use bookmarks::Bookmark;
+pub use import_preview::{
+    numbered_name, CandidateStatus, ImportCandidate, ImportChoices, ImportPreview, NameClash,
+};
 pub use open_ssh::{diff_open_ssh, OpenSshDiff, OpenSshReadReport, OpenSshSource};
 pub(crate) use synced::decode_synced;
 pub use transfer::{ImportSummary, EXPORT_FORMAT};
@@ -827,6 +831,14 @@ pub struct ImportReport {
     pub issues: Vec<ImportIssue>,
     /// Local shell commands assigned to newly imported Hosts.
     pub proxy_commands: Vec<ImportedProxyCommand>,
+    /// Imported under a free name because theirs was taken.
+    pub renamed: Vec<RenamedHost>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RenamedHost {
+    pub from: String,
+    pub to: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1113,8 +1125,25 @@ impl HostStore {
     /// Adds parsed Hosts and their Groups in one save. A Host whose name is
     /// already taken is skipped, and a Jump host named after a saved Host is that Host.
     pub fn import_config(&mut self, parsed: ParsedConfig) -> Result<ImportReport, HostStoreError> {
+        let choices = ImportChoices::all(&parsed);
+        self.import_chosen(parsed, &choices)
+    }
+
+    /// What importing `parsed` would offer, against the Hosts saved now.
+    pub fn preview_import(&self, parsed: &ParsedConfig) -> ImportPreview {
+        import_preview::preview(&self.library, parsed, false)
+    }
+
+    /// Adds the entries of `parsed` that `choices` checks, and the Jump hosts
+    /// of `parsed` they need, in one save. A name already taken is skipped or
+    /// numbered as `choices.clash` says.
+    pub fn import_chosen(
+        &mut self,
+        parsed: ParsedConfig,
+        choices: &ImportChoices,
+    ) -> Result<ImportReport, HostStoreError> {
         let mut library = self.library.clone();
-        let report = Self::add_config(&mut library, parsed, false)?;
+        let report = Self::add_config(&mut library, parsed, false, choices)?;
         self.save(library)?;
         Ok(report)
     }
@@ -1123,46 +1152,74 @@ impl HostStore {
         library: &mut Library,
         parsed: ParsedConfig,
         open_ssh: bool,
+        choices: &ImportChoices,
     ) -> Result<ImportReport, HostStoreError> {
+        let plan = import_preview::Plan::new(library, &parsed.hosts, open_ssh);
+        let included = plan.included(choices);
+        let issue_hosts = parsed.issue_hosts();
         let mut report = ImportReport {
-            issues: parsed.issues,
+            // Issues of the entries left unchecked are not part of the import.
+            issues: parsed
+                .issues
+                .into_iter()
+                .zip(issue_hosts)
+                .filter(|(_, host)| host.is_none_or(|host| choices.selected.contains(&host)))
+                .map(|(issue, _)| issue)
+                .collect(),
             ..ImportReport::default()
         };
-        let mut ids: std::collections::HashMap<String, HostId> = library
+        let saved: HashMap<String, HostId> = library
             .hosts
             .iter()
             .map(|h| (h.name.clone(), h.id.clone()))
             .collect();
-        let mut source_ids = open_ssh.then(|| open_ssh::source_ids(&library.hosts));
+        let source_ids = open_ssh.then(|| open_ssh::source_ids(&library.hosts));
+        let mut taken: HashSet<String> = saved
+            .keys()
+            .cloned()
+            .chain(parsed.hosts.iter().map(|entry| entry.name.clone()))
+            .collect();
+        let mut file_ids: HashMap<usize, HostId> = HashMap::new();
         let mut added = Vec::new();
-        for entry in parsed.hosts {
-            if ids.contains_key(&entry.name)
-                || source_ids
-                    .as_ref()
-                    .is_some_and(|ids| ids.contains_key(&entry.name.to_ascii_lowercase()))
-            {
-                report.skipped.push(entry.name);
+        for (index, entry) in parsed.hosts.into_iter().enumerate() {
+            if !included.contains(&index) {
+                if choices.selected.contains(&index) {
+                    report.skipped.push(entry.name);
+                }
                 continue;
             }
             let id = HostId::generate();
-            ids.insert(entry.name.clone(), id.clone());
-            if let Some(sources) = &mut source_ids {
-                sources.insert(entry.name.to_ascii_lowercase(), id.clone());
-            }
-            added.push((id, entry));
+            file_ids.insert(index, id.clone());
+            added.push((index, id, entry));
         }
-        for (id, entry) in added {
+        let mut imported_ids = Vec::new();
+        for (index, id, entry) in added {
             let jump_host = entry.jump_host.as_ref().and_then(|name| {
-                source_ids
-                    .as_ref()
-                    .and_then(|sources| sources.get(&name.to_ascii_lowercase()))
-                    .or_else(|| ids.get(name))
+                plan.jump_index[index]
+                    .and_then(|jump| file_ids.get(&jump))
+                    .or_else(|| {
+                        source_ids
+                            .as_ref()
+                            .and_then(|sources| sources.get(&name.to_ascii_lowercase()))
+                    })
+                    .or_else(|| saved.get(name))
                     .cloned()
             });
             let previous = open_ssh.then(|| entry.clone());
+            let name = if plan.status[index] == import_preview::CandidateStatus::NameTaken {
+                let free = numbered_name(&entry.name, |name| taken.contains(name));
+                taken.insert(free.clone());
+                report.renamed.push(RenamedHost {
+                    from: entry.name.clone(),
+                    to: free.clone(),
+                });
+                free
+            } else {
+                entry.name.clone()
+            };
             let auth = open_ssh::config_auth(entry.identity_file);
             let mut host = HostDraft {
-                name: entry.name.clone(),
+                name: name.clone(),
                 tags: Vec::new(),
                 icon: None,
                 color: None,
@@ -1206,11 +1263,12 @@ impl HostStore {
                     command: command.clone(),
                 });
             }
+            imported_ids.push(host.id.clone());
             library.hosts.push(host);
-            report.imported.push(entry.name);
+            report.imported.push(name);
         }
-        for name in &report.imported {
-            chain(library, &ids[name])?;
+        for id in &imported_ids {
+            chain(library, id)?;
         }
         Ok(report)
     }

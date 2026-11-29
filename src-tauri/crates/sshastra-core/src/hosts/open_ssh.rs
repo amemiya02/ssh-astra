@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    chain, Host, HostAuth, HostId, HostStore, HostStoreError, ImportReport, ImportedProxyCommand,
-    Library,
+    chain, Host, HostAuth, HostId, HostStore, HostStoreError, ImportChoices, ImportPreview,
+    ImportReport, ImportedProxyCommand, Library,
 };
 use crate::forward::{ForwardId, PortForward};
 use crate::host_import::{ConfigHost, ImportIssue, ImportProblem, ParsedConfig};
@@ -138,8 +138,24 @@ pub struct OpenSshReadReport {
 impl HostStore {
     /// Explicit import from the user's OpenSSH config, linking each newly saved Host.
     pub fn import_open_ssh(&mut self, user: UserConfig) -> Result<ImportReport, HostStoreError> {
+        let choices = ImportChoices::all(&user.parsed);
+        self.import_open_ssh_chosen(user, &choices)
+    }
+
+    /// What importing the user's OpenSSH config would offer.
+    pub fn preview_open_ssh(&self, user: &UserConfig) -> ImportPreview {
+        super::import_preview::preview(&self.library, &user.parsed, true)
+    }
+
+    /// [`HostStore::import_chosen`] for the user's OpenSSH config, linking
+    /// each newly saved Host to its alias.
+    pub fn import_open_ssh_chosen(
+        &mut self,
+        user: UserConfig,
+        choices: &ImportChoices,
+    ) -> Result<ImportReport, HostStoreError> {
         let mut library = self.library.clone();
-        let report = Self::add_config(&mut library, user.parsed, true)?;
+        let report = Self::add_config(&mut library, user.parsed, true, choices)?;
         if !report.imported.is_empty() {
             self.save(library)?;
         }
@@ -214,15 +230,12 @@ impl HostStore {
                 return Ok((library, report));
             }
             if !offered.is_empty() {
-                report.imported = Self::add_config(
-                    &mut library,
-                    ParsedConfig {
-                        hosts: offered,
-                        issues: Vec::new(),
-                    },
-                    true,
-                )?
-                .imported;
+                let parsed = ParsedConfig {
+                    hosts: offered,
+                    ..ParsedConfig::default()
+                };
+                let choices = ImportChoices::all(&parsed);
+                report.imported = Self::add_config(&mut library, parsed, true, &choices)?.imported;
             }
         }
 

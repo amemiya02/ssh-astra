@@ -38,7 +38,7 @@ function fakeApi(initial: HostTree, overrides: Partial<HostsApi> = {}): HostsApi
     setGroupDefaults: vi.fn(() => Promise.resolve(initial)),
     saveForward: vi.fn((_host: string, d: ForwardDraft, id?: string) => Promise.resolve({ ...d, id: id ?? `f${++forwards}` })),
     deleteForward: vi.fn(() => Promise.resolve()),
-    importHostSource: vi.fn(() => Promise.resolve({ tree: initial, report: { imported: [], skipped: [], issues: [], proxyCommands: [] } })),
+    commitHostImport: vi.fn(() => Promise.resolve({ tree: initial, report: { imported: [], skipped: [], issues: [], proxyCommands: [], renamed: [] } })),
     exportHosts: vi.fn(() => Promise.resolve()),
     importHosts: vi.fn(() =>
       Promise.resolve({ summary: { hostsAdded: 0, groupsAdded: 0, skippedHosts: [] }, tree: initial }),
@@ -230,20 +230,21 @@ describe("hosts store", () => {
     expect(forwardsOf("a").map((f) => f.bindPort)).toEqual([8443]);
   });
 
-  it("shows the Hosts an ~/.ssh/config import saved and returns its report", async () => {
+  it("shows the Hosts an import commit saved and returns its report", async () => {
     const imported = { groups: [], hosts: [host("a"), host("web"), host("db")] };
     const report = {
       imported: ["web", "db"],
       skipped: ["a"],
       issues: [{ entry: "legacy", dropped: true, problem: { kind: "invalidValue" as const, directive: "Port", value: "nope" } }],
       proxyCommands: [{ host: "web", command: "nc %h %p" }],
+      renamed: [],
     };
-    const { store } = await loaded(
-      { groups: [], hosts: [host("a")] },
-      { importHostSource: () => Promise.resolve({ tree: imported, report }) },
-    );
+    const commitHostImport = vi.fn(() => Promise.resolve({ tree: imported, report }));
+    const { store } = await loaded({ groups: [], hosts: [host("a")] }, { commitHostImport });
 
-    expect(await store.getState().importHostSource({ kind: "sshConfig" })).toEqual(report);
+    const choices = { selected: [0, 1], clash: "skip" as const };
+    expect(await store.getState().commitHostImport(7, choices)).toEqual(report);
+    expect(commitHostImport).toHaveBeenCalledWith(7, choices);
     expect(ids(store.getState().tree).hosts).toEqual(["a", "web", "db"]);
   });
 

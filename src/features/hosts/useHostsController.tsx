@@ -9,7 +9,7 @@ import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { testHostConnection } from "@/lib/ipc/connections";
 import { clearHostAppFiles, endDurableTerminal, hostAppFiles, listDurableTerminals } from "@/lib/ipc/durable";
-import { durableTerminalSupport, isTemporaryHost, redetectHostOs, type Group, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportReport, type TemporaryHost } from "@/lib/ipc/hosts";
+import { durableTerminalSupport, isTemporaryHost, redetectHostOs, type Group, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportChoices, type ImportPreview, type TemporaryHost, cancelHostImport, previewHostImport } from "@/lib/ipc/hosts";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
 import { HostBatchDialogContent, type BatchQuestion } from "./HostBatchDialog";
 import { DurableTerminalsDialogContent, HostAppFilesDialogContent } from "./DurableDialogs";
@@ -17,7 +17,7 @@ import { ConfirmRemoveDialogContent, HostFormDialogContent, type Removal } from 
 import { GroupDefaultsDialogContent } from "./GroupDefaultsDialog";
 import type { HostBatchActions, HostListActions } from "./HostList";
 import { HostImportDialogContent } from "./HostImportDialog";
-import { ImportReportDialogContent } from "./ImportReportDialog";
+import { ImportPreviewDialogContent } from "./ImportPreviewDialog";
 import { emptyHostSelection, type HostSelection } from "./host-selection";
 import { maxHostTags } from "./host-tags";
 import { importReportSummary } from "./importReportSummary";
@@ -92,7 +92,9 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
       }),
     [],
   );
-  const [importDialog, setImportDialog] = useState<"source" | { report: ImportReport; source: HostImportSource["kind"] } | null>(null);
+  const [importDialog, setImportDialog] = useState<"source" | { preview: ImportPreview; source: HostImportSource["kind"] } | null>(null);
+  /** Counts the times the import dialog opened or closed, so a source read after it closed is dropped. */
+  const importVisit = useRef(0);
   /** The outcome of the last export. */
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -163,13 +165,30 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
   const openImport = useCallback(() => {
     setActionError(null);
     setNotice(null);
+    importVisit.current += 1;
     setImportDialog("source");
   }, []);
 
-  const importSource = async (source: HostImportSource) => {
-    const report = await store().importHostSource(source);
-    setImportDialog({ report, source: source.kind });
-    showToast((t) => importReportSummary(t, report, source.kind), report.issues.some((issue) => issue.dropped) ? "error" : "status");
+  const closeImport = (preview: boolean) => {
+    importVisit.current += 1;
+    setImportDialog(null);
+    if (preview) void cancelHostImport().catch(() => {});
+  };
+
+  const previewSource = async (source: HostImportSource) => {
+    const visit = importVisit.current;
+    const preview = await previewHostImport(source);
+    if (visit !== importVisit.current) {
+      void cancelHostImport().catch(() => {});
+      return;
+    }
+    setImportDialog({ preview, source: source.kind });
+  };
+
+  const commitImport = async (id: number, source: HostImportSource["kind"], choices: ImportChoices) => {
+    const report = await store().commitHostImport(id, choices);
+    closeImport(false);
+    showToast((t) => importReportSummary(t, report, source), report.issues.some((issue) => issue.dropped) ? "error" : "status");
   };
 
   usePaletteActions(
@@ -344,11 +363,17 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
           />
         )}
       </Dialog>
-      <Dialog open={importDialog !== null} onOpenChange={(open) => !open && setImportDialog(null)}>
+      <Dialog open={importDialog !== null} onOpenChange={(open) => !open && closeImport(importDialog !== "source")}>
         {importDialog === "source" ? (
-          <HostImportDialogContent onImport={importSource} onClose={() => setImportDialog(null)} />
+          <HostImportDialogContent onImport={previewSource} onClose={() => closeImport(false)} />
         ) : importDialog && (
-          <ImportReportDialogContent {...importDialog} onClose={() => setImportDialog(null)} />
+          <ImportPreviewDialogContent
+            key={importDialog.preview.id}
+            preview={importDialog.preview}
+            source={importDialog.source}
+            onCommit={(choices) => commitImport(importDialog.preview.id, importDialog.source, choices)}
+            onCancel={() => closeImport(true)}
+          />
         )}
       </Dialog>
       <Dialog open={defaultsGroup !== null} onOpenChange={(open) => !open && setDefaultsGroup(null)}>

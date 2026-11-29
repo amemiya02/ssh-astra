@@ -109,13 +109,13 @@ fn parse_config(
         }
     }
     issues.extend(hosts.link_jumps(&config));
-    UserConfig {
-        parsed: ParsedConfig {
-            hosts: hosts.list.into_iter().map(|h| h.host).collect(),
-            issues,
-        },
-        aliases,
-    }
+    let mut parsed = ParsedConfig {
+        hosts: hosts.list.into_iter().map(|h| h.host).collect(),
+        issues,
+        host_issues: Vec::new(),
+    };
+    parsed.link_issues_by_name();
+    UserConfig { parsed, aliases }
 }
 
 // --- Reading: lines into blocks -------------------------------------------

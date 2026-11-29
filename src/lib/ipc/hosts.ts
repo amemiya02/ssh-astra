@@ -340,10 +340,53 @@ export interface ImportIssue {
 /** What an import did, by Host name (`sshastra_core::hosts::ImportReport`). */
 export interface ImportReport {
   imported: string[];
-  /** Already saved under that name, so left alone. */
+  /** Checked, but already saved under that name (or a duplicate), so left alone. */
   skipped: string[];
   issues: ImportIssue[];
   proxyCommands: { host: string; command: string }[];
+  /** Imported under a numbered name because theirs was taken. */
+  renamed: { from: string; to: string }[];
+}
+
+/** How a source entry relates to the saved Hosts (`sshastra_core::hosts::CandidateStatus`). */
+export type ImportCandidateStatus = "new" | "nameTaken" | "duplicate" | "linked";
+
+/** One Host an import source offers (`sshastra_core::hosts::ImportCandidate`). */
+export interface ImportCandidate {
+  /** Its index in the source, as `ImportChoices.selected` names it. */
+  index: number;
+  name: string;
+  address: string;
+  port: number;
+  user: string;
+  groupPath: string[];
+  identityFile: string | null;
+  jumpHost: string | null;
+  /** The entry of this source that is its Jump host. */
+  jumpIndex: number | null;
+  proxyCommand: string | null;
+  forwards: number;
+  status: ImportCandidateStatus;
+  /** What of this Host could not be imported. */
+  issues: ImportIssue[];
+}
+
+/** What a parsed source offers before anything is saved (`hosts_import_preview`). */
+export interface ImportPreview {
+  /** Names this preview to `commitHostImport`. */
+  id: number;
+  hosts: ImportCandidate[];
+  /** Issues about no listed Host: entries left out, unreadable files and directives. */
+  issues: ImportIssue[];
+}
+
+/** What happens to a new Host whose name is already used here. */
+export type NameClash = "skip" | "rename";
+
+export interface ImportChoices {
+  /** Indices of the checked entries. */
+  selected: number[];
+  clash: NameClash;
 }
 
 export type HostImportSource =
@@ -354,9 +397,19 @@ export type HostImportSource =
   | { kind: "xshell"; path: string }
   | { kind: "securecrt"; path: string };
 
-/** Imports Hosts from the chosen source, skipping names already taken. */
-export function importHostSource(source: HostImportSource): Promise<{ tree: HostTree; report: ImportReport }> {
-  return invoke("hosts_import_source", { source });
+/** Reads and parses the chosen source; saves nothing. A newer preview replaces this Window's last one. */
+export function previewHostImport(source: HostImportSource): Promise<ImportPreview> {
+  return invoke("hosts_import_preview", { source });
+}
+
+/** Saves the checked entries of preview `id` (and the Jump hosts they need). */
+export function commitHostImport(id: number, choices: ImportChoices): Promise<{ tree: HostTree; report: ImportReport }> {
+  return invoke("hosts_import_commit", { id, choices });
+}
+
+/** Drops this Window's import preview without saving anything. */
+export function cancelHostImport(): Promise<void> {
+  return invoke("hosts_import_cancel");
 }
 
 /** What an import added and left out (`sshastra_core::hosts::ImportSummary`). */
