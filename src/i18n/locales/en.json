@@ -389,9 +389,22 @@
     "connectFailed": "Could not connect to {{name}}: {{message}}",
     "import": {
       "action": "Import Hosts…",
-      "keywords": "ssh config openssh csv import putty mobaxterm mxtsessions xshell xsh securecrt ini",
+      "keywords": "ssh config openssh csv import putty mobaxterm mxtsessions xshell xsh securecrt ini file folder recognize",
       "pickerTitle": "Import Hosts",
       "chooseSource": "Choose where to import Hosts from.",
+      "file": {
+        "action": "Choose a file…",
+        "help": "Its source is told by its content: {{sources}}.",
+        "choose": "Choose a file to import Hosts from"
+      },
+      "folder": {
+        "action": "Choose a folder…",
+        "help": "A session folder from {{sources}}, told by its content. Subfolders become Groups.",
+        "choose": "Choose a folder to import Hosts from"
+      },
+      "unrecognized": "Could not tell which app {{name}} comes from. Choose its source.",
+      "recognizeError": "Could not read {{name}}: {{message}}",
+      "readAs": "Read as",
       "sshConfig": {
         "action": "Import ~/.ssh/config",
         "title": "Import ~/.ssh/config",
@@ -399,44 +412,36 @@
         "error": "Could not import ~/.ssh/config: {{message}}"
       },
       "csv": {
-        "action": "CSV file…",
+        "name": "CSV",
         "help": "Use the headers Name, Address, and Username. Port and Group are optional. Port defaults to 22. Use / for nested Groups, such as Work/Production.",
-        "chooseFile": "Choose a CSV file to import",
-        "fileType": "CSV file",
         "title": "Import from a CSV file",
         "nothing": "The CSV file has no Hosts to import.",
         "error": "Could not import the CSV file: {{message}}"
       },
       "xshell": {
-        "action": "Xshell session folder…",
-        "help": "Choose a folder containing .xsh files. Subfolders become Groups.",
-        "chooseFolder": "Choose an Xshell session folder",
+        "name": "Xshell",
+        "help": "A folder containing .xsh files. Subfolders become Groups.",
         "title": "Import from Xshell",
         "nothing": "The Xshell folder has no Hosts to import.",
         "error": "Could not import the Xshell folder: {{message}}"
       },
       "securecrt": {
-        "action": "SecureCRT session folder…",
-        "help": "Choose the SecureCRT Sessions folder containing .ini files. Subfolders become Groups.",
-        "chooseFolder": "Choose a SecureCRT session folder",
+        "name": "SecureCRT",
+        "help": "The SecureCRT Sessions folder containing .ini files. Subfolders become Groups.",
         "title": "Import from SecureCRT",
         "nothing": "The SecureCRT folder has no Hosts to import.",
         "error": "Could not import the SecureCRT folder: {{message}}"
       },
       "mobaxterm": {
-        "action": "MobaXterm sessions…",
-        "help": "Choose a session folder export (.mxtsessions) or a single session export (.moba).",
-        "chooseFile": "Choose a MobaXterm session export",
-        "fileType": "MobaXterm session export",
+        "name": "MobaXterm",
+        "help": "A session folder export (.mxtsessions) or a single session export (.moba).",
         "title": "Import from MobaXterm",
         "nothing": "The MobaXterm file has no Hosts to import.",
         "error": "Could not import the MobaXterm file: {{message}}"
       },
       "putty": {
-        "action": "PuTTY registry export…",
-        "help": "Choose a .reg file exported from PuTTY’s Sessions registry key.",
-        "chooseFile": "Choose a PuTTY registry export",
-        "fileType": "PuTTY registry export",
+        "name": "PuTTY",
+        "help": "A .reg file exported from PuTTY’s Sessions registry key.",
         "title": "Import from PuTTY",
         "nothing": "The PuTTY registry export has no Hosts to import.",
         "error": "Could not import the PuTTY registry export: {{message}}"

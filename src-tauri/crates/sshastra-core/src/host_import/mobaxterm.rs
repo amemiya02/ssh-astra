@@ -3,8 +3,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use super::{
-    decode_windows_text, ssh_address, valid_label, ConfigHost, ImportIssue, ImportProblem,
-    ParsedConfig,
+    decode_text, ssh_address, valid_label, ConfigHost, ImportIssue, ImportProblem, ParsedConfig,
 };
 
 const GATEWAY_SEPARATOR: &str = "__PIPE__";
@@ -13,7 +12,7 @@ const GATEWAY_SEPARATOR: &str = "__PIPE__";
 /// only the selected folders, or one bare session line for a .moba export.
 /// A session without a saved username uses the supplied local username.
 pub fn parse_mobaxterm(bytes: &[u8], local_user: &str) -> ParsedConfig {
-    let Some(text) = decode_windows_text(bytes) else {
+    let Some(text) = decode_text(bytes) else {
         return invalid_file(1);
     };
     let mut lines = text
@@ -63,6 +62,28 @@ pub fn parse_mobaxterm(bytes: &[u8], local_user: &str) -> ParsedConfig {
     }
     link_gateways(sessions, &mut parsed);
     parsed
+}
+
+/// The text is a MobaXterm session export: a bookmarks section, or the one
+/// session line of a .moba export.
+pub(super) fn looks_like_export(text: &str) -> bool {
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|text| !text.is_empty() && !text.starts_with([';', '#']));
+    if text
+        .lines()
+        .any(|line| section_name(line.trim()).is_some_and(bookmark_section))
+    {
+        return true;
+    }
+    match (lines.next(), lines.next()) {
+        (Some(line), None) => matches!(
+            Session::read(line, Some(&[]), "local"),
+            Ok(_) | Err(ImportProblem::MobaxtermUnsupportedSession)
+        ),
+        _ => false,
+    }
 }
 
 fn section_name(text: &str) -> Option<&str> {

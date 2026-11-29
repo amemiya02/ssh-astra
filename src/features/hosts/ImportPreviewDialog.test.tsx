@@ -123,4 +123,25 @@ describe("ImportPreviewDialogContent", () => {
     expect(onCancel).toHaveBeenCalled();
     expect(onCommit).not.toHaveBeenCalled();
   });
+
+  it("reads the file again as another source of the same layout", async () => {
+    const onReadAs = vi.fn(async () => {});
+    await render({ id: 1, hosts: [], issues: [] }, { source: "mobaxterm", onReadAs });
+    expect(dialog().textContent).toContain("The MobaXterm file has no Hosts to import.");
+    const readAs = dialog().querySelector('[role="radiogroup"][aria-label="Read as"]')!;
+    const options = [...readAs.querySelectorAll('[role="radio"]')];
+    expect(options.map((option) => option.textContent)).toEqual(["CSV", "PuTTY", "MobaXterm"]);
+    expect(readAs.querySelector('[aria-checked="true"]')?.textContent).toBe("MobaXterm");
+    await act(async () => (options[1] as HTMLButtonElement).click());
+    expect(onReadAs).toHaveBeenCalledWith("putty");
+
+    onReadAs.mockRejectedValueOnce({ kind: "io", message: "Permission denied" });
+    await act(async () => (options[0] as HTMLButtonElement).click());
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe("Could not import the CSV file: Permission denied");
+  });
+
+  it("offers no other reading for ~/.ssh/config", async () => {
+    await render({ id: 1, hosts: [candidate(0, "alpha")], issues: [] }, { source: "sshConfig", onReadAs: vi.fn() });
+    expect(dialog().querySelector('[aria-label="Read as"]')).toBeNull();
+  });
 });

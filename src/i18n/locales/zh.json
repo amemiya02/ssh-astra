@@ -389,9 +389,22 @@
     "connectFailed": "无法连接到 {{name}}：{{message}}",
     "import": {
       "action": "导入 Host…",
-      "keywords": "ssh config openssh csv 导入 putty mobaxterm mxtsessions xshell xsh securecrt ini",
+      "keywords": "ssh config openssh csv 导入 putty mobaxterm mxtsessions xshell xsh securecrt ini 文件 文件夹 识别",
       "pickerTitle": "导入 Host",
       "chooseSource": "选择要从哪里导入 Host。",
+      "file": {
+        "action": "选择文件…",
+        "help": "按内容识别来源：{{sources}}。",
+        "choose": "选择要从中导入 Host 的文件"
+      },
+      "folder": {
+        "action": "选择文件夹…",
+        "help": "{{sources}} 的会话文件夹，按内容识别。子文件夹将导入为分组。",
+        "choose": "选择要从中导入 Host 的文件夹"
+      },
+      "unrecognized": "无法判断 {{name}} 来自哪个应用。请选择它的来源。",
+      "recognizeError": "无法读取 {{name}}：{{message}}",
+      "readAs": "读取为",
       "sshConfig": {
         "action": "导入 ~/.ssh/config",
         "title": "导入 ~/.ssh/config",
@@ -399,44 +412,36 @@
         "error": "无法导入 ~/.ssh/config：{{message}}"
       },
       "csv": {
-        "action": "CSV 文件…",
+        "name": "CSV",
         "help": "表头需包含 Name、Address 和 Username。Port 和 Group 可省略，Port 默认是 22。用 / 分隔嵌套的 Group，例如 工作/生产。",
-        "chooseFile": "选择要导入的 CSV 文件",
-        "fileType": "CSV 文件",
         "title": "从 CSV 文件导入",
         "nothing": "CSV 文件中没有可导入的 Host。",
         "error": "无法导入 CSV 文件：{{message}}"
       },
       "xshell": {
-        "action": "Xshell 会话文件夹…",
-        "help": "选择包含 .xsh 文件的文件夹。子文件夹将导入为分组。",
-        "chooseFolder": "选择 Xshell 会话文件夹",
+        "name": "Xshell",
+        "help": "包含 .xsh 文件的文件夹。子文件夹将导入为分组。",
         "title": "从 Xshell 导入",
         "nothing": "Xshell 文件夹中没有可导入的主机。",
         "error": "无法导入 Xshell 文件夹：{{message}}"
       },
       "securecrt": {
-        "action": "SecureCRT 会话文件夹…",
-        "help": "选择包含 .ini 文件的 SecureCRT Sessions 文件夹。子文件夹将成为分组。",
-        "chooseFolder": "选择 SecureCRT 会话文件夹",
+        "name": "SecureCRT",
+        "help": "包含 .ini 文件的 SecureCRT Sessions 文件夹。子文件夹将导入为分组。",
         "title": "从 SecureCRT 导入",
         "nothing": "SecureCRT 文件夹中没有可导入的主机。",
         "error": "无法导入 SecureCRT 文件夹：{{message}}"
       },
       "mobaxterm": {
-        "action": "MobaXterm 会话…",
+        "name": "MobaXterm",
         "help": "选择会话文件夹导出文件（.mxtsessions）或单个会话导出文件（.moba）。",
-        "chooseFile": "选择 MobaXterm 会话导出文件",
-        "fileType": "MobaXterm 会话导出文件",
         "title": "从 MobaXterm 导入",
         "nothing": "MobaXterm 文件中没有可导入的 Host。",
         "error": "无法导入 MobaXterm 文件：{{message}}"
       },
       "putty": {
-        "action": "PuTTY 注册表导出文件…",
+        "name": "PuTTY",
         "help": "选择从 PuTTY 的 Sessions 注册表项导出的 .reg 文件。",
-        "chooseFile": "选择 PuTTY 注册表导出文件",
-        "fileType": "PuTTY 注册表导出文件",
         "title": "从 PuTTY 导入",
         "nothing": "PuTTY 注册表导出文件中没有可导入的主机。",
         "error": "无法导入 PuTTY 注册表导出文件：{{message}}"

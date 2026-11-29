@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use sshastra_core::agent::{AgentPermission, OpenTerminal, TerminalOrigin};
 use sshastra_core::host_import::{
-    parse_csv, parse_mobaxterm, parse_putty, parse_securecrt, parse_xshell, ImportIssue,
-    ImportProblem, ParsedConfig, SECURECRT_NON_SESSION_FILES,
+    decode_text, parse_csv, parse_mobaxterm, parse_putty, parse_securecrt, parse_xshell,
+    recognize_file, recognize_folder, ImportFormat, ImportIssue, ImportProblem, ParsedConfig,
 };
 use sshastra_core::hosts::{
     Bookmark, Group, GroupDefaults, GroupId, Host, HostDraft, HostId, HostStore, HostTagChange,
@@ -552,11 +552,62 @@ pub fn hosts_import_cancel(window: WebviewWindow, hosts: State<'_, HostsState>) 
     hosts.forget_import(window.label());
 }
 
+/// Which app the chosen file or folder comes from, told by its content.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecognizedSource {
+    folder: bool,
+    /// `None`: no source recognized it, so the user chooses.
+    format: Option<ImportFormat>,
+}
+
+/// Tells which source the file or folder at `path` is, reading it only.
+#[tauri::command]
+pub async fn hosts_import_recognize(path: PathBuf) -> CommandResult<RecognizedSource> {
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || recognize_source(&path))
+            .await
+            .map_err(std::io::Error::other)??,
+    )
+}
+
+fn recognize_source(path: &Path) -> std::io::Result<RecognizedSource> {
+    if !std::fs::metadata(path)?.is_dir() {
+        return Ok(RecognizedSource {
+            folder: false,
+            format: recognize_file(&std::fs::read(path)?),
+        });
+    }
+    let layouts: Vec<_> = ImportFormat::ALL
+        .iter()
+        .map(|format| format.layout())
+        .collect();
+    let snapshot = read_session_folder(path, &|name| {
+        layouts.iter().any(|layout| layout.holds(name))
+    })?;
+    Ok(RecognizedSource {
+        folder: true,
+        format: recognize_folder(
+            snapshot
+                .files
+                .iter()
+                .map(|(path, bytes)| (path.as_path(), bytes.as_slice())),
+        ),
+    })
+}
+
 fn read_import_source(source: HostImportSource) -> std::io::Result<ParsedConfig> {
     match source {
         HostImportSource::SshConfig => unreachable!("read as the user config"),
         HostImportSource::Csv { path } => {
-            std::fs::read_to_string(path).map(|text| parse_csv(&text))
+            let bytes = std::fs::read(path)?;
+            let text = decode_text(&bytes).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "the file's text does not match its byte order mark",
+                )
+            })?;
+            Ok(parse_csv(&text))
         }
         HostImportSource::Putty { path } => {
             std::fs::read(path).map(|bytes| parse_putty(&bytes, &local_username()))
@@ -577,18 +628,20 @@ enum SessionFolderSource {
 }
 
 fn read_import_folder(path: &Path, source: SessionFolderSource) -> std::io::Result<ParsedConfig> {
-    let (snapshot, unreadable, limit) = match source {
+    let (format, unreadable, limit) = match source {
         SessionFolderSource::Xshell => (
-            read_session_folder(path, "xsh", &[])?,
+            ImportFormat::Xshell,
             ImportProblem::XshellFile,
             ImportProblem::XshellFolderLimit,
         ),
         SessionFolderSource::Securecrt => (
-            read_session_folder(path, "ini", &SECURECRT_NON_SESSION_FILES)?,
+            ImportFormat::Securecrt,
             ImportProblem::SecurecrtFile,
             ImportProblem::SecurecrtFolderLimit,
         ),
     };
+    let layout = format.layout();
+    let snapshot = read_session_folder(path, &|name| layout.holds(name))?;
     let files = snapshot
         .files
         .iter()
@@ -760,6 +813,58 @@ mod source_import_tests {
             .any(|issue| issue.entry == "Oversized.xsh"
                 && issue.problem == ImportProblem::XshellFolderLimit
                 && issue.dropped));
+    }
+
+    #[test]
+    fn recognizes_a_chosen_file_or_folder_by_its_content() {
+        let temp = tempfile::tempdir().unwrap();
+        let sessions = temp.path().join("Sessions");
+        fs::create_dir_all(sessions.join("Work")).unwrap();
+        fs::write(
+            sessions.join("Work/Build.ini"),
+            "S:\"Protocol Name\"=SSH2\nS:\"Hostname\"=host.example.test\n",
+        )
+        .unwrap();
+        fs::write(sessions.join("readme.txt"), "notes").unwrap();
+        let recognized = |path: &Path| recognize_source(path).unwrap();
+        assert_eq!(
+            recognized(&sessions),
+            RecognizedSource {
+                folder: true,
+                format: Some(ImportFormat::Securecrt),
+            }
+        );
+        assert_eq!(
+            recognized(&sessions.join("readme.txt")),
+            RecognizedSource {
+                folder: false,
+                format: None,
+            }
+        );
+        let list = temp.path().join("hosts.txt");
+        fs::write(&list, "Name,Address,Username\nweb,web.example.test,ops\n").unwrap();
+        assert_eq!(
+            recognized(&list),
+            RecognizedSource {
+                folder: false,
+                format: Some(ImportFormat::Csv),
+            }
+        );
+        assert!(recognize_source(&temp.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn csv_source_reads_gbk_text() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("hosts.csv");
+        // "Name,Address,Username" then a Host named 测试 in GBK.
+        fs::write(
+            &path,
+            b"Name,Address,Username\r\n\xb2\xe2\xca\xd4,web.example.test,ops\r\n",
+        )
+        .unwrap();
+        let parsed = read_import_source(HostImportSource::Csv { path }).unwrap();
+        assert_eq!(parsed.hosts[0].name, "测试");
     }
 }
 

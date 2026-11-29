@@ -363,6 +363,7 @@ pub fn run() {
             commands::connections::temporary_host_save,
             commands::connections::temporary_host_forget,
             commands::hosts::hosts_import_preview,
+            commands::hosts::hosts_import_recognize,
             commands::hosts::hosts_import_commit,
             commands::hosts::hosts_import_cancel,
             commands::hosts::hosts_export,

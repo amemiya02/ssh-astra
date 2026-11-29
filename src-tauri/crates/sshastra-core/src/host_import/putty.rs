@@ -2,9 +2,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
-use encoding_rs::{Encoding, WINDOWS_1252};
+use encoding_rs::Encoding;
 
-use super::{ConfigHost, ImportIssue, ImportProblem, ParsedConfig};
+use super::{decode_ansi, ConfigHost, ImportIssue, ImportProblem, ParsedConfig};
 
 const SESSIONS_KEY: &str = r"HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions";
 const DEFAULT_SETTINGS: &str = "Default Settings";
@@ -115,15 +115,26 @@ pub fn parse_putty(bytes: &[u8], local_user: &str) -> ParsedConfig {
     parsed
 }
 
+/// The text is a registry export with a key under PuTTY's Sessions key.
+pub(super) fn looks_like_export(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    matches!(
+        lines.next(),
+        Some("Windows Registry Editor Version 5.00" | "REGEDIT4")
+    ) && lines.any(|line| {
+        line.strip_prefix('[')
+            .and_then(|key| key.get(..SESSIONS_KEY.len()))
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(SESSIONS_KEY))
+    })
+}
+
 fn registry_text(bytes: &[u8]) -> Option<Cow<'_, str>> {
     if let Some((encoding, bom)) = Encoding::for_bom(bytes) {
         return encoding.decode_without_bom_handling_and_without_replacement(&bytes[bom..]);
     }
     match std::str::from_utf8(bytes) {
         Ok(text) => Some(Cow::Borrowed(text)),
-        Err(_) if bytes.starts_with(b"REGEDIT4") => {
-            Some(WINDOWS_1252.decode_without_bom_handling(bytes).0)
-        }
+        Err(_) if bytes.starts_with(b"REGEDIT4") => Some(decode_ansi(bytes)),
         Err(_) => None,
     }
 }
@@ -216,14 +227,8 @@ fn decode_name(entry: &str) -> Option<String> {
         bytes.push(byte);
     }
     // PuTTY escapes the bytes of each name in the original Windows ANSI
-    // code page. An export carries no code page for those bytes, so read
-    // valid UTF-8 first and fall back to Windows-1252 for Western names.
-    let name = String::from_utf8(bytes).unwrap_or_else(|error| {
-        WINDOWS_1252
-            .decode_without_bom_handling(error.as_bytes())
-            .0
-            .into_owned()
-    });
+    // code page. An export carries no code page for those bytes.
+    let name = decode_ansi(&bytes);
     let name = name.trim();
     (!name.is_empty() && !name.chars().any(char::is_control)).then(|| name.to_owned())
 }
