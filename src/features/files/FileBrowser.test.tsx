@@ -1028,3 +1028,69 @@ describe("FileBrowser and its Terminal", () => {
     expect(menuItem("Go to folder in Terminal")).toBeUndefined();
   });
 });
+
+describe("FileBrowser preview", () => {
+  const grid = () => container.querySelector<HTMLElement>('[role="grid"]')!;
+  const preview = () => container.querySelector<HTMLElement>('section[aria-label="File preview"]');
+  const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  const files: FilesApi = {
+    ...api,
+    readFile: vi.fn((_id: number, path: string) => Promise.resolve(path.endsWith(".zip")
+      ? new Uint8Array([0x50, 0x4b, 0, 0])
+      : new TextEncoder().encode(`contents of ${path}`))),
+  };
+
+  it("opens and closes with Alt+P, showing the selected file's text", async () => {
+    const { rows } = await render({ startPath: "/archive", files });
+    act(() => rows()[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    act(() => grid().focus());
+    act(() => { grid().dispatchEvent(new KeyboardEvent("keydown", { key: "p", code: "KeyP", altKey: true, bubbles: true, cancelable: true })); });
+    await settle();
+    expect(preview()?.textContent).toContain("contents of /archive/a.txt");
+    expect(pathButton("Preview")?.getAttribute("aria-pressed")).toBe("true");
+
+    act(() => rows()[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await settle();
+    expect(preview()?.textContent).toContain("binary");
+    expect(preview()?.textContent).not.toContain("PK");
+
+    act(() => { grid().dispatchEvent(new KeyboardEvent("keydown", { key: "p", code: "KeyP", altKey: true, bubbles: true, cancelable: true })); });
+    expect(preview()).toBeNull();
+    expect(pathButton("Preview")?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("draws an image from its bytes and releases the URL when another file is shown", async () => {
+    listings["/images"] = { path: "/images", entries: [entry("logo.png"), entry("notes.txt")] };
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:logo");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    try {
+      const { rows, store } = await render({ startPath: "/images", files });
+      store.getState().togglePreview();
+      act(() => rows()[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      await settle();
+      expect(preview()?.querySelector("img")?.getAttribute("src")).toBe("blob:logo");
+      expect(preview()?.querySelector("img")?.alt).toBe("logo.png");
+      expect((create.mock.calls[0]![0] as Blob).type).toBe("image/png");
+
+      act(() => rows()[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+      await settle();
+      expect(revoke).toHaveBeenCalledWith("blob:logo");
+      expect(preview()?.querySelector("img")).toBeNull();
+    } finally {
+      create.mockRestore();
+      revoke.mockRestore();
+      delete listings["/images"];
+    }
+  });
+
+  it("asks for a file while none is selected, and offers no preview without a way to read files", async () => {
+    await render({ startPath: "/archive", files });
+    await act(async () => pathButton("Preview").click());
+    expect(preview()?.textContent).toContain("Select a file");
+
+    act(() => root?.unmount());
+    container.remove();
+    await render({ startPath: "/archive" });
+    expect(pathButton("Preview")).toBeNull();
+  });
+});

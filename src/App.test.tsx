@@ -2145,7 +2145,8 @@ it("drops a file into another Host's File panel and shows both endpoints in Tran
 
   const source = dock.querySelector('[role="rowgroup"] [role="row"]')!;
   const target = dock.querySelector('[role="grid"][aria-label="Files in /archive"]')!;
-  const targetDropZone = target.parentElement!.parentElement!;
+  // The File panel's drop zone holds the panel's focusable root.
+  const targetDropZone = target.closest('[tabindex="-1"]')!.parentElement!;
   source.getBoundingClientRect = () => new DOMRect(0, 20, 100, 26);
   targetDropZone.getBoundingClientRect = () => new DOMRect(0, 100, 100, 180);
   const pointer = (element: EventTarget, type: string, y: number) => element.dispatchEvent(new PointerEvent(type, {
