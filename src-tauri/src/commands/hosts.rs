@@ -1,16 +1,12 @@
 //! Host commands: the saved Host list (HostStore) with its Groups.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use sshastra_core::agent::{AgentPermission, OpenTerminal, TerminalOrigin};
-use sshastra_core::host_import::{
-    decode_text, parse_csv, parse_electerm, parse_finalshell, parse_mobaxterm, parse_putty,
-    parse_securecrt, parse_windterm, parse_xshell, recognize_file, recognize_folder, ImportFormat,
-    ImportIssue, ImportProblem, ParsedConfig,
-};
+use sshastra_core::host_import::{recognize_path, ImportFormat, ParsedConfig, RecognizedSource};
 use sshastra_core::hosts::{
     Bookmark, Group, GroupDefaults, GroupId, Host, HostDraft, HostId, HostStore, HostTagChange,
     HostTreeView, ImportChoices, ImportPreview, ImportReport, ImportSummary, ResolvedHost,
@@ -22,7 +18,6 @@ use tokio::sync::watch;
 
 use super::connections::ConnectionsState;
 use super::forwards::ForwardsState;
-use super::session_folder::{read_session_folder, SkipReason};
 use super::ssh_config_export::OpenSshSync;
 use super::sync::SyncTouch;
 use super::watch::Watcher;
@@ -459,18 +454,26 @@ pub struct SourceImportResult {
     report: ImportReport,
 }
 
+/// The `kind` of the user's own OpenSSH config as an import source.
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum HostImportSource {
+#[serde(rename_all = "camelCase")]
+pub enum SshConfigKind {
     SshConfig,
-    Csv { path: PathBuf },
-    Putty { path: PathBuf },
-    Mobaxterm { path: PathBuf },
-    Xshell { path: PathBuf },
-    Securecrt { path: PathBuf },
-    Windterm { path: PathBuf },
-    Finalshell { path: PathBuf },
-    Electerm { path: PathBuf },
+}
+
+/// Where an import reads from: the user's OpenSSH config, or a chosen file
+/// or folder of another app's format.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum HostImportSource {
+    SshConfig {
+        #[allow(dead_code)]
+        kind: SshConfigKind,
+    },
+    File {
+        kind: ImportFormat,
+        path: PathBuf,
+    },
 }
 
 /// A parsed import source waiting for the user's choices.
@@ -531,10 +534,12 @@ pub async fn hosts_import_preview(
     let label = window.label().to_owned();
     tauri::async_runtime::spawn_blocking(move || {
         let parsed = match source {
-            HostImportSource::SshConfig => {
+            HostImportSource::SshConfig { .. } => {
                 ParsedSource::OpenSsh(state.open_ssh().read_user_config()?)
             }
-            source => ParsedSource::Parsed(read_import_source(source)?),
+            HostImportSource::File { kind, path } => {
+                ParsedSource::Parsed(kind.read(&path, &local_username())?)
+            }
         };
         state.hold_import(&label, parsed)
     })
@@ -569,141 +574,14 @@ pub fn hosts_import_cancel(window: WebviewWindow, hosts: State<'_, HostsState>) 
     hosts.forget_import(window.label());
 }
 
-/// Which app the chosen file or folder comes from, told by its content.
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecognizedSource {
-    folder: bool,
-    /// `None`: no source recognized it, so the user chooses.
-    format: Option<ImportFormat>,
-}
-
 /// Tells which source the file or folder at `path` is, reading it only.
 #[tauri::command]
 pub async fn hosts_import_recognize(path: PathBuf) -> CommandResult<RecognizedSource> {
     Ok(
-        tauri::async_runtime::spawn_blocking(move || recognize_source(&path))
+        tauri::async_runtime::spawn_blocking(move || recognize_path(&path))
             .await
             .map_err(std::io::Error::other)??,
     )
-}
-
-fn recognize_source(path: &Path) -> std::io::Result<RecognizedSource> {
-    if !std::fs::metadata(path)?.is_dir() {
-        return Ok(RecognizedSource {
-            folder: false,
-            format: recognize_file(&std::fs::read(path)?),
-        });
-    }
-    let layouts: Vec<_> = ImportFormat::ALL
-        .iter()
-        .map(|format| format.layout())
-        .collect();
-    let snapshot = read_session_folder(path, &|name| {
-        layouts.iter().any(|layout| layout.holds(name))
-    })?;
-    Ok(RecognizedSource {
-        folder: true,
-        format: recognize_folder(
-            snapshot
-                .files
-                .iter()
-                .map(|(path, bytes)| (path.as_path(), bytes.as_slice())),
-        ),
-    })
-}
-
-fn read_import_source(source: HostImportSource) -> std::io::Result<ParsedConfig> {
-    match source {
-        HostImportSource::SshConfig => unreachable!("read as the user config"),
-        HostImportSource::Csv { path } => {
-            let bytes = std::fs::read(path)?;
-            let text = decode_text(&bytes).ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    "the file's text does not match its byte order mark",
-                )
-            })?;
-            Ok(parse_csv(&text))
-        }
-        HostImportSource::Putty { path } => {
-            std::fs::read(path).map(|bytes| parse_putty(&bytes, &local_username()))
-        }
-        HostImportSource::Mobaxterm { path } => {
-            std::fs::read(path).map(|bytes| parse_mobaxterm(&bytes, &local_username()))
-        }
-        HostImportSource::Xshell { path } => read_import_folder(&path, SessionFolderSource::Xshell),
-        HostImportSource::Securecrt { path } => {
-            read_import_folder(&path, SessionFolderSource::Securecrt)
-        }
-        HostImportSource::Windterm { path } => {
-            std::fs::read(path).map(|bytes| parse_windterm(&bytes, &local_username()))
-        }
-        HostImportSource::Finalshell { path } => {
-            read_import_folder(&path, SessionFolderSource::Finalshell)
-        }
-        HostImportSource::Electerm { path } => {
-            std::fs::read(path).map(|bytes| parse_electerm(&bytes, &local_username()))
-        }
-    }
-}
-
-enum SessionFolderSource {
-    Xshell,
-    Securecrt,
-    Finalshell,
-}
-
-fn read_import_folder(path: &Path, source: SessionFolderSource) -> std::io::Result<ParsedConfig> {
-    let (format, unreadable, limit) = match source {
-        SessionFolderSource::Xshell => (
-            ImportFormat::Xshell,
-            ImportProblem::XshellFile,
-            ImportProblem::XshellFolderLimit,
-        ),
-        SessionFolderSource::Securecrt => (
-            ImportFormat::Securecrt,
-            ImportProblem::SecurecrtFile,
-            ImportProblem::SecurecrtFolderLimit,
-        ),
-        SessionFolderSource::Finalshell => (
-            ImportFormat::Finalshell,
-            ImportProblem::FinalshellFile,
-            ImportProblem::FinalshellFolderLimit,
-        ),
-    };
-    let layout = format.layout();
-    let snapshot = read_session_folder(path, &|name| layout.reads(name))?;
-    let files = snapshot
-        .files
-        .iter()
-        .map(|(path, bytes)| (path.as_path(), bytes.as_slice()));
-    let local_user = local_username();
-    let mut parsed = match source {
-        SessionFolderSource::Xshell => parse_xshell(files, &local_user),
-        SessionFolderSource::Securecrt => parse_securecrt(files, &local_user),
-        SessionFolderSource::Finalshell => parse_finalshell(files, &local_user),
-    };
-    parsed
-        .issues
-        .extend(snapshot.skipped.into_iter().map(|(path, reason)| {
-            ImportIssue {
-                entry: path
-                    .iter()
-                    .map(|part| part.to_str())
-                    .collect::<Option<Vec<_>>>()
-                    .map(|parts| parts.join("/"))
-                    .filter(|name| !name.chars().any(char::is_control))
-                    .unwrap_or_default(),
-                line: None,
-                dropped: true,
-                problem: match reason {
-                    SkipReason::Unreadable => unreadable.clone(),
-                    SkipReason::Limit => limit.clone(),
-                },
-            }
-        }));
-    Ok(parsed)
 }
 
 pub(super) fn local_username() -> String {
@@ -716,7 +594,25 @@ pub(super) fn local_username() -> String {
 #[cfg(test)]
 mod source_import_tests {
     use super::*;
-    use std::fs;
+    use sshastra_core::host_import::parse_csv;
+
+    #[test]
+    fn an_import_source_is_the_ssh_config_or_a_path_of_a_known_format() {
+        let source = |value| serde_json::from_value::<HostImportSource>(value);
+        assert!(matches!(
+            source(serde_json::json!({ "kind": "sshConfig" })),
+            Ok(HostImportSource::SshConfig { .. })
+        ));
+        assert!(matches!(
+            source(serde_json::json!({ "kind": "securecrt", "path": "/s" })),
+            Ok(HostImportSource::File {
+                kind: ImportFormat::Securecrt,
+                ..
+            })
+        ));
+        assert!(source(serde_json::json!({ "kind": "unknown", "path": "/s" })).is_err());
+        assert!(source(serde_json::json!({ "kind": "csv" })).is_err());
+    }
 
     #[test]
     fn a_window_commits_only_its_latest_preview_and_only_once() {
@@ -759,225 +655,6 @@ mod source_import_tests {
         hosts.unwatch("other");
         assert!(expired(hosts.take_import("other", other.id)));
         assert!(hosts.with(|store| Ok(store.list().is_empty())).unwrap());
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn xshell_source_reads_only_regular_sessions_under_the_selected_folder() {
-        use std::os::unix::fs::symlink;
-
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("Sessions");
-        let external = temp.path().join("Unselected");
-        fs::create_dir_all(root.join("Work/Production")).unwrap();
-        fs::create_dir(&external).unwrap();
-        let session = "[CONNECTION]\nProtocol=SSH\nHost=host.example.test\n";
-        fs::write(root.join("Work/Production/Build.XSH"), session).unwrap();
-        fs::write(root.join("Not a session.txt"), session).unwrap();
-        fs::write(external.join("Outside.xsh"), session).unwrap();
-        symlink(external.join("Outside.xsh"), root.join("Linked.xsh")).unwrap();
-        symlink(&external, root.join("Linked folder")).unwrap();
-
-        let source =
-            serde_json::from_value(serde_json::json!({ "kind": "xshell", "path": root })).unwrap();
-        let parsed = read_import_source(source).unwrap();
-        assert_eq!(parsed.hosts.len(), 1);
-        assert_eq!(parsed.hosts[0].name, "Build");
-        assert_eq!(parsed.hosts[0].group_path, ["Work", "Production"]);
-        assert!(parsed
-            .issues
-            .iter()
-            .any(|issue| issue.entry == "Linked.xsh" && issue.dropped));
-        assert!(!format!("{parsed:?}").contains("Unselected"));
-    }
-
-    #[test]
-    fn securecrt_source_reads_ini_sessions_and_ignores_reserved_files() {
-        let root = tempfile::tempdir().unwrap();
-        fs::create_dir(root.path().join("Work")).unwrap();
-        let session = "S:\"Protocol Name\"=SSH2\nS:\"Hostname\"=host.example.test\n";
-        fs::write(root.path().join("Work/Build.INI"), session).unwrap();
-        fs::write(root.path().join("Other.xsh"), session).unwrap();
-        fs::write(root.path().join("Work/__FolderData__.ini"), session).unwrap();
-        for file in ["DEFAULT.ini", "Oversized.ini"] {
-            fs::File::create(root.path().join(file))
-                .unwrap()
-                .set_len(1024 * 1024)
-                .unwrap();
-        }
-
-        let source =
-            serde_json::from_value(serde_json::json!({ "kind": "securecrt", "path": root.path() }))
-                .unwrap();
-        let parsed = read_import_source(source).unwrap();
-        assert_eq!(parsed.hosts.len(), 1);
-        assert_eq!(parsed.hosts[0].name, "Build");
-        assert_eq!(parsed.hosts[0].group_path, ["Work"]);
-        let skipped: Vec<_> = parsed.issues.iter().filter(|issue| issue.dropped).collect();
-        assert_eq!(skipped.len(), 1);
-        assert_eq!(skipped[0].entry, "Oversized.ini");
-        assert_eq!(skipped[0].problem, ImportProblem::SecurecrtFolderLimit);
-        assert_eq!(
-            serde_json::to_value(&skipped[0].problem).unwrap(),
-            serde_json::json!({ "kind": "securecrtFolderLimit" }),
-        );
-    }
-
-    #[test]
-    fn xshell_source_reports_oversized_files_without_losing_other_sessions() {
-        let root = tempfile::tempdir().unwrap();
-        fs::write(
-            root.path().join("Build.xsh"),
-            "[CONNECTION]\nProtocol=SSH\nHost=host.example.test\n",
-        )
-        .unwrap();
-        let oversized = fs::File::create(root.path().join("Oversized.xsh")).unwrap();
-        oversized.set_len(1024 * 1024).unwrap();
-
-        let parsed = read_import_source(HostImportSource::Xshell {
-            path: root.path().to_owned(),
-        })
-        .unwrap();
-        assert_eq!(parsed.hosts[0].name, "Build");
-        assert_eq!(parsed.hosts.len(), 1);
-        assert!(parsed
-            .issues
-            .iter()
-            .any(|issue| issue.entry == "Oversized.xsh"
-                && issue.problem == ImportProblem::XshellFolderLimit
-                && issue.dropped));
-    }
-
-    #[test]
-    fn recognizes_a_chosen_file_or_folder_by_its_content() {
-        let temp = tempfile::tempdir().unwrap();
-        let sessions = temp.path().join("Sessions");
-        fs::create_dir_all(sessions.join("Work")).unwrap();
-        fs::write(
-            sessions.join("Work/Build.ini"),
-            "S:\"Protocol Name\"=SSH2\nS:\"Hostname\"=host.example.test\n",
-        )
-        .unwrap();
-        fs::write(sessions.join("readme.txt"), "notes").unwrap();
-        let recognized = |path: &Path| recognize_source(path).unwrap();
-        assert_eq!(
-            recognized(&sessions),
-            RecognizedSource {
-                folder: true,
-                format: Some(ImportFormat::Securecrt),
-            }
-        );
-        assert_eq!(
-            recognized(&sessions.join("readme.txt")),
-            RecognizedSource {
-                folder: false,
-                format: None,
-            }
-        );
-        let list = temp.path().join("hosts.txt");
-        fs::write(&list, "Name,Address,Username\nweb,web.example.test,ops\n").unwrap();
-        assert_eq!(
-            recognized(&list),
-            RecognizedSource {
-                folder: false,
-                format: Some(ImportFormat::Csv),
-            }
-        );
-        assert!(recognize_source(&temp.path().join("missing")).is_err());
-    }
-
-    #[test]
-    fn csv_source_reads_gbk_text() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("hosts.csv");
-        // "Name,Address,Username" then a Host named 测试 in GBK.
-        fs::write(
-            &path,
-            b"Name,Address,Username\r\n\xb2\xe2\xca\xd4,web.example.test,ops\r\n",
-        )
-        .unwrap();
-        let parsed = read_import_source(HostImportSource::Csv { path }).unwrap();
-        assert_eq!(parsed.hosts[0].name, "测试");
-    }
-
-    #[test]
-    fn finalshell_source_reads_connections_and_folder_files_under_the_selected_folder() {
-        let temp = tempfile::tempdir().unwrap();
-        let conn = temp.path().join("conn");
-        fs::create_dir_all(conn.join("f1")).unwrap();
-        fs::write(
-            conn.join("f1/folder.json"),
-            r#"{"id":"f1","name":"Work","parent_id":"root"}"#,
-        )
-        .unwrap();
-        let connection = r#"{"name":"Web","host":"web.example.test","user_name":"ops","conection_type":100,"parent_id":"f1","password":"FINALSHELL_TEST_SECRET"}"#;
-        fs::write(conn.join("f1/a1_connect_config.json"), connection).unwrap();
-        fs::write(conn.join("config.json"), connection).unwrap();
-        assert_eq!(
-            recognize_source(&conn).unwrap(),
-            RecognizedSource {
-                folder: true,
-                format: Some(ImportFormat::Finalshell),
-            }
-        );
-        let source =
-            serde_json::from_value(serde_json::json!({ "kind": "finalshell", "path": conn }))
-                .unwrap();
-        let parsed = read_import_source(source).unwrap();
-        assert_eq!(parsed.hosts.len(), 1, "{:?}", parsed.issues);
-        assert_eq!(parsed.hosts[0].name, "Web");
-        assert_eq!(parsed.hosts[0].group_path, ["Work"]);
-        assert!(!format!("{parsed:?}").contains("FINALSHELL_TEST_SECRET"));
-    }
-
-    #[test]
-    fn windterm_source_reads_its_session_file() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("user.sessions");
-        fs::write(
-            &path,
-            r#"[{"session.label":"Web","session.group":"Work>Web","session.protocol":"SSH","session.target":"ops@web.example.test","session.autoLogin":"WINDTERM_TEST_SECRET"}]"#,
-        )
-        .unwrap();
-        assert_eq!(
-            recognize_source(&path).unwrap(),
-            RecognizedSource {
-                folder: false,
-                format: Some(ImportFormat::Windterm),
-            }
-        );
-        let source =
-            serde_json::from_value(serde_json::json!({ "kind": "windterm", "path": path }))
-                .unwrap();
-        let parsed = read_import_source(source).unwrap();
-        assert_eq!(parsed.hosts[0].name, "Web");
-        assert_eq!(parsed.hosts[0].group_path, ["Work", "Web"]);
-        assert!(!format!("{parsed:?}").contains("WINDTERM_TEST_SECRET"));
-    }
-
-    #[test]
-    fn electerm_source_reads_its_bookmarks_export() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("bookmarks-2026-11-29-10-00-00.json");
-        fs::write(
-            &path,
-            r#"{"bookmarkGroups":[{"id":"g1","title":"Work","bookmarkIds":["b1"],"bookmarkGroupIds":[]}],"bookmarks":[{"id":"b1","type":"ssh","title":"Web","host":"web.example.test","username":"ops","password":"ELECTERM_TEST_SECRET"}]}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            recognize_source(&path).unwrap(),
-            RecognizedSource {
-                folder: false,
-                format: Some(ImportFormat::Electerm),
-            }
-        );
-        let source =
-            serde_json::from_value(serde_json::json!({ "kind": "electerm", "path": path }))
-                .unwrap();
-        let parsed = read_import_source(source).unwrap();
-        assert_eq!(parsed.hosts[0].name, "Web");
-        assert_eq!(parsed.hosts[0].group_path, ["Work"]);
-        assert!(!format!("{parsed:?}").contains("ELECTERM_TEST_SECRET"));
     }
 }
 

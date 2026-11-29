@@ -43,6 +43,9 @@ sshastra-terminal-helper = { path = "../sshastra-terminal-helper" }
 thiserror.workspace = true
 tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros", "io-util", "fs", "process"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+# Bounded, link-refusing reads of a folder chosen for a Host import.
+cap-fs-ext = "=4.0.3"
+cap-std = "=4.0.3"
 zeroize = "1"
 # rz / sz (ZMODEM) for In-terminal transfer (ADR 0007), pinned: one maintainer.
 zmodem2 = "=0.7.3"

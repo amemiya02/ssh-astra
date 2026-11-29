@@ -30,6 +30,11 @@ pub use recognize::{recognize_file, recognize_folder, ImportFormat, SourceLayout
 mod securecrt;
 pub use securecrt::{parse_securecrt, SECURECRT_NON_SESSION_FILES};
 
+mod session_folder;
+
+mod source;
+pub use source::{recognize_path, RecognizedSource};
+
 mod windterm;
 pub use windterm::parse_windterm;
 

@@ -15,20 +15,20 @@ const MAX_FILE_BYTES: usize = 256 * 1024;
 const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Default)]
-pub(super) struct FolderSnapshot {
+pub(crate) struct FolderSnapshot {
     /// Keys are paths relative to the selected folder.
     pub files: Vec<(PathBuf, Vec<u8>)>,
     pub skipped: Vec<(PathBuf, SkipReason)>,
 }
 
-pub(super) enum SkipReason {
+pub(crate) enum SkipReason {
     Unreadable,
     Limit,
 }
 
 /// Reads the files under the absolute folder `path` whose name `session`
 /// accepts, without following links.
-pub(super) fn read_session_folder(
+pub(crate) fn read_session_folder(
     path: &Path,
     session: &dyn Fn(&str) -> bool,
 ) -> io::Result<FolderSnapshot> {
