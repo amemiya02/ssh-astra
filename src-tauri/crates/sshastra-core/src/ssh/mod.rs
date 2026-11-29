@@ -38,6 +38,7 @@ mod remote_terminal;
 mod shell;
 
 pub use auth::Agent;
+pub use elevated::Visudo;
 pub(crate) use exec::ExecChannel;
 pub(crate) use exec::ExecStream;
 pub use exec::{shell_quote, ExecError, ExecLimits, ExecOutput};

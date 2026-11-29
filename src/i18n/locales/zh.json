@@ -1005,6 +1005,8 @@
         "openAnyway": "仍然打开",
         "cancel": "取消"
       },
+      "saveWithSudo": "用 sudo 保存",
+      "sudoersInvalid": "visudo 检查出错误，文件未被替换。",
       "retry": "重试",
       "close": "停止编辑 {{name}}"
     },

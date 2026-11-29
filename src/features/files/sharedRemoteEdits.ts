@@ -1,5 +1,5 @@
 import { showToast } from "@/features/toasts/toastStore";
-import { readCommandError, type CommandError } from "@/lib/ipc/connect";
+import { readCommandError, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import * as ipc from "@/lib/ipc/edit";
 import type { EditEvent, EditId } from "@/lib/ipc/edit";
 import type { FsId } from "@/lib/ipc/files";
@@ -10,7 +10,7 @@ import { editApplication } from "./open-with";
 
 export type EditCommands = Pick<typeof ipc,
   "openRemoteEdit" | "closeRemoteEdit" | "retryRemoteEdit" | "overwriteRemoteEdit" | "openRemoteEditConflictCopy"
->;
+> & Partial<Pick<typeof ipc, "saveRemoteEditWithSudo">>;
 
 /**
  * The original uses its remote path (`sudo:` and the path for an elevated edit). Each separately
@@ -32,6 +32,13 @@ export interface RemoteEditItem {
   application?: string | null;
   /** Reads and uploads through an elevated File panel session (ADR 0005). */
   elevated?: boolean;
+  /**
+   * An upload was refused (or an elevated edit lost its session), so "Save with sudo" is offered
+   * until an upload succeeds.
+   */
+  sudo?: boolean;
+  /** A "Save with sudo" is running (its password question may be open). */
+  savingWithSudo?: boolean;
 }
 
 /**
@@ -85,13 +92,17 @@ export function createSharedRemoteEdits(
     if (event.state === "applicationFallback") {
       if (edit.panels.size) showToast((t) => t("toast.editApplicationFallback", { name: edit.item.name }));
     } else if (event.state === "uploadFailed") {
-      uploadFailed(edit, { kind: "uploadFailed", message: event.reason });
+      const refused = event.kind === "permissionDenied" || (edit.elevatedFs !== null && event.kind === "notConnected");
+      if (refused) edit.item = { ...edit.item, sudo: true };
+      uploadFailed(edit, event.kind === "sudoersInvalid"
+        ? { kind: "sudoersInvalid", message: event.reason, details: { output: event.output ?? "" } }
+        : { kind: "uploadFailed", message: event.reason });
     } else if (event.state === "conflict") {
       const error = event.reason === undefined ? null : { kind: "uploadFailed", message: event.reason };
       publish(edit, { status: "conflict", conflictId: event.conflictId, error });
       if (error && edit.panels.size) onUploadFailed?.(edit.item.name, error.message);
     } else {
-      publish(edit, { status: event.state, error: null, ...(event.state === "uploaded" && { conflictId: null }) });
+      publish(edit, { status: event.state, error: null, ...(event.state === "uploaded" && { conflictId: null, sudo: false }) });
     }
   }
 
@@ -222,6 +233,27 @@ export function createSharedRemoteEdits(
           await api.retryRemoteEdit(edit.item.id);
         } catch (cause) {
           uploadFailed(edit, readCommandError(cause));
+        }
+      },
+      /**
+       * "Save with sudo": one upload through a one-off elevated session, `ask` answering sudo's
+       * password. Cancelling leaves the edit as it was; another failure shows on it.
+       */
+      async saveWithSudo(key: RemoteEditKey, ask: (prompt: ConnectPrompt) => Promise<PromptAnswer>) {
+        const edit = edits.get(keyFor(key));
+        const save = api.saveRemoteEditWithSudo;
+        if (!save || !edit?.panels.has(panel) || edit.item.id === null || edit.item.savingWithSudo) return;
+        publish(edit, { savingWithSudo: true });
+        try {
+          await save(edit.item.id, ask);
+        } catch (cause) {
+          const error = readCommandError(cause);
+          // Cancelled: nothing changed. A conflict arrived as its own event.
+          if (error.kind !== "cancelled" && error.kind !== "editConflict" && edit.item.status !== "conflict") {
+            publish(edit, { status: "uploadFailed", error });
+          }
+        } finally {
+          publish(edit, { savingWithSudo: false });
         }
       },
       release(editKey: RemoteEditKey) {

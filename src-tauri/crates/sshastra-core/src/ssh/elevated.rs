@@ -11,8 +11,8 @@ use zeroize::Zeroize;
 
 use super::exec::ExecChannel;
 use super::handshake::{within, Deadline};
-use super::{Connection, ExecError, ExecLimits, Prompter, SudoPasswordPrompt};
-use crate::files::{FsError, SftpFs, SftpMux};
+use super::{BoxFuture, Connection, ExecError, ExecLimits, Prompter, SudoPasswordPrompt};
+use crate::files::{join, FsError, FsResult, RemoteFs, SftpFs, SftpMux, SudoersCheck};
 
 /// Finds an executable `sftp-server` and asks `sudo -n` whether it runs it
 /// without a password (`sftp-server` exits 0 at the end of its stdin). Run by
@@ -40,6 +40,10 @@ const KEPT_OUTPUT: usize = 64 * 1024;
 const INIT: [u8; 9] = [0, 0, 0, 5, 1, 0, 0, 0, 3];
 const VERSION: u8 = 2;
 const PUMP_BUFFER: usize = 256 * 1024;
+/// Where sudoers candidates wait for `visudo`, under the login user's home.
+const SUDOERS_CANDIDATES: &str = ".sshastra-sudoers";
+const VISUDO_LIMITS: ExecLimits =
+    ExecLimits::within(Duration::from_secs(15)).with_output_limit(64 * 1024);
 
 /// What the probe found.
 #[derive(Debug, PartialEq, Eq)]
@@ -126,7 +130,12 @@ pub(super) fn reported_output(stderr: &[u8], marker: &str) -> String {
         rest = after.find(':').map_or("", |end| &after[end + 1..]);
     }
     out.push_str(rest);
-    let mut out = out.trim().to_owned();
+    capped(out)
+}
+
+/// `text` trimmed, at most [`REPORTED_OUTPUT`] bytes.
+fn capped(text: String) -> String {
+    let mut out = text.trim().to_owned();
     if out.len() > REPORTED_OUTPUT {
         let mut end = REPORTED_OUTPUT;
         while !out.is_char_boundary(end) {
@@ -212,16 +221,28 @@ impl Connection {
         outcome
     }
 
+    /// The check a sudoers file passes before an elevated save replaces it
+    /// (ADR 0005): `visudo -c -f` on a copy, run as the login user.
+    pub fn sudoers_check(self: &Arc<Self>) -> Visudo {
+        Visudo {
+            connection: Arc::clone(self),
+        }
+    }
+
+    fn exec_error(&self, error: ExecError) -> FsError {
+        match error {
+            ExecError::TimedOut => FsError::CommandTimedOut,
+            ExecError::Ssh(error) => self.sftp_channel_error(error),
+            _ if self.is_closed() => FsError::NotConnected,
+            other => FsError::Protocol(other.to_string()),
+        }
+    }
+
     async fn probe_elevation(&self) -> Result<Probe, FsError> {
         let output = self
             .exec(&format!("exec /bin/sh -c '{PROBE}'"), PROBE_LIMITS)
             .await
-            .map_err(|error| match error {
-                ExecError::TimedOut => FsError::CommandTimedOut,
-                ExecError::Ssh(error) => self.sftp_channel_error(error),
-                _ if self.is_closed() => FsError::NotConnected,
-                other => FsError::Protocol(other.to_string()),
-            })?;
+            .map_err(|error| self.exec_error(error))?;
         Probe::parse(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| {
             FsError::Protocol("the Host answered the sudo probe unexpectedly".into())
         })
@@ -372,6 +393,67 @@ impl Connection {
                 Some(_) => {}
             }
         }
+    }
+}
+
+/// Checks sudoers candidates with the Host's `visudo` as the login user:
+/// the candidate goes to a private folder in the user's home over the user's
+/// own SFTP session, `visudo -c -f` reads it, and it is deleted again.
+pub struct Visudo {
+    connection: Arc<Connection>,
+}
+
+impl SudoersCheck for Visudo {
+    fn check<'a>(&'a self, contents: &'a [u8]) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            let user = self.connection.open_sftp().await?;
+            let dir = user.private_home_directory(SUDOERS_CANDIDATES).await?;
+            let candidate = join(&dir, &uuid::Uuid::new_v4().simple().to_string());
+            if !plain_path(&candidate) {
+                return Err(FsError::Protocol(format!(
+                    "cannot run visudo on {candidate}: the path needs quoting"
+                )));
+            }
+            let mut writer = user.create_new(&candidate, true).await?;
+            let written = async {
+                let io = |e: std::io::Error| FsError::Protocol(format!("{candidate}: {e}"));
+                writer.write_all(contents).await.map_err(io)?;
+                writer.shutdown().await.map_err(io)
+            }
+            .await;
+            let checked = match written {
+                Ok(()) => self.visudo(&candidate).await,
+                Err(error) => Err(error),
+            };
+            let _ = user.remove_file(&candidate).await;
+            log::info!(
+                "elevated files step=visudo result={}",
+                match &checked {
+                    Ok(()) => "valid",
+                    Err(error) => error.log_kind(),
+                }
+            );
+            checked
+        })
+    }
+}
+
+impl Visudo {
+    async fn visudo(&self, candidate: &str) -> FsResult<()> {
+        // `/usr/sbin` is often not on an ordinary user's PATH.
+        let script =
+            format!("v=$(command -v visudo) || v=/usr/sbin/visudo; exec \"$v\" -c -f {candidate}");
+        let output = self
+            .connection
+            .exec(&format!("exec /bin/sh -c '{script}'"), VISUDO_LIMITS)
+            .await
+            .map_err(|error| self.connection.exec_error(error))?;
+        if output.status == 0 {
+            return Ok(());
+        }
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        Err(FsError::SudoersInvalid(capped(text)))
     }
 }
 

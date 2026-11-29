@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ConnectPrompt, PromptAnswer } from "@/lib/ipc/connect";
 import type { EditEvent } from "@/lib/ipc/edit";
 import type { FileEntry, Listing } from "@/lib/ipc/files";
 import { createFileBrowserStore, followConnection, type FilesApi } from "./fileBrowserStore";
@@ -520,6 +521,60 @@ describe("remote editing", () => {
     await store.getState().retryEdit("/home/me/notes.txt");
     expect(api.retryRemoteEdit).toHaveBeenCalledWith(42);
     expect(store.getState().edits[0]).toMatchObject({ status: "uploading", error: null });
+  });
+
+  it("offers Save with sudo after a refused upload, asking sudo's password in the panel", async () => {
+    let finish!: (error?: unknown) => void;
+    const saveRemoteEditWithSudo = vi.fn((_id: number, ask: (prompt: ConnectPrompt) => Promise<PromptAnswer>) => {
+      void ask({ type: "sudoPassword", id: 1, host: "web", user: "me", askedFor: "me", retry: false });
+      return new Promise<void>((resolve, reject) => { finish = (error) => error ? reject(error) : resolve(); });
+    });
+    const { store } = await connected({ saveRemoteEditWithSudo });
+    await store.getState().open(entry("notes.txt"));
+    editEvents({ state: "uploadFailed", reason: "permission denied", kind: "permissionDenied" });
+    expect(store.getState().edits[0]).toMatchObject({ status: "uploadFailed", sudo: true });
+
+    const saving = store.getState().saveEditWithSudo("/home/me/notes.txt");
+    expect(saveRemoteEditWithSudo).toHaveBeenCalledWith(42, expect.any(Function));
+    expect(store.getState().sudoPrompt).toMatchObject({ type: "sudoPassword" });
+    expect(store.getState().edits[0]).toMatchObject({ savingWithSudo: true });
+    store.getState().answerSudoPrompt({ type: "password", password: "pw", save: false });
+    editEvents({ state: "uploading" });
+    editEvents({ state: "uploaded" });
+    finish();
+    await saving;
+    expect(store.getState().sudoPrompt).toBeNull();
+    expect(store.getState().edits[0]).toMatchObject({ status: "uploaded", sudo: false, savingWithSudo: false });
+  });
+
+  it("keeps a refused upload failed and retryable when the sudo question is cancelled", async () => {
+    const saveRemoteEditWithSudo = vi.fn(() => Promise.reject({ kind: "cancelled", message: "cancelled" }));
+    const { api, store } = await connected({ saveRemoteEditWithSudo });
+    await store.getState().open(entry("notes.txt"));
+    editEvents({ state: "uploadFailed", reason: "permission denied", kind: "permissionDenied" });
+
+    await store.getState().saveEditWithSudo("/home/me/notes.txt");
+    expect(store.getState().edits[0]).toMatchObject({
+      status: "uploadFailed", sudo: true, savingWithSudo: false, error: { message: "permission denied" },
+    });
+
+    await store.getState().retryEdit("/home/me/notes.txt");
+    expect(api.retryRemoteEdit).toHaveBeenCalledWith(42);
+  });
+
+  it("shows sudo's refusal and visudo's output on the edit, still offering Save with sudo", async () => {
+    const saveRemoteEditWithSudo = vi.fn(() => Promise.reject({ kind: "sudoRefused", message: "sudo refused", details: { output: "no" } }));
+    const { store } = await connected({ saveRemoteEditWithSudo });
+    await store.getState().open(entry("notes.txt"));
+    editEvents({ state: "uploadFailed", reason: "permission denied", kind: "permissionDenied" });
+
+    await store.getState().saveEditWithSudo("/home/me/notes.txt");
+    expect(store.getState().edits[0]).toMatchObject({ status: "uploadFailed", sudo: true, error: { kind: "sudoRefused" } });
+
+    editEvents({ state: "uploadFailed", reason: "the sudoers check failed: bad", kind: "sudoersInvalid", output: "syntax error" });
+    expect(store.getState().edits[0]).toMatchObject({
+      status: "uploadFailed", sudo: true, error: { kind: "sudoersInvalid", details: { output: "syntax error" } },
+    });
   });
 
   it("reports a failed upload once for an edit shared by two File panels", async () => {

@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { connectPromptChannel, type ConnectPrompt, type PromptAnswer } from "./connect";
 import type { FsId } from "./files";
 import type { HostId } from "./hosts";
 
@@ -9,7 +10,11 @@ export type EditId = number;
 type EditUploadEvent =
   | { state: "uploading" }
   | { state: "uploaded" }
-  | { state: "uploadFailed"; reason: string }
+  /**
+   * `kind`: the failure as an error kind (`permissionDenied` offers Save with sudo); `output`:
+   * visudo's, for `sudoersInvalid`.
+   */
+  | { state: "uploadFailed"; reason: string; kind?: string; output?: string }
   | { state: "conflict"; conflictId: number; reason?: string };
 
 export type EditEvent = EditUploadEvent | { state: "applicationFallback" };
@@ -73,6 +78,17 @@ export function overwriteRemoteEdit(id: EditId, conflictId: number): Promise<voi
 /** Uploads the temp file again now, e.g. after `uploadFailed`. */
 export function retryRemoteEdit(id: EditId): Promise<void> {
   return invoke("edit_retry", { id });
+}
+
+/**
+ * "Save with sudo" (ADR 0005): uploads the temp file once through a one-off Elevated file access
+ * session, `ask` answering sudo's password question (`sudoPassword`, never saved). A sudoers file
+ * passes `visudo` first. The edit's events report the upload. Rejects as `openElevatedFiles` does
+ * (`cancelled` leaves the edit as it was), with `sudoersInvalid` (`details.output`) or the upload's
+ * error.
+ */
+export function saveRemoteEditWithSudo(id: EditId, ask: (prompt: ConnectPrompt) => Promise<PromptAnswer>): Promise<void> {
+  return invoke("edit_save_elevated", { id, onPrompt: connectPromptChannel(ask) });
 }
 
 /** Stops uploading and deletes the temp file. */

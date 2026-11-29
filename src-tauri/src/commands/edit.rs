@@ -10,11 +10,13 @@ use sshastra_core::edit::{
 };
 use sshastra_core::files::{FsError, FsId, FsRegistry, LiveHostFs};
 use sshastra_core::hosts::HostId;
+use sshastra_core::ssh::ConnectionManager;
 use tauri::ipc::Channel;
 use tauri::{Manager, State, WebviewWindow};
 
 use super::files::{elevated_session, live_sftp};
 use crate::error::CommandResult;
+use crate::prompts::{ChannelPrompter, PromptRequest};
 use crate::windows;
 
 fn send_events(channel: Channel<EditEvent>) -> impl Fn(EditEvent) + Send + Sync + 'static {
@@ -210,6 +212,35 @@ pub fn edit_retry(
 ) -> CommandResult<()> {
     let owner = edit_owner(&window)?;
     Ok(editor.retry_owned(id, &owner)?)
+}
+
+/// "Save with sudo" (ADR 0005): uploads the edit's temp file once through a
+/// one-off Elevated file access session on the Host's live Connection,
+/// asking sudo's password on `on_prompt` in this Window (never saved). A
+/// sudoers file passes `visudo` first (`sudoersInvalid`, `details.output`).
+/// The session closes afterwards and the edit stays ordinary. Fails as
+/// `files_open_elevated` does (`cancelled` included), leaving the edit as it
+/// was, or with the upload's error, which the edit's events report too.
+#[tauri::command]
+pub async fn edit_save_elevated(
+    window: WebviewWindow,
+    editor: State<'_, RemoteEditor>,
+    connections: State<'_, ConnectionManager>,
+    id: EditId,
+    on_prompt: Channel<PromptRequest>,
+) -> CommandResult<()> {
+    let owner = edit_owner(&window)?;
+    let host_id = editor.host_owned(id, &owner)?;
+    let connection = connections
+        .live(&host_id)
+        .await
+        .ok_or(FsError::NotConnected)?;
+    let prompter = ChannelPrompter::new(windows::prompts(&window)?, on_prompt);
+    let elevated = connection.open_elevated_sftp(&prompter).await?;
+    let check = connection.sudoers_check();
+    Ok(editor
+        .save_elevated_owned(id, &owner, Arc::new(elevated), Arc::new(check))
+        .await?)
 }
 
 /// Releases this Window's lease. The last lease stops uploads and deletes the temp file.

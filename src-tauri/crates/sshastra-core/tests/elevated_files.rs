@@ -3,8 +3,11 @@
 
 mod support;
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use sshastra_core::edit::{EditEvent, Opener, RemoteEditor};
 use sshastra_core::files::{self, FsError, FsRegistry, RemoteFs, SftpFs};
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
@@ -325,4 +328,138 @@ async fn the_registry_hands_out_only_elevated_sessions_as_elevated() {
     );
     registry.remove(sudo);
     assert!(registry.elevated(sudo).is_none());
+}
+
+/// Opens nothing: the test plays the editor by writing the temp file.
+struct NoEditor;
+
+impl Opener for NoEditor {
+    fn open(&self, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn open_application(&self, _: &Path, _: &Path) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+async fn next(rx: &mut tokio::sync::mpsc::UnboundedReceiver<EditEvent>) -> EditEvent {
+    tokio::time::timeout(Duration::from_secs(20), rx.recv())
+        .await
+        .expect("no edit event within 20 s")
+        .expect("the edit stopped")
+}
+
+/// "Save with sudo": the user's own upload of a root-owned file is refused,
+/// one save through a sudo'd session writes it in place, and the file keeps
+/// its owner, group and mode.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_remote_edit_saves_with_sudo_keeping_owner_and_mode() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let path = format!("/etc/sshastra-edit-{}.conf", uuid::Uuid::new_v4().simple());
+    sshd.run_as_root(&format!(
+        "printf 'port = 80\\n' > {path} && chown root:adm {path} && chmod 664 {path}"
+    ));
+    let prompter = Answers::new(SUDO_PASSWORD, &[Some(SUDO_PASSWORD)]);
+    let (connection, dir) = connect(&sshd, SUDO_USER, Arc::clone(&prompter)).await;
+    let editor = RemoteEditor::new(dir.path().join("edit"), Arc::new(NoEditor))
+        .with_debounce(Duration::from_millis(100));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let user: Arc<dyn RemoteFs> = Arc::new(connection.open_sftp().await.unwrap());
+    let id = editor
+        .open(
+            user,
+            &HostId::from("sudo-edit".to_owned()),
+            &path,
+            move |e| {
+                let _ = tx.send(e);
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::write(editor.local_path(id).unwrap(), "port = 8080\n").unwrap();
+    assert_eq!(next(&mut rx).await, EditEvent::Uploading);
+    match next(&mut rx).await {
+        EditEvent::UploadFailed { kind, .. } => assert_eq!(kind, "permissionDenied"),
+        other => panic!("expected uploadFailed, got {other:?}"),
+    }
+
+    let elevated = connection
+        .open_elevated_sftp(prompter.as_ref())
+        .await
+        .unwrap();
+    editor
+        .save_elevated(id, Arc::new(elevated), Arc::new(connection.sudoers_check()))
+        .await
+        .unwrap();
+    assert_eq!(next(&mut rx).await, EditEvent::Uploading);
+    assert_eq!(next(&mut rx).await, EditEvent::Uploaded);
+    assert_eq!(
+        sshd.run_as_root(&format!("stat -c '%U:%G %a' {path}; cat {path}; rm {path}")),
+        "root:adm 664\nport = 8080\n"
+    );
+    assert_eq!(prompter.asked().len(), 1);
+    // The password reached sudo only: nothing the edit keeps holds it.
+    let mut dirs = vec![dir.path().to_owned()];
+    while let Some(next_dir) = dirs.pop() {
+        for entry in std::fs::read_dir(next_dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                assert!(
+                    !String::from_utf8_lossy(&bytes).contains(SUDO_PASSWORD),
+                    "{path:?} holds the sudo password"
+                );
+            }
+        }
+    }
+}
+
+/// A sudoers file is checked with `visudo` before an elevated save: a bad
+/// one leaves the file as it was and reports visudo's output; a good one
+/// replaces it with the original's owner, group and mode, leaving nothing
+/// behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sudoers_file_is_replaced_only_once_visudo_accepts_it() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let name = format!("sshastra-check-{}", uuid::Uuid::new_v4().simple());
+    let path = format!("/etc/sudoers.d/{name}");
+    sshd.run_as_root(&format!(
+        "printf '# original\\n' > {path} && chown root:root {path} && chmod 440 {path}"
+    ));
+    let (fs, _prompter, connection, _dir) =
+        elevated(&sshd, SUDO_USER, &[Some(SUDO_PASSWORD)]).await;
+    let fs = fs.unwrap();
+    let check = connection.sudoers_check();
+
+    match files::save_as_root(&fs, &check, &path, b"sudoer ALL=(ALL\n").await {
+        Err(FsError::SudoersInvalid(output)) => {
+            assert!(output.contains("syntax error"), "{output:?}");
+        }
+        other => panic!("expected sudoersInvalid, got {other:?}"),
+    }
+    assert_eq!(
+        sshd.run_as_root(&format!("stat -c '%U:%G %a' {path}; cat {path}")),
+        "root:root 440\n# original\n"
+    );
+
+    let valid = "# checked\nDefaults:sudoer !lecture\n";
+    files::save_as_root(&fs, &check, &path, valid.as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(
+        sshd.run_as_root(&format!(
+            "stat -c '%U:%G %a' {path}; cat {path}; rm {path}; \
+             ls -A /etc/sudoers.d | grep -c sshastra- ; \
+             ls -A /home/{SUDO_USER}/.sshastra-sudoers | wc -l"
+        )),
+        format!("root:root 440\n{valid}0\n0\n")
+    );
 }
