@@ -166,6 +166,7 @@ fn studio() -> Computer {
             ForwardDraft {
                 label: "postgres".into(),
                 auto_start: true,
+                on_demand: false,
                 kind: ForwardKind::Local {
                     bind_address: "127.0.0.1".into(),
                     bind_port: 5432,

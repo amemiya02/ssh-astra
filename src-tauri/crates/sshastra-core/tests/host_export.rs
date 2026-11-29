@@ -109,6 +109,7 @@ fn local(bind_port: u16) -> ForwardDraft {
     ForwardDraft {
         label: "db".into(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Local {
             bind_address: "127.0.0.1".into(),
             bind_port,
@@ -160,6 +161,7 @@ fn populated() -> (tempfile::TempDir, HostStore) {
             ForwardDraft {
                 label: "dev server".into(),
                 auto_start: true,
+                on_demand: false,
                 kind: ForwardKind::Remote {
                     bind_address: "localhost".into(),
                     bind_port: 9000,
@@ -176,6 +178,7 @@ fn populated() -> (tempfile::TempDir, HostStore) {
             ForwardDraft {
                 label: String::new(),
                 auto_start: false,
+                on_demand: true,
                 kind: ForwardKind::Dynamic {
                     bind_address: "127.0.0.1".into(),
                     bind_port: 1080,
@@ -253,6 +256,7 @@ fn exports_and_imports_an_http_forward_with_its_listening_end_and_auto_start() {
             ForwardDraft {
                 label: " web proxy ".into(),
                 auto_start: true,
+                on_demand: false,
                 kind: ForwardKind::Http {
                     bind_address: " ".into(),
                     bind_port: 8080,
@@ -333,7 +337,7 @@ fn exporting_then_importing_into_an_empty_store_gives_the_same_host_list() {
         exported_web["tags"],
         serde_json::json!(["Production", "East Coast"])
     );
-    assert_eq!(exported["version"], 28);
+    assert_eq!(exported["version"], 29);
     assert_eq!(exported_web["icon"], "server");
     assert_eq!(exported_web["color"], "magenta");
     assert_eq!(renamed(&source.tree(), &imported), imported);

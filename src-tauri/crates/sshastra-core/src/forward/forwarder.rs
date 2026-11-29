@@ -1,13 +1,14 @@
 //! Runs Port forward rules. A running rule holds its Host's Connection, so the
 //! Connection stays up while any rule on it runs, even with no Terminal open;
-//! stopping the last one lets it disconnect.
+//! stopping the last one lets it disconnect. An on-demand rule listens with
+//! no Connection and gets one only while programs use it.
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::io;
 use std::net::{SocketAddr, TcpListener as StdListener};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tokio::net::{TcpListener, TcpStream};
@@ -16,16 +17,37 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use super::{http, socks, ForwardId, ForwardKind, PortForward};
 use crate::hosts::{Host, HostId};
-use crate::ssh::{Connection, RemoteListener};
+use crate::ssh::{BoxFuture, ConnectError, Connection, RemoteListener};
 
 /// How often a running rule checks that its Connection is still up.
 const CONNECTION_CHECK: Duration = Duration::from_secs(1);
 
+/// How long an on-demand rule keeps its Connection after the last program
+/// using it has gone.
+pub const ON_DEMAND_IDLE: Duration = Duration::from_secs(60);
+
+/// Gets the Host's Connection (shared, or a new one) for an on-demand rule,
+/// asking the user whatever the connect needs.
+pub type Connector =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<Arc<Connection>, ConnectError>> + Send + Sync>;
+
 /// A rule's state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "state", rename_all = "camelCase")]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ForwardStatus {
     Stopped,
+    /// An on-demand rule listening on `port` with no Connection: the first
+    /// program to connect brings one up. `last_error` says why the last
+    /// connect for a program failed, if it did.
+    Waiting {
+        port: u16,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last_error: Option<String>,
+    },
     /// Listening on `port`: the rule's own, or the one this machine (or, for
     /// a remote forward, the server) chose for a rule whose port is 0.
     Running {
@@ -78,6 +100,10 @@ pub enum ForwardError {
     RemoteRefused(Endpoint),
     #[error("the Connection was lost")]
     ConnectionLost,
+    /// A remote forward listens on the server, so it cannot wait for a
+    /// program here.
+    #[error("a remote forward cannot start on demand")]
+    OnDemandRemote,
 }
 
 impl ForwardError {
@@ -86,7 +112,7 @@ impl ForwardError {
         match self {
             Self::PortInUse(at) | Self::PermissionDenied(at) | Self::RemoteRefused(at) => Some(at),
             Self::Listen { at, .. } => Some(at),
-            Self::ConnectionLost => None,
+            Self::ConnectionLost | Self::OnDemandRemote => None,
         }
     }
 }
@@ -101,6 +127,7 @@ pub struct PortForwarder {
 struct Inner {
     state: Mutex<State>,
     listener: Option<Listener>,
+    on_demand_idle: Duration,
 }
 
 #[derive(Default)]
@@ -126,6 +153,8 @@ struct Entry {
 }
 
 struct Running {
+    /// Serves an on-demand rule, which holds a Connection only while used.
+    on_demand: bool,
     connection: Weak<Connection>,
     // Owns the listening socket, Connection and tunnels for this run.
     task: JoinHandle<()>,
@@ -187,8 +216,18 @@ impl PortForwarder {
             inner: Arc::new(Inner {
                 state: Mutex::default(),
                 listener,
+                on_demand_idle: ON_DEMAND_IDLE,
             }),
         }
+    }
+
+    /// How long an on-demand rule keeps an unused Connection
+    /// ([`ON_DEMAND_IDLE`] unless set here, before any rule starts).
+    pub fn with_on_demand_idle(mut self, idle: Duration) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.on_demand_idle = idle;
+        }
+        self
     }
 
     /// Starts `rule` (one of Host `host`'s) over `connection`, which it keeps
@@ -245,6 +284,98 @@ impl PortForwarder {
         }
     }
 
+    /// Starts on-demand `rule` (one of Host `host`'s, not a remote forward):
+    /// opens its listening end now, with no Connection, and calls `connect`
+    /// when a program connects and there is none. The Connection is let go
+    /// once the last program has gone and the rule has been idle a while; a
+    /// lost one is simply made again for the next program. Fails, and marks
+    /// the rule failed, if it cannot listen. A rule already started is left
+    /// as it is.
+    pub fn start_on_demand(
+        &self,
+        connect: Connector,
+        host: &HostId,
+        rule: &PortForward,
+    ) -> impl Future<Output = Result<(), ForwardError>> + Send + 'static {
+        let inner = Arc::clone(&self.inner);
+        let (host, rule) = (host.clone(), rule.clone());
+        async move {
+            let stamp = {
+                let mut state = inner.lock();
+                let entry = state
+                    .rules
+                    .entry(rule.id.clone())
+                    .or_insert_with(|| Entry::new(&host));
+                StartStamp {
+                    opening: Arc::clone(&entry.opening),
+                    stop_generation: entry.stop_generation,
+                }
+            };
+            let _turn = stamp.opening.lock().await;
+            let mut state = inner.lock();
+            let Some(entry) = state.rules.get_mut(&rule.id).filter(|e| stamp.matches(e)) else {
+                return Ok(());
+            };
+            if entry
+                .running
+                .as_ref()
+                .is_some_and(|running| running.on_demand && !running.task.is_finished())
+            {
+                return Ok(());
+            }
+            if let Some(previous) = entry.running.take() {
+                previous.task.abort();
+            }
+            entry.stopped_by_user = false;
+            entry.restore = false;
+            entry.auto_attempt = None;
+            let opened = Service::of(&rule.kind)
+                .ok_or(ForwardError::OnDemandRemote)
+                .and_then(|service| {
+                    let (address, port) = rule.kind.bind();
+                    Ok((service, listen(address, port)?))
+                });
+            let result = match opened {
+                Ok((service, listener)) => {
+                    let port = listener.local_addr().map_or(0, |address| address.port());
+                    let report = Report {
+                        inner: Arc::downgrade(&inner),
+                        id: rule.id.clone(),
+                        stamp: stamp.clone(),
+                        port,
+                    };
+                    let idle = inner.on_demand_idle;
+                    let task = tokio::spawn(async move {
+                        let finished = report.finished();
+                        let failure =
+                            serve_on_demand(listener, service, connect, idle, report).await;
+                        finished.fail(failure);
+                    });
+                    entry.status = ForwardStatus::Waiting {
+                        port,
+                        last_error: None,
+                    };
+                    entry.running = Some(Running {
+                        on_demand: true,
+                        connection: Weak::new(),
+                        task,
+                    });
+                    Ok(())
+                }
+                Err(error) => {
+                    log_start_error(&entry.host, &rule.id, &error);
+                    entry.status = ForwardStatus::Failed {
+                        reason: error.to_string(),
+                    };
+                    Err(error)
+                }
+            };
+            let event = entry.event(&rule.id);
+            inner.publish(state, Some(event));
+            result
+        }
+    }
+
     // The app reserves requests while reading saved rules, so deleting a rule
     // can invalidate every request that saw it before the deletion.
     fn reserve(
@@ -255,7 +386,10 @@ impl PortForwarder {
         automatic: bool,
     ) -> Option<Start> {
         let mut state = self.inner.lock();
-        if automatic && !rule.auto_start && !state.rules.contains_key(&rule.id) {
+        // An on-demand rule makes its own Connection when used.
+        if automatic
+            && (rule.on_demand || (!rule.auto_start && !state.rules.contains_key(&rule.id)))
+        {
             return None;
         }
         let entry = state
@@ -365,6 +499,7 @@ impl Inner {
             drop(state);
             let status = match &event.status {
                 ForwardStatus::Stopped => "stopped",
+                ForwardStatus::Waiting { .. } => "waiting",
                 ForwardStatus::Running { .. } => "running",
                 ForwardStatus::Failed { .. } => "failed",
             };
@@ -417,12 +552,14 @@ impl Start {
             let Some(entry) = self.entry(&mut state) else {
                 return Ok(());
             };
-            if entry
-                .running
-                .as_ref()
-                .and_then(|running| running.connection.upgrade())
-                .is_some_and(|connection| !connection.is_closed())
-            {
+            if entry.running.as_ref().is_some_and(|running| {
+                // An on-demand run keeps its settings until stopped.
+                (running.on_demand && !running.task.is_finished())
+                    || running
+                        .connection
+                        .upgrade()
+                        .is_some_and(|connection| !connection.is_closed())
+            }) {
                 return Ok(());
             }
             entry.running.take()
@@ -481,6 +618,7 @@ impl Start {
                 });
                 entry.status = ForwardStatus::Running { port };
                 entry.running = Some(Running {
+                    on_demand: false,
                     connection: connection.clone(),
                     task,
                 });
@@ -509,6 +647,7 @@ fn log_start_error(host: &HostId, id: &ForwardId, error: &ForwardError) {
         ForwardError::Listen { .. } => "listenFailed",
         ForwardError::RemoteRefused(_) => "remoteRefused",
         ForwardError::ConnectionLost => "connectionLost",
+        ForwardError::OnDemandRemote => "onDemandRemote",
     };
     log::warn!("Port forward host={host} id={id} start error={kind}");
 }
@@ -552,17 +691,11 @@ impl Finished {
 
 /// A rule's listening end, opened; [`Opened::run`] serves it.
 enum Opened {
-    /// `ssh -L`: connections here go to `target` as the server sees it.
-    Local {
+    /// Listens here; each connection is carried over `connection`.
+    Served {
         listener: TcpListener,
         connection: Arc<Connection>,
-        target: (String, u16),
-    },
-    /// Clients name their target using the proxy's protocol.
-    Proxy {
-        listener: TcpListener,
-        connection: Arc<Connection>,
-        protocol: ProxyProtocol,
+        service: Service,
     },
     /// `ssh -R`: connections the server accepts go to `target` from here.
     Remote {
@@ -571,42 +704,89 @@ enum Opened {
     },
 }
 
-#[derive(Clone, Copy)]
-enum ProxyProtocol {
+/// What a rule listening here does with each connection it accepts.
+#[derive(Clone)]
+enum Service {
+    /// `ssh -L`: carried to `host:port` as the server sees it.
+    Local(Arc<str>, u16),
+    /// Clients name their target using the proxy's protocol.
     Socks,
     Http,
+}
+
+impl Service {
+    /// `None` for a remote forward, which listens on the server.
+    fn of(kind: &ForwardKind) -> Option<Self> {
+        match kind {
+            ForwardKind::Local {
+                remote_host,
+                remote_port,
+                ..
+            } => Some(Self::Local(remote_host.as_str().into(), *remote_port)),
+            ForwardKind::Dynamic { .. } => Some(Self::Socks),
+            ForwardKind::Http { .. } => Some(Self::Http),
+            ForwardKind::Remote { .. } => None,
+        }
+    }
+
+    fn serve(
+        &self,
+        socket: TcpStream,
+        peer: SocketAddr,
+        connection: Arc<Connection>,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        let service = self.clone();
+        async move {
+            match service {
+                Service::Local(host, port) => tunnel(socket, peer, &connection, &host, port).await,
+                Service::Socks => socks::serve(socket, peer, &connection).await,
+                Service::Http => http::serve(socket, peer, &connection).await,
+            }
+        }
+    }
+}
+
+impl ForwardKind {
+    /// Where it listens: here, or on the server for a remote forward.
+    fn bind(&self) -> (&str, u16) {
+        match self {
+            ForwardKind::Local {
+                bind_address,
+                bind_port,
+                ..
+            }
+            | ForwardKind::Remote {
+                bind_address,
+                bind_port,
+                ..
+            }
+            | ForwardKind::Dynamic {
+                bind_address,
+                bind_port,
+            }
+            | ForwardKind::Http {
+                bind_address,
+                bind_port,
+            } => (bind_address, *bind_port),
+        }
+    }
 }
 
 /// Opens `kind`'s listening end: binds the local socket, or has the server
 /// listen, so a port that cannot be had fails `start` at once.
 async fn open(connection: Arc<Connection>, kind: &ForwardKind) -> Result<Opened, ForwardError> {
+    if let Some(service) = Service::of(kind) {
+        let (address, port) = kind.bind();
+        return Ok(Opened::Served {
+            listener: listen(address, port)?,
+            connection,
+            service,
+        });
+    }
     match kind {
-        ForwardKind::Local {
-            bind_address,
-            bind_port,
-            remote_host,
-            remote_port,
-        } => Ok(Opened::Local {
-            listener: listen(bind_address, *bind_port)?,
-            connection,
-            target: (remote_host.clone(), *remote_port),
-        }),
-        ForwardKind::Dynamic {
-            bind_address,
-            bind_port,
-        } => Ok(Opened::Proxy {
-            listener: listen(bind_address, *bind_port)?,
-            connection,
-            protocol: ProxyProtocol::Socks,
-        }),
-        ForwardKind::Http {
-            bind_address,
-            bind_port,
-        } => Ok(Opened::Proxy {
-            listener: listen(bind_address, *bind_port)?,
-            connection,
-            protocol: ProxyProtocol::Http,
-        }),
+        ForwardKind::Local { .. } | ForwardKind::Dynamic { .. } | ForwardKind::Http { .. } => {
+            unreachable!("served here")
+        }
         ForwardKind::Remote {
             bind_address,
             bind_port,
@@ -634,7 +814,7 @@ impl Opened {
     /// The port it listens on, as bound (or granted by the server).
     fn port(&self) -> u16 {
         match self {
-            Opened::Local { listener, .. } | Opened::Proxy { listener, .. } => {
+            Opened::Served { listener, .. } => {
                 listener.local_addr().map_or(0, |address| address.port())
             }
             Opened::Remote { listener, .. } => listener.port(),
@@ -644,35 +824,11 @@ impl Opened {
     /// Serves the rule until aborted. Returns why it stopped by itself.
     async fn run(self) -> RunFailure {
         match self {
-            Opened::Local {
+            Opened::Served {
                 listener,
                 connection,
-                target,
-            } => {
-                let (host, port) = target;
-                serve_local(listener, connection, move |socket, peer, connection| {
-                    let host = host.clone();
-                    async move { tunnel(socket, peer, &connection, &host, port).await }
-                })
-                .await
-            }
-            Opened::Proxy {
-                listener,
-                connection,
-                protocol,
-            } => {
-                serve_local(
-                    listener,
-                    connection,
-                    move |socket, peer, connection| async move {
-                        match protocol {
-                            ProxyProtocol::Socks => socks::serve(socket, peer, &connection).await,
-                            ProxyProtocol::Http => http::serve(socket, peer, &connection).await,
-                        }
-                    },
-                )
-                .await
-            }
+                service,
+            } => serve_local(listener, connection, service).await,
             Opened::Remote { listener, target } => run_remote(listener, target).await,
         }
     }
@@ -698,15 +854,11 @@ fn listen(address: &str, port: u16) -> Result<TcpListener, ForwardError> {
 
 /// Accepts connections on `listener`, serving each with `serve` over
 /// `connection`, until aborted. Returns why it stopped by itself.
-async fn serve_local<F, Fut>(
+async fn serve_local(
     listener: TcpListener,
     connection: Arc<Connection>,
-    serve: F,
-) -> RunFailure
-where
-    F: Fn(TcpStream, SocketAddr, Arc<Connection>) -> Fut,
-    Fut: Future<Output = ()> + Send + 'static,
-{
+    service: Service,
+) -> RunFailure {
     let mut tunnels = JoinSet::new();
     let mut check = tokio::time::interval(CONNECTION_CHECK);
     loop {
@@ -716,7 +868,7 @@ where
                     Ok(accepted) => accepted,
                     Err(error) => return RunFailure::Accept(error),
                 };
-                tunnels.spawn(serve(socket, peer, Arc::clone(&connection)));
+                tunnels.spawn(service.serve(socket, peer, Arc::clone(&connection)));
             }
             _ = check.tick() => {
                 if connection.is_closed() {
@@ -779,4 +931,134 @@ async fn tunnel(
         return;
     };
     let _ = tokio::io::copy_bidirectional(&mut socket, &mut channel).await;
+}
+
+/// Reports an on-demand rule's state while its run lasts.
+struct Report {
+    inner: Weak<Inner>,
+    id: ForwardId,
+    stamp: StartStamp,
+    port: u16,
+}
+
+impl Report {
+    fn finished(&self) -> Finished {
+        Finished {
+            inner: Weak::clone(&self.inner),
+            id: self.id.clone(),
+            stamp: self.stamp.clone(),
+        }
+    }
+
+    fn set(&self, status: ForwardStatus) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut state = inner.lock();
+        let Some(entry) = state
+            .rules
+            .get_mut(&self.id)
+            .filter(|entry| self.stamp.matches(entry))
+        else {
+            return;
+        };
+        if entry.status == status {
+            return;
+        }
+        entry.status = status;
+        let event = entry.event(&self.id);
+        inner.publish(state, Some(event));
+    }
+
+    fn running(&self) {
+        self.set(ForwardStatus::Running { port: self.port });
+    }
+
+    fn waiting(&self, last_error: Option<String>) {
+        self.set(ForwardStatus::Waiting {
+            port: self.port,
+            last_error,
+        });
+    }
+}
+
+/// Serves an on-demand rule until aborted: connects for the first program
+/// to arrive with no Connection (holding back the ones arriving meanwhile),
+/// carries every program over that Connection, and lets it go once none has
+/// been using it for `idle`. Returns why it stopped by itself.
+async fn serve_on_demand(
+    listener: TcpListener,
+    service: Service,
+    connect: Connector,
+    idle: Duration,
+    report: Report,
+) -> RunFailure {
+    let mut connection: Option<Arc<Connection>> = None;
+    // Polled here, so stopping the rule cancels a connect (and its questions).
+    let mut connecting: Option<BoxFuture<'static, Result<Arc<Connection>, ConnectError>>> = None;
+    let mut held_back: Vec<(TcpStream, SocketAddr)> = Vec::new();
+    let mut tunnels = JoinSet::new();
+    let mut unused_since = Instant::now();
+    let mut check =
+        tokio::time::interval(CONNECTION_CHECK.min(idle).max(Duration::from_millis(10)));
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (socket, peer) = match accepted {
+                    Ok(accepted) => accepted,
+                    Err(error) => return RunFailure::Accept(error),
+                };
+                match connection.as_ref().filter(|connection| !connection.is_closed()) {
+                    Some(connection) => {
+                        tunnels.spawn(service.serve(socket, peer, Arc::clone(connection)));
+                    }
+                    None => {
+                        if connection.take().is_some() {
+                            report.waiting(None);
+                        }
+                        held_back.push((socket, peer));
+                        if connecting.is_none() {
+                            connecting = Some(connect());
+                        }
+                    }
+                }
+            }
+            connected = async { connecting.as_mut().expect("polled only while connecting").await },
+                if connecting.is_some() =>
+            {
+                connecting = None;
+                match connected {
+                    Ok(connected) => {
+                        for (socket, peer) in held_back.drain(..) {
+                            tunnels.spawn(service.serve(socket, peer, Arc::clone(&connected)));
+                        }
+                        connection = Some(connected);
+                        unused_since = Instant::now();
+                        report.running();
+                    }
+                    Err(error) => {
+                        // The programs that waited are closed; the next one tries again.
+                        held_back.clear();
+                        log::warn!("Port forward id={} on-demand connect failed", report.id);
+                        let shown = (!matches!(error, ConnectError::Cancelled)).then(|| error.to_string());
+                        report.waiting(shown);
+                    }
+                }
+            }
+            _ = check.tick() => {
+                let Some(current) = &connection else { continue };
+                let lost = current.is_closed();
+                if lost || (tunnels.is_empty() && unused_since.elapsed() >= idle) {
+                    connection = None;
+                    report.waiting(None);
+                }
+            }
+            // Reap finished tunnels so the set doesn't grow.
+            Some(_) = tunnels.join_next(), if !tunnels.is_empty() => {
+                if tunnels.is_empty() {
+                    unused_since = Instant::now();
+                }
+            }
+        }
+    }
 }

@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use sshastra_core::credentials::{CredentialKind, CredentialVault, MemoryVault};
 use sshastra_core::files::RemoteFs;
-use sshastra_core::forward::{ForwardId, ForwardKind, PortForward, PortForwarder};
+use sshastra_core::forward::{
+    Connector, ForwardId, ForwardKind, ForwardStatus, PortForward, PortForwarder,
+};
 use sshastra_core::hosts::{Host, HostAuth, HostDraft, HostId, HostStore};
 use sshastra_core::known_hosts::{KnownHosts, Verdict};
 use sshastra_core::ssh::{
@@ -521,6 +523,7 @@ fn to_echo(id: &str) -> PortForward {
         id: ForwardId::from(id.to_owned()),
         label: String::new(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Local {
             bind_address: "127.0.0.1".into(),
             bind_port: port,
@@ -611,4 +614,89 @@ async fn a_held_connection_stays_up_with_nothing_on_it_until_released() {
     held.release(&fx.host.id);
     fx.server_sees(0).await;
     assert!(held.list().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_on_demand_forward_connects_for_the_first_program_and_lets_go_when_idle() {
+    let Some(sshd) = support::sshd(Service::Counted) else {
+        return;
+    };
+    let _turn = SERVER.lock().await;
+    let fx = Arc::new(Fixture::new(sshd));
+    fx.server_sees(0).await;
+    let prompter = CountingPrompter::new(&fx.sshd);
+    let forwarder = PortForwarder::new().with_on_demand_idle(Duration::from_secs(1));
+    let rule = PortForward {
+        on_demand: true,
+        ..to_echo("on-demand")
+    };
+    let ForwardKind::Local { bind_port, .. } = rule.kind else {
+        unreachable!()
+    };
+    let connect: Connector = {
+        let (fx, prompter) = (Arc::clone(&fx), Arc::clone(&prompter));
+        Arc::new(move || {
+            let (fx, prompter) = (Arc::clone(&fx), Arc::clone(&prompter));
+            Box::pin(async move {
+                fx.manager
+                    .connect(&fx.host, prompter as Arc<dyn Prompter>)
+                    .await
+            })
+        })
+    };
+
+    forwarder
+        .start_on_demand(connect, &fx.host.id, &rule)
+        .await
+        .unwrap();
+    // Listening, with no Connection yet.
+    assert_eq!(
+        forwarder.status(&rule.id),
+        ForwardStatus::Waiting {
+            port: bind_port,
+            last_error: None
+        }
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    fx.server_sees(0).await;
+    assert_eq!(prompter.passwords_asked(), 0);
+
+    // The first program to connect brings the Connection up; it stays while
+    // a program is connected.
+    let mut held = tokio::net::TcpStream::connect(("127.0.0.1", bind_port))
+        .await
+        .unwrap();
+    held.write_all(b"ping").await.unwrap();
+    let mut back = [0; 4];
+    held.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"ping");
+    fx.server_sees(1).await;
+    assert_eq!(
+        forwarder.status(&rule.id),
+        ForwardStatus::Running { port: bind_port }
+    );
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    fx.server_sees(1).await;
+    // Others share it.
+    assert!(echoes(&rule).await);
+    assert_eq!(prompter.passwords_asked(), 1);
+
+    // Once the last one closes and the rule is idle, the Connection goes and
+    // the rule waits again.
+    drop(held);
+    fx.server_sees(0).await;
+    assert_eq!(
+        forwarder.status(&rule.id),
+        ForwardStatus::Waiting {
+            port: bind_port,
+            last_error: None
+        }
+    );
+
+    // The next program connects again.
+    assert!(echoes(&rule).await);
+    assert_eq!(prompter.passwords_asked(), 2);
+    forwarder.stop(&rule.id);
+    fx.server_sees(0).await;
+    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Stopped);
 }

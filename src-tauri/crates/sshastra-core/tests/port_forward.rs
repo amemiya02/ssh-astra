@@ -96,6 +96,7 @@ fn to_echo(id: &str, bind_port: u16) -> PortForward {
         id: ForwardId::from(id.to_owned()),
         label: String::new(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Local {
             bind_address: "127.0.0.1".into(),
             bind_port,
@@ -259,6 +260,7 @@ fn remote(id: &str, bind_port: u16, local_port: u16) -> PortForward {
         id: ForwardId::from(id.to_owned()),
         label: String::new(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Remote {
             bind_address: "127.0.0.1".into(),
             bind_port,
@@ -293,6 +295,7 @@ async fn reach_server_address(
         id: ForwardId::from(format!("reach-{address}-{port}")),
         label: String::new(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Local {
             bind_address: "127.0.0.1".into(),
             bind_port: local,
@@ -477,6 +480,7 @@ fn dynamic(id: &str, bind_port: u16) -> PortForward {
         id: ForwardId::from(id.to_owned()),
         label: String::new(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Dynamic {
             bind_address: "127.0.0.1".into(),
             bind_port,
@@ -489,6 +493,7 @@ fn http(bind_port: u16) -> PortForward {
         id: ForwardId::from("http".to_owned()),
         label: String::new(),
         auto_start: false,
+        on_demand: false,
         kind: ForwardKind::Http {
             bind_address: "127.0.0.1".into(),
             bind_port,
@@ -750,11 +755,13 @@ async fn rules_marked_auto_start_start_on_connect_and_the_others_do_not() {
     host.forwards = vec![
         PortForward {
             auto_start: true,
+            on_demand: false,
             ..to_echo("auto", auto_port)
         },
         to_echo("manual", manual_port),
         PortForward {
             auto_start: true,
+            on_demand: false,
             ..to_echo("auto-busy", busy_port)
         },
     ];
@@ -889,6 +896,7 @@ async fn concurrent_connect_callbacks_restore_one_remote_listener() {
     let mut fixture = FlakyConnection::new(sshd);
     let rule = PortForward {
         auto_start: true,
+        on_demand: false,
         ..remote("restore-remote", 17004, local_echo().await)
     };
     fixture.host.forwards.push(rule.clone());
@@ -946,6 +954,7 @@ async fn stop_and_deletion_win_over_pending_restores() {
     let stopped_port = free_port();
     let auto = PortForward {
         auto_start: true,
+        on_demand: false,
         ..to_echo("stop-auto", stopped_port)
     };
     let deleted_port = free_port();

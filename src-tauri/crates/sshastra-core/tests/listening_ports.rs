@@ -266,6 +266,7 @@ mod docker {
             id: ForwardId::from("listening".to_owned()),
             label: String::new(),
             auto_start: false,
+            on_demand: false,
             kind: ForwardKind::Local {
                 bind_address: "127.0.0.1".into(),
                 bind_port: found.port,

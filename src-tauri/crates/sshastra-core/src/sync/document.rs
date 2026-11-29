@@ -582,6 +582,7 @@ mod tests {
                 id: ForwardId::from("f".to_owned()),
                 label: String::new(),
                 auto_start: false,
+                on_demand: false,
                 kind: ForwardKind::Dynamic {
                     bind_address: "127.0.0.1".into(),
                     bind_port: 1080,
