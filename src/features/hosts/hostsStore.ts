@@ -4,7 +4,7 @@ import { readCommandError } from "@/lib/ipc/connect";
 import * as forwardsIpc from "@/lib/ipc/forwards";
 import type { ForwardDraft, ForwardId, PortForward } from "@/lib/ipc/forwards";
 import * as hostsIpc from "@/lib/ipc/hosts";
-import type { Bookmark, Group, GroupDefaults, GroupId, Host, HostBatchEdit, HostDraft, HostId, HostImportSource, HostOsChange, HostTree, HostTreeChange, ImportReport, ImportSummary } from "@/lib/ipc/hosts";
+import type { Bookmark, Group, GroupDefaults, GroupId, Host, HostBatchEdit, HostDraft, HostId, HostOsChange, HostTree, HostTreeChange, ImportChoices, ImportReport, ImportSummary } from "@/lib/ipc/hosts";
 import { createSnapshotWatch } from "@/lib/ipc/watchSnapshot";
 import type { MoveOp } from "./hostTree";
 
@@ -30,7 +30,7 @@ export type HostsApi = Pick<
   | "setGroupDefaults"
   | "saveForward"
   | "deleteForward"
-  | "importHostSource"
+  | "commitHostImport"
   | "exportHosts"
   | "importHosts"
 >;
@@ -63,8 +63,8 @@ export interface HostsState {
   saveForward(hostId: HostId, draft: ForwardDraft, id?: ForwardId): Promise<PortForward>;
   /** Stops and deletes a Host's Port forward rule. */
   deleteForward(hostId: HostId, id: ForwardId): Promise<void>;
-  /** Imports the chosen source and reports imported and skipped entries. */
-  importHostSource(source: HostImportSource): Promise<ImportReport>;
+  /** Saves the checked entries of import preview `id`; reports imported, skipped and renamed entries. */
+  commitHostImport(id: number, choices: ImportChoices): Promise<ImportReport>;
   /** Writes the Host list to an export file (never credentials). */
   exportHosts(path: string, ids?: readonly HostId[]): Promise<void>;
   /** Adds the Groups and Hosts of an export file; Hosts whose name is taken are skipped. */
@@ -252,8 +252,8 @@ export function createHostsStore(api: HostsApi): StoreApi<HostsState> {
         updateForwards(hostId, (forwards) => forwards.filter((f) => f.id !== id));
       },
 
-      async importHostSource(source) {
-        const { tree, report } = await api.importHostSource(source);
+      async commitHostImport(id, choices) {
+        const { tree, report } = await api.commitHostImport(id, choices);
         replaceTree(tree);
         return report;
       },

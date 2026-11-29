@@ -48,7 +48,8 @@ export interface OpenedBackup {
 }
 
 export type RestoreMode = "merge" | "replace";
-export type NameClash = "skip" | "rename";
+export type { NameClash } from "./hosts";
+import type { NameClash } from "./hosts";
 
 export interface RestoreChoices {
   clash: NameClash;

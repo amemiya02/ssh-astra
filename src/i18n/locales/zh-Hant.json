@@ -394,7 +394,7 @@
       "chooseSource": "選擇要從哪裡匯入 Host。",
       "sshConfig": {
         "action": "匯入 ~/.ssh/config",
-        "title": "已匯入 ~/.ssh/config",
+        "title": "匯入 ~/.ssh/config",
         "nothing": "~/.ssh/config 中沒有可匯入的 Host。",
         "error": "無法匯入 ~/.ssh/config：{{message}}"
       },
@@ -403,7 +403,7 @@
         "help": "標題列需包含 Name、Address 和 Username。Port 和 Group 可省略，Port 預設為 22。用 / 分隔巢狀群組，例如 工作/正式環境。",
         "chooseFile": "選擇要匯入的 CSV 檔案",
         "fileType": "CSV 檔案",
-        "title": "CSV 匯入結果",
+        "title": "從 CSV 檔案匯入",
         "nothing": "CSV 檔案中沒有可匯入的 Host。",
         "error": "無法匯入 CSV 檔案：{{message}}"
       },
@@ -411,7 +411,7 @@
         "action": "Xshell 工作階段資料夾…",
         "help": "選擇包含 .xsh 檔案的資料夾。子資料夾將匯入為群組。",
         "chooseFolder": "選擇 Xshell 工作階段資料夾",
-        "title": "Xshell 匯入結果",
+        "title": "從 Xshell 匯入",
         "nothing": "Xshell 資料夾中沒有可匯入的 Host。",
         "error": "無法匯入 Xshell 資料夾：{{message}}"
       },
@@ -419,7 +419,7 @@
         "action": "SecureCRT 工作階段資料夾…",
         "help": "選擇包含 .ini 檔案的 SecureCRT Sessions 資料夾。子資料夾會成為群組。",
         "chooseFolder": "選擇 SecureCRT 工作階段資料夾",
-        "title": "SecureCRT 匯入結果",
+        "title": "從 SecureCRT 匯入",
         "nothing": "SecureCRT 資料夾中沒有可匯入的 Host。",
         "error": "無法匯入 SecureCRT 資料夾：{{message}}"
       },
@@ -428,7 +428,7 @@
         "help": "選擇工作階段資料夾匯出檔（.mxtsessions）或單一工作階段匯出檔（.moba）。",
         "chooseFile": "選擇 MobaXterm 工作階段匯出檔",
         "fileType": "MobaXterm 工作階段匯出檔",
-        "title": "MobaXterm 匯入結果",
+        "title": "從 MobaXterm 匯入",
         "nothing": "MobaXterm 檔案中沒有可匯入的 Host。",
         "error": "無法匯入 MobaXterm 檔案：{{message}}"
       },
@@ -437,18 +437,14 @@
         "help": "選擇從 PuTTY 的 Sessions 登錄機碼匯出的 .reg 檔案。",
         "chooseFile": "選擇 PuTTY 登錄匯出檔",
         "fileType": "PuTTY 登錄匯出檔",
-        "title": "PuTTY 匯入結果",
+        "title": "從 PuTTY 匯入",
         "nothing": "PuTTY 登錄匯出檔中沒有可匯入的主機。",
         "error": "無法匯入 PuTTY 登錄匯出檔：{{message}}"
       },
       "summary": "匯入 {{imported}} 個，略過 {{skipped}} 個，無法匯入 {{failed}} 個。",
-      "imported": "已匯入",
-      "skipped": "已略過：已有同名 Host",
       "failed": "未匯入",
-      "partial": "已匯入，但缺少部分設定",
       "line": "第 {{line}} 行",
-      "close": "關閉",
-      "proxyCommands": "已匯入的 ProxyCommand",
+      "proxyCommands": "ProxyCommand",
       "proxyCommandHint": "連線至以下 Host 時，這些指令會在本機執行。",
       "problems": {
         "invalidValue": "無法辨識 {{directive}} {{value}}",
@@ -498,6 +494,34 @@
         "securecrtUnsupportedSettings": "部分 SecureCRT 設定無法匯入。",
         "securecrtUnsupportedFirewall": "無法匯入此 SecureCRT 工作階段的防火牆設定。",
         "securecrtJumpHostUnavailable": "SecureCRT 跳板主機缺失、無法唯一識別，或其連線路徑無效。"
+      },
+      "preview": {
+        "description": "勾選要匯入的 Host。選擇「匯入」之前不會儲存任何內容。",
+        "filter": "篩選 Host",
+        "list": "來源中的 Host",
+        "checkShown": "勾選顯示的全部 Host",
+        "checked": "已勾選 {{checked}} / {{total}}",
+        "noMatch": "沒有相符的 Host。",
+        "status": {
+          "nameTaken": "這裡已有同名 Host",
+          "duplicate": "與前面的項目同名：不匯入",
+          "linked": "已從此設定匯入"
+        },
+        "neededBy": "{{name}} 的 Jump host",
+        "group": "Group {{path}}",
+        "jumpHost": "經由 {{name}}",
+        "forwards_one": "{{count}} 條 Port forward",
+        "forwards_other": "{{count}} 條 Port forward",
+        "proxyCommand": "使用 ProxyCommand",
+        "clash": "同名的 Host",
+        "skip": "略過",
+        "rename": "兩個都保留",
+        "skipHint": "已勾選但這裡已有同名 Host 的項目不匯入。以該名稱作 Jump host 的，使用這裡的 Host。",
+        "renameHint": "已勾選但這裡已有同名 Host 的項目以加上序號的名稱匯入，例如 web (2)。",
+        "omitted": "未匯入的設定",
+        "outcome": "將匯入：{{imported}} · 將略過：{{skipped}}",
+        "submit": "匯入",
+        "error": "無法匯入：{{message}}"
       }
     },
     "transfer": {

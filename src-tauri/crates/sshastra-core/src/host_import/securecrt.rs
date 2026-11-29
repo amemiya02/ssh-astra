@@ -93,12 +93,13 @@ fn resolve_routes(sessions: Vec<Session>, parsed: &mut ParsedConfig) {
     for (index, mut session) in sessions.into_iter().enumerate() {
         if reachable[index] {
             session.host.jump_host = routes[index].take();
-            parsed.hosts.push(session.host);
-            parsed.issues.extend(
+            let entry = session.entry;
+            parsed.push_host(
+                session.host,
                 session
                     .problems
                     .into_iter()
-                    .map(|problem| issue(&session.entry, false, problem)),
+                    .map(|problem| issue(&entry, false, problem)),
             );
         } else {
             parsed.issues.push(issue(

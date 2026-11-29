@@ -25,20 +25,24 @@ pub fn parse_xshell<'a>(
         let entry = parts.join("/");
         match parse_session(path, &parts[..parts.len() - 1], bytes, local_user) {
             Ok((host, gateway, problems)) => {
+                let first = parsed.issues.len();
                 parsed.issues.extend(
                     problems
                         .into_iter()
                         .map(|problem| issue(&entry, false, problem)),
                 );
-                sessions.push((host, gateway));
+                sessions.push((host, gateway, first..parsed.issues.len()));
             }
             Err(problem) => parsed.issues.push(issue(&entry, true, problem)),
         }
     }
 
     // Avoid using the name of a destination session for a generated Jump host.
-    let mut names: HashSet<_> = sessions.iter().map(|(host, _)| host.name.clone()).collect();
-    for (mut host, gateway) in sessions {
+    let mut names: HashSet<_> = sessions
+        .iter()
+        .map(|(host, _, _)| host.name.clone())
+        .collect();
+    for (mut host, gateway, problems) in sessions {
         if let Some(gateway) = gateway {
             let base = format!("{} (Xshell Jump host)", host.name);
             let mut name = base.clone();
@@ -51,6 +55,9 @@ pub fn parse_xshell<'a>(
             parsed
                 .hosts
                 .push(gateway.host(name, host.group_path.clone()));
+        }
+        for problem in problems {
+            parsed.link(parsed.hosts.len(), problem);
         }
         parsed.hosts.push(host);
     }
