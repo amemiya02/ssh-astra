@@ -41,7 +41,9 @@ pub use output_buffer::{OutputBuffer, OutputSince};
 pub use output_time::OutputClock;
 pub use registry::{SavedTerminalMetadata, TerminalId, TerminalRegistry};
 pub use screen_snapshots::{ScreenSnapshot, ScreenSnapshots};
-pub use shell_integration::{injection, CwdParser, MarkerCheck, ShellOutput, Shown, REPORT_CWD};
+pub use shell_integration::{
+    injection, CwdParser, MarkerCheck, ShellOutput, ShellSyntax, Shown, REPORT_CWD,
+};
 
 use serde::{Deserialize, Serialize};
 

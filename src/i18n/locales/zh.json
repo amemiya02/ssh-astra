@@ -1657,7 +1657,7 @@
     },
     "shellIntegration": {
       "disabled": "设置中已关闭 Shell 集成。",
-      "unsupported": "当前 Shell 不支持集成。请使用启用了提示符展开的 bash 4.4 或更高版本，或使用 zsh。",
+      "unsupported": "当前 Shell 不支持集成。请使用启用了提示符展开的 bash 4.4 或更高版本、zsh 或 fish 3.0 及以上版本。",
       "timedOut": "Shell 未响应，集成功能不可用。"
     },
     "starting": "正在启动 shell…",
@@ -2548,7 +2548,7 @@
       },
       "commandHistory": {
         "label": "命令历史",
-        "description": "已保存主机的命令行会以明文保存在本机。需要远程 zsh 或启用提示符展开的 bash 4.4+ 提供 Shell 集成。",
+        "description": "已保存主机的命令行会以明文保存在本机。需要远程 zsh、fish 3.0+ 或启用提示符展开的 bash 4.4+ 提供 Shell 集成。",
         "shellIntegrationDisabled": "Shell 集成已关闭。请开启后打开新的远程终端。记录生效时，命令行会以明文保存在本机。"
       },
       "completionList": {
@@ -2575,7 +2575,7 @@
       },
       "shellIntegration": {
         "label": "Shell 集成",
-        "description": "此后新开的远程 bash、zsh 终端在你 cd 时通知文件面板，让它跟着切换目录。关闭后所有文件面板立即停止跟随，也不会向新的 shell 输入任何内容；「同步到终端目录」仍然可用。"
+        "description": "此后新开的远程 bash、zsh、fish 终端在你 cd 时通知文件面板，让它跟着切换目录。关闭后所有文件面板立即停止跟随，也不会向新的 shell 输入任何内容；「同步到终端目录」仍然可用。"
       },
       "searchCaseSensitive": {
         "label": "查找：区分大小写",
@@ -2595,7 +2595,7 @@
       "showPermissions": "显示权限列",
       "terminalFollowsFilePanel": {
         "label": "让 Terminal 跟随 File panel",
-        "description": "对应的 Terminal 处于空闲提示符且输入行为空时，随面板切换目录。需要在远程 zsh 或启用了提示符展开的 bash 4.4 及以上版本中成功启动 Shell 集成。",
+        "description": "对应的 Terminal 处于空闲提示符且输入行为空时，随面板切换目录。需要在远程 zsh、fish 3.0 及以上版本或启用了提示符展开的 bash 4.4 及以上版本中成功启动 Shell 集成。",
         "shellIntegrationOff": "Shell 集成已关闭。请在 Terminal 设置中启用，再打开一个新的远程 Terminal。"
       },
       "remoteEditApplication": {
@@ -2751,7 +2751,7 @@
       },
       "longCommand": {
         "label": "长时间运行的命令",
-        "description": "应用在后台时，运行较久的命令结束后会发送通知。需要在远程 Terminal 启用 Shell 集成，并使用开启提示符展开的 bash 4.4 或更高版本，或使用 zsh。",
+        "description": "应用在后台时，运行较久的命令结束后会发送通知。需要在远程 Terminal 启用 Shell 集成，并使用开启提示符展开的 bash 4.4 或更高版本、zsh 或 fish 3.0 及以上版本。",
         "shellIntegrationOff": "Shell 集成已关闭。请在 Terminal 设置中开启，再打开一个新的远程 Terminal，即可接收这类通知。"
       },
       "transfersThreshold": {

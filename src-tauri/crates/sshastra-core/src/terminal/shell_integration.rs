@@ -1,12 +1,14 @@
 //! Shell integration: lets a remote Terminal tell the app its shell's current
 //! directory, so the File panel can follow `cd`.
 //!
-//! - [`injection`] is typed into a new bash or zsh shell once it shows its
-//!   first prompt (never written to the remote rc files). It adds a prompt
-//!   hook that reports `$PWD` with OSC 7
+//! - [`injection`] is typed into a new bash, zsh or fish shell once it shows
+//!   its first prompt (never written to the remote rc or config files). It
+//!   adds a prompt hook that reports `$PWD` with OSC 7
 //!   (`ESC ] 7 ; file://host/percent-encoded-path BEL`) before every prompt,
 //!   and emits private OSC command and prompt markers. Other shells report
-//!   that these markers are unsupported.
+//!   that these markers are unsupported. fish's ready and prompt markers say
+//!   it is fish ([`ShellSyntax`]), so lines the app types later use its
+//!   syntax.
 //!   The nonprinting `input` marker follows the primary prompt itself and is
 //!   read by the terminal renderer to locate the editable command line.
 //! - Each hook carries a [`MarkerCheck`], a random value new for every shell
@@ -73,18 +75,31 @@ const CHECK_VARIABLE: &str = "__sshastra_check";
 /// The line typed into a new remote shell when ShellIntegration is on, with
 /// `check` for its markers. The leading space keeps it out of history where
 /// the shell ignores such lines (bash's `ignorespace`, zsh's
-/// `HIST_IGNORE_SPACE`). One line, short enough for any canonical-mode line
-/// buffer. Each supported shell has its own part, run only by that shell;
-/// the last part prints whether one of them set the hook up.
+/// `HIST_IGNORE_SPACE`, always in fish). One line, short enough for any
+/// canonical-mode line buffer. Each supported shell has its own part, run
+/// only by that shell; the last part prints whether one of them set the hook
+/// up.
+///
+/// The whole line must parse in POSIX shells and in fish, which reads all of
+/// it before running any: outside the quoted parts it uses only what both
+/// read the same, and no part single-quoted for `eval` holds `\\` or `\'`
+/// (fish's two escapes inside single quotes).
 pub fn injection(check: &MarkerCheck) -> String {
+    let check = check.as_str();
     [
-        " __sshastra_ready=unsupported; ",
+        " [ -n \"$FISH_VERSION\" ] || eval '__sshastra_ready=unsupported ",
         CHECK_VARIABLE,
         "=",
-        check.as_str(),
-        ";",
+        check,
+        "';",
         BASH_HOOK,
         ZSH_HOOK,
+        " [ -n \"$FISH_VERSION\" ] && eval 'set -g __sshastra_ready unsupported; set -g ",
+        CHECK_VARIABLE,
+        " ",
+        check,
+        ";",
+        FISH_HOOK,
         " printf '\\033]6973;%s\\007' \"$__sshastra_ready\"\r",
     ]
     .concat()
@@ -141,12 +156,44 @@ const ZSH_HOOK: &str = concat!(
     " && __sshastra_ready=ready';",
 );
 
+// fish runs its event handlers once per prompt and command, and passes the
+// command line to `fish_preexec`. The prompt function is wrapped to append the
+// `input` marker; a wrapper already there (a hook typed in again) is kept.
+// `__sshastra_status` sets `$status` for the lines typed later
+// ([`ShellSyntax::Fish`]). Ends inside the `eval` string the injection opens.
+const FISH_HOOK: &str = concat!(
+    " function __sshastra_preexec --on-event fish_preexec; set -g __sshastra_running 1;",
+    " set -l line $argv[1]; test (string length -- \"$line\") -le 2700; or set line \"\";",
+    " printf \"\\e]6973;start;1;%s;%s\\a\" $__sshastra_check (string escape --style=url -- \"$line\"); end;",
+    " function __sshastra_postexec --on-event fish_postexec; set -l rc $status;",
+    " set -q __sshastra_running; and printf \"\\e]6973;end;%s;%d\\a\" $__sshastra_check $rc;",
+    " set -e __sshastra_running; end;",
+    " function __sshastra_prompt --on-event fish_prompt;",
+    " printf \"\\e]7;file://%s%s\\a\" $hostname (string escape --style=url -- $PWD);",
+    " printf \"\\e]6973;prompt;%s;fish\\a\" $__sshastra_check; end;",
+    " functions -q __sshastra_fish_prompt; or functions -c fish_prompt __sshastra_fish_prompt;",
+    " function fish_prompt; __sshastra_fish_prompt; printf \"\\e]6973;input\\a\"; end;",
+    " function __sshastra_status; return $argv[1]; end;",
+    " set -g __sshastra_ready \"ready;fish\"';",
+);
+
 /// The OSC payloads printed when the injection finishes.
 const READY: &[u8] = b"6973;ready";
+const READY_FISH: &[u8] = b"6973;ready;fish";
 const UNSUPPORTED: &[u8] = b"6973;unsupported";
 
+/// The syntax of the shell a hook runs in, for the lines the app types into
+/// it later (a directory to change to, the post-login command).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ShellSyntax {
+    /// bash, zsh, and any shell not known to be fish.
+    #[default]
+    Posix,
+    Fish,
+}
+
 /// Typed into the Terminal (visibly) to make the shell report its directory
-/// once, when ShellIntegration is off or the shell is not bash/zsh.
+/// once, when ShellIntegration is off or the shell is not bash, zsh or fish.
 pub const REPORT_CWD: &str = " printf '\\033]7;file://%s%s\\007' \"$(hostname)\" \"$PWD\"\r";
 
 use super::{ShellIntegrationEvent, ShellIntegrationStatus, TerminalCharset, TerminalEvent};
@@ -169,6 +216,9 @@ pub struct ShellOutput {
     /// The start of a sequence that may be a marker, held back until it
     /// ends so its check value can be taken out.
     carry: Vec<u8>,
+    /// The syntax of the shell the hook runs in, from its last ready or
+    /// prompt marker.
+    syntax: ShellSyntax,
 }
 
 /// What to show of a chunk of output, and the shell events it reported.
@@ -247,6 +297,11 @@ impl ShellOutput {
         self.integrated
     }
 
+    /// The syntax of the shell the hook runs in, as its markers last said.
+    pub fn syntax(&self) -> ShellSyntax {
+        self.syntax
+    }
+
     /// Stops hiding without the marker (the shell never printed it) and
     /// returns what was held back, with any check value in it masked (the
     /// echoed hook names it).
@@ -280,16 +335,20 @@ impl ShellOutput {
             prompt_id,
             expecting,
             check,
+            syntax,
             ..
         } = self;
         parser.scan(bytes, |end, len, payload| {
             let at = offset + end;
             if awaiting_ready && ready_at.is_none() {
                 let status = match payload {
-                    READY => ShellIntegrationStatus::Available,
+                    READY | READY_FISH => ShellIntegrationStatus::Available,
                     UNSUPPORTED => ShellIntegrationStatus::Unsupported,
                     _ => return,
                 };
+                if status == ShellIntegrationStatus::Available {
+                    *syntax = syntax_of(payload == READY_FISH);
+                }
                 ready_at = Some(end);
                 ready_start = Some(end as isize - len as isize);
                 out.extend_from_slice(&input[copied..at]);
@@ -309,7 +368,8 @@ impl ShellOutput {
             if !*integrated {
                 return;
             }
-            let Some((event, shown)) = read_marker(payload, *charset, prompt_id, check.as_ref())
+            let Some((event, shown)) =
+                read_marker(payload, *charset, prompt_id, check.as_ref(), syntax)
             else {
                 return;
             };
@@ -353,20 +413,21 @@ impl ShellOutput {
 }
 
 /// Masks every check value in `bytes`: `check`, and whatever follows the
-/// check variable's assignment.
+/// check variable's assignment (POSIX `name=value`, fish `name value`).
 fn mask_check(bytes: &mut [u8], check: Option<&MarkerCheck>) {
-    let assignment = format!("{CHECK_VARIABLE}=");
     let mut masks = vec![];
-    let mut from = 0;
-    while let Some(found) = find(&bytes[from..], assignment.as_bytes()) {
-        let value = from + found + assignment.len();
-        let len = bytes[value..]
-            .iter()
-            .take(32)
-            .take_while(|b| b.is_ascii_hexdigit())
-            .count();
-        masks.push(value..value + len);
-        from = value + len;
+    for assignment in [format!("{CHECK_VARIABLE}="), format!("{CHECK_VARIABLE} ")] {
+        let mut from = 0;
+        while let Some(found) = find(&bytes[from..], assignment.as_bytes()) {
+            let value = from + found + assignment.len();
+            let len = bytes[value..]
+                .iter()
+                .take(32)
+                .take_while(|b| b.is_ascii_hexdigit())
+                .count();
+            masks.push(value..value + len);
+            from = value + len;
+        }
     }
     if let Some(check) = check {
         let check = check.as_str().as_bytes();
@@ -488,21 +549,26 @@ impl CwdParser {
 ///
 /// With `check` known, a command line is trusted only with that check
 /// value, and prompt and end markers without it are dropped; without it,
-/// markers are read but no command line is trusted.
+/// markers are read but no command line is trusted. A prompt marker that
+/// counts sets `syntax`: fish's ends in `;fish`.
 fn read_marker(
     payload: &[u8],
     charset: TerminalCharset,
     prompt_id: &mut u64,
     check: Option<&MarkerCheck>,
+    syntax: &mut ShellSyntax,
 ) -> Option<(Option<ShellIntegrationEvent>, Option<Vec<u8>>)> {
     let marker = payload.strip_prefix(b"6973;")?;
     let verified =
         |given: Option<&[u8]>| check.is_some_and(|c| given == Some(c.as_str().as_bytes()));
     let counts = |given: Option<&[u8]>| check.is_none() || verified(given);
     if marker == b"prompt" || marker.starts_with(b"prompt;") {
-        if !counts(marker.strip_prefix(b"prompt;")) {
+        let fields = marker.strip_prefix(b"prompt;");
+        let fish = fields.and_then(|fields| fields.strip_suffix(b";fish"));
+        if !counts(fish.or(fields)) {
             return Some((None, None));
         }
+        *syntax = syntax_of(fish.is_some());
         *prompt_id += 1;
         let event = ShellIntegrationEvent::PromptStart {
             prompt_id: *prompt_id,
@@ -528,6 +594,14 @@ fn read_marker(
         .and_then(|code| code.parse().ok());
     let event = exit_code.map(|exit_code| ShellIntegrationEvent::CommandEnd { exit_code });
     Some((event, Some([b"6973;end;", code].concat())))
+}
+
+fn syntax_of(fish: bool) -> ShellSyntax {
+    if fish {
+        ShellSyntax::Fish
+    } else {
+        ShellSyntax::Posix
+    }
 }
 
 /// A marker's `<check>;<rest>`; the check value is missing when there is no

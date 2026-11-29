@@ -1,4 +1,4 @@
-//! ShellIntegration against real bash and zsh shells in Docker: a remote
+//! ShellIntegration against real bash, zsh and fish shells in Docker: a remote
 //! Terminal reports its shell's directory after `cd`, the injected hook is
 //! never shown, and with ShellIntegration off nothing is typed into the shell.
 
@@ -238,9 +238,12 @@ async fn follows_cd(user: &str, home: &str, prompt: &str) {
 
     // Typed as octal escapes: the test server's locale is C, where line
     // editors mangle typed UTF-8.
-    shell.type_line(&format!(
-        r#"d=$(printf '/tmp/{user} integration/\346\227\245\346\234\254 dir'); mkdir -p "$d" && cd "$d""#
-    ));
+    let path = format!(r"/tmp/{user} integration/\346\227\245\346\234\254 dir");
+    shell.type_line(&if user == support::FISH_USER {
+        format!(r#"set d (printf '{path}'); mkdir -p "$d"; and cd "$d""#)
+    } else {
+        format!(r#"d=$(printf '{path}'); mkdir -p "$d" && cd "$d""#)
+    });
     assert_eq!(
         shell.next_cwd().await,
         format!("/tmp/{user} integration/日本 dir")
@@ -269,6 +272,11 @@ async fn zsh_reports_its_directory_after_cd() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn fish_reports_its_directory_after_cd() {
+    follows_cd(support::FISH_USER, "/home/fester", "fester@ssh:~>").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_injected_line_stays_out_of_bash_history() {
     let Some(sshd) = support::sshd(Service::Ssh) else {
         return;
@@ -279,6 +287,35 @@ async fn the_injected_line_stays_out_of_bash_history() {
     shell.settle().await;
     let rows = shell.rows();
     assert_eq!(rows[rows.len() - 2], "0", "{rows:#?}");
+}
+
+/// fish keeps its history and its own variables in files: the hook adds to
+/// neither, and writes no config file.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fish_hook_stays_out_of_history_and_config_files() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = Shell::open(&sshd, support::FISH_USER, true).await;
+    shell.next_cwd().await;
+    shell.settle().await;
+    shell.type_line("echo fish-history-kept; history save");
+    shell.settle().await;
+    // Not naming the hook, so this line cannot match itself.
+    shell.type_line("history search --contains (string join '' __ssh astra) | count");
+    shell.settle().await;
+    let rows = shell.rows();
+    assert_eq!(rows[rows.len() - 2], "0", "{rows:#?}");
+
+    let files = sshd.run_as_root(
+        "cd /home/fester && grep -rlF fish-history-kept .local/share/fish; \
+         echo --; grep -rlF sshastra .config .local; true",
+    );
+    assert_eq!(
+        files.trim(),
+        ".local/share/fish/fish_history\n--",
+        "history is saved, without the hook; no file names it"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -418,6 +455,11 @@ async fn zsh_reports_command_markers_without_changing_the_screen() {
     reports_command_markers(support::ZSH_USER).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn fish_reports_command_markers_without_changing_the_screen() {
+    reports_command_markers(support::FISH_USER).await;
+}
+
 /// Output that imitates the hook's markers: a prompt, a command start
 /// without a check value, one with a wrong one, and a command end.
 const FORGED_MARKERS: &str = r"printf '\033]6973;prompt\007\033]6973;start;1;forged\007\033]6973;start;1;ffff;forged\007\033]6973;end;0\007'";
@@ -485,6 +527,47 @@ async fn bash_markers_carry_the_terminals_check_value() {
 #[tokio::test(flavor = "multi_thread")]
 async fn zsh_markers_carry_the_terminals_check_value() {
     checks_its_markers(support::ZSH_USER).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fish_markers_carry_the_terminals_check_value() {
+    checks_its_markers(support::FISH_USER).await;
+}
+
+/// Makes a directory for `user` whose name holds shell syntax, non-ASCII
+/// and a trailing newline; returns its path.
+fn awkward_directory(sshd: &Sshd, user: &str, name: &str) -> String {
+    let script = format!(
+        r#"d=$(printf '/tmp/{name} \047\042\134\073 $(id) ! \346\227\245\346\234\254\n/.'); d=${{d%/.}}; mkdir -p -- "$d"; chown {user} -- "$d""#
+    );
+    sshd.run_as_root(&script);
+    format!("/tmp/{name} '\"\\; $(id) ! 日本\n")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_file_panel_changes_a_fish_shells_directory_in_fish_syntax() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let directory = awkward_directory(&sshd, support::FISH_USER, "fish-follow");
+    let mut shell = Shell::open(&sshd, support::FISH_USER, true).await;
+    shell.next_cwd().await;
+    shell.settle().await;
+
+    let prompt_id = shell.last_prompt_id();
+    shell
+        .terminal
+        .follow_file_directory(prompt_id, &directory)
+        .unwrap();
+    assert_eq!(shell.next_cwd().await, directory);
+    shell.settle().await;
+    let rows = shell.rows();
+    assert!(
+        rows.iter()
+            .any(|row| row.contains(r">  builtin cd -- /tmp/fish-follow\X20\X27\X22\X5C\X3B")),
+        "typed in fish syntax: {rows:#?}"
+    );
+    assert!(!shell.text().contains("fish:"), "no error: {rows:#?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -617,7 +700,12 @@ async fn restores_reported_directory_after_reconnect(user: &str, remove_director
     // The post-login command runs before the restored directory takes effect.
     let mut shell = Shell::open_with_command(&sshd, user, true, Some("cd /srv/files")).await;
     shell.settle().await;
-    shell.type_line(r#"scratch=$(mktemp -d "$HOME/reconnect.XXXXXXXX"); cd "$scratch""#);
+    let fish = user == support::FISH_USER;
+    shell.type_line(if fish {
+        r#"set scratch (mktemp -d "$HOME/reconnect.XXXXXXXX"); cd "$scratch""#
+    } else {
+        r#"scratch=$(mktemp -d "$HOME/reconnect.XXXXXXXX"); cd "$scratch""#
+    });
     let cwd = shell.next_cwd().await;
     let leaf = cwd.rsplit('/').next().unwrap();
     assert!(leaf.starts_with("reconnect."), "{cwd:?}");
@@ -644,12 +732,17 @@ async fn restores_reported_directory_after_reconnect(user: &str, remove_director
         (cwd.as_str(), format!("~/{leaf}"))
     };
     assert_eq!(directories.last().map(String::as_str), Some(expected_cwd));
-    let prompt_end = if user == support::ZSH_USER { '%' } else { '$' };
+    let prompt_end = match user {
+        support::ZSH_USER => '%',
+        support::FISH_USER => '>',
+        _ => '$',
+    };
     let prompt = format!("{user}@flaky:{prompt_dir}{prompt_end}");
     assert_eq!(shell.rows().last(), Some(&prompt), "{:?}", shell.rows());
     let reconnect_output = String::from_utf8_lossy(&shell.output[before_reconnect..]);
     assert!(
-        !reconnect_output.contains("No such file or directory"),
+        !reconnect_output.contains("No such file or directory")
+            && !reconnect_output.contains("fish:"),
         "{reconnect_output:?}"
     );
     if !remove_directory {
@@ -669,8 +762,18 @@ async fn zsh_restores_its_reported_directory_after_reconnect() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn fish_restores_its_reported_directory_after_reconnect() {
+    restores_reported_directory_after_reconnect(support::FISH_USER, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn reconnect_falls_back_to_home_when_the_reported_directory_is_gone() {
     restores_reported_directory_after_reconnect(support::USER, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fish_reconnect_falls_back_to_home_when_the_reported_directory_is_gone() {
+    restores_reported_directory_after_reconnect(support::FISH_USER, true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -768,6 +871,51 @@ async fn zsh_split_accepts_literal_shell_metacharacters_and_trailing_newlines_in
         "{:?}",
         split.text()
     );
+}
+
+/// A split fish shell changes to its directory in fish syntax after the
+/// post-login command, which reads input, and keeps that command's status.
+#[tokio::test(flavor = "multi_thread")]
+async fn fish_split_inherits_an_awkward_directory_after_an_interactive_login_command() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let cwd = awkward_directory(&sshd, support::FISH_USER, "fish-split");
+    let login = r#"printf 'login:%s\n' waiting; read -P '' reply; printf 'login:%s\n' "$reply"; cd /srv/files; sh -c 'exit 7'"#;
+    let mut shell = Shell::open_with_terminal_settings(
+        &sshd,
+        support::FISH_USER,
+        true,
+        Some(login),
+        None,
+        None,
+        Some(&cwd),
+    )
+    .await;
+    shell
+        .run(Duration::from_secs(10), |shell, _| {
+            shell.rows().iter().any(|row| row == "login:waiting")
+        })
+        .await;
+    assert!(
+        shell.rows().iter().any(|row| row == "login:waiting"),
+        "{:?}",
+        shell.rows()
+    );
+    shell.type_line("answer");
+    let directories = shell.settle().await;
+    assert_eq!(
+        directories.last(),
+        Some(&cwd),
+        "shell output: {:?}",
+        shell.text()
+    );
+    shell.type_line("echo split:$status");
+    shell.settle().await;
+    let rows = shell.rows();
+    assert!(rows.iter().any(|row| row == "login:answer"), "{rows:?}");
+    assert!(rows.iter().any(|row| row == "split:7"), "{rows:?}");
+    assert!(!shell.text().contains("fish:"), "{:?}", shell.text());
 }
 
 #[tokio::test(flavor = "multi_thread")]
