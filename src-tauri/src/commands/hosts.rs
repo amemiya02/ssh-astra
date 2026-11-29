@@ -11,8 +11,8 @@ use sshastra_core::host_import::{
     ImportProblem, ParsedConfig, SECURECRT_NON_SESSION_FILES,
 };
 use sshastra_core::hosts::{
-    Bookmark, Group, GroupId, Host, HostDraft, HostId, HostStore, HostTagChange, HostTree,
-    ImportReport, ImportSummary,
+    Bookmark, Group, GroupDefaults, GroupId, Host, HostDraft, HostId, HostStore, HostTagChange,
+    HostTreeView, ImportReport, ImportSummary, ResolvedHost,
 };
 use sshastra_core::terminal::{CommandHistory, TerminalRegistry};
 use tauri::{ipc::Channel, State, WebviewWindow};
@@ -38,13 +38,13 @@ pub struct HostsState {
 
 #[derive(Clone, Serialize)]
 pub struct HostTreeChange {
-    tree: HostTree,
+    tree: HostTreeView,
 }
 
 #[derive(Serialize)]
 pub struct SharedHostTree {
     #[serde(flatten)]
-    tree: HostTree,
+    tree: HostTreeView,
     shared: bool,
 }
 
@@ -62,9 +62,11 @@ impl HostsState {
         &self.open_ssh
     }
 
+    /// Runs `f` on every Host resolved, as the OpenSSH config fragment writes them.
     pub(super) fn with_export_hosts<T>(&self, f: impl FnOnce(Option<&[Host]>) -> T) -> T {
         let guard = self.store.lock().unwrap_or_else(|p| p.into_inner());
-        f(guard.as_ref().ok().map(HostStore::list))
+        let hosts = guard.as_ref().ok().map(HostStore::resolved_hosts);
+        f(hosts.as_deref())
     }
 
     pub fn with<T>(&self, f: impl FnOnce(&mut HostStore) -> CommandResult<T>) -> CommandResult<T> {
@@ -91,8 +93,8 @@ impl HostsState {
                             .get(id)
                             .is_some_and(|host| host.agent_access == AgentPermission::Approval)
                 });
-            self.changes.send(HostTreeChange { tree: store.tree() });
-            self.open_ssh.rebuild(store.list(), None);
+            self.changes.send(HostTreeChange { tree: store.view() });
+            self.open_ssh.rebuild(&store.resolved_hosts(), None);
             Ok(result)
         })
     }
@@ -152,19 +154,41 @@ impl HostsState {
     }
 }
 
+/// Every Host, resolved (values left to Groups filled in).
 #[tauri::command]
 pub fn hosts_list(hosts: State<'_, HostsState>) -> CommandResult<Vec<Host>> {
-    hosts.with(|store| Ok(store.list().to_vec()))
+    hosts.with(|store| Ok(store.resolved_hosts()))
 }
 
-/// Adds a Host (`id` omitted) or replaces the Host with `id`.
+/// Adds a Host (`id` omitted) as the last one in `group_id`, or replaces the
+/// Host with `id` (which keeps its Group).
 #[tauri::command]
 pub fn host_save(
     hosts: State<'_, HostsState>,
     id: Option<HostId>,
     draft: HostDraft,
-) -> CommandResult<Host> {
-    hosts.edit(|store| Ok(store.upsert(id, draft)?))
+    group_id: Option<GroupId>,
+) -> CommandResult<ResolvedHost> {
+    hosts.edit(|store| {
+        let saved = match id {
+            Some(id) => store.upsert(Some(id), draft)?,
+            None => store.create(draft, group_id)?,
+        };
+        Ok(store.resolve(&saved.id)?)
+    })
+}
+
+/// Replaces Group `id`'s defaults for the Hosts inside it.
+#[tauri::command]
+pub fn group_set_defaults(
+    hosts: State<'_, HostsState>,
+    id: GroupId,
+    defaults: GroupDefaults,
+) -> CommandResult<HostTreeView> {
+    hosts.edit(|store| {
+        store.set_group_defaults(&id, defaults)?;
+        Ok(store.view())
+    })
 }
 
 #[tauri::command]
@@ -218,7 +242,7 @@ pub fn hosts_batch_delete(
     vault: State<'_, Vault>,
     history: State<'_, CommandHistory>,
     ids: Vec<HostId>,
-) -> CommandResult<HostTree> {
+) -> CommandResult<HostTreeView> {
     delete_saved_hosts(&hosts, &forwards, &connections, &vault, &history, ids)
 }
 
@@ -229,10 +253,13 @@ fn delete_saved_hosts(
     vault: &Vault,
     history: &CommandHistory,
     mut ids: Vec<HostId>,
-) -> CommandResult<HostTree> {
+) -> CommandResult<HostTreeView> {
     let mut seen = HashSet::new();
     ids.retain(|id| seen.insert(id.clone()));
-    let tree = hosts.edit(|store| Ok(store.delete_hosts(&ids)?))?;
+    let tree = hosts.edit(|store| {
+        store.delete_hosts(&ids)?;
+        Ok(store.view())
+    })?;
     forget_deleted_hosts(forwards, connections, vault, history, ids);
     Ok(tree)
 }
@@ -267,8 +294,8 @@ pub(super) fn forget_deleted_hosts(
 
 /// Every Group and Host, siblings in display order.
 #[tauri::command]
-pub fn host_tree(hosts: State<'_, HostsState>) -> CommandResult<HostTree> {
-    hosts.with(|store| Ok(store.tree()))
+pub fn host_tree(hosts: State<'_, HostsState>) -> CommandResult<HostTreeView> {
+    hosts.with(|store| Ok(store.view()))
 }
 
 /// Returns the saved tree and streams all later edits to this Window.
@@ -282,7 +309,7 @@ pub fn host_tree_watch(
         Ok(hosts
             .changes
             .subscribe(window.label(), on_change, || SharedHostTree {
-                tree: store.tree(),
+                tree: store.view(),
                 shared: true,
             }))
     })
@@ -294,8 +321,11 @@ pub fn host_duplicate(
     hosts: State<'_, HostsState>,
     id: HostId,
     name: String,
-) -> CommandResult<Host> {
-    hosts.edit(|store| Ok(store.duplicate_host(&id, &name)?))
+) -> CommandResult<ResolvedHost> {
+    hosts.edit(|store| {
+        let copy = store.duplicate_host(&id, &name)?;
+        Ok(store.resolve(&copy.id)?)
+    })
 }
 
 /// Moves a Host into `group_id` (`None`: the top level) at `index`.
@@ -305,10 +335,10 @@ pub fn host_move(
     id: HostId,
     group_id: Option<GroupId>,
     index: usize,
-) -> CommandResult<HostTree> {
+) -> CommandResult<HostTreeView> {
     hosts.edit(|store| {
         store.move_host(&id, group_id, index)?;
-        Ok(store.tree())
+        Ok(store.view())
     })
 }
 
@@ -317,8 +347,11 @@ pub fn hosts_batch_move(
     hosts: State<'_, HostsState>,
     ids: Vec<HostId>,
     group_id: Option<GroupId>,
-) -> CommandResult<HostTree> {
-    hosts.edit(|store| Ok(store.move_hosts(&ids, group_id)?))
+) -> CommandResult<HostTreeView> {
+    hosts.edit(|store| {
+        store.move_hosts(&ids, group_id)?;
+        Ok(store.view())
+    })
 }
 
 #[tauri::command]
@@ -327,8 +360,11 @@ pub fn hosts_batch_tag(
     ids: Vec<HostId>,
     change: HostTagChange,
     tag: String,
-) -> CommandResult<HostTree> {
-    hosts.edit(|store| Ok(store.edit_host_tags(&ids, change, &tag)?))
+) -> CommandResult<HostTreeView> {
+    hosts.edit(|store| {
+        store.edit_host_tags(&ids, change, &tag)?;
+        Ok(store.view())
+    })
 }
 
 #[tauri::command]
@@ -351,10 +387,10 @@ pub fn group_rename(
 
 /// Deletes a Group; its contents move up into its parent.
 #[tauri::command]
-pub fn group_delete(hosts: State<'_, HostsState>, id: GroupId) -> CommandResult<HostTree> {
+pub fn group_delete(hosts: State<'_, HostsState>, id: GroupId) -> CommandResult<HostTreeView> {
     hosts.edit(|store| {
         store.delete_group(&id)?;
-        Ok(store.tree())
+        Ok(store.view())
     })
 }
 
@@ -365,17 +401,17 @@ pub fn group_move(
     id: GroupId,
     parent_id: Option<GroupId>,
     index: usize,
-) -> CommandResult<HostTree> {
+) -> CommandResult<HostTreeView> {
     hosts.edit(|store| {
         store.move_group(&id, parent_id, index)?;
-        Ok(store.tree())
+        Ok(store.view())
     })
 }
 
 /// The Host list after an import, and what the import did.
 #[derive(Serialize)]
 pub struct SourceImportResult {
-    tree: HostTree,
+    tree: HostTreeView,
     report: ImportReport,
 }
 
@@ -411,7 +447,7 @@ fn import_source(
         return hosts.edit(|store| {
             let report = store.import_open_ssh(config)?;
             Ok(SourceImportResult {
-                tree: store.tree(),
+                tree: store.view(),
                 report,
             })
         });
@@ -420,7 +456,7 @@ fn import_source(
     hosts.edit(|store| {
         let report = store.import_config(parsed)?;
         Ok(SourceImportResult {
-            tree: store.tree(),
+            tree: store.view(),
             report,
         })
     })
@@ -612,7 +648,7 @@ pub fn hosts_export(
 #[serde(rename_all = "camelCase")]
 pub struct ImportResult {
     summary: ImportSummary,
-    tree: HostTree,
+    tree: HostTreeView,
 }
 
 /// Adds the Groups and Hosts of the export file at `path`; Hosts whose name
@@ -623,7 +659,7 @@ pub fn hosts_import(hosts: State<'_, HostsState>, path: PathBuf) -> CommandResul
         let summary = store.import_from(&path)?;
         Ok(ImportResult {
             summary,
-            tree: store.tree(),
+            tree: store.view(),
         })
     })
 }

@@ -261,7 +261,7 @@ impl HostStore {
             host.open_ssh_source = Some(source);
         }
         for host in updated {
-            chain(&library.hosts, &host)?;
+            chain(&library, &host)?;
         }
         Ok((library, report))
     }

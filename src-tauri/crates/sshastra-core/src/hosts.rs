@@ -2,7 +2,7 @@
 //! versioned JSON file in the app's config directory, replaced atomically on
 //! every change. Credentials are never stored here.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -31,7 +31,10 @@ pub use transfer::{ImportSummary, EXPORT_FORMAT};
 /// The file format version this build writes, to the store and to export
 /// files. Bump it together with a migration step in [`migrate`], which reads
 /// both.
-pub(crate) const CURRENT_VERSION: u32 = 25;
+pub(crate) const CURRENT_VERSION: u32 = 26;
+
+/// The port a Host uses when neither it nor any of its Groups sets one.
+pub const DEFAULT_PORT: u16 = 22;
 
 const MAX_HOST_TAGS: usize = 10;
 const MAX_TAG_LENGTH: usize = 32;
@@ -89,6 +92,81 @@ pub struct Group {
     pub id: GroupId,
     pub name: String,
     pub parent_id: Option<GroupId>,
+    /// Values for the Hosts inside this Group (and its Groups) that set none
+    /// themselves. Added in version 26.
+    #[serde(default, skip_serializing_if = "GroupDefaults::is_empty")]
+    pub defaults: GroupDefaults,
+}
+
+/// What a Group gives the Hosts inside it, at any depth, that leave a field
+/// unset: the nearest Group setting it wins, then the global settings. Each
+/// field's "unset" is the Host's own: an empty user, port 0, no Jump host,
+/// `HostProxy::Inherit`, no keepalive, no colour scheme, no Tags.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupDefaults {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump_host: Option<HostId>,
+    #[serde(default, skip_serializing_if = "HostProxy::is_inherit")]
+    pub proxy: HostProxy,
+    /// `Some(0)` turns keepalives off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepalive_seconds: Option<u32>,
+    /// Opaque to the core, like `Host::terminal_scheme`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_scheme: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+impl GroupDefaults {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn normalize(self) -> Result<Self, HostStoreError> {
+        let text =
+            |value: Option<String>| value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+        Ok(Self {
+            user: text(self.user),
+            port: self.port.filter(|port| *port != 0),
+            jump_host: self.jump_host,
+            proxy: self.proxy.normalize().map_err(HostStoreError::Invalid)?,
+            keepalive_seconds: self.keepalive_seconds,
+            terminal_scheme: text(self.terminal_scheme),
+            tags: normalize_tags(&self.tags),
+        })
+    }
+}
+
+/// The Host fields a Group can give its Hosts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HostDefault {
+    User,
+    Port,
+    JumpHost,
+    Proxy,
+    KeepaliveSeconds,
+    TerminalScheme,
+    Tags,
+}
+
+/// A Host with every field it leaves unset filled in from its Groups and
+/// the built-in defaults: what connecting and the UI use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedHost {
+    #[serde(flatten)]
+    pub host: Host,
+    /// The fields filled in, each with the Group it came from (`None`: the
+    /// built-in default, only for the port).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub inherited: BTreeMap<HostDefault, Option<GroupId>>,
 }
 
 /// How a Host authenticates. Secrets are asked for (or read from the system
@@ -177,7 +255,12 @@ pub struct Host {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<HostColor>,
     pub address: String,
+    /// 0 leaves the port to the Host's Groups, else [`DEFAULT_PORT`] (from
+    /// version 26; see [`ResolvedHost`]).
+    #[serde(default)]
     pub port: u16,
+    /// Empty leaves the user to the Host's Groups (from version 26).
+    #[serde(default)]
     pub user: String,
     pub auth: HostAuth,
     /// With a selected identity, offer only its matching key from ssh-agent.
@@ -303,7 +386,11 @@ pub struct HostDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<HostColor>,
     pub address: String,
+    /// 0 (or absent) leaves the port to the Host's Groups.
+    #[serde(default)]
     pub port: u16,
+    /// Empty leaves the user to the Host's Groups.
+    #[serde(default)]
     pub user: String,
     pub auth: HostAuth,
     /// With a selected identity, offer only its matching key from ssh-agent.
@@ -356,16 +443,11 @@ pub struct HostDraft {
 
 impl HostDraft {
     pub(crate) fn into_host(self, id: HostId) -> Result<Host, HostStoreError> {
-        let required = [
-            ("name", &self.name),
-            ("address", &self.address),
-            ("user", &self.user),
-        ];
+        // The user and port may come from the Host's Groups: a Host with
+        // none anywhere is refused when connecting ([`HostStore::jump_chain`]).
+        let required = [("name", &self.name), ("address", &self.address)];
         if let Some((field, _)) = required.iter().find(|(_, v)| v.trim().is_empty()) {
             return Err(HostStoreError::Invalid(field));
-        }
-        if self.port == 0 {
-            return Err(HostStoreError::Invalid("port"));
         }
         let auth = match self.auth {
             HostAuth::Key { identity_file } => {
@@ -570,6 +652,7 @@ impl Library {
                         id: id.clone(),
                         name,
                         parent_id,
+                        defaults: GroupDefaults::default(),
                     });
                     id
                 }
@@ -589,6 +672,101 @@ impl Library {
                 .and_then(|g| g.parent_id.as_ref())
         })
         .take(self.groups.len() + 1)
+    }
+
+    /// `host`'s Groups, its own first, then outwards.
+    fn groups_of<'a>(&'a self, host: &'a Host) -> Vec<&'a Group> {
+        host.group_id
+            .iter()
+            .flat_map(|id| self.ancestors_and_self(id))
+            .filter_map(|id| self.groups.iter().find(|g| &g.id == id))
+            .collect()
+    }
+
+    /// Fills in what `host` leaves unset from its Groups, nearest first, and
+    /// the built-in defaults. A Group's Jump host never applies to itself.
+    fn resolve(&self, host: &Host) -> ResolvedHost {
+        fn nearest<T>(
+            groups: &[&Group],
+            pick: impl Fn(&GroupDefaults) -> Option<T>,
+        ) -> Option<(T, GroupId)> {
+            groups
+                .iter()
+                .find_map(|g| pick(&g.defaults).map(|value| (value, g.id.clone())))
+        }
+        let groups = self.groups_of(host);
+        let mut resolved = host.clone();
+        let mut inherited = BTreeMap::new();
+        let mut take = |field: HostDefault, from: GroupId| {
+            inherited.insert(field, Some(from));
+        };
+        if resolved.user.trim().is_empty() {
+            if let Some((user, from)) = nearest(&groups, |d| d.user.clone()) {
+                resolved.user = user;
+                take(HostDefault::User, from);
+            }
+        }
+        if resolved.port == 0 {
+            match nearest(&groups, |d| d.port) {
+                Some((port, from)) => {
+                    resolved.port = port;
+                    take(HostDefault::Port, from);
+                }
+                None => resolved.port = DEFAULT_PORT,
+            }
+        }
+        if resolved.jump_host.is_none() {
+            if let Some((jump, from)) = nearest(&groups, |d| d.jump_host.clone()) {
+                if jump != host.id {
+                    resolved.jump_host = Some(jump);
+                    take(HostDefault::JumpHost, from);
+                }
+            }
+        }
+        if resolved.proxy.is_inherit() {
+            if let Some((proxy, from)) = nearest(&groups, |d| {
+                (!d.proxy.is_inherit()).then(|| d.proxy.clone())
+            }) {
+                resolved.proxy = proxy;
+                take(HostDefault::Proxy, from);
+            }
+        }
+        if resolved.keepalive_seconds.is_none() {
+            if let Some((seconds, from)) = nearest(&groups, |d| d.keepalive_seconds) {
+                resolved.keepalive_seconds = Some(seconds);
+                take(HostDefault::KeepaliveSeconds, from);
+            }
+        }
+        if resolved.terminal_scheme.is_none() {
+            if let Some((scheme, from)) = nearest(&groups, |d| d.terminal_scheme.clone()) {
+                resolved.terminal_scheme = Some(scheme);
+                take(HostDefault::TerminalScheme, from);
+            }
+        }
+        if resolved.tags.is_empty() {
+            if let Some((tags, from)) =
+                nearest(&groups, |d| (!d.tags.is_empty()).then(|| d.tags.clone()))
+            {
+                resolved.tags = tags;
+                take(HostDefault::Tags, from);
+            }
+        }
+        if host.port == 0 && !inherited.contains_key(&HostDefault::Port) {
+            inherited.insert(HostDefault::Port, None);
+        }
+        ResolvedHost {
+            host: resolved,
+            inherited,
+        }
+    }
+
+    /// Every Host's route resolves: no missing or looping Jump hosts, also
+    /// through Group defaults.
+    fn check_routes(&self) -> Result<(), HostStoreError> {
+        for host in &self.hosts {
+            chain(self, &host.id)?;
+        }
+        Ok(())
     }
 }
 
@@ -621,6 +799,14 @@ fn insert_among_siblings<T>(
 pub struct HostTree {
     pub groups: Vec<Group>,
     pub hosts: Vec<Host>,
+}
+
+/// The Host list as the UI shows it: every Host resolved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostTreeView {
+    pub groups: Vec<Group>,
+    pub hosts: Vec<ResolvedHost>,
 }
 
 /// What [`HostStore::import_config`] did, by Host name.
@@ -688,6 +874,33 @@ impl HostStore {
         self.library.hosts.iter().find(|h| &h.id == id)
     }
 
+    /// Host `id` with the values it leaves to its Groups filled in.
+    pub fn resolve(&self, id: &HostId) -> Result<ResolvedHost, HostStoreError> {
+        Ok(self.library.resolve(find_host(&self.library.hosts, id)?))
+    }
+
+    /// Every Host, resolved, in list order.
+    pub fn resolved_hosts(&self) -> Vec<Host> {
+        self.library
+            .hosts
+            .iter()
+            .map(|host| self.library.resolve(host).host)
+            .collect()
+    }
+
+    /// [`HostStore::tree`] with every Host resolved.
+    pub fn view(&self) -> HostTreeView {
+        HostTreeView {
+            groups: self.library.groups.clone(),
+            hosts: self
+                .library
+                .hosts
+                .iter()
+                .map(|host| self.library.resolve(host))
+                .collect(),
+        }
+    }
+
     /// Reserves the one probe for a saved Host while its result is still absent.
     pub fn begin_os_detection(&mut self, id: &HostId, enabled: bool) -> bool {
         enabled
@@ -736,21 +949,29 @@ impl HostStore {
         self.save(library)
     }
 
-    /// The hops to reach Host `id`: its outermost Jump host first, the Host
-    /// itself last (just `[host]` without a Jump host).
+    /// The hops to reach Host `id`, each resolved: its outermost Jump host
+    /// first, the Host itself last (just `[host]` without a Jump host). A hop
+    /// with no user, neither its own nor from a Group, is `Invalid("user")`.
     pub fn jump_chain(&self, id: &HostId) -> Result<Vec<Host>, HostStoreError> {
-        chain(&self.library.hosts, id)
+        with_users(chain(&self.library, id)?)
     }
 
     /// The hops for an unsaved draft. An edited Host keeps its id so the same
-    /// loop check applies if one of its proposed Jump hosts leads back to it.
+    /// loop check applies if one of its proposed Jump hosts leads back to it,
+    /// and its Group; a new one takes the defaults of `group`.
     pub fn draft_jump_chain(
         &self,
         id: Option<HostId>,
         draft: HostDraft,
+        group: Option<GroupId>,
     ) -> Result<Vec<Host>, HostStoreError> {
-        let host = draft.into_host(id.unwrap_or_else(HostId::generate))?;
-        chain_from(&self.library.hosts, host)
+        let group = match id.as_ref().and_then(|id| self.get(id)) {
+            Some(saved) => saved.group_id.clone(),
+            None => group,
+        };
+        let mut host = draft.into_host(id.unwrap_or_else(HostId::generate))?;
+        host.group_id = group;
+        with_users(chain_from(&self.library, host)?)
     }
 
     /// Adds a Host with a fresh or previously allocated identity, then saves.
@@ -761,9 +982,49 @@ impl HostStore {
         let host = draft.into_host(id)?;
         let mut library = self.library.clone();
         library.hosts.push(host.clone());
-        chain(&library.hosts, &host.id)?;
+        chain(&library, &host.id)?;
         self.save(library)?;
         Ok(host)
+    }
+
+    /// Adds a new Host as the last one in `group` (`None`: the top level).
+    pub fn create(
+        &mut self,
+        draft: HostDraft,
+        group: Option<GroupId>,
+    ) -> Result<Host, HostStoreError> {
+        let mut library = self.library.clone();
+        library.check_group(group.as_ref())?;
+        let host = Host {
+            group_id: group,
+            ..draft.into_host(HostId::generate())?
+        };
+        insert_among_siblings(&mut library.hosts, host.clone(), usize::MAX, |a, b| {
+            a.group_id == b.group_id
+        });
+        chain(&library, &host.id)?;
+        self.save(library)?;
+        Ok(host)
+    }
+
+    /// Replaces Group `id`'s defaults (blank values dropped), then saves.
+    /// Refused if a Jump host is not saved or the Jump hosts would loop.
+    pub fn set_group_defaults(
+        &mut self,
+        id: &GroupId,
+        defaults: GroupDefaults,
+    ) -> Result<Group, HostStoreError> {
+        let defaults = defaults.normalize()?;
+        let mut library = self.library.clone();
+        let at = library.group_index(id)?;
+        if let Some(jump) = &defaults.jump_host {
+            find_host(&library.hosts, jump)?;
+        }
+        library.groups[at].defaults = defaults;
+        let group = library.groups[at].clone();
+        library.check_routes()?;
+        self.save(library)?;
+        Ok(group)
     }
 
     /// Adds a Host (`id: None`) or replaces the one with `id`, then saves.
@@ -782,7 +1043,7 @@ impl HostStore {
             ..draft.into_host(id)?
         };
         *slot = host.clone();
-        chain(&library.hosts, &host.id)?;
+        chain(&library, &host.id)?;
         self.save(library)?;
         Ok(host)
     }
@@ -933,7 +1194,7 @@ impl HostStore {
             report.imported.push(entry.name);
         }
         for name in &report.imported {
-            chain(&library.hosts, &ids[name])?;
+            chain(library, &ids[name])?;
         }
         Ok(report)
     }
@@ -950,6 +1211,7 @@ impl HostStore {
             id: GroupId::generate(),
             name: required_name(name)?,
             parent_id: parent,
+            defaults: GroupDefaults::default(),
         };
         library.groups.push(group.clone());
         self.save(library)?;
@@ -1012,6 +1274,7 @@ impl HostStore {
         {
             host.group_id = parent.clone();
         }
+        library.check_routes()?;
         self.save(library)
     }
 
@@ -1035,6 +1298,7 @@ impl HostStore {
         insert_among_siblings(&mut library.hosts, host, index, |a, b| {
             a.group_id == b.group_id
         });
+        library.check_routes()?;
         self.save(library)
     }
 
@@ -1059,6 +1323,7 @@ impl HostStore {
         insert_among_siblings(&mut library.groups, group, index, |a, b| {
             a.parent_id == b.parent_id
         });
+        library.check_routes()?;
         self.save(library)
     }
 
@@ -1092,9 +1357,17 @@ fn required_name(name: &str) -> Result<String, HostStoreError> {
     Ok(name.to_owned())
 }
 
-/// Follows `id`'s Jump hosts outwards; see [`HostStore::jump_chain`].
-fn chain(hosts: &[Host], id: &HostId) -> Result<Vec<Host>, HostStoreError> {
-    chain_from(hosts, find_host(hosts, id)?.clone())
+/// Follows `id`'s Jump hosts outwards, each hop resolved; see
+/// [`HostStore::jump_chain`].
+fn chain(library: &Library, id: &HostId) -> Result<Vec<Host>, HostStoreError> {
+    chain_from(library, find_host(&library.hosts, id)?.clone())
+}
+
+fn with_users(hops: Vec<Host>) -> Result<Vec<Host>, HostStoreError> {
+    if hops.iter().any(|hop| hop.user.trim().is_empty()) {
+        return Err(HostStoreError::Invalid("user"));
+    }
+    Ok(hops)
 }
 
 fn find_host<'a>(hosts: &'a [Host], id: &HostId) -> Result<&'a Host, HostStoreError> {
@@ -1104,15 +1377,15 @@ fn find_host<'a>(hosts: &'a [Host], id: &HostId) -> Result<&'a Host, HostStoreEr
         .ok_or_else(|| HostStoreError::NotFound(id.clone()))
 }
 
-fn chain_from(hosts: &[Host], host: Host) -> Result<Vec<Host>, HostStoreError> {
-    let mut hops = vec![host];
+fn chain_from(library: &Library, host: Host) -> Result<Vec<Host>, HostStoreError> {
+    let mut hops = vec![library.resolve(&host).host];
     while let Some(next) = &hops[hops.len() - 1].jump_host {
         if let Some(start) = hops.iter().position(|h| &h.id == next) {
             let mut names: Vec<String> = hops[start..].iter().map(|h| h.name.clone()).collect();
             names.push(hops[start].name.clone());
             return Err(HostStoreError::JumpHostCycle(names));
         }
-        hops.push(find_host(hosts, next)?.clone());
+        hops.push(library.resolve(find_host(&library.hosts, next)?).host);
     }
     hops.reverse();
     Ok(hops)
@@ -1164,8 +1437,10 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         // v23 adds the local OpenSSH config source, absent by default.
         // v24 adds Durable Terminals, off by default.
         // v25 adds the kept answer for In-terminal downloads, ask by default.
+        // v26 adds Group defaults; older Groups have none, and every older
+        // Host sets its own user and port.
         2 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21
-        | 22 | 23 | 24 | CURRENT_VERSION => {
+        | 22 | 23 | 24 | 25 | CURRENT_VERSION => {
             let FileV2 { groups, hosts } = serde_json::from_str(text).map_err(corrupt)?;
             Ok(Library { groups, hosts })
         }
@@ -1225,6 +1500,13 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         }
         host.tags = normalize_tags(&host.tags);
         bookmarks::retain_valid(&mut host.bookmarks);
+    }
+    for group in &mut library.groups {
+        // Nor could an older file hold a Group's proxy command.
+        if version < 26 {
+            group.defaults = GroupDefaults::default();
+        }
+        group.defaults.tags = normalize_tags(&group.defaults.tags);
     }
     Ok(library)
 }

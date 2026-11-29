@@ -209,7 +209,7 @@ async fn a_draft_test_authenticates_privately_then_closes_without_saving_credent
     let vault = Arc::new(MemoryVault::default());
     fx.manager = ConnectionManager::new(known_hosts.clone()).with_vault(vault.clone());
     let store = HostStore::open(fx.sandbox.path().join("hosts.json")).unwrap();
-    let chain = store.draft_jump_chain(None, draft(&fx.host)).unwrap();
+    let chain = store.draft_jump_chain(None, draft(&fx.host), None).unwrap();
     let target = &chain[0];
     let login = Arc::new(TestLogin {
         password: fx.sshd.password,
@@ -267,7 +267,7 @@ async fn a_draft_test_checks_authentication_and_address_even_when_the_host_is_co
         asked_for: StdMutex::default(),
     });
     let chain = store
-        .draft_jump_chain(Some(saved.id.clone()), draft(&saved))
+        .draft_jump_chain(Some(saved.id.clone()), draft(&saved), None)
         .unwrap();
     let result = fx
         .manager
@@ -282,7 +282,7 @@ async fn a_draft_test_checks_authentication_and_address_even_when_the_host_is_co
     let mut changed = draft(&saved);
     changed.address = "no-such-host.invalid".into();
     let chain = store
-        .draft_jump_chain(Some(saved.id.clone()), changed)
+        .draft_jump_chain(Some(saved.id.clone()), changed, None)
         .unwrap();
     let result = fx
         .manager
@@ -451,7 +451,7 @@ async fn a_draft_test_authenticates_through_its_jump_host_on_fresh_connections()
         .unwrap();
     fx.server_sees(1).await;
     let chain = store
-        .draft_jump_chain(None, draft(&behind("internal", &jump)))
+        .draft_jump_chain(None, draft(&behind("internal", &jump)), None)
         .unwrap();
     let (target, hops) = chain.split_last().unwrap();
     let login = CountingPrompter::new(&fx.sshd);

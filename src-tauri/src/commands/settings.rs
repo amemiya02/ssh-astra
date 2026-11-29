@@ -162,7 +162,7 @@ pub(super) fn apply_saved_section(
     if section == ConnectionSettings::SECTION {
         let _ = hosts.with(|hosts_store| {
             hosts.open_ssh().rebuild(
-                hosts_store.list(),
+                &hosts_store.resolved_hosts(),
                 Some(store.section(ConnectionSettings::SECTION)),
             );
             Ok(())

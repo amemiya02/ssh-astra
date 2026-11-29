@@ -53,7 +53,7 @@ impl HostStore {
         let mut included = HashSet::new();
         for id in ids {
             if !included.contains(id) {
-                included.extend(self.jump_chain(id)?.into_iter().map(|host| host.id));
+                included.extend(chain(&self.library, id)?.into_iter().map(|host| host.id));
             }
         }
         let hosts: Vec<_> = self
@@ -142,8 +142,16 @@ impl HostStore {
         let hosts_added = added.len();
         let ids: Vec<HostId> = added.iter().map(|h| h.id.clone()).collect();
         library.hosts.extend(added);
+        // So does a Group default's: a reused Group keeps its own defaults.
+        for group in &mut library.groups[self.library.groups.len()..] {
+            group.defaults.jump_host = group
+                .defaults
+                .jump_host
+                .as_ref()
+                .and_then(|j| hosts.get(j).cloned());
+        }
         for id in &ids {
-            chain(&library.hosts, id)?;
+            chain(&library, id)?;
         }
 
         self.save(library)?;
@@ -221,12 +229,14 @@ fn merge_groups(
                 .map(|e| e.id.clone());
             let id = reused.unwrap_or_else(|| {
                 let id = GroupId::generate();
+                // Its Jump host is remapped once the Hosts are.
                 added.push((
                     position[&g.id],
                     Group {
                         id: id.clone(),
                         name: g.name.clone(),
                         parent_id,
+                        defaults: g.defaults.clone(),
                     },
                 ));
                 id
