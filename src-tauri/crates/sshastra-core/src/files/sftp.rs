@@ -4,7 +4,9 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::io::SeekFrom;
 use std::sync::Arc;
+use std::time::Duration;
 
+use russh::ChannelMsg;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::Metadata;
 use russh_sftp::client::{Config, RawSftpSession, SftpSession};
@@ -23,6 +25,8 @@ use crate::ssh::{BoxFuture, Connection};
 
 /// Seconds to wait for each SFTP reply; slow links list big directories.
 const REQUEST_TIMEOUT_SECS: u64 = 30;
+/// How long the server may take to answer the subsystem request.
+const SUBSYSTEM_TIMEOUT: Duration = Duration::from_secs(REQUEST_TIMEOUT_SECS);
 const POSIX_RENAME: &str = "posix-rename@openssh.com";
 const LIMITS: &str = "limits@openssh.com";
 const NAME_SEARCH_LIMIT: usize = 1_000;
@@ -277,26 +281,31 @@ impl SftpFs {
             }
             Err(error) => return Err(connection.sftp_channel_error(error)),
         };
+        let mut channel = channel;
         let started = tokio::select! {
             biased;
-            _ = &mut cancelled => {
+            _ = &mut cancelled => None,
+            result = Self::request_sftp(connection, &mut channel) => Some(result),
+        };
+        match started {
+            Some(Ok(())) => {}
+            Some(Err(error)) => {
+                let _ = channel.close().await;
+                return Err(error);
+            }
+            None => {
                 let _ = channel.close().await;
                 return Ok(None);
             }
-            result = Self::request_sftp(connection, &channel) => result,
-        };
-        if let Err(error) = started {
-            let _ = channel.close().await;
-            return Err(error);
         }
         cancellable_scan(cancelled, run(channel.into_stream())).await
     }
 
     pub(crate) async fn start(
         connection: Arc<Connection>,
-        channel: russh::Channel<russh::client::Msg>,
+        mut channel: russh::Channel<russh::client::Msg>,
     ) -> FsResult<Self> {
-        Self::request_sftp(&connection, &channel).await?;
+        Self::request_sftp(&connection, &mut channel).await?;
         Self::from_stream(
             connection,
             Box::new(channel.into_stream()),
@@ -326,12 +335,12 @@ impl SftpFs {
         match &self.source {
             SftpSource::Elevated(server) => Ok(Box::new(server.open_stream()?)),
             SftpSource::Subsystem => {
-                let channel = self
+                let mut channel = self
                     .connection
                     .open_session_channel()
                     .await
                     .map_err(|e| self.connection.sftp_channel_error(e))?;
-                Self::request_sftp(&self.connection, &channel).await?;
+                Self::request_sftp(&self.connection, &mut channel).await?;
                 Ok(Box::new(channel.into_stream()))
             }
         }
@@ -358,14 +367,20 @@ impl SftpFs {
         }
     }
 
+    /// Asks for the `sftp` subsystem and waits for the server's answer: a
+    /// refusal is [`FsError::SftpUnavailable`], and only that is.
     async fn request_sftp(
         connection: &Connection,
-        channel: &russh::Channel<russh::client::Msg>,
+        channel: &mut russh::Channel<russh::client::Msg>,
     ) -> FsResult<()> {
         channel
             .request_subsystem(true, "sftp")
             .await
-            .map_err(|e| connection.sftp_channel_error(e))
+            .map_err(|e| connection.sftp_channel_error(e))?;
+        match subsystem_answer(channel, SUBSYSTEM_TIMEOUT).await {
+            Err(FsError::Protocol(_)) if connection.is_closed() => Err(FsError::NotConnected),
+            answer => answer,
+        }
     }
 
     async fn from_stream(
@@ -1072,6 +1087,40 @@ async fn raw_session(
     Ok(session)
 }
 
+/// Where the answer to a channel request comes from.
+trait ChannelReplies {
+    fn next_reply(&mut self) -> impl Future<Output = Option<ChannelMsg>> + Send;
+}
+
+impl ChannelReplies for russh::Channel<russh::client::Msg> {
+    fn next_reply(&mut self) -> impl Future<Output = Option<ChannelMsg>> + Send {
+        self.wait()
+    }
+}
+
+/// The server's answer to a subsystem request. Nothing but an explicit
+/// refusal means the server has no SFTP: no answer `within` is a timeout.
+async fn subsystem_answer(replies: &mut impl ChannelReplies, within: Duration) -> FsResult<()> {
+    let answer = async {
+        loop {
+            match replies.next_reply().await {
+                Some(ChannelMsg::Success) => return Ok(()),
+                Some(ChannelMsg::Failure) => return Err(FsError::SftpUnavailable),
+                None | Some(ChannelMsg::Close | ChannelMsg::Eof) => {
+                    return Err(FsError::Protocol(
+                        "the channel closed before the SFTP server started".into(),
+                    ))
+                }
+                // Window adjustments and the like.
+                Some(_) => {}
+            }
+        }
+    };
+    tokio::time::timeout(within, answer)
+        .await
+        .unwrap_or(Err(FsError::TimedOut))
+}
+
 fn validate_name(name: &str) -> FsResult<()> {
     if name.is_empty() || name.contains(['/', '\0']) {
         return Err(FsError::Protocol(
@@ -1168,4 +1217,56 @@ fn starts_with_any_case(name: &str, prefix: &str) -> bool {
         .chars()
         .flat_map(char::to_lowercase)
         .all(|expected| name.next() == Some(expected))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::*;
+
+    /// Replies in order, then nothing more (the server went quiet).
+    struct Scripted(VecDeque<ChannelMsg>);
+
+    impl ChannelReplies for Scripted {
+        fn next_reply(&mut self) -> impl Future<Output = Option<ChannelMsg>> + Send {
+            let next = self.0.pop_front();
+            async move {
+                match next {
+                    Some(message) => Some(message),
+                    None => std::future::pending().await,
+                }
+            }
+        }
+    }
+
+    fn replies(messages: impl IntoIterator<Item = ChannelMsg>) -> Scripted {
+        Scripted(messages.into_iter().collect())
+    }
+
+    #[tokio::test]
+    async fn only_a_refused_subsystem_means_the_server_has_no_sftp() {
+        let within = Duration::from_secs(1);
+        let adjusted = || ChannelMsg::WindowAdjusted { new_size: 1 };
+        assert_eq!(
+            subsystem_answer(&mut replies([adjusted(), ChannelMsg::Success]), within).await,
+            Ok(())
+        );
+        assert_eq!(
+            subsystem_answer(&mut replies([adjusted(), ChannelMsg::Failure]), within).await,
+            Err(FsError::SftpUnavailable)
+        );
+        assert!(matches!(
+            subsystem_answer(&mut replies([ChannelMsg::Close]), within).await,
+            Err(FsError::Protocol(_))
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_does_not_answer_times_out_rather_than_lacking_sftp() {
+        assert_eq!(
+            subsystem_answer(&mut replies([]), SUBSYSTEM_TIMEOUT).await,
+            Err(FsError::TimedOut)
+        );
+    }
 }

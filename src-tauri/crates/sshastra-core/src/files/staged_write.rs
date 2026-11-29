@@ -205,10 +205,27 @@ impl Side {
         }
     }
 
-    async fn create_write(&self) -> FsResult<FileWriter> {
+    /// [`Self::create_new`] for a file of exactly `size` bytes.
+    pub(super) async fn create_new_sized(&self, private: bool, size: u64) -> FsResult<FileWriter> {
+        match self {
+            Self::Local(fs, path) => fs.create_new(path, private).await,
+            Self::Remote(fs, path, ..) => fs.create_new_sized(path, private, size).await,
+        }
+    }
+
+    async fn create_write_sized(&self, size: u64) -> FsResult<FileWriter> {
         match self {
             Self::Local(fs, path) => fs.create_write(path).await,
-            Self::Remote(fs, path, ..) => fs.create_write(path).await,
+            Self::Remote(fs, path, ..) => fs.create_write_sized(path, size).await,
+        }
+    }
+
+    /// Whether a copy here can continue from an offset instead of starting
+    /// over ([`super::FsCapabilities::resume`]).
+    pub(super) fn can_resume(&self) -> bool {
+        match self {
+            Self::Local(..) => true,
+            Self::Remote(fs, ..) => fs.capabilities().resume,
         }
     }
 
@@ -313,7 +330,7 @@ impl StagedRemoteWrite {
             original,
             cleanup_runtime: tokio::runtime::Handle::current(),
         };
-        let mut writer = match temp.create_new(true).await {
+        let mut writer = match temp.create_new_sized(true, bytes.len() as u64).await {
             Ok(writer) => writer,
             Err(error) => {
                 if connection_error::<()>(&Err(error.clone())) {
@@ -536,6 +553,8 @@ const CHECK_BYTES: u64 = 64 * 1024;
 pub(super) struct WritePlan {
     reader: FileReader,
     offset: u64,
+    /// The whole file's size.
+    size: u64,
 }
 
 pub(super) enum OpenedWrite {
@@ -624,7 +643,8 @@ impl<'a> StagedWrite<'a> {
         source_stat: &FileStat,
         previous: Option<&Partial>,
     ) -> FsResult<WritePlan> {
-        let offset = if self.claimed {
+        // Staged bytes are of use only where both ends can start mid-file.
+        let offset = if self.claimed && self.resumable(source) {
             match self.temp.lstat().await {
                 Ok(stat) if stat.kind == FileKind::File => {
                     let same_source = previous
@@ -649,7 +669,16 @@ impl<'a> StagedWrite<'a> {
             0
         };
         let reader = source.open_read_at(offset).await?;
-        Ok(WritePlan { reader, offset })
+        Ok(WritePlan {
+            reader,
+            offset,
+            size: source_stat.size,
+        })
+    }
+
+    /// Whether this copy can continue from staged bytes.
+    pub(super) fn resumable(&self, source: &Side) -> bool {
+        self.temp.can_resume() && source.can_resume()
     }
 
     pub(super) async fn begin(
@@ -682,7 +711,7 @@ impl<'a> StagedWrite<'a> {
             }
         }
         let writer = match temp
-            .create_new(self.private || self.original.is_some())
+            .create_new_sized(self.private || self.original.is_some(), plan.size)
             .await
         {
             Ok(writer) => {
@@ -714,8 +743,9 @@ impl<'a> StagedWrite<'a> {
         self.private
     }
 
-    pub(super) async fn begin_in_place(&self) -> FsResult<FileWriter> {
-        self.target.create_write().await
+    /// Overwrites the destination itself with `size` bytes.
+    pub(super) async fn begin_in_place(&self, size: u64) -> FsResult<FileWriter> {
+        self.target.create_write_sized(size).await
     }
 
     /// A settled failed copy can be recovered by the next app run. If the

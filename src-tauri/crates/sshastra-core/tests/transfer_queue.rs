@@ -120,6 +120,10 @@ struct MemoryFs {
     /// When set, this Host takes packed uploads (into nothing) and moves
     /// them into place once notified.
     packed_publish: Mutex<Option<Arc<Notify>>>,
+    /// As remote: copies cannot continue mid-file here (Limited file access).
+    no_resume: AtomicBool,
+    /// Reads and writes asked to start mid-file.
+    offset_opens: Arc<AtomicUsize>,
 }
 
 /// How a read stops partway through a file.
@@ -279,6 +283,9 @@ impl MemoryFs {
     }
 
     async fn open_read_path(&self, path: &str, offset: u64) -> FsResult<FileReader> {
+        if offset != 0 {
+            self.offset_opens.fetch_add(1, Ordering::SeqCst);
+        }
         if self.fail_next_read.lock().unwrap().remove(path) {
             return Err(FsError::Protocol("read failed".into()));
         }
@@ -338,6 +345,7 @@ impl MemoryFs {
     }
 
     fn open_write_path(&self, path: &str, offset: u64) -> FsResult<FileWriter> {
+        self.offset_opens.fetch_add(1, Ordering::SeqCst);
         let handle = self.open_handle()?;
         let nodes = self.nodes.lock().unwrap();
         if !matches!(nodes.get(path), Some(Node::File(..))) {
@@ -659,6 +667,7 @@ impl RemoteFs for MemoryFs {
     fn capabilities(&self) -> FsCapabilities {
         FsCapabilities {
             packed: self.packed_publish.lock().unwrap().is_some(),
+            resume: !self.no_resume.load(Ordering::SeqCst),
             ..FsCapabilities::default()
         }
     }
@@ -2417,6 +2426,44 @@ async fn interrupted_transfers_resume_from_their_staged_bytes() {
         );
         assert_eq!(h.transfer(id).bytes_done, 400_000);
         assert_eq!(target.tree("/to").len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_remote_end_that_cannot_resume_starts_each_retry_over() {
+    for direction in [TransferDirection::Upload, TransferDirection::Download] {
+        let h = Harness::new();
+        h.remote.no_resume.store(true, Ordering::SeqCst);
+        let (source, target) = match direction {
+            TransferDirection::Upload => (&h.local, &h.remote),
+            _ => (&h.remote, &h.local),
+        };
+        let bytes: Vec<_> = (0..400_000).map(|i| (i % 251) as u8).collect();
+        source.file("/big", bytes.clone());
+        target.dir("/to");
+        *target.fail_write_after.lock().unwrap() = Some(300_000);
+        let id = match direction {
+            TransferDirection::Upload => h.upload("/big", "/to"),
+            _ => h.download("/big", "/to"),
+        };
+        h.until_settled().await;
+        assert!(matches!(h.transfer(id).state, TransferState::Failed { .. }));
+
+        *target.fail_write_after.lock().unwrap() = None;
+        let written_before = target.written_bytes.load(Ordering::SeqCst);
+        h.queue.retry(id);
+        h.until_state(id, TransferState::Done).await;
+
+        assert_eq!(
+            target.written_bytes.load(Ordering::SeqCst) - written_before,
+            400_000,
+            "{direction:?}"
+        );
+        assert_eq!(target.read("/to/big"), Some(bytes));
+        assert_eq!(target.tree("/to").len(), 1);
+        for side in [&h.local, &h.remote] {
+            assert_eq!(side.offset_opens.load(Ordering::SeqCst), 0, "{direction:?}");
+        }
     }
 }
 
