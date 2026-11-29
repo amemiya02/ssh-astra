@@ -721,6 +721,19 @@
     "networkValue": "接收 {{receive}} · 傳送 {{send}}"
   },
   "files": {
+    "preview": {
+      "toggle": "預覽",
+      "region": "檔案預覽",
+      "empty": "選取一個檔案即可預覽。",
+      "loading": "正在載入預覽…",
+      "tooLarge": "超過 {{size}} 的檔案不預覽。請下載後開啟。",
+      "binary": "此檔案看起來是二進位檔案，不以文字顯示。",
+      "imageFailed": "無法顯示此圖片。",
+      "pdfFailed": "無法顯示此 PDF。",
+      "page": "第 {{page}} 頁，共 {{pages}} 頁",
+      "previousPage": "上一頁",
+      "nextPage": "下一頁"
+    },
     "title": "檔案",
     "empty": "在某個 Host 上開啟終端機後，可以在此瀏覽它的檔案。",
     "show": "顯示檔案面板",
@@ -1860,7 +1873,8 @@
         "fileCut": "在檔案面板中剪下",
         "filePaste": "在檔案面板中貼上",
         "fileInsertPath": "從檔案面板向終端機插入路徑",
-        "fileTerminalCd": "在終端機中進入檔案面板的資料夾"
+        "fileTerminalCd": "在終端機中進入檔案面板的資料夾",
+        "filePreview": "顯示或隱藏檔案面板預覽"
       }
     },
     "confirmClose": {

@@ -52,6 +52,7 @@ export type Modifier = "meta" | "ctrl" | "alt" | "shift";
 type FileHistoryShortcut = "fileBack" | "fileForward";
 type FileClipboardShortcut = "fileCopy" | "fileCut" | "filePaste";
 type FileTerminalShortcut = "fileInsertPath" | "fileTerminalCd";
+type FilePanelShortcut = "filePreview";
 
 export const paneSwapShortcuts = [
   { name: "swapPaneLeft", code: "ArrowLeft", direction: "left" },
@@ -98,7 +99,7 @@ export const shortcutNames = [
   ...numberedTabShortcuts,
   "broadcastTab", "broadcastWindow", "commandPalette", "settings", "terminalZoomIn", "terminalZoomOut",
   "find", "commandHistory", "completionList", "pasteSelection", "screenSelect", "browseMode", ...commandMarkShortcuts, "fileBack", "fileForward", "fileCopy", "fileCut", "filePaste",
-  "fileInsertPath", "fileTerminalCd",
+  "fileInsertPath", "fileTerminalCd", "filePreview",
 ] as const;
 
 export type ShortcutName = (typeof shortcutNames)[number];
@@ -345,12 +346,18 @@ function fileTerminalBindings(platform: Platform): { code: string; mods: Modifie
   ];
 }
 
+/** Shows or hides the File panel's preview: Quick Look's key on macOS, Explorer's preview pane key elsewhere. */
+function filePanelBindings(platform: Platform): { code: string; mods: Modifier[]; name: FilePanelShortcut }[] {
+  return [{ name: "filePreview", ...(platform === "mac" ? { code: "KeyY", mods: ["meta"] } : { code: "KeyP", mods: ["alt"] }) }];
+}
+
 type ResolvedBinding =
   | (Binding & { scope: "window" })
   | (NamedBinding & { scope: "terminal"; command: TerminalCommand })
   | (NamedBinding & { scope: "history"; name: FileHistoryShortcut })
   | (NamedBinding & { scope: "clipboard"; name: FileClipboardShortcut })
-  | (NamedBinding & { scope: "fileTerminal"; name: FileTerminalShortcut });
+  | (NamedBinding & { scope: "fileTerminal"; name: FileTerminalShortcut })
+  | (NamedBinding & { scope: "filePanel"; name: FilePanelShortcut });
 
 export interface ResolvedShortcuts {
   platform: Platform;
@@ -364,6 +371,7 @@ function defaultBindings(platform: Platform): ResolvedBinding[] {
     ...fileHistoryBindings.map((b) => ({ ...b, scope: "history" as const })),
     ...fileClipboardBindings(platform).map((b) => ({ ...b, scope: "clipboard" as const })),
     ...fileTerminalBindings(platform).map((b) => ({ ...b, scope: "fileTerminal" as const })),
+    ...filePanelBindings(platform).map((b) => ({ ...b, scope: "filePanel" as const })),
   ];
 }
 
@@ -706,6 +714,12 @@ export function matchFileClipboardShortcut(chord: KeyChord, source: ShortcutSour
 export function matchFileTerminalShortcut(chord: KeyChord, source: ShortcutSource) {
   const binding = table(source).find((b) => b.scope === "fileTerminal" && matches(chord, b));
   return binding?.scope === "fileTerminal" ? binding.name : null;
+}
+
+/** The File panel's own shortcuts (the preview). */
+export function matchFilePreviewShortcut(chord: KeyChord, source: ShortcutSource) {
+  const binding = table(source).find((b) => b.scope === "filePanel" && matches(chord, b));
+  return binding?.scope === "filePanel" ? binding.name : null;
 }
 
 const macSymbols: Record<Modifier, string> = { ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" };

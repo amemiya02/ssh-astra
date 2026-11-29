@@ -20,6 +20,15 @@
         ],
         "createdAt": "2026-11-17T03:09:57.571Z",
         "reason": "agent decision: ANSI dim colour inside synthetic terminal output in a static mockup"
+      },
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "src/features/files/FilePreviewPane.tsx"
+        ],
+        "createdAt": "2026-11-29T00:34:49.760Z",
+        "reason": "agent triage: the img gets its src in a ref callback from an object URL built from the file's bytes, and onError shows a notice"
       }
     ]
   }

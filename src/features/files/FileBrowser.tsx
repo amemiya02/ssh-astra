@@ -28,6 +28,7 @@ import {
   KeyRound,
   LoaderCircle,
   Pencil,
+  ScanEye,
   Scissors,
   SquareTerminal,
   TextCursorInput,
@@ -58,7 +59,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { getResolvedShortcuts, useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
-import { matchFileHistoryShortcut, matchFileClipboardShortcut, matchFileTerminalShortcut, shortcutAriaLabel, shortcutLabel, type ResolvedShortcuts } from "@/features/workspace/shortcuts";
+import { matchFileHistoryShortcut, matchFileClipboardShortcut, matchFilePreviewShortcut, matchFileTerminalShortcut, shortcutAriaLabel, shortcutLabel, type ResolvedShortcuts } from "@/features/workspace/shortcuts";
 import type { CommandError } from "@/lib/ipc/connect";
 import type { FileEntry, FilePromise, FsCapabilities } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
@@ -68,6 +69,7 @@ import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import type { FileBrowserStore } from "./fileBrowsers";
+import { FilePreviewPane } from "./FilePreviewPane";
 import type { FileMove, FolderSize, SelectMode } from "./fileBrowserStore";
 import { errorText, operationErrorText } from "./fileErrors";
 import { FileOperationDialog, MoveFailureDialog, type FileOperation } from "./FileOperationDialogs";
@@ -167,6 +169,7 @@ export function FileBrowser({
   const [operation, setOperation] = useState<FileOperation | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const moveFailures = useStore(store, (s) => s.moveFailures);
+  const previewOpen = useStore(store, (s) => s.previewOpen);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
   const panel = useRef<HTMLDivElement>(null);
   const dragged = useRef<FileMove | undefined>(undefined);
@@ -204,6 +207,12 @@ export function FileBrowser({
       if (!event.repeat) paste();
       return;
     }
+    if (store.getState().canPreview && matchFilePreviewShortcut(event, shortcuts) === "filePreview") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) store.getState().togglePreview();
+      return;
+    }
     const command = matchFileHistoryShortcut(event, shortcuts);
     if (!command) return;
     event.preventDefault();
@@ -234,7 +243,12 @@ export function FileBrowser({
         </p>
       )}
       {/* Keyed by path: a new directory starts scrolled to the top with nothing focused. */}
-      {path !== null && (searchOpen ? (
+      {path !== null && (
+        // The preview sits below the list in a narrow panel and beside it in a wide one.
+        <div className="@container flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col @min-[36rem]:flex-row">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {searchOpen ? (
         <FileNameSearch store={store} path={path}
           onClose={() => {
             focusPanel();
@@ -244,7 +258,12 @@ export function FileBrowser({
         <FileTable key={`table:${path}`} store={store} path={path}
           onOperation={setOperation} onDownload={onDownload} exchange={exchange}
           enableMove={enableMove} onPaste={paste} remoteClipboard={remoteClipboard} capabilities={capabilities} terminal={terminal} />
-      ))}
+      )}
+            </div>
+            {previewOpen && <FilePreviewPane store={store} hostName={hostName} />}
+          </div>
+        </div>
+      )}
       {operation && (
         <FileOperationDialog
           store={store}
@@ -426,6 +445,7 @@ function PathBar({ store, focusPanel, onOperation, searchOpen, onToggleSearch, b
         <FileBookmarks hostId={bookmarkHostId} path={path}
           onNavigate={(target) => navigate(() => store.getState().navigate(target, "user"))} />
       )}
+      <PreviewToggle store={store} />
       {onToggleSearch && (
         <IconButton type="button" label={t("files.search.open")} className="size-6"
           aria-pressed={searchOpen} disabled={path === null} onClick={onToggleSearch}>
@@ -457,6 +477,22 @@ function PathBar({ store, focusPanel, onOperation, searchOpen, onToggleSearch, b
         <Copy />
       </IconButton>
     </form>
+  );
+}
+
+/** Shows or hides the preview beside the list; absent where files cannot be read. */
+function PreviewToggle({ store }: { store: FileBrowserStore }) {
+  const { t } = useTranslation();
+  const shortcuts = useResolvedShortcuts();
+  const canPreview = useStore(store, (s) => s.canPreview);
+  const previewOpen = useStore(store, (s) => s.previewOpen);
+  if (!canPreview) return null;
+  return (
+    <IconButton type="button" label={t("files.preview.toggle")} className="size-6"
+      shortcut={shortcutLabel("filePreview", shortcuts)} aria-keyshortcuts={shortcutAriaLabel("filePreview", shortcuts)}
+      aria-pressed={previewOpen} onClick={() => store.getState().togglePreview()}>
+      <ScanEye />
+    </IconButton>
   );
 }
 
