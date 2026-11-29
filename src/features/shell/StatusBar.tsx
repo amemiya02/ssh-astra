@@ -1,12 +1,13 @@
-import { ArrowDownUp, BookmarkPlus, Cable, Eye, EyeOff, Keyboard, Pause, Radio, ScrollText, Settings, Waypoints } from "lucide-react";
+import { ArrowDownUp, BookmarkPlus, Cable, Eye, EyeOff, Gauge, Keyboard, Pause, Radio, ScrollText, Settings, Waypoints } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { agentAccessSetting, setAgentAccess } from "@/features/agent/agent-access";
 import { useConnectionHealths } from "@/features/connect/connection-health";
-import { formatSize } from "@/features/files/fileList";
+import { formatSize, formatSpeed } from "@/features/files/fileList";
 import { forwardsSegment } from "@/features/forwards/status";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
+import { transferSetting } from "@/features/transfers/transfer-settings";
 import type { BroadcastScope } from "@/features/workspace/broadcast";
 import { privacyModeSetting, privateTarget, togglePrivacyMode, workspaceHostName } from "@/features/workspace/privacy-mode";
 import type { ReconnectProgress } from "@/features/workspace/tabs";
@@ -85,12 +86,15 @@ export function StatusBar({
   const settingsShortcut = shortcutLabel("settings", useResolvedShortcuts());
   const [privacyMode] = useSetting(privacyModeSetting);
   const [{ showLatency }] = useSetting(terminalSetting);
+  const [{ speedLimit }] = useSetting(transferSetting);
   const healths = useConnectionHealths();
   const { connected, reconnecting, forwards, waitingForwards = [], transfers, activeRemote, activeTerminal, terminalSize, saveTemporaryHost, broadcast, browse, shortcutSequence, updateNotice } = info;
   const forwardsShown = forwardsSegment(forwards, waitingForwards, t);
   const transferStatus = transfers.bytesPerSecond > 0
     ? t("status.transfersSpeed", { count: transfers.count, speed: formatSize(Math.round(transfers.bytesPerSecond)) })
     : transfers.count > 0 ? t("status.transfers", { count: transfers.count }) : undefined;
+  const limitText = speedLimit > 0 ? t("status.transferLimit", { speed: formatSpeed(speedLimit) }) : undefined;
+  const transferDescription = [transferStatus, limitText].filter(Boolean).join(" · ") || undefined;
   const activeRemoteLabel = activeRemote && privateTarget(activeRemote, privacyMode);
   return (
     <footer className="text-muted-foreground bg-background flex h-6 shrink-0 items-stretch border-t text-xs">
@@ -137,11 +141,17 @@ export function StatusBar({
         as="button"
         title={t("transfers.open")}
         label={t("transfers.open")}
-        description={transferStatus}
+        description={transferDescription}
         onClick={onOpenTransfers}
       >
         <ArrowDownUp className="size-3 shrink-0" aria-hidden />
         <span className="truncate tabular-nums">{transferStatus ?? t("transfers.title")}</span>
+        {limitText && (
+          <span data-speed-limit title={limitText} className="text-warning flex shrink-0 items-center gap-0.5 tabular-nums">
+            <Gauge className="size-3" aria-hidden />
+            {formatSpeed(speedLimit)}
+          </span>
+        )}
       </Segment>
       {showLatency && activeRemote && (
         <Segment title={t("status.latencyHint")}>

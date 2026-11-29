@@ -1629,6 +1629,7 @@
     "forwardsHttp": "HTTP CONNECT {{from}}",
     "transfers": "传输：{{count}}",
     "transfersSpeed": "传输：{{count}} · {{speed}}/s",
+    "transferLimit": "限速：{{speed}}",
     "browse": "只读浏览",
     "browseStop": "退出只读浏览模式",
     "shortcutWaiting": "{{keys}} …",
@@ -2858,6 +2859,11 @@
       "concurrency": {
         "label": "同时传输数",
         "description": "同时进行的上传和下载数量，其余的排队等待。文件夹内的文件逐个复制。"
+      },
+      "speedLimit": {
+        "label": "传输限速",
+        "description": "所有运行中的上传和下载合计的最高速度。修改后立即作用于运行中的传输。只保存在这台电脑上。",
+        "off": "不限速"
       },
       "preventSleep": {
         "label": "传输期间阻止系统睡眠",

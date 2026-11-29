@@ -1629,6 +1629,7 @@
     "forwardsHttp": "HTTP CONNECT {{from}}",
     "transfers": "Transfers: {{count}}",
     "transfersSpeed": "Transfers: {{count}} · {{speed}}/s",
+    "transferLimit": "Speed limit: {{speed}}",
     "browse": "Browse mode",
     "browseStop": "Leave browse mode",
     "shortcutWaiting": "{{keys}} …",
@@ -2858,6 +2859,11 @@
       "concurrency": {
         "label": "Simultaneous transfers",
         "description": "How many uploads and downloads run at once; the rest wait their turn. A folder's files copy one after another."
+      },
+      "speedLimit": {
+        "label": "Speed limit",
+        "description": "The most all running uploads and downloads move together. A change reaches running transfers at once. Kept on this computer only.",
+        "off": "No limit"
       },
       "preventSleep": {
         "label": "Prevent sleep during transfers",
