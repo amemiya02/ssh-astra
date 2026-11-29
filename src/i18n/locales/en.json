@@ -1397,7 +1397,16 @@
       "forward": "Forward",
       "forwardLabel": "Forward port {{port}} to the same port on this computer",
       "forwarded": "Forwarded to localhost:{{port}}",
-      "listLabel": "Ports {{host}} listens on"
+      "listLabel": "Ports {{host}} listens on",
+      "new": "New",
+      "newHint": "Started listening since you last looked",
+      "ignore": "Ignore port {{port}}",
+      "unignore": "Stop ignoring port {{port}}",
+      "ignoredCount_one": "{{count}} ignored port",
+      "ignoredCount_other": "{{count}} ignored ports",
+      "showIgnored": "Show",
+      "hideIgnored": "Hide",
+      "exposed": "{{service}} listens on every address of {{host}}, so it may be reachable without this forward."
     },
     "sidebar": {
       "emptyTitle": "No Host has Port forwards",
