@@ -53,7 +53,7 @@ pub use held::{HeldConnections, HeldEvent};
 pub use host_keys::HostKeyRecord;
 pub use outbound_proxy::ProxyError;
 pub use progress::{AuthMethod, ConnectProgress, ConnectStage, ProgressStatus};
-pub use prompt_kind::{classify_prompt, PromptKind};
+pub use prompt_kind::{classify_prompt, looks_like_secret_prompt, PromptKind};
 pub use remote_terminal::{DurableStatus, ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions};
 pub use shell::{RemoteShell, ShellSetup, DEFAULT_TERM};
 

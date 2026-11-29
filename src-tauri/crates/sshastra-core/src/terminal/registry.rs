@@ -277,6 +277,10 @@ impl TerminalRegistry {
         })
     }
 
+    pub fn set_browsing(&self, id: TerminalId, on: bool) -> Result<()> {
+        self.with(id, |terminal| terminal.set_browsing(on))
+    }
+
     pub fn set_broadcasting(&self, id: TerminalId, on: bool) -> Result<()> {
         self.with(id, |terminal| terminal.set_broadcasting(on))
     }

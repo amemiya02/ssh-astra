@@ -63,6 +63,25 @@ pub fn classify_prompt(text: &str, echo: bool) -> PromptKind {
     }
 }
 
+/// A prompt is short: a longer line is output, not a question.
+const MAX_PROMPT_LENGTH: usize = 200;
+
+/// `line` (the text before the cursor) asks for a secret: it mentions a
+/// password, passphrase or code and ends with a colon, as `Password:`,
+/// `[sudo] password for tester:` or `密码：` do. The front end's
+/// `looksLikePasswordPrompt` reads lines the same way.
+pub fn looks_like_secret_prompt(line: &str) -> bool {
+    let prompt = line.trim_end();
+    if prompt.chars().count() > MAX_PROMPT_LENGTH || !prompt.ends_with([':', '：']) {
+        return false;
+    }
+    let text = normalize(prompt);
+    let words = words();
+    [&words.one_time_code, &words.other_secret, &words.password]
+        .iter()
+        .any(|list| list.iter().any(|word| contains_word(&text, word)))
+}
+
 /// Lower case, with a hyphen read as a space ("one-time" = "one time").
 fn normalize(text: &str) -> String {
     text.to_lowercase().replace('-', " ")
@@ -100,6 +119,28 @@ fn contains_word(text: &str, word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_asking_for_a_secret_looks_like_a_secret_prompt() {
+        for line in [
+            "Password: ",
+            "[sudo] password for tester:",
+            "Enter passphrase for key '/home/t/.ssh/id':",
+            "Verification code:",
+            "密码：",
+        ] {
+            assert!(looks_like_secret_prompt(line), "{line:?}");
+        }
+        for line in [
+            "tester@ssh:~$ ",
+            "password",
+            "Your password expires in 5 days.",
+            "passwords:",
+            &format!("password {}:", "x".repeat(200)),
+        ] {
+            assert!(!looks_like_secret_prompt(line), "{line:?}");
+        }
+    }
 
     #[test]
     fn the_word_table_loads_and_every_class_has_words() {

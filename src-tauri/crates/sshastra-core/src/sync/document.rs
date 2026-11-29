@@ -58,6 +58,7 @@ pub const PORTABLE_HOST_FIELDS: &[&str] = &[
     "environment",
     "terminalDelete",
     "altKey",
+    "idleKeepaliveSeconds",
 ];
 
 /// Every Group field; Groups have no local fields.
@@ -627,6 +628,7 @@ mod tests {
                 }],
                 terminal_delete: Some(TerminalDelete::Del),
                 alt_key: Some(AltKey::Meta),
+                idle_keepalive_seconds: Some(120),
             },
         }
     }

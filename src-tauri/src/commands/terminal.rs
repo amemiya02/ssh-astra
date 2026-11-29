@@ -879,6 +879,18 @@ pub fn terminal_output_ack(
     with_terminal(&window, id, || Ok(registry.acknowledge_output(id, bytes)?))
 }
 
+/// Browse mode is on in this Terminal's view (`on`) or off: no idle
+/// keepalive is typed while it is on.
+#[tauri::command]
+pub async fn terminal_set_browsing(
+    window: WebviewWindow,
+    registry: State<'_, TerminalRegistry>,
+    id: TerminalId,
+    on: bool,
+) -> CommandResult<()> {
+    with_terminal(&window, id, || Ok(registry.set_browsing(id, on)?))
+}
+
 #[tauri::command]
 pub async fn terminal_resize(
     window: WebviewWindow,
