@@ -16,6 +16,7 @@
   "windowSession": { "scope": "local" },
   "recentHosts": { "scope": "local" },
   "recentDirectories": { "scope": "local" },
+  "ignoredListeningPorts": { "scope": "local" },
   "hostList": { "scope": "local" },
   "shortcuts": { "scope": "local" },
   "globalHotkey": { "scope": "local" },

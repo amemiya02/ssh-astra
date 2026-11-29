@@ -162,6 +162,7 @@ Portability is declared in one table, `src-tauri/crates/sshastra-core/src/settin
 | `windowSession` | local | | Other Windows' layouts |
 | `recentHosts` | local | | Recent use |
 | `recentDirectories` | local | | Recent use; paths on this computer's Hosts |
+| `ignoredListeningPorts` | local | | Which listening ports this computer's Port forwards tab leaves out, by Host id |
 | `hostList` | local | | Collapsed Groups |
 | `shortcuts` | local | | Bindings are captured per platform |
 | `globalHotkey` | local | | One chord per machine |

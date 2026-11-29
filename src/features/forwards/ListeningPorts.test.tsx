@@ -6,7 +6,9 @@ import { hostsStore } from "@/features/hosts/hostsStore";
 import { startI18n } from "@/i18n";
 import type { ForwardDraft, PortDiscovery } from "@/lib/ipc/forwards";
 import type { Host } from "@/lib/ipc/hosts";
+import { getSetting, setSetting } from "@/lib/storage";
 import { forwardsStore } from "./forwardsStore";
+import { ignoredListeningPortsSetting, listeningPortMarks } from "./listeningPortMarks";
 import { PortForwardsPanel } from "./PortForwardsPanel";
 
 const ipc = vi.hoisted(() => ({
@@ -44,6 +46,8 @@ beforeEach(() => {
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
   hostsStore.setState({ tree: { hosts: [host], groups: [] }, status: "ready" });
   forwardsStore.setState({ states: {} });
+  listeningPortMarks.clear();
+  setSetting(ignoredListeningPortsSetting, {});
   ipc.listeningPorts.mockReset().mockResolvedValue({
     state: "ports",
     ports: [{ port: 5432, addresses: ["127.0.0.1", "::1"], processes: ["postgres"], target: "127.0.0.1" }],
@@ -112,4 +116,56 @@ it("says when the Host cannot list its ports or is not connected", async () => {
   ipc.listeningPorts.mockRejectedValue({ kind: "notConnected", message: "not connected" });
   await render();
   expect(container.textContent).toContain("Connect to Database to see the ports it listens on.");
+});
+
+const postgres = { port: 5432, addresses: ["127.0.0.1"], processes: ["postgres"], target: "127.0.0.1" };
+const web = { port: 8080, addresses: ["127.0.0.1"], processes: ["node"], target: "127.0.0.1" };
+const row = (port: number) => container.querySelector(`[data-listening-port='${port}']`);
+const probeAgain = () => act(() => vi.advanceTimersByTimeAsync(5000));
+
+it("marks a port that starts listening while the tab is open, until the user comes back", async () => {
+  ipc.listeningPorts.mockResolvedValue({ state: "ports", ports: [postgres] });
+  await render();
+  expect(row(5432)?.textContent).not.toContain("New");
+
+  ipc.listeningPorts.mockResolvedValue({ state: "ports", ports: [postgres, web] });
+  await probeAgain();
+  expect(row(8080)?.textContent).toContain("New");
+  expect(row(5432)?.textContent).not.toContain("New");
+
+  // Seen once the tab was shown: back on it, only ports that appeared meanwhile are new.
+  await render(false);
+  ipc.listeningPorts.mockResolvedValue({ state: "ports", ports: [postgres, web, { ...web, port: 9090 }] });
+  await render(true);
+  expect(row(8080)?.textContent).not.toContain("New");
+  expect(row(9090)?.textContent).toContain("New");
+});
+
+it("ignores a port on this Host until the user stops ignoring it", async () => {
+  ipc.listeningPorts.mockResolvedValue({ state: "ports", ports: [postgres, web] });
+  await render();
+  const ignore = row(8080)!.querySelector<HTMLButtonElement>("button[aria-label='Ignore port 8080']");
+  act(() => ignore!.click());
+
+  expect(row(8080)).toBeNull();
+  expect(row(5432)).not.toBeNull();
+  expect(getSetting(ignoredListeningPortsSetting)).toEqual({ db: [8080] });
+  expect(container.textContent).toContain("1 ignored port");
+
+  const show = [...container.querySelectorAll("button")].find((button) => button.textContent === "Show");
+  act(() => show!.click());
+  const unignore = row(8080)!.querySelector<HTMLButtonElement>("button[aria-label='Stop ignoring port 8080']");
+  act(() => unignore!.click());
+  expect(getSetting(ignoredListeningPortsSetting)).toEqual({});
+  expect(row(8080)?.querySelector("button[aria-label='Ignore port 8080']")).not.toBeNull();
+});
+
+it("warns when a database listens on every address of the server", async () => {
+  ipc.listeningPorts.mockResolvedValue({
+    state: "ports",
+    ports: [{ ...postgres, addresses: ["0.0.0.0", "::"] }, { port: 22, addresses: ["0.0.0.0"], processes: ["sshd"], target: "127.0.0.1" }],
+  });
+  await render();
+  expect(row(5432)?.textContent).toContain("PostgreSQL listens on every address of Database");
+  expect(row(22)?.textContent).not.toContain("every address");
 });
