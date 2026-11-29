@@ -20,16 +20,18 @@ use crate::terminal::{TerminalBackspace, TerminalCharset};
 mod batch;
 mod bookmarks;
 mod open_ssh;
+mod synced;
 mod transfer;
 pub use batch::HostTagChange;
 pub use bookmarks::Bookmark;
 pub use open_ssh::{diff_open_ssh, OpenSshDiff, OpenSshReadReport, OpenSshSource};
+pub(crate) use synced::decode_synced;
 pub use transfer::{ImportSummary, EXPORT_FORMAT};
 
 /// The file format version this build writes, to the store and to export
 /// files. Bump it together with a migration step in [`migrate`], which reads
 /// both.
-const CURRENT_VERSION: u32 = 25;
+pub(crate) const CURRENT_VERSION: u32 = 25;
 
 const MAX_HOST_TAGS: usize = 10;
 const MAX_TAG_LENGTH: usize = 32;

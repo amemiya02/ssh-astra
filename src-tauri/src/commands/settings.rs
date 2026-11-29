@@ -149,6 +149,27 @@ pub fn settings_watch(
     })
 }
 
+/// Puts a just-saved section the core runs on into effect.
+pub(super) fn apply_saved_section(
+    section: &str,
+    store: &SettingsStore,
+    transfers: &TransfersState,
+    hosts: &HostsState,
+) {
+    if section == TransferSettings::SECTION {
+        transfers.apply(&store.section(TransferSettings::SECTION));
+    }
+    if section == ConnectionSettings::SECTION {
+        let _ = hosts.with(|hosts_store| {
+            hosts.open_ssh().rebuild(
+                hosts_store.list(),
+                Some(store.section(ConnectionSettings::SECTION)),
+            );
+            Ok(())
+        });
+    }
+}
+
 /// Replaces one section and saves the file. Sections the core runs on
 /// (`transfers`) take effect at once.
 #[tauri::command]
@@ -193,18 +214,7 @@ pub fn settings_set(
                 return Err(sshastra_core::settings::SettingsError::ReservedSection.into());
             }
             store.set(&section, value.clone())?;
-            if section == TransferSettings::SECTION {
-                transfers.apply(&store.section(TransferSettings::SECTION));
-            }
-            if section == ConnectionSettings::SECTION {
-                let _ = hosts.with(|hosts_store| {
-                    hosts.open_ssh().rebuild(
-                        hosts_store.list(),
-                        Some(store.section(ConnectionSettings::SECTION)),
-                    );
-                    Ok(())
-                });
-            }
+            apply_saved_section(&section, store, &transfers, &hosts);
         }
         Ok(settings
             .changes

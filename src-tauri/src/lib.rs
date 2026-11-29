@@ -267,6 +267,7 @@ pub fn run() {
         .manage(ConnectionsState::default())
         .manage(commands::durable::DurableSupportState::default())
         .manage(TemporaryHosts::default())
+        .manage(commands::backup::BackupState::default())
         .manage(FsRegistry::default())
         .manage(Arc::new(PendingScreens::default()))
         .manage(Arc::new(
@@ -311,6 +312,10 @@ pub fn run() {
             commands::snippets::snippet_delete,
             commands::snippets::snippets_export,
             commands::snippets::snippets_import,
+            commands::backup::backup_export,
+            commands::backup::backup_open,
+            commands::backup::backup_restore,
+            commands::backup::backup_discard,
             commands::hosts::hosts_list,
             commands::hosts::host_save,
             commands::hosts::host_delete,

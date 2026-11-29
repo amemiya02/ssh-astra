@@ -12,7 +12,7 @@ use crate::fs_util::write_atomically;
 use crate::hosts::HostId;
 
 /// v2 adds `steps`; a v1 Snippet is a plain command with none.
-const CURRENT_VERSION: u32 = 2;
+pub(crate) const CURRENT_VERSION: u32 = 2;
 const EXPORT_FORMAT: &str = "sshastra-snippets";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -319,6 +319,14 @@ impl SnippetStore {
         Ok(SnippetImportReport { added, skipped })
     }
 
+    /// Replaces the whole library with `snippets` (from a Backup or the Sync
+    /// target, in display order) and saves once. Nothing changes if one is
+    /// incomplete or two share an id.
+    pub fn replace_synced(&mut self, snippets: Vec<Snippet>) -> Result<(), SnippetStoreError> {
+        check_library(&snippets)?;
+        self.save(snippets)
+    }
+
     fn index(&self, id: &SnippetId) -> Result<usize, SnippetStoreError> {
         self.snippets
             .iter()
@@ -367,10 +375,25 @@ fn parse_file(bytes: &[u8]) -> Result<Vec<Snippet>, SnippetStoreError> {
     }
 }
 
+/// Snippets as a document of `version` holds them (the Snippet file schema of
+/// that version).
+pub(crate) fn decode_synced(
+    version: u32,
+    snippets: Vec<serde_json::Value>,
+) -> Result<Vec<Snippet>, SnippetStoreError> {
+    let bytes = serde_json::json!({ "version": version, "snippets": snippets }).to_string();
+    migrate(bytes.as_bytes())
+}
+
 fn migrate(bytes: &[u8]) -> Result<Vec<Snippet>, SnippetStoreError> {
     let snippets = parse_file(bytes)?;
+    check_library(&snippets)?;
+    Ok(snippets)
+}
+
+fn check_library(snippets: &[Snippet]) -> Result<(), SnippetStoreError> {
     let mut ids = HashSet::new();
-    for snippet in &snippets {
+    for snippet in snippets {
         if snippet.id.0.is_empty() || !ids.insert(&snippet.id) {
             return Err(SnippetStoreError::Corrupt(
                 "missing or duplicate Snippet ID".into(),
@@ -381,5 +404,5 @@ fn migrate(bytes: &[u8]) -> Result<Vec<Snippet>, SnippetStoreError> {
             .validate()
             .map_err(|error| SnippetStoreError::Corrupt(error.to_string()))?;
     }
-    Ok(snippets)
+    Ok(())
 }

@@ -29,6 +29,7 @@ import { useHostsController } from "@/features/hosts/useHostsController";
 import { CommandPalette, type PaletteTab } from "@/features/palette/CommandPalette";
 import { openHostPanes } from "@/features/palette/open-hosts";
 import { usePaletteActions, type PaletteAction } from "@/features/palette/palette-actions";
+import { BackupDialogs, BackupPaletteActions } from "@/features/backup/BackupDialogs";
 import { DiagnosticsPaletteActions } from "@/features/settings/diagnostics-section";
 import { AppShell } from "@/features/shell/AppShell";
 import { toggleFocusMode } from "@/features/shell/use-shell-layout";
@@ -815,6 +816,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   return (
     <ShortcutCaptureContext.Provider value={shortcutCapture}>
       <DiagnosticsPaletteActions />
+      <BackupPaletteActions />
+      <BackupDialogs />
       {platform === "mac" && isTauri() && (
         <MacosMenu shortcuts={shortcuts} canClosePane={Boolean(focused) && !pendingClose} runWorkspaceCommand={runWorkspaceCommand} />
       )}

@@ -191,7 +191,7 @@ A file transfer started by a command on the Host (`tsz` downloads, `trz` uploads
 _Avoid_: Zmodem transfer
 
 **Backup**:
-A passphrase-encrypted file holding the Hosts, Groups, Tags, Snippets, Bookmarks and portable settings, without any credentials.
+A passphrase-encrypted file (`.sshastra-backup`) holding the Hosts, Groups, Tags, Bookmarks, Port forwards, Snippets, Triggers and portable settings, without any credentials. Restoring one merges (adds what is new, asks about what differs) or replaces, after a preview.
 _Avoid_: Export (that is the unencrypted Host list export)
 
 **Sync target**:

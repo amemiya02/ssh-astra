@@ -18,7 +18,10 @@ impl SnippetsState {
         Self(Mutex::new(store))
     }
 
-    fn with<T>(&self, f: impl FnOnce(&mut SnippetStore) -> CommandResult<T>) -> CommandResult<T> {
+    pub(super) fn with<T>(
+        &self,
+        f: impl FnOnce(&mut SnippetStore) -> CommandResult<T>,
+    ) -> CommandResult<T> {
         let mut guard = self.0.lock().unwrap_or_else(|p| p.into_inner());
         match guard.as_mut() {
             Ok(store) => f(store),

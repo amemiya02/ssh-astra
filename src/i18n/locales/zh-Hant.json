@@ -1768,7 +1768,8 @@
       "notifications": "通知",
       "updates": "更新",
       "agentAccess": "代理存取",
-      "diagnostics": "診斷"
+      "diagnostics": "診斷",
+      "backup": "備份"
     },
     "globalHotkey": {
       "label": "全域熱鍵",
@@ -2505,6 +2506,82 @@
       },
       "save": "儲存",
       "cancel": "取消"
+    },
+    "backup": {
+      "export": {
+        "label": "匯出 Backup",
+        "description": "把 Host、Group、Tag、Bookmark、Port forward、Snippet、Trigger 和可攜的設定儲存為一個以密碼片語加密的檔案。不含任何密碼和金鑰密碼片語。"
+      },
+      "restore": {
+        "label": "還原 Backup",
+        "description": "開啟本機或另一台電腦匯出的 Backup，在變更任何內容之前先顯示將要變更什麼。"
+      }
+    }
+  },
+  "backup": {
+    "fileType": "SSH Astra Backup",
+    "cancel": "取消",
+    "export": {
+      "title": "匯出 Backup",
+      "action": "匯出 Backup…",
+      "description": "Host、Group、Tag、Bookmark、Port forward、Snippet、Trigger 和可攜的設定，以密碼片語加密。不含任何密碼和金鑰密碼片語。",
+      "passphrase": "密碼片語",
+      "confirm": "再輸入一次密碼片語",
+      "hint": "至少 8 個字元。沒有密碼片語就無法開啟這個 Backup，SSH Astra 也無法找回。",
+      "submit": "選擇檔案並匯出",
+      "done": "Backup 已儲存。",
+      "tooShort": "密碼片語至少需要 8 個字元。",
+      "mismatch": "兩次輸入的密碼片語不一致。"
+    },
+    "restore": {
+      "title": "還原 Backup",
+      "action": "還原 Backup…",
+      "unlockDescription": "輸入匯出這個 Backup 時設定的密碼片語。",
+      "unlock": "開啟",
+      "made": "匯出自 {{device}}，{{date}}。",
+      "mode": "還原方式",
+      "merge": "合併",
+      "replace": "取代",
+      "mergeDescription": "加入新的內容，保留本機已有的一切。兩邊不同的項目由你逐一選擇。",
+      "replaceDescription": "讓 Host、Group、Snippet、Trigger 和可攜的設定與 Backup 完全相同。Backup 裡沒有的項目會被移除。",
+      "added": "新增：{{count}}",
+      "changed": "以 Backup 的版本取代：{{count}}",
+      "removed": "移除：{{count}}",
+      "conflicts": "與本機不同：{{count}}",
+      "conflictsHint": "勾選的項目使用 Backup 的版本，其餘保留本機的版本。",
+      "useBackup": "{{kind}} {{name}}：使用 Backup 的版本",
+      "clashes": "Backup 中有 Host 與本機的 Host 同名：{{names}}",
+      "clash": "同名的 Host",
+      "skip": "略過",
+      "rename": "兩個都保留",
+      "settings": "將變更的可攜設定：{{count}}",
+      "notices": "修復",
+      "nothing": "沒有任何變更。",
+      "local": "Agent access、啟動時連線、本機路徑以及只屬於本機的設定維持不變。",
+      "submit": "還原",
+      "done": "Backup 已還原。"
+    },
+    "kinds": {
+      "group": "Group",
+      "host": "Host",
+      "snippet": "Snippet",
+      "trigger": "Trigger"
+    },
+    "notices": {
+      "movedToTop": "{{name}} 移到最上層：它所在的 Group 不存在。",
+      "jumpHostCleared": "{{name}} 改為直接連線：它的 Jump host 不存在。",
+      "snippetHostRemoved": "{{name}} 不再關聯一個已不存在的 Host。",
+      "loopBroken": "{{name}} 移除了形成迴圈的 Group 或 Jump host。"
+    },
+    "errors": {
+      "backupWrongPassphrase": "密碼片語錯誤或檔案已損壞。",
+      "backupNotABackup": "這不是 SSH Astra 的 Backup 檔案。",
+      "backupNewerVersion": "這個 Backup 由較新版本的 SSH Astra 製作。請先更新 SSH Astra 再還原。",
+      "backupUnsupported": "這個 Backup 使用了目前版本的 SSH Astra 不接受的參數。",
+      "backupTooLarge": "檔案超過 16 MiB。",
+      "backupPassphraseTooShort": "密碼片語至少需要 8 個字元。",
+      "backupNotOpen": "這個 Backup 已不再開啟，請重新開啟。",
+      "unknown": "無法讀取或寫入 Backup。"
     }
   },
   "updates": {
