@@ -914,6 +914,29 @@
         "cont": "CONT – 继续",
         "kill": "KILL – 立即结束"
       }
+    },
+    "containers": {
+      "title": "容器",
+      "name": "名称",
+      "image": "镜像",
+      "status": "状态",
+      "count_one": "{{count}} 个容器",
+      "count_other": "{{count}} 个容器",
+      "empty": "没有容器。",
+      "notSampled": "正在列出容器…",
+      "denied": "Docker 拒绝访问。将你的用户加入 docker 组后才能查看容器。",
+      "unavailable": "Docker 未运行或没有响应。"
+    },
+    "gpus": {
+      "title": "显卡",
+      "name": "显卡 {{index}} · {{name}}",
+      "utilization": "占用",
+      "memory": "显存",
+      "temperature": "温度",
+      "celsius": "{{value}} °C",
+      "empty": "没有显卡。",
+      "notSampled": "正在读取显卡…",
+      "unavailable": "nvidia-smi 无法读取显卡（未加载驱动或没有显卡）。"
     }
   },
   "files": {

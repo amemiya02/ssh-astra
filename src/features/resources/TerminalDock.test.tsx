@@ -88,7 +88,7 @@ it("watches only the visible Resource panel for the active Terminal and discards
       memory: { used: 2048, total: 4096 }, swap: { used: 0, total: 0 },
       disks: [{ mount: "/data files", used: 1024, total: 4096 }],
       network: [{ name: "eth0", receiveRate: 1024, sendRate: 2048 }],
-      uptimeSeconds: 3601, processes: null,
+      uptimeSeconds: 3601, processes: null, containers: null, gpus: null,
     };
     act(() => subscriptions[1]!.emit({ type: "snapshot", snapshot }));
     for (const value of ["12.5% · 4 cores", "0.15 / 0.25 / 0.5", "2 KiB / 4 KiB", "Swap", "/data files", "eth0", "RX 1 KiB/s · TX 2 KiB/s", "Uptime"]) {

@@ -13,14 +13,25 @@ use crate::hosts::DetectedOs;
 use crate::ssh::{shell_quote, Connection, ExecChannel, ExecError, ExecLimits};
 
 const SAMPLE_TIMEOUT: Duration = Duration::from_secs(6);
+/// A sample with the containers or GPUs section may also wait on Docker
+/// (bounded to 2 s on the Host) and nvidia-smi (3 s).
+const SECTIONS_SAMPLE_TIMEOUT: Duration = Duration::from_secs(12);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Room for the process list: 2000 lines of at most about 360 bytes.
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_INTERFACES: usize = 512;
 const MAX_MOUNTS: usize = 5;
 const MAX_PROCESSES: usize = 2000;
+/// With the process list's room, a frame stays within its cap: 200 lines
+/// of six fields of at most 256 bytes.
+const MAX_CONTAINERS: usize = 200;
+const MAX_GPUS: usize = 64;
 const SIGNAL_TIMEOUT: Duration = Duration::from_secs(10);
-const SAMPLER: &str = concat!(include_str!("processes.sh"), include_str!("sampler.sh"));
+const SAMPLER: &str = concat!(
+    include_str!("processes.sh"),
+    include_str!("sections.sh"),
+    include_str!("sampler.sh")
+);
 
 type Session = ExecChannel;
 
@@ -57,6 +68,8 @@ impl ResourceInterval {
 #[serde(rename_all = "camelCase")]
 pub enum ResourceSection {
     Processes,
+    Containers,
+    Gpus,
 }
 
 impl ResourceSection {
@@ -64,6 +77,8 @@ impl ResourceSection {
     fn word(self) -> &'static str {
         match self {
             Self::Processes => "processes",
+            Self::Containers => "containers",
+            Self::Gpus => "gpus",
         }
     }
 }
@@ -138,7 +153,7 @@ impl ResourceSystem {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ResourceEvent {
-    Snapshot { snapshot: ResourceSnapshot },
+    Snapshot { snapshot: Box<ResourceSnapshot> },
     Unsupported,
     Unavailable,
 }
@@ -157,6 +172,98 @@ pub struct ResourceSnapshot {
     /// Every process the Host listed, when the processes section was asked
     /// for and `ps` worked; `None` otherwise.
     pub processes: Option<Vec<ProcessUsage>>,
+    /// `None` when the Host has no `docker` command.
+    pub containers: Option<ContainerReport>,
+    /// `None` when the Host has no `nvidia-smi` command.
+    pub gpus: Option<GpuReport>,
+}
+
+/// What Docker said, on a Host that has the `docker` command.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum ContainerReport {
+    /// The section was not asked for.
+    NotSampled,
+    Listed {
+        containers: Vec<Container>,
+    },
+    /// The daemon refused the login user (not in the `docker` group).
+    Denied,
+    /// The daemon could not be asked: not running, or too slow.
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Container {
+    pub id: String,
+    pub name: String,
+    pub image: String,
+    pub state: ContainerState,
+    /// Docker's own words, e.g. "Up 3 hours (healthy)".
+    pub status: String,
+    /// Published ports as Docker lists them; may be empty.
+    pub ports: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ContainerState {
+    Created,
+    Running,
+    Paused,
+    Restarting,
+    Removing,
+    Exited,
+    Dead,
+    Unknown,
+}
+
+impl ContainerState {
+    /// Docker's state word, or, from a Docker too old to report one, the
+    /// start of its status.
+    fn read(state: &str, status: &str) -> Self {
+        match state {
+            "created" => Self::Created,
+            "running" => Self::Running,
+            "paused" => Self::Paused,
+            "restarting" => Self::Restarting,
+            "removing" => Self::Removing,
+            "exited" => Self::Exited,
+            "dead" => Self::Dead,
+            "" if status.starts_with("Up ") && status.ends_with("(Paused)") => Self::Paused,
+            "" if status.starts_with("Up ") => Self::Running,
+            "" if status.starts_with("Exited") => Self::Exited,
+            "" if status.starts_with("Restarting") => Self::Restarting,
+            "" if status.starts_with("Created") => Self::Created,
+            "" if status.starts_with("Removal") => Self::Removing,
+            "" if status.starts_with("Dead") => Self::Dead,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// What `nvidia-smi` said, on a Host that has it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum GpuReport {
+    NotSampled,
+    Listed {
+        gpus: Vec<Gpu>,
+    },
+    /// It failed: no driver loaded, or no GPU.
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gpu {
+    pub index: u32,
+    pub name: String,
+    /// `None` where the card or the driver does not report it.
+    pub utilization_percent: Option<f64>,
+    pub memory: Option<Usage>,
+    pub temperature_celsius: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -247,7 +354,12 @@ async fn stream_samples(
     loop {
         let started = Instant::now();
         let request = sections.borrow_and_update().request();
-        let frame = timeout(SAMPLE_TIMEOUT, next_frame(channel, &request, &mut buffer))
+        let limit = if request.contains("containers") || request.contains("gpus") {
+            SECTIONS_SAMPLE_TIMEOUT
+        } else {
+            SAMPLE_TIMEOUT
+        };
+        let frame = timeout(limit, next_frame(channel, &request, &mut buffer))
             .await
             .map_err(|_| ())??;
         match frame {
@@ -258,7 +370,9 @@ async fn stream_samples(
             Frame::Unsupported => return Err(()),
             Frame::Snapshot(sample) => {
                 let snapshot = sample.snapshot(previous.as_ref());
-                if !emit(ResourceEvent::Snapshot { snapshot }) {
+                if !emit(ResourceEvent::Snapshot {
+                    snapshot: Box::new(snapshot),
+                }) {
                     return Ok(());
                 }
                 previous = Some(*sample);
@@ -358,6 +472,8 @@ struct Sample {
     disks: Vec<DiskUsage>,
     network: BTreeMap<String, (u64, u64)>,
     processes: Option<BTreeMap<u32, ProcessSample>>,
+    containers: Option<ContainerReport>,
+    gpus: Option<GpuReport>,
     uptime_seconds: f64,
     /// Seconds on a clock that only moves forward, for rates; the uptime
     /// where the Host reports no finer clock.
@@ -426,6 +542,8 @@ impl Sample {
             network,
             uptime_seconds: self.uptime_seconds,
             processes,
+            containers: self.containers.clone(),
+            gpus: self.gpus.clone(),
         }
     }
 }
@@ -462,7 +580,24 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
     let mut disks = Vec::new();
     let mut mount_points = HashSet::new();
     let mut processes: Option<BTreeMap<u32, ProcessSample>> = None;
+    let (mut container_report, mut containers) = (None, Vec::new());
+    let (mut gpu_report, mut gpus) = (None, Vec::new());
     for line in body.split(|&byte| byte == b'\n') {
+        // Names come from the Host's tools and may be cut inside a character.
+        if let Some(fields) = line.strip_prefix(b"container ") {
+            if containers.len() >= MAX_CONTAINERS {
+                return None;
+            }
+            containers.push(container_line(&String::from_utf8_lossy(fields))?);
+            continue;
+        }
+        if let Some(fields) = line.strip_prefix(b"gpu ") {
+            if gpus.len() >= MAX_GPUS {
+                return None;
+            }
+            gpus.push(gpu_line(&String::from_utf8_lossy(fields))?);
+            continue;
+        }
         // A command line may be in any encoding, or cut inside a character.
         if let Some(fields) = line.strip_prefix(b"proc ") {
             let (pid, process) = process_line(&String::from_utf8_lossy(fields))?;
@@ -525,6 +660,8 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
                     return None;
                 }
             }
+            "containers" if container_report.is_none() => container_report = Some(fields),
+            "gpus" if gpu_report.is_none() => gpu_report = Some(fields),
             "disk" if disks.len() < MAX_MOUNTS => {
                 let mut fields = fields.splitn(3, ' ');
                 let total = fields.next()?.parse().ok()?;
@@ -544,6 +681,21 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
             _ => return None,
         }
     }
+    let containers = match (container_report, containers.is_empty()) {
+        (None, true) => None,
+        (Some("listed"), _) => Some(ContainerReport::Listed { containers }),
+        (Some("unsampled"), true) => Some(ContainerReport::NotSampled),
+        (Some("denied"), true) => Some(ContainerReport::Denied),
+        (Some("unavailable"), true) => Some(ContainerReport::Unavailable),
+        _ => return None,
+    };
+    let gpus = match (gpu_report, gpus.is_empty()) {
+        (None, true) => None,
+        (Some("listed"), _) => Some(GpuReport::Listed { gpus }),
+        (Some("unsampled"), true) => Some(GpuReport::NotSampled),
+        (Some("unavailable"), true) => Some(GpuReport::Unavailable),
+        _ => return None,
+    };
     let uptime_seconds = uptime?;
     Some(Frame::Snapshot(Box::new(Sample {
         cpu: cpu?,
@@ -554,6 +706,8 @@ fn parse_frame(frame: &[u8]) -> Option<Frame> {
         disks,
         network,
         processes,
+        containers,
+        gpus,
         uptime_seconds,
         clock: clock.unwrap_or(uptime_seconds),
     })))
@@ -584,6 +738,70 @@ fn process_line(fields: &str) -> Option<(u32, ProcessSample)> {
             command,
         },
     ))
+}
+
+/// `<id>\t<name>\t<image>\t<state>\t<status>\t<ports>`; the state may be
+/// empty and the ports too.
+fn container_line(fields: &str) -> Option<Container> {
+    let fields: Vec<&str> = fields.split('\t').collect();
+    let &[id, name, image, state, status, ports] = fields.as_slice() else {
+        return None;
+    };
+    let field = |value: &str| {
+        (value.len() <= 1024 && !value.chars().any(char::is_control)).then(|| value.to_owned())
+    };
+    if id.len() > 64
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        || id.is_empty()
+    {
+        return None;
+    }
+    if name.is_empty() || image.is_empty() {
+        return None;
+    }
+    Some(Container {
+        id: id.into(),
+        name: field(name)?,
+        image: field(image)?,
+        state: ContainerState::read(state, status),
+        status: field(status)?,
+        ports: field(ports)?,
+    })
+}
+
+/// `<index>\t<name>\t<use %>\t<used MiB>\t<total MiB>\t<°C>`, where a value
+/// the card does not report is a word such as `[N/A]`, or empty.
+fn gpu_line(fields: &str) -> Option<Gpu> {
+    let fields: Vec<&str> = fields.split('\t').collect();
+    let &[index, name, utilization, used, total, temperature] = fields.as_slice() else {
+        return None;
+    };
+    let index = index.parse().ok()?;
+    if !valid_label(name, 1024) {
+        return None;
+    }
+    let reading = |value: &str| {
+        value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|&value| valid_decimal(value))
+    };
+    let mebibytes = |value: &str| value.trim().parse::<u64>().ok()?.checked_mul(1024 * 1024);
+    let memory = match (mebibytes(used), mebibytes(total)) {
+        (Some(used), Some(total)) if used > total => return None,
+        (Some(used), Some(total)) => Some(Usage { used, total }),
+        _ => None,
+    };
+    Some(Gpu {
+        index,
+        name: name.into(),
+        utilization_percent: reading(utilization).filter(|percent| *percent <= 100.0),
+        memory,
+        temperature_celsius: reading(temperature),
+    })
 }
 
 fn numbers<T: str::FromStr + Default + Copy, const N: usize>(fields: &str) -> Option<[T; N]> {

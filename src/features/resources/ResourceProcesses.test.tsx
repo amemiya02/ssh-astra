@@ -23,7 +23,7 @@ afterEach(() => {
 
 const base: ResourceSnapshot = {
   cpuPercent: 10, cores: 2, load: [0, 0, 0], memory: { used: 1, total: 2 }, swap: { used: 0, total: 0 },
-  disks: [], network: [], uptimeSeconds: 60, processes: null,
+  disks: [], network: [], uptimeSeconds: 60, processes: null, containers: null, gpus: null,
 };
 const processes: ProcessUsage[] = [
   { pid: 1, user: "root", cpuPercent: 0, memory: 9 * 1024, command: "/sbin/init" },

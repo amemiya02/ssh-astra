@@ -18,6 +18,44 @@ export interface ResourceSnapshot {
   uptimeSeconds: number;
   /** Every process listed, while the processes section is asked for and `ps` works. */
   processes: ProcessUsage[] | null;
+  /** Null when the Host has no `docker` command. */
+  containers: ContainerReport | null;
+  /** Null when the Host has no `nvidia-smi` command. */
+  gpus: GpuReport | null;
+}
+
+/**
+ * `notSampled` while the section is not asked for; `denied` when the daemon
+ * refuses the login user; `unavailable` when it is not running or too slow.
+ */
+export type ContainerReport =
+  | { state: "listed"; containers: Container[] }
+  | { state: "notSampled" | "denied" | "unavailable" };
+
+export type ContainerState =
+  "created" | "running" | "paused" | "restarting" | "removing" | "exited" | "dead" | "unknown";
+
+export interface Container {
+  id: string;
+  name: string;
+  image: string;
+  state: ContainerState;
+  /** Docker's own words, e.g. "Up 3 hours (healthy)". */
+  status: string;
+  /** Published ports as Docker lists them; may be empty. */
+  ports: string;
+}
+
+/** `unavailable` when nvidia-smi fails (no driver, no GPU). */
+export type GpuReport = { state: "listed"; gpus: Gpu[] } | { state: "notSampled" | "unavailable" };
+
+export interface Gpu {
+  index: number;
+  name: string;
+  /** Null where the card or driver does not report it. */
+  utilizationPercent: number | null;
+  memory: ResourceUsage | null;
+  temperatureCelsius: number | null;
 }
 
 export interface ProcessUsage {
@@ -31,7 +69,7 @@ export interface ProcessUsage {
 }
 
 /** Optional parts of a sample, read only while the panel shows them. */
-export type ResourceSection = "processes";
+export type ResourceSection = "processes" | "containers" | "gpus";
 
 export type ProcessSignal = "term" | "int" | "hup" | "kill" | "stop" | "cont";
 

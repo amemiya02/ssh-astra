@@ -8,6 +8,8 @@ import { getSetting, useSetting, watchSetting } from "@/lib/storage";
 import { resourceIntervals, resourceSetting, withSection } from "./resource-settings";
 import { recordResourceSample, resizeResourceHistory, type ResourceHistories, type ResourceTrendSample } from "./resource-history";
 import { sampleResources, type ResourceStatus } from "./resource-retry";
+import { ResourceContainers } from "./ResourceContainers";
+import { ResourceGpus } from "./ResourceGpus";
 import { ResourceProcesses } from "./ResourceProcesses";
 import { ResourceTrends } from "./ResourceTrends";
 
@@ -92,6 +94,14 @@ export function ResourcePanel({ terminalId, generation, histories }: {
           <ResourceProcesses terminalId={terminalId} expanded={expanded.includes("processes")}
             onExpandedChange={(shown) => setSettings({ ...settings, expanded: withSection(expanded, "processes", shown) })}
             processes={event.snapshot.processes} missing={missingLists} />
+          {event.snapshot.containers && (
+            <ResourceContainers report={event.snapshot.containers} expanded={expanded.includes("containers")}
+              onExpandedChange={(shown) => setSettings({ ...settings, expanded: withSection(expanded, "containers", shown) })} />
+          )}
+          {event.snapshot.gpus && (
+            <ResourceGpus report={event.snapshot.gpus} expanded={expanded.includes("gpus")}
+              onExpandedChange={(shown) => setSettings({ ...settings, expanded: withSection(expanded, "gpus", shown) })} />
+          )}
         </>
       ) : (
         <div className="text-muted-foreground space-y-3 p-4 text-sm" role="status">

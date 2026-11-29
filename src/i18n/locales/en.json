@@ -914,6 +914,29 @@
         "cont": "CONT – resume",
         "kill": "KILL – end at once"
       }
+    },
+    "containers": {
+      "title": "Containers",
+      "name": "Name",
+      "image": "Image",
+      "status": "Status",
+      "count_one": "{{count}} container",
+      "count_other": "{{count}} containers",
+      "empty": "No containers.",
+      "notSampled": "Listing containers…",
+      "denied": "Docker refused access. Add your user to the docker group to see containers.",
+      "unavailable": "Docker is not running or did not answer."
+    },
+    "gpus": {
+      "title": "GPUs",
+      "name": "GPU {{index}} · {{name}}",
+      "utilization": "Use",
+      "memory": "Memory",
+      "temperature": "Temperature",
+      "celsius": "{{value}} °C",
+      "empty": "No GPUs.",
+      "notSampled": "Reading GPUs…",
+      "unavailable": "nvidia-smi could not read the GPUs (no driver loaded, or no GPU)."
     }
   },
   "files": {

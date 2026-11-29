@@ -202,6 +202,14 @@ while IFS= read -r sections; do
             ;;
     esac
     case " $sections " in *" processes "*) sample_processes ;; esac
+    case " $sections " in
+        *" containers "*) report_containers sample ;;
+        *) report_containers ;;
+    esac
+    case " $sections " in
+        *" gpus "*) report_gpus sample ;;
+        *) report_gpus ;;
+    esac
     sample_disks
     printf 'end\n'
 done
