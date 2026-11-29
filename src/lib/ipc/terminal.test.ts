@@ -31,6 +31,10 @@ describe("decodeTerminalMessage for a remote Terminal's directory", () => {
 });
 
 describe("decodeTerminalMessage for a remote Terminal's Connection", () => {
+  it("reads its health", () => {
+    expect(decodeTerminalMessage({ health: "unresponsive" })).toEqual({ type: "health", health: "unresponsive" });
+  });
+
   it("reads reconnect progress", () => {
     expect(decodeTerminalMessage({ connection: { state: "reconnecting", attempt: 2, attempts: 3 } })).toEqual({
       type: "connection",

@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
+import { connectionHealths } from "@/features/connect/connection-health";
 import { TabStrip, type TabDragOut } from "./TabStrip";
 import { WorkspaceDragContext } from "./WorkspaceDragContext";
 import { createTabActivity } from "./tab-activity";
@@ -196,5 +197,26 @@ describe("TabStrip: tmux view", () => {
     // The close goes to tmux (`tmuxRequestFor`); the tab goes once tmux closes the window.
     expect(actions).toEqual([{ type: "close", id: tmuxTabId("g", 2) }]);
     expect(tab(tmuxTabId("g", 2))).toBeTruthy();
+  });
+});
+
+describe("TabStrip: Connection health", () => {
+  const host = { id: "web", name: "web", address: "10.0.0.5", port: 22, user: "deploy", auth: { type: "password" as const }, jumpHost: null, groupId: null, forwards: [] };
+  const connected = tabsReducer(twoTabs, { type: "open", tabId: "web-tab", pane: { ...newPane({ kind: "remote-terminal", host }, "web-pane"), status: "connected" } });
+  afterEach(() => connectionHealths.clear("web-pane"));
+
+  it("names and colours a connected tab's slow or unresponsive Connection", () => {
+    const { tab } = render(connected);
+    const dot = () => tab("web-tab").querySelector("[data-status]")!;
+    expect(tab("web-tab").getAttribute("aria-label")).toBe("web (Connected)");
+    expect(dot().className).toContain("bg-success");
+
+    act(() => connectionHealths.report("web-pane", "web", "slow"));
+    expect(tab("web-tab").getAttribute("aria-label")).toBe("web (Connected, Slow connection)");
+    expect(dot().className).toContain("bg-warning");
+
+    act(() => connectionHealths.report("web-pane", "web", "unresponsive"));
+    expect(tab("web-tab").getAttribute("aria-label")).toBe("web (Connected, Not responding)");
+    expect(dot().className).toContain("bg-destructive");
   });
 });
