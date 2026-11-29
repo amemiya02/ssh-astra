@@ -2,34 +2,46 @@ import { Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { currentPlatform } from "@/features/workspace/shortcuts";
+import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import type { AltKey, TerminalDelete } from "@/lib/ipc/hosts";
-import { maxEnvironmentVariables, terminalDirectoryModes, type HostFormError, type HostFormValues, type TerminalDirectoryMode } from "./hostForm";
+import { useSetting } from "@/lib/storage";
+import {
+  maxEnvironmentVariables, maxIdleKeepaliveSeconds, minIdleKeepaliveSeconds, terminalDirectoryModes,
+  type HostFormError, type HostFormValues, type TerminalDirectoryMode,
+} from "./hostForm";
 
-type TerminalOptionValues = Pick<HostFormValues, "terminalDirectoryMode" | "terminalDirectory" | "terminalType" | "environment" | "terminalDelete" | "altKey">;
+type TerminalOptionValues = Pick<
+  HostFormValues,
+  "terminalDirectoryMode" | "terminalDirectory" | "terminalType" | "environment" | "terminalDelete" | "altKey" | "idleKeepalive" | "idleKeepaliveSeconds"
+>;
+type CheckedField = "terminalDirectory" | "terminalType" | "environment" | "idleKeepaliveSeconds";
 
 interface TerminalOptionsFieldsProps {
   values: TerminalOptionValues;
-  errors: Partial<Record<"terminalDirectory" | "terminalType" | "environment", HostFormError>>;
+  errors: Partial<Record<CheckedField, HostFormError>>;
   onChange: (change: Partial<TerminalOptionValues>) => void;
 }
 
 const inputProps = { autoCapitalize: "off", autoCorrect: "off", spellCheck: false } as const;
 
-/** The Host editor's Terminal options: start directory, `TERM`, environment variables, Delete and Alt keys. */
+/** The Host editor's Terminal options: start directory, `TERM`, environment variables, Delete and Alt keys, idle keepalive. */
 export function TerminalOptionsFields({ values, errors, onChange }: TerminalOptionsFieldsProps) {
   const { t } = useTranslation();
+  // Idle keepalive needs Shell integration to know the shell waits at an empty prompt.
+  const [{ shellIntegration }] = useSetting(terminalSetting);
   const rows = values.environment.length > 0 ? values.environment : [{ name: "", value: "" }];
   const updateRow = (index: number, change: Partial<{ name: string; value: string }>) =>
     onChange({ environment: rows.map((row, i) => (i === index ? { ...row, ...change } : row)) });
-  const error = (field: "terminalDirectory" | "terminalType" | "environment", hint: string) => ({
+  const error = (field: CheckedField, hint: string) => ({
     "aria-invalid": errors[field] ? true : undefined,
     "aria-describedby": errors[field] ? `${hint} host-form-${field}-error` : hint,
   });
-  const errorText = (field: "terminalDirectory" | "terminalType" | "environment") => errors[field] && (
+  const errorText = (field: CheckedField) => errors[field] && (
     <p id={`host-form-${field}-error`} className="text-destructive text-xs">{t(`hosts.errors.${errors[field]}`)}</p>
   );
 
@@ -163,6 +175,41 @@ export function TerminalOptionsFields({ values, errors, onChange }: TerminalOpti
             </Select>
           </div>
         )}
+      </div>
+      <div className="flex items-start gap-2">
+        <Checkbox
+          id="host-form-idle-keepalive"
+          checked={values.idleKeepalive}
+          disabled={!shellIntegration && !values.idleKeepalive}
+          aria-describedby={shellIntegration ? "host-form-idle-keepalive-hint" : "host-form-idle-keepalive-hint host-form-idle-keepalive-unavailable"}
+          onCheckedChange={(checked) => onChange({ idleKeepalive: checked === true })}
+        />
+        <div className="grid min-w-0 flex-1 gap-1.5">
+          <Label htmlFor="host-form-idle-keepalive" className="text-xs">{t("hosts.fields.idleKeepalive")}</Label>
+          {values.idleKeepalive && (
+            <div className="flex items-center gap-1.5">
+              <Label htmlFor="host-form-idle-keepalive-seconds" className="text-muted-foreground text-xs">
+                {t("hosts.idleKeepalive.after")}
+              </Label>
+              <Input
+                id="host-form-idle-keepalive-seconds"
+                className="h-7 w-20"
+                inputMode="numeric"
+                value={values.idleKeepaliveSeconds}
+                {...error("idleKeepaliveSeconds", "host-form-idle-keepalive-hint")}
+                onChange={(event) => onChange({ idleKeepaliveSeconds: event.target.value })}
+              />
+              <span className="text-muted-foreground text-xs">{t("hosts.idleKeepalive.seconds")}</span>
+            </div>
+          )}
+          <p id="host-form-idle-keepalive-hint" className="text-muted-foreground text-xs">{t("hosts.idleKeepaliveHint", { min: minIdleKeepaliveSeconds, max: maxIdleKeepaliveSeconds })}</p>
+          {!shellIntegration && (
+            <p id="host-form-idle-keepalive-unavailable" className="text-muted-foreground text-xs">
+              {t("hosts.idleKeepalive.shellIntegrationOff")}
+            </p>
+          )}
+          {errorText("idleKeepaliveSeconds")}
+        </div>
       </div>
     </>
   );

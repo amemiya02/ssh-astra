@@ -1,7 +1,7 @@
 //! A Host's own Terminal options (version 31): where a new shell starts, its
 //! `TERM`, the environment variables sent with it, what the Delete key sends
-//! and how the Alt key behaves. Absent values keep the app's behaviour from
-//! before they existed.
+//! and how the Alt key behaves; version 32 adds idle keepalive. Absent values
+//! keep the app's behaviour from before they existed.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +15,9 @@ const MAX_VALUE_LENGTH: usize = 4096;
 const MAX_TERMINAL_TYPE_LENGTH: usize = 64;
 /// A start directory longer than this would not fit the typed line.
 const MAX_DIRECTORY_LENGTH: usize = 1024;
+/// The shortest and longest idle keepalive interval, in seconds.
+pub const MIN_IDLE_KEEPALIVE_SECONDS: u32 = 10;
+pub const MAX_IDLE_KEEPALIVE_SECONDS: u32 = 3600;
 
 /// The Terminal options a Host sets for itself. Flattened into the Host,
 /// so each is a Host field of its own in the file.
@@ -38,6 +41,12 @@ pub struct HostTerminalOptions {
     /// Terminal setting. Read by the UI only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt_key: Option<AltKey>,
+    /// Idle keepalive (`terminal::IdleKeepalive`): an invisible empty line
+    /// typed at an idle empty prompt after this many quiet seconds, so the
+    /// shell's own idle timeout does not end it; absent is off. Needs
+    /// Shell integration. Added in version 32.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_keepalive_seconds: Option<u32>,
 }
 
 /// Where a Terminal's shell starts.
@@ -120,6 +129,12 @@ impl HostTerminalOptions {
             environment,
             terminal_delete: self.terminal_delete,
             alt_key: self.alt_key,
+            idle_keepalive_seconds: match self.idle_keepalive_seconds {
+                Some(seconds) if !valid_keepalive(seconds) => {
+                    return Err(HostStoreError::Invalid("idleKeepaliveSeconds"))
+                }
+                seconds => seconds,
+            },
         })
     }
 
@@ -143,6 +158,12 @@ impl HostTerminalOptions {
                 && seen.insert(variable.name.clone())
         });
         self.environment.truncate(MAX_ENVIRONMENT_VARIABLES);
+        if self
+            .idle_keepalive_seconds
+            .is_some_and(|seconds| !valid_keepalive(seconds))
+        {
+            self.idle_keepalive_seconds = None;
+        }
     }
 
     /// The directory a new shell starts in, given the Host's File panel
@@ -157,6 +178,10 @@ impl HostTerminalOptions {
                 .map(str::to_owned),
         }
     }
+}
+
+fn valid_keepalive(seconds: u32) -> bool {
+    (MIN_IDLE_KEEPALIVE_SECONDS..=MAX_IDLE_KEEPALIVE_SECONDS).contains(&seconds)
 }
 
 fn valid_directory(path: &str) -> bool {
@@ -218,6 +243,7 @@ mod tests {
             environment: vec![variable(" LANG ", " C.UTF-8")],
             terminal_delete: Some(TerminalDelete::Del),
             alt_key: Some(AltKey::Meta),
+            idle_keepalive_seconds: Some(240),
         }
         .normalize()
         .unwrap();
@@ -228,6 +254,7 @@ mod tests {
             })
         );
         assert_eq!(options.terminal_type.as_deref(), Some("vt100"));
+        assert_eq!(options.idle_keepalive_seconds, Some(240));
         // A value's spaces may matter.
         assert_eq!(options.environment, [variable("LANG", " C.UTF-8")]);
     }
@@ -268,6 +295,13 @@ mod tests {
             };
             assert_eq!(refused(options), "environment");
         }
+        for seconds in [0, 9, 3601] {
+            let options = HostTerminalOptions {
+                idle_keepalive_seconds: Some(seconds),
+                ..HostTerminalOptions::default()
+            };
+            assert_eq!(refused(options), "idleKeepaliveSeconds", "{seconds}");
+        }
     }
 
     #[test]
@@ -302,6 +336,7 @@ mod tests {
             environment: vec![variable("LANG", "C")],
             terminal_delete: Some(TerminalDelete::Del),
             alt_key: Some(AltKey::Characters),
+            idle_keepalive_seconds: Some(60),
         };
         assert_eq!(
             serde_json::to_value(&options).unwrap(),
@@ -311,6 +346,7 @@ mod tests {
                 "environment": [{ "name": "LANG", "value": "C" }],
                 "terminalDelete": "del",
                 "altKey": "characters",
+                "idleKeepaliveSeconds": 60,
             })
         );
         assert_eq!(
@@ -329,6 +365,7 @@ mod tests {
                 variable("no-good", "2"),
                 variable("OK", "3"),
             ],
+            idle_keepalive_seconds: Some(1),
             ..HostTerminalOptions::default()
         };
         options.retain_valid();

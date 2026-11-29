@@ -5,6 +5,7 @@
 mod command_history;
 mod encoding;
 mod flow;
+mod idle_keepalive;
 mod in_terminal_transfer;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod local_cwd;
@@ -27,6 +28,7 @@ pub use command_history::{CommandHistory, HistoryEntry};
 pub(crate) use encoding::OutputDecoder;
 pub use encoding::{TerminalBackspace, TerminalCharset, TerminalDelete};
 pub use flow::OutputFlow;
+pub use idle_keepalive::{IdleKeepalive, KeepaliveHold};
 pub use in_terminal_transfer::{
     DownloadAnswer, InTerminalTransfer, InTerminalTransferSettings, LocalEnd, TransferFailure,
     TransferText,
@@ -304,6 +306,11 @@ pub trait Terminal: Send {
     /// Broadcast types into this Terminal (`true`) or no longer does: no
     /// In-terminal transfer starts while it does.
     fn set_broadcasting(&mut self, _on: bool) -> Result<()> {
+        Ok(())
+    }
+    /// Browse mode is on in the Terminal's view (`true`) or off: no idle
+    /// keepalive is typed while it is on.
+    fn set_browsing(&mut self, _on: bool) -> Result<()> {
         Ok(())
     }
     /// Uploads dropped `paths` with an In-terminal transfer: types the

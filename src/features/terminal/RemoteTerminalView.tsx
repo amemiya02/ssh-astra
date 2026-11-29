@@ -463,6 +463,7 @@ export function RemoteTerminalView({
             colorScheme={host.terminalScheme}
             backspace={host.terminalBackspace}
             altKey={host.altKey}
+            idleKeepalive={host.idleKeepaliveSeconds !== undefined}
             historyHostId={temporary ? undefined : host.id}
             typeRef={typeRef}
             uploadRef={uploadRef}

@@ -55,6 +55,9 @@ export interface HostFormValues {
   terminalDelete: TerminalDelete;
   /** `setting` follows the `optionAsMeta` Terminal setting. */
   altKey: AltKey | "setting";
+  /** Idle keepalive on, every `idleKeepaliveSeconds` quiet seconds (checked only while on). */
+  idleKeepalive: boolean;
+  idleKeepaliveSeconds: string;
 }
 
 export const terminalDirectoryModes = ["home", "filePanel", "path"] as const;
@@ -65,10 +68,10 @@ type HostInputField = Exclude<
   keyof HostFormValues,
   "jumpHost" | "authType" | "identitiesOnly" | "forwardAgent" | "allowLegacyAlgorithms" | "terminalScheme" | "defaultDirectory" |
   "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "elevatedFiles" | "agentAccess" | "inTerminalDownloads" | "notes" |
-  "terminalDirectoryMode" | "terminalDelete" | "altKey"
+  "terminalDirectoryMode" | "terminalDelete" | "altKey" | "idleKeepalive"
 >;
 /** Error codes; the UI maps them to copy under `hosts.errors.*`. */
-export type HostFormError = "required" | "port" | "keepaliveSeconds" | "loginDelay" | "terminalDirectory" | "terminalType" | "environment";
+export type HostFormError = "required" | "port" | "keepaliveSeconds" | "loginDelay" | "terminalDirectory" | "terminalType" | "environment" | "idleKeepaliveSeconds";
 export type HostFormField = HostInputField | ProxyField;
 type HostFormErrors = Partial<Record<HostInputField, HostFormError> & Record<ProxyField, ProxyField>>;
 
@@ -103,7 +106,13 @@ export const emptyHostForm: HostFormValues = {
   environment: [],
   terminalDelete: "vt220",
   altKey: "setting",
+  idleKeepalive: false,
+  idleKeepaliveSeconds: "300",
 };
+
+/** The idle keepalive interval's bounds, in seconds (`MIN_IDLE_KEEPALIVE_SECONDS` / `MAX_IDLE_KEEPALIVE_SECONDS`). */
+export const minIdleKeepaliveSeconds = 10;
+export const maxIdleKeepaliveSeconds = 3600;
 
 /** The most environment variables a Host sends (`MAX_ENVIRONMENT_VARIABLES`). */
 export const maxEnvironmentVariables = 32;
@@ -203,6 +212,8 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
     environment: (host.environment ?? []).map((variable) => ({ ...variable })),
     terminalDelete: host.terminalDelete ?? emptyHostForm.terminalDelete,
     altKey: host.altKey ?? emptyHostForm.altKey,
+    idleKeepalive: host.idleKeepaliveSeconds !== undefined,
+    idleKeepaliveSeconds: host.idleKeepaliveSeconds !== undefined ? String(host.idleKeepaliveSeconds) : emptyHostForm.idleKeepaliveSeconds,
   };
   if (host.proxy && !inherits("proxy")) form.proxy = proxyFormFrom(host.proxy);
   if (!inherits("terminalScheme") && isTerminalColorScheme(host.terminalScheme, importedSchemes)) {
@@ -248,6 +259,12 @@ export function parseHostForm(
   if (terminalType && !terminalTypePattern.test(terminalType)) errors.terminalType = "terminalType";
   const environment = parseEnvironment(values.environment);
   if (!environment) errors.environment = "environment";
+  const idleKeepaliveText = values.idleKeepaliveSeconds.trim();
+  const idleKeepaliveSeconds = Number(idleKeepaliveText);
+  if (values.idleKeepalive && (!/^\d+$/.test(idleKeepaliveText)
+    || idleKeepaliveSeconds < minIdleKeepaliveSeconds || idleKeepaliveSeconds > maxIdleKeepaliveSeconds)) {
+    errors.idleKeepaliveSeconds = "idleKeepaliveSeconds";
+  }
 
   const proxy = parseProxyForm(purpose === "test" && values.jumpHost ? undefined : values.proxy);
   if (!proxy.ok) return { ok: false, errors: { ...errors, ...proxy.errors } };
@@ -284,6 +301,7 @@ export function parseHostForm(
   if (environment && environment.length > 0) draft.environment = environment;
   if (values.terminalDelete !== emptyHostForm.terminalDelete) draft.terminalDelete = values.terminalDelete;
   if (values.altKey !== "setting") draft.altKey = values.altKey;
+  if (values.idleKeepalive) draft.idleKeepaliveSeconds = idleKeepaliveSeconds;
   return { ok: true, draft };
 }
 

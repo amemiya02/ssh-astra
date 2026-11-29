@@ -102,6 +102,8 @@ describe("hostFormFrom", () => {
       environment: [],
       terminalDelete: "vt220",
       altKey: "setting",
+      idleKeepalive: false,
+      idleKeepaliveSeconds: "300",
     });
     expect(parseHostForm(form)).toEqual({ ok: true, draft: { ...host, id: undefined, groupId: undefined, forwards: undefined, identitiesOnly: false, forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false } });
     const revoked = parseHostForm({ ...form, agentAccess: "off" });
@@ -191,10 +193,25 @@ describe("hostFormFrom", () => {
     [{ environment: [{ name: "1A", value: "x" }] }, "environment"],
     [{ environment: [{ name: "A", value: "1" }, { name: "A", value: "2" }] }, "environment"],
     [{ environment: [{ name: "", value: "orphan" }] }, "environment"],
+    [{ idleKeepalive: true, idleKeepaliveSeconds: "9" }, "idleKeepaliveSeconds"],
+    [{ idleKeepalive: true, idleKeepaliveSeconds: "3601" }, "idleKeepaliveSeconds"],
+    [{ idleKeepalive: true, idleKeepaliveSeconds: "1.5" }, "idleKeepaliveSeconds"],
   ])("refuses Terminal options a shell cannot use: %o", (change, field) => {
     const result = parseHostForm({ ...valid, ...change });
     expect(result.ok).toBe(false);
     expect(!result.ok && Object.keys(result.errors)).toEqual([field]);
+  });
+
+  it("round-trips idle keepalive and leaves it out when off", () => {
+    const host = { id: "6", name: "db", address: "db.local", port: 22, user: "ops", auth: { type: "auto" as const }, idleKeepaliveSeconds: 120, jumpHost: null, groupId: null, forwards: [] };
+    const form = hostFormFrom(host);
+    expect(form).toMatchObject({ idleKeepalive: true, idleKeepaliveSeconds: "120" });
+    const saved = parseHostForm({ ...form, idleKeepaliveSeconds: " 240 " });
+    expect(saved.ok && saved.draft.idleKeepaliveSeconds).toBe(240);
+    // Off keeps no interval, and an interval typed while off is not checked.
+    const off = parseHostForm({ ...form, idleKeepalive: false, idleKeepaliveSeconds: "x" });
+    expect(off.ok && "idleKeepaliveSeconds" in off.draft).toBe(false);
+    expect(hostFormFrom({ ...host, idleKeepaliveSeconds: undefined })).toMatchObject({ idleKeepalive: false, idleKeepaliveSeconds: "300" });
   });
 
   it("round-trips Elevated file access and leaves it out when off", () => {

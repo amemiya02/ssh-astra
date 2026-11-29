@@ -370,6 +370,17 @@ pub struct ShellOutput {
     /// The syntax of the shell the hook runs in, from its last ready or
     /// prompt marker.
     syntax: ShellSyntax,
+    /// Hiding the reply to an idle keepalive's empty line
+    /// ([`Self::hide_keepalive`]).
+    keepalive: Option<KeepaliveReply>,
+}
+
+/// The output an idle keepalive's empty line brought so far.
+#[derive(Debug, Default)]
+struct KeepaliveReply {
+    held: Vec<u8>,
+    /// The hook's prompt marker came: its `input` marker ends the reply.
+    prompt: bool,
 }
 
 /// What to show of a chunk of output, and the shell events it reported.
@@ -421,6 +432,27 @@ impl ShellOutput {
 
     pub fn is_hiding(&self) -> bool {
         self.held.is_some()
+    }
+
+    /// Hides the shell's reply to an empty line typed at its idle prompt
+    /// (idle keepalive): the newline and the repeated prompt, up to and
+    /// including its `input` marker, with no events. The screen keeps the
+    /// prompt it shows, where the cursor already is. A command starting
+    /// instead shows everything; so does [`Self::end_keepalive`].
+    pub fn hide_keepalive(&mut self) {
+        self.keepalive = Some(KeepaliveReply::default());
+    }
+
+    pub fn is_keepalive_hiding(&self) -> bool {
+        self.keepalive.is_some()
+    }
+
+    /// Stops hiding a keepalive's reply that never ended (the shell printed
+    /// no prompt) and returns what was held back, check values masked.
+    pub fn end_keepalive(&mut self) -> Vec<u8> {
+        let mut held = self.keepalive.take().unwrap_or_default().held;
+        mask_check(&mut held, self.check.as_ref());
+        held
     }
 
     /// Whether the start of a possible marker waits for its end.
@@ -479,6 +511,9 @@ impl ShellOutput {
         let mut ready_at = None;
         let mut ready_start = None;
         let awaiting_ready = self.held.is_some() || self.expecting;
+        // Where the keepalive reply ended in `out`, or that a command started.
+        let mut keepalive_end = None;
+        let mut keepalive_broken: Option<Vec<u8>> = None;
         let Self {
             parser,
             charset,
@@ -487,10 +522,32 @@ impl ShellOutput {
             expecting,
             check,
             syntax,
+            keepalive,
             ..
         } = self;
         parser.scan(bytes, |end, len, payload| {
             let at = offset + end;
+            if let Some(reply) = keepalive.as_mut() {
+                match keepalive_marker(payload, check.as_ref()) {
+                    KeepaliveMarker::Prompt => {
+                        reply.prompt = true;
+                        return;
+                    }
+                    KeepaliveMarker::Input if reply.prompt => {
+                        out.extend_from_slice(&input[copied..at]);
+                        copied = at;
+                        keepalive_end = Some(out.len());
+                        *keepalive = None;
+                        return;
+                    }
+                    // Something ran after all: everything is shown.
+                    KeepaliveMarker::Start => {
+                        keepalive_broken = keepalive.take().map(|reply| reply.held);
+                    }
+                    // Hidden with the rest of the reply.
+                    KeepaliveMarker::Input | KeepaliveMarker::Other => return,
+                }
+            }
             if awaiting_ready && ready_at.is_none() {
                 let status = match payload {
                     READY | READY_FISH => ShellIntegrationStatus::Available,
@@ -545,6 +602,15 @@ impl ShellOutput {
             .unwrap_or(input.len());
         out.extend_from_slice(&input[copied..hold]);
         self.carry = input[hold..].to_vec();
+        if let Some(reply) = &mut self.keepalive {
+            reply.held.append(&mut out);
+        } else if let Some(end) = keepalive_end {
+            out.drain(..end);
+        } else if let Some(mut held) = keepalive_broken {
+            held.append(&mut out);
+            mask_check(&mut held, self.check.as_ref());
+            out = held;
+        }
         let output = match (&mut self.held, shown_from) {
             (None, _) => out,
             (Some(_), Some(from)) => {
@@ -561,6 +627,38 @@ impl ShellOutput {
             events,
             ready_at: ready_start,
         }
+    }
+}
+
+/// A marker that matters while a keepalive's reply is hidden.
+enum KeepaliveMarker {
+    /// The hook's prompt marker (with the check value, when it is known).
+    Prompt,
+    /// The `input` marker after the prompt.
+    Input,
+    /// A command start: the line was not empty after all.
+    Start,
+    Other,
+}
+
+fn keepalive_marker(payload: &[u8], check: Option<&MarkerCheck>) -> KeepaliveMarker {
+    let Some(marker) = payload.strip_prefix(b"6973;") else {
+        return KeepaliveMarker::Other;
+    };
+    if marker == b"input" {
+        return KeepaliveMarker::Input;
+    }
+    if marker.starts_with(b"start;") {
+        return KeepaliveMarker::Start;
+    }
+    let Some(fields) = marker.strip_prefix(b"prompt;") else {
+        return KeepaliveMarker::Other;
+    };
+    let given = fields.strip_suffix(b";fish").unwrap_or(fields);
+    if check.is_none_or(|check| given == check.as_str().as_bytes()) {
+        KeepaliveMarker::Prompt
+    } else {
+        KeepaliveMarker::Other
     }
 }
 

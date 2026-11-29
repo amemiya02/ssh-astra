@@ -60,11 +60,11 @@ use crate::hosts::Host;
 use crate::terminal::tmux::client::{ResumeStart, TmuxClient};
 use crate::terminal::tmux::{PaneId, Piece, TmuxEvent, TmuxReply, TmuxSession, TmuxView};
 use crate::terminal::{
-    split_login_commands, ConnectionState, IdlePrompt, InTerminalTransfer, LoginCommand, LoginRun,
-    LoginShell, LoginStep, MarkerCheck, OutputBuffer, OutputDecoder, OutputFlow, Result,
-    ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, ShellScreen, ShellSyntax, Terminal,
-    TerminalBackspace, TerminalCharset, TerminalDelete, TerminalError, TerminalEvent, TerminalSize,
-    TransferFilter, TransferStep,
+    split_login_commands, ConnectionState, IdleKeepalive, IdlePrompt, InTerminalTransfer,
+    LoginCommand, LoginRun, LoginShell, LoginStep, MarkerCheck, OutputBuffer, OutputDecoder,
+    OutputFlow, Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, ShellScreen,
+    ShellSyntax, Terminal, TerminalBackspace, TerminalCharset, TerminalDelete, TerminalError,
+    TerminalEvent, TerminalSize, TransferFilter, TransferStep,
 };
 use sshastra_terminal_helper::protocol::Welcome;
 
@@ -189,6 +189,10 @@ pub struct RemoteTerminalOptions {
     /// it again, as after a dropped Connection. Not for a Durable Terminal
     /// attached to again, whose shell still runs tmux.
     pub tmux_session: Option<TmuxSession>,
+    /// Idle keepalive ([`IdleKeepalive`]): with Shell integration running,
+    /// an empty line typed (its reply hidden) at an idle empty prompt
+    /// after this long without activity. `None` is off.
+    pub idle_keepalive: Option<Duration>,
 }
 
 impl RemoteTerminalOptions {
@@ -203,6 +207,10 @@ impl RemoteTerminalOptions {
                 .start_directory(host.default_directory.as_deref()),
             shell: ShellSetup::for_host(host),
             delete: host.terminal.terminal_delete.unwrap_or_default(),
+            idle_keepalive: host
+                .terminal
+                .idle_keepalive_seconds
+                .map(|seconds| Duration::from_secs(seconds.into())),
             ..Self::default()
         }
     }
@@ -220,6 +228,8 @@ enum Command {
     },
     /// Broadcast types into this Terminal, or stopped.
     Broadcasting(bool),
+    /// Browse mode is on in this Terminal's view, or off.
+    Browsing(bool),
     /// A tmux command line for tmux view, with its newline, and who waits
     /// for its reply.
     Tmux(Vec<u8>, oneshot::Sender<TmuxReply>),
@@ -448,6 +458,10 @@ impl RemoteTerminal {
             tmux_ask_session: false,
             tmux_deadline: None,
             login_shell: None,
+            keepalive_interval: options.idle_keepalive.filter(|_| options.shell_integration),
+            keepalive: None,
+            broadcasting: false,
+            browsing: false,
         };
         match shell {
             Some(shell) => {
@@ -733,6 +747,10 @@ impl Terminal for RemoteTerminal {
 
     fn set_broadcasting(&mut self, on: bool) -> Result<()> {
         self.send(Command::Broadcasting(on))
+    }
+
+    fn set_browsing(&mut self, on: bool) -> Result<()> {
+        self.send(Command::Browsing(on))
     }
 
     fn tmux_command(&mut self, command: &str) -> Result<oneshot::Receiver<TmuxReply>> {
@@ -1232,7 +1250,19 @@ struct Runner {
     /// What the login shell probe found, kept for the shells after a
     /// reconnect; not kept when it found nothing usable.
     login_shell: Option<LoginShell>,
+    /// [`RemoteTerminalOptions::idle_keepalive`].
+    keepalive_interval: Option<Duration>,
+    /// The current shell's idle keepalive, with Shell integration on.
+    keepalive: Option<IdleKeepalive>,
+    /// Broadcast types into this Terminal: no keepalive meanwhile.
+    broadcasting: bool,
+    /// Browse mode is on in the view: no keepalive meanwhile.
+    browsing: bool,
 }
+
+/// How long the shell may take to answer an idle keepalive before what it
+/// printed is shown after all.
+const KEEPALIVE_REPLY_WAIT: Duration = Duration::from_secs(5);
 
 impl Runner {
     async fn run(mut self, mut shell: Shell, opening: Opening) {
@@ -1462,8 +1492,25 @@ impl Runner {
             }
         }
         let mut echo = EchoWait::default();
+        // A Durable Terminal attached to again is idle as it was.
+        if fresh || self.keepalive.is_none() {
+            self.keepalive = self
+                .keepalive_interval
+                .map(|interval| IdleKeepalive::new(interval, std::time::Instant::now()));
+        }
+        let mut keepalive_reply: Option<Instant> = None;
         loop {
             let deadline = startup.deadline();
+            let keepalive_at = self
+                .keepalive
+                .as_ref()
+                .filter(|_| {
+                    integrated
+                        && matches!(startup, Startup::Ready)
+                        && self.keepalive_may_type(output)
+                })
+                .and_then(|keepalive| keepalive.due(follow_prompt.idle.is_some()))
+                .map(Instant::from_std);
             let probe_at = echo.probe_at();
             let paused = self.flow.is_paused()
                 || self
@@ -1479,6 +1526,7 @@ impl Runner {
                 event = next_shell_event(&mut self.given_back, &mut self.shell_events), if !paused => match event {
                     Some(ShellEvent::Output(bytes)) => {
                         echo.output();
+                        self.keepalive_activity();
                         if let Startup::Waiting(waiting) | Startup::Probing(waiting) = &mut startup {
                             waiting.saw(&bytes);
                         }
@@ -1564,6 +1612,9 @@ impl Runner {
                             let check = output.check().filter(|_| integrated).cloned();
                             self.announce_durable(replay_from, check);
                         }
+                        if !output.is_keepalive_hiding() {
+                            keepalive_reply = None;
+                        }
                         self.end_replay_at_offset(output, decoder);
                         self.write_tmux(shell);
                         // Raw bytes a transfer took have no place on the
@@ -1587,6 +1638,8 @@ impl Runner {
                     }
                     Some(ShellEvent::Exit { code }) => {
                         self.show_raw_held(output, decoder);
+                        let kept = output.end_keepalive();
+                        self.show(decoder.decode(kept, false));
                         self.show(decoder.decode(output.reveal(), true));
                         self.show_held();
                         (self.sink)(TerminalEvent::Exit { code });
@@ -1696,6 +1749,22 @@ impl Runner {
                 () = tokio::time::sleep_until(login_at.unwrap_or_else(Instant::now)), if login_at.is_some() => {
                     self.type_login_commands(shell);
                 },
+                () = tokio::time::sleep_until(keepalive_at.unwrap_or_else(Instant::now)), if keepalive_at.is_some() => {
+                    let now = Instant::now();
+                    if shell.write(b"\r").is_ok() {
+                        output.hide_keepalive();
+                        keepalive_reply = Some(now + KEEPALIVE_REPLY_WAIT);
+                    }
+                    if let Some(keepalive) = &mut self.keepalive {
+                        keepalive.sent(now.into_std());
+                    }
+                },
+                () = tokio::time::sleep_until(keepalive_reply.unwrap_or_else(Instant::now)), if keepalive_reply.is_some() => {
+                    // The shell printed no prompt: show what it did.
+                    keepalive_reply = None;
+                    let held = output.end_keepalive();
+                    self.show(decoder.decode(held, false));
+                },
                 () = tokio::time::sleep_until(self.tmux_deadline.unwrap_or_else(Instant::now)), if self.tmux_deadline.is_some() => {
                     self.tmux_deadline = None;
                     if let Some(event) = self.tmux_client.resume_timed_out() {
@@ -1740,6 +1809,7 @@ impl Runner {
                     }
                     Command::Data(bytes) => {
                         echo.input(Instant::now());
+                        self.keepalive_activity();
                         follow_prompt.input(&bytes);
                         self.report_idle_prompt(follow_prompt.idle);
                         if matches!(startup, Startup::Ready) {
@@ -1751,6 +1821,7 @@ impl Runner {
                     Command::ConnectionData { generation, input } => {
                         if self.generation == generation {
                             echo.input(Instant::now());
+                            self.keepalive_activity();
                             follow_prompt.input(&input);
                             self.report_idle_prompt(follow_prompt.idle);
                             if matches!(startup, Startup::Ready) {
@@ -1784,6 +1855,7 @@ impl Runner {
                         }
                     }
                     Command::Broadcasting(on) => self.set_broadcasting(on),
+                    Command::Browsing(on) => self.browsing = on,
                     Command::ObserveIdlePrompt(reply) => {
                         let _ = reply.send(self.idle_prompt.subscribe());
                     }
@@ -1816,7 +1888,7 @@ impl Runner {
     /// the rest of it, check value and all, as text).
     fn record_offset(&self, output: &ShellOutput) {
         if let Some(table) = &self.offsets {
-            if !output.is_hiding() && !output.is_holding_back() {
+            if !output.is_hiding() && !output.is_holding_back() && !output.is_keepalive_hiding() {
                 table.record(self.raw, output.is_integrated());
             }
         }
@@ -1937,6 +2009,9 @@ impl Runner {
             if let Some(login) = &mut self.login {
                 login.output(&output);
             }
+            if let Some(keepalive) = &mut self.keepalive {
+                keepalive.screen(&output);
+            }
             (self.sink)(TerminalEvent::Output(output));
         }
     }
@@ -2001,9 +2076,33 @@ impl Runner {
     }
 
     fn set_broadcasting(&mut self, on: bool) {
+        self.broadcasting = on;
         if let Some(transfer) = &mut self.transfer {
             transfer.set_broadcasting(on);
         }
+    }
+
+    fn keepalive_activity(&mut self) {
+        if let Some(keepalive) = &mut self.keepalive {
+            keepalive.activity(std::time::Instant::now());
+        }
+    }
+
+    /// Nothing else owns the shell or its output now, so an idle
+    /// keepalive may be typed (when [`IdleKeepalive`] finds it due).
+    fn keepalive_may_type(&self, output: &ShellOutput) -> bool {
+        self.login.is_none()
+            && !self.transferring()
+            && !self.tmux.is_active()
+            && !self.tmux_client.is_resuming()
+            && !self.broadcasting
+            && !self.browsing
+            && self.replay_until.is_none()
+            && self.given_back.is_empty()
+            && !self.flow.is_paused()
+            && !output.is_hiding()
+            && !output.is_holding_back()
+            && !output.is_keepalive_hiding()
     }
 
     fn transferring(&self) -> bool {
@@ -2153,6 +2252,10 @@ impl Runner {
             }
             Command::Broadcasting(on) => {
                 self.set_broadcasting(on);
+                Ok(false)
+            }
+            Command::Browsing(on) => {
+                self.browsing = on;
                 Ok(false)
             }
             Command::Data(_)

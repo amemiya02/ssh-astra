@@ -6,6 +6,8 @@ import { Dialog } from "@/components/ui/dialog";
 import { startI18n } from "@/i18n";
 import type { Group, Host } from "@/lib/ipc/hosts";
 import { parseSshCommand, sshCommandHost } from "@/features/connect/ssh-command";
+import { terminalSetting } from "@/features/terminal/terminal-prefs";
+import { getSetting, setSetting } from "@/lib/storage";
 import { HostFormDialogContent } from "./HostDialogs";
 
 type EditorProps = ComponentProps<typeof HostFormDialogContent>;
@@ -538,6 +540,35 @@ describe("Host editor", () => {
       environment: [{ name: "LANG", value: "C" }, { name: "EDITOR", value: "vim" }],
       terminalDelete: "del",
     }), "prod");
+  });
+
+  it("turns on idle keepalive with its interval", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ save });
+    act(() => button("Advanced").click());
+    const checkbox = field("Idle keepalive");
+    act(() => (checkbox as HTMLElement).click());
+    const seconds = field("After") as HTMLInputElement;
+    expect(seconds.value).toBe("300");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(seconds, "120");
+      seconds.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save").click());
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ idleKeepaliveSeconds: 120 }), "prod");
+  });
+
+  it("offers idle keepalive only with Shell integration and says why", async () => {
+    const prefs = getSetting(terminalSetting);
+    act(() => setSetting(terminalSetting, { ...prefs, shellIntegration: false }));
+    try {
+      await renderEditor({ save: vi.fn<EditorProps["save"]>().mockResolvedValue(host) });
+      act(() => button("Advanced").click());
+      expect((field("Idle keepalive") as HTMLButtonElement).disabled).toBe(true);
+      expect(document.body.textContent).toContain("Shell integration is off in Terminal settings, which idle keepalive needs.");
+    } finally {
+      act(() => setSetting(terminalSetting, prefs));
+    }
   });
 
   it("refuses a relative start directory and names the field", async () => {

@@ -438,6 +438,7 @@ pub fn run() {
             commands::in_terminal_transfer::terminal_in_terminal_upload_available,
             commands::terminal::terminal_write,
             commands::terminal::terminal_resize,
+            commands::terminal::terminal_set_browsing,
             commands::terminal::terminal_output_ack,
             commands::terminal::terminal_completion_paths,
             commands::terminal::terminal_completion_cancel,

@@ -52,6 +52,10 @@ struct Shell {
     integration: Vec<ShellIntegrationEvent>,
     connection: Option<ConnectionState>,
     refused_environment: Vec<String>,
+    /// The shell ended, with this exit code.
+    exited: Option<Option<u32>>,
+    /// An `Exit` event is recorded instead of failing the test.
+    exits_expected: bool,
     _known_hosts: tempfile::TempDir,
 }
 
@@ -154,6 +158,8 @@ impl Shell {
             integration: Vec::new(),
             connection: None,
             refused_environment: Vec::new(),
+            exited: None,
+            exits_expected: false,
             _known_hosts: dir,
         }
     }
@@ -180,6 +186,10 @@ impl Shell {
                 Ok(Some(TerminalEvent::Connection(state))) => self.connection = Some(state),
                 Ok(Some(TerminalEvent::EnvironmentRefused { names })) => {
                     self.refused_environment.extend(names)
+                }
+                Ok(Some(TerminalEvent::Exit { code })) if self.exits_expected => {
+                    self.exited = Some(code);
+                    break;
                 }
                 Ok(other) => panic!("unexpected {other:?}; output so far: {}", self.text()),
             }
@@ -1459,6 +1469,7 @@ async fn a_hosts_terminal_options_reach_the_shell() {
         ],
         terminal_delete: Some(TerminalDelete::Del),
         alt_key: None,
+        idle_keepalive_seconds: None,
     };
     let mut shell = Shell::open_host(host, true, None).await;
     shell
@@ -1521,4 +1532,120 @@ async fn a_home_start_directory_takes_effect_in_every_shell() {
             shell.rows()
         );
     }
+}
+
+/// A Host whose Terminals get an idle keepalive every second (shorter than
+/// the Host editor allows, to keep the test short).
+async fn keepalive_shell(sshd: &Sshd, user: &str) -> Shell {
+    let mut host = test_host(sshd, user);
+    host.terminal.idle_keepalive_seconds = Some(1);
+    let mut shell = Shell::open_host(host, true, None).await;
+    shell.exits_expected = true;
+    shell.next_cwd().await;
+    shell.settle().await;
+    shell
+}
+
+/// Sets a 3 s shell idle timeout with `setup`, then waits longer than it.
+async fn idle_past_the_timeout(shell: &mut Shell, setup: &str) {
+    shell.type_line(&format!("{setup}TMOUT=3"));
+    shell.settle().await;
+    shell.integration.clear();
+    shell.run(Duration::from_secs(7), |_, _| false).await;
+}
+
+async fn keeps_an_idle_shell(user: &str, prompt: &str) {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = keepalive_shell(&sshd, user).await;
+    shell.type_line("history -c 2>/dev/null; echo before");
+    shell.settle().await;
+    idle_past_the_timeout(&mut shell, "").await;
+    let screen = shell.screen.screen().contents();
+    let output = shell.output.len();
+
+    assert_eq!(shell.exited, None, "{}", shell.text());
+    assert!(shell.integration.is_empty(), "{:?}", shell.integration);
+    assert_eq!(
+        shell.output.len(),
+        output,
+        "nothing reached the screen while idle"
+    );
+    assert_eq!(
+        shell.rows().last().map(String::as_str),
+        Some(prompt),
+        "{screen}"
+    );
+
+    // The screen shows no extra prompt; the shell still reads what is
+    // typed, and its history has no empty lines.
+    let bash = user == support::USER;
+    shell.type_line(if bash { "history 2" } else { "fc -ln -1" });
+    shell.settle().await;
+    let rows = shell.rows();
+    let from = rows
+        .iter()
+        .position(|row| row.ends_with("echo before"))
+        .unwrap();
+    let history: Vec<_> = rows[from + 4..rows.len() - 1]
+        .iter()
+        .map(|row| {
+            row.split_whitespace()
+                .skip(usize::from(bash))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    assert_eq!(rows[from + 1], "before", "{rows:#?}");
+    assert_eq!(rows[from + 2], format!("{prompt} TMOUT=3"), "{rows:#?}");
+    let expected: &[&str] = if bash {
+        &["TMOUT=3", "history 2"]
+    } else {
+        &["TMOUT=3"]
+    };
+    assert_eq!(history, expected, "{rows:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_keepalive_keeps_a_bash_shell_with_an_idle_timeout_open() {
+    keeps_an_idle_shell(support::USER, "tester@ssh:~$").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_keepalive_keeps_a_zsh_shell_with_an_idle_timeout_open() {
+    keeps_an_idle_shell(support::ZSH_USER, "zester@ssh:~%").await;
+}
+
+/// Each of these leaves the shell where no keepalive may be typed, so its
+/// idle timeout ends it.
+async fn no_keepalive(setup: &str, typed: &str) {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let mut shell = keepalive_shell(&sshd, support::USER).await;
+    shell.type_line(&format!("{setup}TMOUT=3"));
+    shell.settle().await;
+    shell.terminal.write(typed.as_bytes()).unwrap();
+    shell.run(Duration::from_secs(8), |_, _| false).await;
+    assert!(
+        shell.exited.is_some(),
+        "the shell timed out: {}",
+        shell.text()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_keepalive_waits_while_a_line_is_typed_but_not_run() {
+    no_keepalive("", "echo half-typed").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_keepalive_waits_on_the_alternate_screen() {
+    no_keepalive(r"printf '\033[?1049h'; ", "").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_keepalive_waits_at_a_line_that_asks_for_a_password() {
+    no_keepalive("PS1='Password: '; ", "").await;
 }

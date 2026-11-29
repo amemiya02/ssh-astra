@@ -335,7 +335,8 @@
       "terminalType": "TERM",
       "environment": "Environment variables",
       "terminalDelete": "Delete sends",
-      "altKey": "Option key"
+      "altKey": "Option key",
+      "idleKeepalive": "Idle keepalive"
     },
     "noJumpHost": "None (connect directly)",
     "icons": {
@@ -412,7 +413,8 @@
       "loginDelay": "Enter a delay from 0 to 60 seconds",
       "terminalDirectory": "Enter a path starting with /, ~ or ~/",
       "terminalType": "Use only letters, digits and . _ + -",
-      "environment": "Each name once, of letters, digits and _, not starting with a digit"
+      "environment": "Each name once, of letters, digits and _, not starting with a digit",
+      "idleKeepaliveSeconds": "Enter a whole number of seconds from 10 to 3600"
     },
     "save": "Save",
     "connectionTest": {
@@ -736,6 +738,12 @@
       "setting": "Same as Settings",
       "meta": "Acts as Meta",
       "characters": "Types special characters"
+    },
+    "idleKeepaliveHint": "When a Terminal waits at an empty prompt this long, an empty line is sent unseen so the shell's idle timeout (TMOUT) does not log you out. Never while something is typed, a full-screen program or a password question shows, or in tmux. {{min}} to {{max}} seconds; needs Shell integration.",
+    "idleKeepalive": {
+      "after": "After",
+      "seconds": "seconds idle",
+      "shellIntegrationOff": "Shell integration is off in Terminal settings, which idle keepalive needs."
     }
   },
   "sftp": {
@@ -1912,7 +1920,8 @@
       "restricted": "Shell integration is unavailable in a restricted shell, so nothing was typed into it.",
       "multiplexer": "Shell integration is unavailable inside tmux, screen or another full-screen program, so nothing was typed into the shell.",
       "noPrompt": "Shell integration is unavailable because the shell showed no prompt in time, so nothing was typed into it.",
-      "timedOut": "Shell integration is unavailable because the shell did not respond."
+      "timedOut": "Shell integration is unavailable because the shell did not respond.",
+      "idleKeepaliveOff": "Idle keepalive is off in this Terminal."
     },
     "starting": "Starting shell…",
     "exited": "Process exited with code {{code}}",

@@ -42,6 +42,7 @@ import {
   resizeTerminal,
   saveClipboardImage,
   setTerminalBroadcasting,
+  setTerminalBrowsing,
   tmuxAction,
   tmuxCommand,
   tmuxHistory,
@@ -73,7 +74,7 @@ import { paneTypings, planPaneTyping, type PaneTyped, type PaneTypingKind } from
 import { createOutputWatch } from "./step-run";
 import { terminalPasteInput } from "./terminal-input";
 import { XtermView, type TerminalBrowse } from "./XtermView";
-import { refuseBrowseInput } from "./browse-mode";
+import { browseModes, refuseBrowseInput } from "./browse-mode";
 import { PathLinkTooltip } from "./PathLinkTooltip";
 import { createPathProbe } from "./path-probe";
 import type { TerminalLinks } from "./link-click";
@@ -155,6 +156,8 @@ interface Props {
   backspace?: TerminalBackspace;
   /** How the Host's Alt (Option) key types (`Host.altKey`); absent follows the `optionAsMeta` setting. */
   altKey?: AltKey;
+  /** The Host asks for idle keepalive (`Host.idleKeepaliveSeconds`): said to be off where Shell integration is. */
+  idleKeepalive?: boolean;
   historyHostId?: HostId;
   /** The program set a window title (OSC 0/2); an empty string clears it. */
   onTitleChange?(title: string): void;
@@ -196,6 +199,7 @@ export function TerminalSurface({
   colorScheme,
   backspace,
   altKey,
+  idleKeepalive = false,
   historyHostId,
   onTitleChange,
   typeRef,
@@ -626,6 +630,16 @@ export function TerminalSurface({
       void setTerminalBroadcasting(id, on).catch(() => undefined);
     };
     const stopBroadcastWatch = broadcast?.store.subscribe(tellBroadcasting);
+    /** What the core was last told: whether Browse mode is on here (no idle keepalive then). */
+    let toldBrowsing = false;
+    const tellBrowsing = () => {
+      if (id === undefined) return;
+      const on = browseModes.isOn(paneId);
+      if (on === toldBrowsing) return;
+      toldBrowsing = on;
+      void setTerminalBrowsing(id, on).catch(() => undefined);
+    };
+    const stopBrowseWatch = browseModes.subscribe(tellBrowsing);
     /** `newShell`: the Connection came back, so a running Broadcast keeps this Terminal out until it rejoins. */
     const registerWriter = (opened: TerminalId, newShell = false) => {
       const tabId = tabIdRef.current;
@@ -999,6 +1013,7 @@ export function TerminalSurface({
         }
         id = opened;
         tellBroadcasting();
+        tellBrowsing();
         acks.attach(opened);
         if (owedTmuxAcks > 0) acknowledgeTmux(owedTmuxAcks);
         owedTmuxAcks = 0;
@@ -1130,6 +1145,7 @@ export function TerminalSurface({
       paneSignals.alternateScreen(paneId, false);
       removeWriter();
       stopBroadcastWatch?.();
+      stopBrowseWatch();
       broadcast?.setTransferring(paneId, false);
       unregisterMove?.();
       onData.dispose();
@@ -1217,6 +1233,7 @@ export function TerminalSurface({
       {unavailable && (
         <p className="border-border text-muted-foreground shrink-0 border-t px-3 py-1 text-xs" role="status">
           {t(unavailable)}
+          {idleKeepalive && ` ${t("terminal.shellIntegration.idleKeepaliveOff")}`}
         </p>
       )}
     </div>
