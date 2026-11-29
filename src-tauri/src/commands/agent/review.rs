@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sshastra_core::{agent::ReviewOutcome, terminal::TerminalId};
+use sshastra_core::{
+    agent::{ReviewOutcome, WritePreview},
+    terminal::TerminalId,
+};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{State, Webview};
 use tokio::sync::oneshot;
@@ -32,7 +35,7 @@ pub(super) enum ReviewDetails<'a> {
         terminal_id: TerminalId,
         host: &'a str,
         path: &'a str,
-        byte_length: usize,
+        preview: &'a WritePreview,
     },
 }
 
@@ -229,7 +232,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn file_write_review_delivers_only_metadata_and_accepts_the_typed_choice_once() {
+    async fn file_write_review_delivers_the_preview_and_accepts_the_typed_choice_once() {
         let broker = Arc::new(PendingReviews::default());
         let (messages, mut events) = mpsc::unbounded_channel();
         let delivery = TerminalDelivery {
@@ -240,6 +243,7 @@ mod tests {
             }),
             prompts: None,
         };
+        let preview = WritePreview::new(None, b"new\n");
         let mut review = broker
             .request(
                 delivery,
@@ -247,7 +251,7 @@ mod tests {
                     terminal_id: 7.into(),
                     host: "Work",
                     path: "/sample/ file",
-                    byte_length: 24,
+                    preview: &preview,
                 },
             )
             .unwrap();
@@ -259,9 +263,11 @@ mod tests {
         assert_eq!(
             message["agentReview"],
             json!({
-                "id":id,"kind":"fileWrite","terminalId":7,"host":"Work","path":"/sample/ file","byteLength":24
+                "id":id,"kind":"fileWrite","terminalId":7,"host":"Work","path":"/sample/ file",
+                "preview":serde_json::to_value(&preview).unwrap(),
             })
         );
+        assert_eq!(message["agentReview"]["preview"]["proposed"]["size"], 4);
         assert!(broker.decide("other", id, ReviewChoice::Approve).is_none());
         assert!(broker.decide("origin", id, ReviewChoice::Copy).is_none());
         let reply = broker.decide("origin", id, ReviewChoice::Approve).unwrap();

@@ -362,7 +362,7 @@ it("reviews the exact pending command with a separate clipboard choice", async (
   }
 });
 
-it("shows the exact remote path and byte count and requires approval for each write", async () => {
+it("shows the exact remote path and preview and requires approval for each write", async () => {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -383,7 +383,8 @@ it("shows the exact remote path and byte count and requires approval for each wr
     const { onEvent } = ipc.mock.calls.find(([command]) => command === "remote_terminal_open")![1] as {
       onEvent: { onmessage: (message: TerminalMessage) => void };
     };
-    const request = { kind: "fileWrite" as const, id: 41, terminalId: 7, host: "Production", path: "/الملفات/ 空格 .txt", byteLength: 6 };
+    const request = { kind: "fileWrite" as const, id: 41, terminalId: 7, host: "Production", path: "/الملفات/ 空格 .txt",
+      preview: { current: null, proposed: { size: 6, sha256: "0".repeat(64) }, body: { kind: "binary" as const } } };
     act(() => onEvent.onmessage({ agentReview: request }));
     const dialog = document.body.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain("Production");
