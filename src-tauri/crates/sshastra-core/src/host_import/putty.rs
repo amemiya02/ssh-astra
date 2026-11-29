@@ -111,6 +111,7 @@ pub fn parse_putty(bytes: &[u8], local_user: &str) -> ParsedConfig {
             Err(problem) => parsed.issues.push(session_issue(&host.name, true, problem)),
         }
     }
+    parsed.link_issues_by_name();
     parsed
 }
 

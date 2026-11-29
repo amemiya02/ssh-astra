@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::document::{Item, ItemKey, ItemKind, Stamp, SyncDocument};
 use super::merge::{merge, settle, Base, ConflictReason, Notice};
+use crate::hosts::numbered_name;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,16 +20,7 @@ pub enum RestoreMode {
     Replace,
 }
 
-/// What happens to a Backup Host that is new here but whose name a Host here
-/// already has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum NameClash {
-    /// Leave it out; references to it use the Host here.
-    Skip,
-    /// Add it under a free name (`web (2)`).
-    Rename,
-}
+pub use crate::hosts::NameClash;
 
 /// The user's answers to a preview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -298,10 +290,7 @@ fn resolve_clashes(local: &SyncDocument, backup: &mut SyncDocument, clash: NameC
                 .collect();
             for item in backup.items.iter_mut().filter(|item| clashing(item)) {
                 let name = host_name(item).unwrap_or_default().to_owned();
-                let free = (2..)
-                    .map(|n| format!("{name} ({n})"))
-                    .find(|candidate| !taken.contains(candidate))
-                    .expect("some numbered name is free");
+                let free = numbered_name(&name, |candidate| taken.contains(candidate));
                 taken.insert(free.clone());
                 item.value["name"] = Value::from(free);
             }

@@ -140,10 +140,64 @@ pub enum ImportProblem {
 }
 
 /// The outcome of parsing an import source.
+///
+/// A parser adds a Host with [`ParsedConfig::push_host`] or links an issue
+/// with [`ParsedConfig::link`], so that the import preview shows a Host's
+/// partial issues (`dropped: false`) on that Host. Issues it links to no Host
+/// (entries left out, unreadable files, directives) show on their own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedConfig {
     pub hosts: Vec<ConfigHost>,
     pub issues: Vec<ImportIssue>,
+    /// `(host, issue)`: `issues[issue]` concerns `hosts[host]`.
+    pub host_issues: Vec<(usize, usize)>,
+}
+
+impl ParsedConfig {
+    /// Adds `host` and the problems with the parts of it left out.
+    pub fn push_host(&mut self, host: ConfigHost, problems: impl IntoIterator<Item = ImportIssue>) {
+        let index = self.hosts.len();
+        self.hosts.push(host);
+        for issue in problems {
+            self.link(index, self.issues.len());
+            self.issues.push(issue);
+        }
+    }
+
+    /// Records that `issues[issue]` concerns `hosts[host]`.
+    pub fn link(&mut self, host: usize, issue: usize) {
+        self.host_issues.push((host, issue));
+    }
+
+    /// Links every partial issue not linked yet whose `entry` is a Host's
+    /// name, for sources whose issues name the Host (the first of that name).
+    pub fn link_issues_by_name(&mut self) {
+        let linked: std::collections::HashSet<usize> =
+            self.host_issues.iter().map(|&(_, issue)| issue).collect();
+        let mut by_name = std::collections::HashMap::new();
+        for (index, host) in self.hosts.iter().enumerate() {
+            by_name.entry(host.name.as_str()).or_insert(index);
+        }
+        let links: Vec<_> = self
+            .issues
+            .iter()
+            .enumerate()
+            .filter(|(index, issue)| !issue.dropped && !linked.contains(index))
+            .filter_map(|(index, issue)| Some((*by_name.get(issue.entry.as_str())?, index)))
+            .collect();
+        self.host_issues.extend(links);
+    }
+
+    /// The Host each issue concerns, by issue index.
+    pub fn issue_hosts(&self) -> Vec<Option<usize>> {
+        let mut hosts = vec![None; self.issues.len()];
+        for &(host, issue) in &self.host_issues {
+            if let Some(slot) = hosts.get_mut(issue) {
+                *slot = Some(host);
+            }
+        }
+        hosts
+    }
 }
 
 fn decode_windows_text(bytes: &[u8]) -> Option<Cow<'_, str>> {

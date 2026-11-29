@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::PathBuf;
 
 use super::{
@@ -60,7 +61,7 @@ pub fn parse_mobaxterm(bytes: &[u8], local_user: &str) -> ParsedConfig {
             );
         }
     }
-    parsed.hosts = link_gateways(sessions);
+    link_gateways(sessions, &mut parsed);
     parsed
 }
 
@@ -118,7 +119,8 @@ fn parse_row(
     issues: &mut Vec<ImportIssue>,
 ) {
     match Session::read(text, group, local_user) {
-        Ok((session, unsupported_settings)) => {
+        Ok((mut session, unsupported_settings)) => {
+            let first = issues.len();
             let mut endpoints = std::iter::once(&session.target).chain(&session.gateways);
             if endpoints.clone().any(|endpoint| endpoint.default_user) {
                 issues.push(issue(line, false, ImportProblem::MobaxtermDefaultUser));
@@ -133,6 +135,7 @@ fn parse_row(
                     ImportProblem::MobaxtermUnsupportedSettings,
                 ));
             }
+            session.problems = first..issues.len();
             sessions.push(session);
         }
         Err(problem) => issues.push(issue(line, true, problem)),
@@ -152,6 +155,7 @@ fn invalid_file(line: usize) -> ParsedConfig {
     ParsedConfig {
         hosts: Vec::new(),
         issues: vec![issue(line, true, ImportProblem::MobaxtermFile)],
+        host_issues: Vec::new(),
     }
 }
 
@@ -160,6 +164,8 @@ struct Session {
     group: Vec<String>,
     target: Endpoint,
     gateways: Vec<Endpoint>,
+    /// Its partial issues, as indices into the parse's issues.
+    problems: Range<usize>,
 }
 
 impl Session {
@@ -220,6 +226,7 @@ impl Session {
                 group: group.to_vec(),
                 target,
                 gateways,
+                problems: 0..0,
             },
             unsupported_settings,
         ))
@@ -372,8 +379,7 @@ fn gateway_list(value: &str, count: usize) -> Result<Vec<&str>, ImportProblem> {
         .ok_or(ImportProblem::MobaxtermInvalidGateway)
 }
 
-fn link_gateways(sessions: Vec<Session>) -> Vec<ConfigHost> {
-    let mut hosts = Vec::new();
+fn link_gateways(sessions: Vec<Session>, parsed: &mut ParsedConfig) {
     let mut names: HashSet<_> = sessions
         .iter()
         .map(|session| session.name.clone())
@@ -384,6 +390,7 @@ fn link_gateways(sessions: Vec<Session>) -> Vec<ConfigHost> {
         group,
         target,
         gateways,
+        problems,
     } in sessions
     {
         let mut jump_host = None;
@@ -409,8 +416,10 @@ fn link_gateways(sessions: Vec<Session>) -> Vec<ConfigHost> {
                 jumps.push(hop);
             }
         }
-        hosts.push(target.host(name, group, jump_host));
-        hosts.extend(jumps);
+        for problem in problems {
+            parsed.link(parsed.hosts.len(), problem);
+        }
+        parsed.hosts.push(target.host(name, group, jump_host));
+        parsed.hosts.extend(jumps);
     }
-    hosts
 }
