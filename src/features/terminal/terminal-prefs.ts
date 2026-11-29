@@ -70,6 +70,8 @@ export interface TerminalPrefs {
   shellIntegration: boolean;
   /** Save Shell integration command lines on this device for each saved Host. */
   commandHistory: boolean;
+  /** Forget a Command history line after this many days unused. Read by the core. */
+  commandHistoryDays: number;
   /** Show a saved command's suffix at the shell prompt when Command history is enabled. */
   inlineSuggestions: boolean;
   completionList: boolean;
@@ -187,6 +189,7 @@ export const terminalNumberFields = {
   fontWeight: { min: 100, max: 900, step: 100 },
   lineHeight: { min: 1, max: 2.5, step: 0.01 },
   letterSpacing: { min: 0, max: 5, step: 1 },
+  commandHistoryDays: { min: 1, max: 3650, step: 1 },
 } as const;
 
 export const defaultTerminalPrefs: TerminalPrefs = {
@@ -216,6 +219,7 @@ export const defaultTerminalPrefs: TerminalPrefs = {
   remoteFileDrop: "ask",
   shellIntegration: true,
   commandHistory: false,
+  commandHistoryDays: 365,
   inlineSuggestions: true,
   completionList: false,
   localShell: null,
@@ -304,6 +308,7 @@ export function normalizeTerminalPrefs(raw: Partial<Record<keyof TerminalPrefs |
     remoteFileDrop: terminalRemoteFileDropModes.find((mode) => mode === raw.remoteFileDrop) ?? d.remoteFileDrop,
     shellIntegration: bool(raw.shellIntegration, d.shellIntegration),
     commandHistory: bool(raw.commandHistory, d.commandHistory),
+    commandHistoryDays: Math.round(bounded("commandHistoryDays")),
     inlineSuggestions: bool(raw.inlineSuggestions, d.inlineSuggestions),
     completionList: bool(raw.completionList, d.completionList),
     localShell: parseLocalShellId(raw.localShell) ?? d.localShell,

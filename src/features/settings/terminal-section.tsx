@@ -246,6 +246,7 @@ export function TerminalSection() {
       {toggle("commandHistory", !prefs.shellIntegration
         ? t("settings.terminal.commandHistory.shellIntegrationDisabled")
         : undefined)}
+      {numberField("commandHistoryDays")}
       {toggle("inlineSuggestions")}
       {toggle("completionList")}
       {toggle("commandDecorations")}

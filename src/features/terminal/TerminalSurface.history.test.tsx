@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { startI18n } from "@/i18n";
-import { listCommandHistory, watchCommandHistory } from "@/lib/ipc/command-history";
+import { listCommandHistory, watchCommandHistory, type HistoryEntry } from "@/lib/ipc/command-history";
 import { openExternalUrl, writeClipboardText } from "@/lib/ipc/system";
 import type { TerminalEvent, TerminalSize } from "@/lib/ipc/terminal";
 import { getSetting, setSetting } from "@/lib/storage";
@@ -36,8 +36,12 @@ beforeAll(startI18n);
 
 type Open = (size: TerminalSize, onEvent: (event: TerminalEvent) => void) => Promise<number>;
 
+/** Command history entries used once each, newest first. */
+const saved = (...commands: string[]): HistoryEntry[] =>
+  commands.map((command, index) => ({ command, count: 1, lastUsed: Date.now() - index * 1000 }));
+
 async function mount(
-  history = Promise.resolve(["echo saved command"]), completionList = false, beside?: ReactNode,
+  history: Promise<string[]> = Promise.resolve(["echo saved command"]), completionList = false, beside?: ReactNode,
   open: Open = async () => 42,
 ) {
   const original = getSetting(terminalSetting);
@@ -55,7 +59,7 @@ async function mount(
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(10);
   const openXterm = vi.spyOn(Terminal.prototype, "open");
   vi.mocked(invoke).mockResolvedValue(undefined);
-  vi.mocked(listCommandHistory).mockReturnValue(history);
+  vi.mocked(listCommandHistory).mockReturnValue(history.then((commands) => saved(...commands)));
   let historyChanged: (() => void) | undefined;
   vi.mocked(watchCommandHistory).mockImplementation((_host, refresh) => {
     historyChanged = refresh;
@@ -138,6 +142,19 @@ it.each([["ArrowRight", 39], ["End", 35]] as const)("accepts the displayed suffi
   } finally { close(); }
 });
 
+it("runs only what was typed when Enter is pressed with a suggestion showing", async () => {
+  const { bytes, ghost, key, prompt, receive, close } = await mount();
+  try {
+    await prompt();
+    key("e", 69);
+    await receive("e");
+    await vi.waitFor(() => expect(ghost()).toBe("cho saved command"));
+    key("Enter", 13);
+    expect(bytes()).toEqual([{ id: 42, data: "e" }, { id: 42, data: "\r" }]);
+    expect(ghost()).toBeUndefined();
+  } finally { close(); }
+});
+
 it("suggests at the end of an xterm-wrapped input line", async () => {
   const prefix = "echo " + "x".repeat(80);
   const { bytes, ghost, key, paste, prompt, receive, shellText, close } = await mount(Promise.resolve([`${prefix}-tail`]));
@@ -210,7 +227,7 @@ it("ignores a history reply from the previous Connection after reconnecting", as
     key("e", 69);
     await receive("e");
     expect(ghost()).toBeUndefined();
-    vi.mocked(listCommandHistory).mockResolvedValue(["echo fresh command"]);
+    vi.mocked(listCommandHistory).mockResolvedValue(saved("echo fresh command"));
     await act(async () => {
       emit({ type: "connection", state: { state: "disconnected", reason: "test disconnect", reportReconnectFailure: false } });
       emit({ type: "connection", state: { state: "connected" } });
@@ -233,7 +250,7 @@ it("withdraws a visible suggestion when Command history is cleared", async () =>
     key("e", 69);
     await receive("e");
     await vi.waitFor(() => expect(ghost()).toBe("cho saved command"));
-    vi.mocked(listCommandHistory).mockResolvedValue([]);
+    vi.mocked(listCommandHistory).mockResolvedValue(saved());
     await act(async () => historyChanged());
     expect(ghost()).toBeUndefined();
     expect(listCommandHistory).toHaveBeenCalledTimes(2);

@@ -1,5 +1,5 @@
 import type { IDecoration, IMarker, Terminal } from "@xterm/xterm";
-import { listCommandHistory, watchCommandHistory } from "@/lib/ipc/command-history";
+import { listCommandHistory, watchCommandHistory, type HistoryEntry } from "@/lib/ipc/command-history";
 import type { HostId } from "@/lib/ipc/hosts";
 import { isPlainCommandText, selectHistorySuffix } from "./history-suggestion";
 import { sameShellPromptInput, type ShellPromptInput, type trackShellPromptInput } from "./shell-prompt-input";
@@ -12,7 +12,7 @@ interface HistoryTarget {
 
 export function attachHistorySuggestions(xterm: Terminal, prompt: ReturnType<typeof trackShellPromptInput>, target: HistoryTarget) {
   const textarea = xterm.textarea;
-  let history: readonly string[] = [];
+  let history: readonly HistoryEntry[] = [];
   let host: HostId | undefined;
   let revision = 0;
   let stopWatching: (() => void) | undefined;
@@ -46,7 +46,7 @@ export function attachHistorySuggestions(xterm: Terminal, prompt: ReturnType<typ
           hide();
           void listCommandHistory(next).then((commands) => {
             if (request !== revision || target.host() !== next) return;
-            history = commands.filter(isPlainCommandText);
+            history = commands.filter(({ command }) => isPlainCommandText(command));
             refresh();
           }, () => undefined);
         });
@@ -57,7 +57,7 @@ export function attachHistorySuggestions(xterm: Terminal, prompt: ReturnType<typ
       hide();
       return;
     }
-    const suffix = selectHistorySuffix(history, input.text);
+    const suffix = selectHistorySuffix(history, input.text, Date.now());
     if (!suffix || conservativeColumns(suffix) > xterm.cols - input.cursorColumn) {
       hide();
       return;

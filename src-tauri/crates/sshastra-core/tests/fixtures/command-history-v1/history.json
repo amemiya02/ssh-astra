@@ -1,0 +1,6 @@
+[
+  "git status",
+  "printf '%s\n' '分\n行'",
+  "cargo test --workspace",
+  "git status --short"
+]

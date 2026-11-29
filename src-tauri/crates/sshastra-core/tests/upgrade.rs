@@ -14,7 +14,7 @@ use sshastra_core::forward::ForwardKind;
 use sshastra_core::hosts::{GroupId, HostAuth, HostDraft, HostId, HostStore, InTerminalDownloads};
 use sshastra_core::settings::SettingsStore;
 use sshastra_core::ssh::ConnectionSettings;
-use sshastra_core::terminal::TerminalSettings;
+use sshastra_core::terminal::{CommandHistory, TerminalSettings};
 
 /// A config dir holding the files `version` wrote.
 fn config_dir_from(version: &str) -> tempfile::TempDir {
@@ -987,4 +987,80 @@ fn a_version_26_file_keeps_every_value_and_its_hosts_have_no_notes() {
     expected["version"] = json!(27);
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(saved, expected);
+}
+
+#[test]
+fn a_version_1_command_history_keeps_its_order_and_counts_from_the_next_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hosts = HostStore::open(hosts_path(&dir)).unwrap();
+    let draft = serde_json::from_value(json!({
+        "name": "web",
+        "address": "web.example",
+        "port": 22,
+        "user": "ops",
+        "auth": { "type": "password" },
+    }))
+    .unwrap();
+    let host = hosts.upsert(None, draft).unwrap();
+    let history_dir = dir.path().join("command-history");
+    let history = CommandHistory::new(history_dir.clone());
+    let settings = TerminalSettings {
+        command_history: true,
+        ..TerminalSettings::default()
+    };
+    // Recording creates the Host's file; then put the version 1 file in its place.
+    history.record(&settings, &hosts, &host.id, "true").unwrap();
+    let file = fs::read_dir(&history_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(
+        &file,
+        include_str!("fixtures/command-history-v1/history.json"),
+    )
+    .unwrap();
+
+    let listed = history.list(&settings, &host.id).unwrap();
+    let commands: Vec<_> = listed.iter().map(|entry| entry.command.as_str()).collect();
+    assert_eq!(
+        commands,
+        [
+            "git status",
+            "printf '%s\n' '分\n行'",
+            "cargo test --workspace",
+            "git status --short"
+        ]
+    );
+    assert!(listed.iter().all(|entry| entry.count == 1));
+    assert!(listed
+        .windows(2)
+        .all(|pair| pair[0].last_used > pair[1].last_used));
+
+    history
+        .record(&settings, &hosts, &host.id, "cargo test --workspace")
+        .unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved["version"], json!(2));
+    let commands: Vec<_> = saved["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["command"].as_str().unwrap(),
+                entry["count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            ("cargo test --workspace", 2),
+            ("git status", 1),
+            ("printf '%s\n' '分\n行'", 1),
+            ("git status --short", 1)
+        ]
+    );
 }

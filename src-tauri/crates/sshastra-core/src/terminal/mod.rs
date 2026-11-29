@@ -20,7 +20,7 @@ mod screen_snapshots;
 mod shell_integration;
 pub mod tmux;
 
-pub use command_history::CommandHistory;
+pub use command_history::{CommandHistory, HistoryEntry};
 pub(crate) use encoding::OutputDecoder;
 pub use encoding::{TerminalBackspace, TerminalCharset};
 pub use flow::OutputFlow;
@@ -50,6 +50,8 @@ pub struct TerminalSettings {
     pub shell_integration: bool,
     /// Keep command lines reported by Shell integration for saved Hosts.
     pub command_history: bool,
+    /// Forget a Command history line after this many days unused (at least one).
+    pub command_history_days: u32,
     /// Write Terminal logs automatically for newly opened Terminals.
     pub auto_log: bool,
     /// Where to save Terminal logs and Recordings. None uses the app directory.
@@ -61,6 +63,7 @@ impl Default for TerminalSettings {
         Self {
             shell_integration: true,
             command_history: false,
+            command_history_days: 365,
             auto_log: false,
             log_directory: None,
         }

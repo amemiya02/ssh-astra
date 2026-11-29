@@ -82,7 +82,7 @@ A saved command, optionally with variables, that the user can send to a Terminal
 _Avoid_: Macro, script, quick command
 
 **Command history**:
-Command lines the app records locally for each saved Host after the user runs them in a Terminal.
+Command lines the app records locally for each saved Host after the user runs them in a Terminal, each with how often and when it last ran. A line unused for longer than the retention period (a year by default) is forgotten. Inline suggestions and the history list put lines starting with what was typed first, then weigh uses against how long ago; a command that deletes, formats or powers off is never suggested.
 _Avoid_: Shell history, which belongs to the shell
 
 **Recent directory**:
