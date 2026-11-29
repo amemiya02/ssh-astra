@@ -53,10 +53,11 @@ use crate::hosts::Host;
 use crate::terminal::tmux::client::{ResumeStart, TmuxClient};
 use crate::terminal::tmux::{PaneId, Piece, TmuxEvent, TmuxReply, TmuxSession, TmuxView};
 use crate::terminal::{
-    ConnectionState, IdlePrompt, InTerminalTransfer, LoginShell, MarkerCheck, OutputBuffer,
-    OutputDecoder, OutputFlow, Result, ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput,
-    ShellScreen, ShellSyntax, Terminal, TerminalBackspace, TerminalCharset, TerminalError,
-    TerminalEvent, TerminalSize, TransferFilter, TransferStep,
+    split_login_commands, ConnectionState, IdlePrompt, InTerminalTransfer, LoginCommand, LoginRun,
+    LoginShell, LoginStep, MarkerCheck, OutputBuffer, OutputDecoder, OutputFlow, Result,
+    ShellIntegrationEvent, ShellIntegrationStatus, ShellOutput, ShellScreen, ShellSyntax, Terminal,
+    TerminalBackspace, TerminalCharset, TerminalError, TerminalEvent, TerminalSize, TransferFilter,
+    TransferStep,
 };
 use sshastra_terminal_helper::protocol::Welcome;
 
@@ -86,8 +87,10 @@ pub struct RemoteTerminalOptions {
     /// Type the ShellIntegration hook into each new shell and report its
     /// directory (`terminal::injection`).
     pub shell_integration: bool,
-    /// Command typed once into every new shell after startup.
-    pub post_login_command: Option<String>,
+    /// Commands typed into every new shell after startup
+    /// (`terminal::LoginCommand`): not into a Durable Terminal's shell
+    /// attached to again.
+    pub post_login_commands: Vec<LoginCommand>,
     /// Working directory inherited when a new Terminal is split from another.
     pub initial_cwd: Option<String>,
     /// Character set for the shell's input and output.
@@ -138,7 +141,7 @@ impl RemoteTerminalOptions {
     pub fn for_host(host: &Host, shell_integration: bool) -> Self {
         Self {
             shell_integration,
-            post_login_command: host.post_login_command.clone(),
+            post_login_commands: host.post_login_commands.clone(),
             charset: host.terminal_charset.unwrap_or_default(),
             backspace: host.terminal_backspace.unwrap_or_default(),
             ..Self::default()
@@ -268,9 +271,8 @@ impl RemoteTerminal {
         Fut: Future<Output = Result<Arc<Connection>, ConnectError>> + Send + 'static,
         F: FnMut(TerminalEvent) + Send + 'static,
     {
-        let post_login = options
-            .post_login_command
-            .filter(|command| !command.trim().is_empty());
+        // The first command goes with the startup line when it can.
+        let (post_login, login_commands) = split_login_commands(&options.post_login_commands);
         let split_startup_cwd = options
             .initial_cwd
             .filter(|cwd| encode_shell_directory(cwd).is_some());
@@ -331,6 +333,8 @@ impl RemoteTerminal {
             integration: options.shell_integration,
             charset: options.charset,
             post_login,
+            login_commands,
+            login: None,
             split_startup_cwd,
             prompt_id: 0,
             size,
@@ -1011,7 +1015,12 @@ struct Runner {
     /// Type the ShellIntegration hook into every new shell.
     integration: bool,
     charset: TerminalCharset,
+    /// The post-login command typed with the startup line.
     post_login: Option<String>,
+    /// The post-login commands typed after it, one by one.
+    login_commands: Vec<LoginCommand>,
+    /// Typing `login_commands` into the current shell.
+    login: Option<LoginRun>,
     /// The directory the first shell changes to (a split pane's), until typed.
     split_startup_cwd: Option<String>,
     prompt_id: u64,
@@ -1212,6 +1221,7 @@ impl Runner {
         decoder: &mut OutputDecoder,
     ) -> std::result::Result<Option<String>, ()> {
         let post_login_command = self.post_login.clone().filter(|_| fresh);
+        self.login = None;
         // Attaching to tmux again takes the place of the directory.
         let resume_tmux = fresh && self.tmux_client.wants_resume();
         // Typed in the shell's syntax, known once the hook is ready.
@@ -1235,6 +1245,7 @@ impl Runner {
         let mut startup = if fresh
             && (self.integration
                 || post_login.is_some()
+                || !self.login_commands.is_empty()
                 || self.split_startup_cwd.is_some()
                 || resume_tmux)
         {
@@ -1289,6 +1300,7 @@ impl Runner {
                     .is_some_and(TransferFilter::is_backlogged);
             let transferring = self.transferring();
             let given_back = !self.given_back.is_empty();
+            let login_at = self.login.as_ref().and_then(LoginRun::deadline);
             tokio::select! {
                 // Shell events first: output that arrived before a close is shown.
                 biased;
@@ -1509,6 +1521,9 @@ impl Runner {
                         connection.probe_early();
                     }
                 },
+                () = tokio::time::sleep_until(login_at.unwrap_or_else(Instant::now)), if login_at.is_some() => {
+                    self.type_login_commands(shell);
+                },
                 () = tokio::time::sleep_until(self.tmux_deadline.unwrap_or_else(Instant::now)), if self.tmux_deadline.is_some() => {
                     self.tmux_deadline = None;
                     if let Some(event) = self.tmux_client.resume_timed_out() {
@@ -1677,6 +1692,8 @@ impl Runner {
             Some(ResumeStart::Failed(event)) => (self.sink)(TerminalEvent::Tmux(event)),
             None => {}
         }
+        // Not into a shell attaching to tmux again (above): it would reach tmux.
+        self.login = LoginRun::start(self.login_commands.clone(), Instant::now());
         if !typed.is_empty() {
             let _ = shell.write(&typed);
         }
@@ -1741,7 +1758,37 @@ impl Runner {
             None => output,
         };
         if !output.is_empty() {
+            if let Some(login) = &mut self.login {
+                login.output(&output);
+            }
             (self.sink)(TerminalEvent::Output(output));
+        }
+    }
+
+    /// Types the post-login commands that are due. A shell that went into
+    /// tmux view or an In-terminal transfer gets none of the rest.
+    fn type_login_commands(&mut self, shell: &mut Shell) {
+        let now = Instant::now();
+        while let Some(step) = self.login.as_mut().and_then(|login| login.step(now)) {
+            match step {
+                LoginStep::Type(_)
+                    if self.transferring()
+                        || self.tmux.is_active()
+                        || self.tmux_client.is_resuming() =>
+                {
+                    log::info!("post-login commands stopped: the shell is busy");
+                    self.login = None;
+                }
+                LoginStep::Type(command) => {
+                    let _ = shell.write(&startup_line(self.charset, &command));
+                }
+                LoginStep::TimedOut { wait_for } => {
+                    (self.sink)(TerminalEvent::LoginCommandsStopped { wait_for });
+                }
+            }
+        }
+        if self.login.as_ref().is_some_and(LoginRun::is_done) {
+            self.login = None;
         }
     }
 

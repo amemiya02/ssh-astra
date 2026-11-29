@@ -120,7 +120,7 @@ fn imports_in_one_host_tree_and_reuses_groups_without_touching_duplicates() {
         assert!(!host.open_on_startup);
         assert!(!host.forward_agent);
         assert!(host.forwards.is_empty());
-        assert!(host.post_login_command.is_none());
+        assert!(host.post_login_commands.is_empty());
     }
     assert!(!std::fs::read_to_string(&path)
         .unwrap()
