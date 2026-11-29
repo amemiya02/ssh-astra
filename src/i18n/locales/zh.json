@@ -1218,6 +1218,25 @@
       "dynamic": "SOCKS5",
       "http": "HTTP CONNECT"
     },
+    "description": {
+      "sentences": "{{main}}{{reach}}",
+      "local": "连接本机 {{from}} 的程序会经由 Host 连到 {{to}}。",
+      "remote": "连接 Host 上 {{from}} 的程序会经由这个连接连回本机的 {{to}}。",
+      "dynamic": "设置为使用本机 SOCKS5 代理 {{from}} 的程序可以经由 Host 访问任意地址。",
+      "http": "设置为使用本机 HTTP 代理 {{from}} 的程序可以经由 Host 访问任意地址。",
+      "audience": {
+        "local": {
+          "loopback": "只有本机上的程序能连接。",
+          "any": "任何能访问本机的设备都能连接。",
+          "address": "能通过 {{address}} 访问本机的设备都能连接。"
+        },
+        "host": {
+          "loopback": "只有 Host 上的程序能连接。",
+          "any": "任何能访问 Host 的设备都能连接（需 Host 的 GatewayPorts 设置允许）。",
+          "address": "能通过 {{address}} 访问 Host 的设备都能连接（需 Host 的 GatewayPorts 设置允许）。"
+        }
+      }
+    },
     "autoStartHint": "每当这个 Host 连接时运行：打开终端、启动其他端口转发或「仅连接」。",
     "autoStartBadge": "自动",
     "sidebar": {

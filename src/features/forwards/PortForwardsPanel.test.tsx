@@ -95,3 +95,54 @@ it("shows a rule's ends, its label and a failure with stand-in addresses in priv
     vi.unstubAllGlobals();
   }
 });
+
+it("describes the rule in the editor as the user types", () => {
+  startI18n();
+  const host: Host = {
+    id: "app",
+    name: "App",
+    address: "app.example.test",
+    port: 22,
+    user: "dev",
+    auth: { type: "password" },
+    jumpHost: null,
+    groupId: null,
+    forwards: [],
+  };
+  hostsStore.setState({ tree: { hosts: [host], groups: [] }, status: "ready" });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const type = (id: string, value: string) => {
+    const input = container.querySelector<HTMLInputElement>(`#${id}`)!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setValue.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+
+  try {
+    act(() => root.render(<TooltipProvider><PortForwardsPanel host={host} /></TooltipProvider>));
+    const add = [...container.querySelectorAll("button")].find((button) => button.textContent === "Add Port forward");
+    act(() => add!.click());
+    const description = () => container.querySelector("[data-forward-description]")?.textContent;
+    expect(description()).toBe(
+      "Connections to localhost:… on this computer go through the Host to …. Only programs on this computer can connect.",
+    );
+
+    type("forward-form-bindPort", "15432");
+    type("forward-form-targetHost", "db");
+    type("forward-form-targetPort", "5432");
+    type("forward-form-bindAddress", "0.0.0.0");
+
+    expect(description()).toBe(
+      "Connections to 0.0.0.0:15432 on this computer go through the Host to db:5432. Any device that can reach this computer can connect.",
+    );
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});

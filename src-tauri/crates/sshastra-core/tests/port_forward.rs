@@ -274,15 +274,27 @@ async fn reach_server_port(
     connection: &Arc<Connection>,
     port: u16,
 ) -> u16 {
+    reach_server_address(forwarder, host, connection, "127.0.0.1", port).await
+}
+
+/// A local forward to `address:port` as the server sees it; returns the
+/// local port.
+async fn reach_server_address(
+    forwarder: &PortForwarder,
+    host: &Host,
+    connection: &Arc<Connection>,
+    address: &str,
+    port: u16,
+) -> u16 {
     let local = free_port();
     let rule = PortForward {
-        id: ForwardId::from(format!("reach-{port}")),
+        id: ForwardId::from(format!("reach-{address}-{port}")),
         label: String::new(),
         auto_start: false,
         kind: ForwardKind::Local {
             bind_address: "127.0.0.1".into(),
             bind_port: local,
-            remote_host: "127.0.0.1".into(),
+            remote_host: address.into(),
             remote_port: port,
         },
     };
@@ -320,6 +332,66 @@ async fn a_remote_forward_carries_data_from_the_server_to_this_machine() {
     let (a, b) = tokio::join!(round_trip(entry, &big), round_trip(entry, b"second"));
     assert_eq!(a, big);
     assert_eq!(b, b"second");
+}
+
+/// A server on this machine that says `name` to every connection and closes
+/// it; returns its port.
+async fn local_greeter(name: &'static str) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let _ = socket.write_all(name.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    port
+}
+
+/// What a connection to the forward's local port receives until it closes.
+async fn greeting(port: u16) -> String {
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut text = String::new();
+    tokio::time::timeout(Duration::from_secs(10), socket.read_to_string(&mut text))
+        .await
+        .expect("the greeting came in time")
+        .unwrap();
+    text
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_forwards_on_one_port_at_different_addresses_each_get_their_own_connections() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (host, connection, _dir) = connect(&sshd).await;
+    let forwarder = PortForwarder::new();
+    let first = remote("remote-at-1", 17004, local_greeter("first").await);
+    let mut second = remote("remote-at-2", 17004, local_greeter("second").await);
+    if let ForwardKind::Remote { bind_address, .. } = &mut second.kind {
+        *bind_address = "127.0.0.2".into();
+    }
+    // The later one must not take over the earlier one's connections.
+    for rule in [&second, &first] {
+        forwarder
+            .start(Arc::clone(&connection), &host.id, rule)
+            .await
+            .unwrap();
+    }
+
+    let at_1 = reach_server_address(&forwarder, &host, &connection, "127.0.0.1", 17004).await;
+    let at_2 = reach_server_address(&forwarder, &host, &connection, "127.0.0.2", 17004).await;
+
+    for _ in 0..3 {
+        assert_eq!(greeting(at_1).await, "first");
+        assert_eq!(greeting(at_2).await, "second");
+    }
+
+    // Stopping one leaves the other's connections where they were.
+    forwarder.stop(&second.id);
+    assert_eq!(greeting(at_1).await, "first");
 }
 
 #[tokio::test(flavor = "multi_thread")]

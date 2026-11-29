@@ -27,6 +27,7 @@ import {
 } from "./forwardForm";
 import { forwardsStore, statusOf, useForwards } from "./forwardsStore";
 import { forwardKind, forwardTypes } from "./kinds";
+import { describeForwardRule } from "./ruleDescription";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
 
 interface PendingPrompt {
@@ -412,6 +413,9 @@ function ForwardForm({ initial, isNew = false, running = false, onSave, onCancel
           );
         })}
       </div>
+      <p data-forward-description aria-live="polite" className="text-muted-foreground text-xs text-pretty">
+        {describeForwardRule(values, t, privacy.privacyMode)}
+      </p>
       <div className="flex items-start gap-2">
         <Checkbox
           id="forward-form-autoStart"

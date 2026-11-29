@@ -30,6 +30,10 @@ export interface ForwardKindInfo<T extends ForwardType> {
   layout: readonly FormField[];
   /** Status bar copy, given `{ from, to }` from `describeForward`. */
   status: "status.forwardsLocal" | "status.forwardsRemote" | "status.forwardsDynamic" | "status.forwardsHttp";
+  /** The editor's live description, given `{ from, to }` (`describeForwardRule`). */
+  description: `forwards.description.${T}`;
+  /** Where the rule listens: on this computer, or on the Host. */
+  listensOn: "local" | "host";
 }
 
 const loopback = "127.0.0.1";
@@ -56,6 +60,8 @@ const kinds: { [T in ForwardType]: ForwardKindInfo<T> } = {
       { field: "bindAddress", label: "forwards.fieldsByType.local.bindAddress", hint: "forwards.hints.local.bindAddress" },
     ],
     status: "status.forwardsLocal",
+    description: "forwards.description.local",
+    listensOn: "local",
   },
   remote: {
     defaultBindAddress: remoteLoopback,
@@ -70,6 +76,8 @@ const kinds: { [T in ForwardType]: ForwardKindInfo<T> } = {
       { field: "bindAddress", label: "forwards.fieldsByType.remote.bindAddress", hint: "forwards.hints.remote.bindAddress" },
     ],
     status: "status.forwardsRemote",
+    description: "forwards.description.remote",
+    listensOn: "host",
   },
   dynamic: {
     defaultBindAddress: loopback,
@@ -78,6 +86,8 @@ const kinds: { [T in ForwardType]: ForwardKindInfo<T> } = {
     fields: () => ({ type: "dynamic" }),
     layout: proxyLayout,
     status: "status.forwardsDynamic",
+    description: "forwards.description.dynamic",
+    listensOn: "local",
   },
   http: {
     defaultBindAddress: loopback,
@@ -86,6 +96,8 @@ const kinds: { [T in ForwardType]: ForwardKindInfo<T> } = {
     fields: () => ({ type: "http" }),
     layout: proxyLayout,
     status: "status.forwardsHttp",
+    description: "forwards.description.http",
+    listensOn: "local",
   },
 };
 
