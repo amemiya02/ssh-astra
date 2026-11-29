@@ -16,6 +16,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ConnectErrorPanel } from "@/features/connect/ConnectErrorPanel";
 import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
+import { ConnectionSteps } from "@/features/connect/ConnectionView";
+import { updateConnectionSteps, type ObservedProgress } from "@/features/connect/connection-details";
 import { ProxyFields } from "@/features/connect/ProxyFields";
 import { SshCommandNotes } from "@/features/connect/SshCommandNotes";
 import { usePastedSsh } from "@/features/connect/pasted-ssh";
@@ -214,6 +216,7 @@ export function HostFormDialogContent({
     if (!quick) setAdvancedOpen(true);
   }
   const [connectionTest, setConnectionTest] = useState<ConnectionTestState | null>(null);
+  const [testSteps, setTestSteps] = useState<ObservedProgress[]>([]);
   const [testPrompt, setTestPrompt] = useState<{ prompt: ConnectPrompt; answer(answer: PromptAnswer): void } | null>(null);
   const testAbort = useRef<AbortController | null>(null);
   const savingTemporaryHost = temporary && saving;
@@ -272,6 +275,7 @@ export function HostFormDialogContent({
   const runTest = async () => {
     if (testAbort.current || saving) return;
     setConnectionTest(null);
+    setTestSteps([]);
     setSaveError(null);
     const draft = validate("test");
     if (!draft) return;
@@ -296,7 +300,9 @@ export function HostFormDialogContent({
             resolve(answer);
           },
         });
-      }), hostGroupId);
+      }), hostGroupId, (progress) => {
+        if (!signal.aborted) setTestSteps((steps) => updateConnectionSteps(steps, { ...progress, receivedAt: performance.now() }));
+      });
       if (!signal.aborted) setConnectionTest({ status: "succeeded", values });
     } catch (e: unknown) {
       if (!signal.aborted) setConnectionTest({ status: "failed", values, error: readCommandError(e) });
@@ -967,6 +973,13 @@ export function HostFormDialogContent({
           </div>
         </div>
         {!saveError?.field && saveErrorMessage}
+        {(testing || result) && (
+          <ConnectionSteps
+            host={{ id: testSteps.find((step) => !step.jumpHost)?.hostId ?? host?.id ?? "", name: values.name.trim() || values.address.trim() }}
+            steps={testSteps}
+            shell={false}
+          />
+        )}
         {testing && <p role="status" className="text-muted-foreground text-xs">{t("hosts.connectionTest.testing")}</p>}
         {result?.status === "succeeded" && <p role="status" className="text-success text-xs">{t("hosts.connectionTest.succeeded")}</p>}
         {result?.status === "failed" && <div className="text-sm [&>*]:m-0"><ConnectErrorPanel error={result.error} /></div>}

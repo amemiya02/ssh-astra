@@ -22,6 +22,38 @@ export type ConnectionDetail = { at: number } & (
   | { type: "environmentRefused"; names: string[] }
 );
 
+/** A step as the UI received it: `receivedAt` (`performance.now()`) times a running step. */
+export type ObservedProgress = ConnectProgress & { receivedAt: number };
+
+/** One entry per Host and step, keeping the order in which the route was reported. */
+export function updateConnectionSteps(previous: ObservedProgress[], progress: ObservedProgress): ObservedProgress[] {
+  const index = previous.findIndex((step) => step.hostId === progress.hostId && step.stage === progress.stage);
+  if (index < 0) return [...previous, progress];
+  return previous.map((step, i) => i === index ? progress : step);
+}
+
+/** Whether a hop's address is resolved and its port reached somewhere other than this computer. */
+export function reachedElsewhere(from: ConnectProgress["from"]): boolean {
+  return !!from && from.kind !== "here";
+}
+
+/**
+ * A step's name. Where a Jump host, the proxy or a ProxyCommand resolves and reaches the hop,
+ * its one `reach` step names both and says where they run from. `shown` words a Jump host's
+ * name (privacy mode).
+ */
+export function progressStageLabel(
+  t: TFunction,
+  { stage, from }: Pick<ConnectProgress, "stage" | "from">,
+  shown: (text: string) => string = (text) => text,
+): string {
+  if (stage !== "reach" || !from || !reachedElsewhere(from)) return t(`connect.progress.stage.${stage}`);
+  const where = from.kind === "jumpHost"
+    ? t("connect.progress.from.jumpHost", { name: shown(from.name) })
+    : from.kind === "proxy" ? t("connect.progress.from.proxy") : t("connect.progress.from.proxyCommand");
+  return `${t("connect.progress.stage.resolveAndReach")} · ${where}`;
+}
+
 /** The most entries kept per Terminal; older ones go first. */
 export const maxConnectionDetails = 500;
 
@@ -95,7 +127,7 @@ export function formatConnectionDetails(details: readonly ConnectionDetail[], { 
         const method = progress.method ? ` (${t(`connect.progress.method.${progress.method}`)})` : "";
         const status = t(`connect.progress.status.${progress.status}`);
         const time = progress.status === "running" ? "" : ` (${seconds(progress.elapsedMs)})`;
-        return `${hop} · ${t(`connect.progress.stage.${progress.stage}`)}${method}: ${status}${time}`;
+        return `${hop} · ${progressStageLabel(t, progress, shown)}${method}: ${status}${time}`;
       }
       case "prompt": {
         const { prompt } = detail;

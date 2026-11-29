@@ -2180,10 +2180,18 @@
       "stage": {
         "waiting": "等待現有連線",
         "reused": "使用現有連線",
+        "resolve": "解析位址",
+        "knock": "連接埠敲門",
         "reach": "連線至伺服器",
+        "resolveAndReach": "解析位址並連線至伺服器",
         "hostKey": "核對主機金鑰",
         "authenticate": "登入",
         "shell": "開啟 shell"
+      },
+      "from": {
+        "jumpHost": "由 Jump host「{{name}}」發起",
+        "proxy": "經代理發起",
+        "proxyCommand": "經 ProxyCommand 發起"
       },
       "status": {
         "pending": "未開始",

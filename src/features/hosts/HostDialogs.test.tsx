@@ -72,6 +72,8 @@ async function renderEditor(props: Partial<EditorProps> = {}) {
 const button = (name: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((item) => item.textContent === name)!;
 
+const steps = (hop: string) => document.querySelector(`ol[aria-label="${hop}"]`)?.textContent ?? "";
+
 const field = (name: string) =>
   [...document.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')].find((label) => label.textContent === name)!.control!;
 
@@ -191,7 +193,7 @@ describe("Host editor", () => {
 
     expect(testConnection).toHaveBeenCalledWith(expect.objectContaining({
       address: "staging.local", auth: { type: "password" },
-    }), "prod", expect.any(Function), null);
+    }), "prod", expect.any(Function), null, expect.any(Function));
     expect(save).not.toHaveBeenCalled();
     expect([...document.querySelectorAll('[role="status"]')].map((status) => status.textContent)).toContain("Testing connection…");
     expect(button("Test connection").disabled).toBe(true);
@@ -206,6 +208,48 @@ describe("Host editor", () => {
     });
     await act(async () => button("Connect").click());
     expect([...document.querySelectorAll('[role="status"]')].map((status) => status.textContent)).toContain("Connection test succeeded.");
+  });
+
+  it("shows each step of a connection test and where it stopped", async () => {
+    const testConnection = vi.fn<EditorProps["testConnection"]>().mockImplementation(async (_draft, _id, _ask, _group, onProgress) => {
+      const step = { hostId: "prod", hostName: "Production", jumpHost: false, elapsedMs: 3, method: null };
+      onProgress?.({ ...step, stage: "resolve", status: "running", from: { kind: "here" } });
+      onProgress?.({ ...step, stage: "resolve", status: "succeeded", from: { kind: "here" } });
+      onProgress?.({ ...step, stage: "reach", status: "failed", from: { kind: "here" } });
+      throw { kind: "unreachable", message: "cannot reach the host: Connection refused" };
+    });
+    await renderEditor({ testConnection });
+
+    await act(async () => button("Test connection").click());
+
+    const shown = steps("Production");
+    expect(shown).toContain("Resolve addressComplete");
+    expect(shown).toContain("Reach serverFailed");
+    expect(shown).toContain("Verify host keyPending");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Connection refused");
+  });
+
+  it("says a Jump host resolves and reaches the target in a connection test", async () => {
+    const testConnection = vi.fn<EditorProps["testConnection"]>().mockImplementation(async (_draft, _id, _ask, _group, onProgress) => {
+      const jump = { hostId: "bastion", hostName: "Bastion", jumpHost: true, elapsedMs: 3, method: null, status: "succeeded" as const };
+      onProgress?.({ ...jump, stage: "resolve", from: { kind: "here" } });
+      onProgress?.({ ...jump, stage: "reach", from: { kind: "here" } });
+      onProgress?.({ ...jump, stage: "hostKey", from: null });
+      onProgress?.({ ...jump, stage: "authenticate", from: null });
+      onProgress?.({
+        hostId: "prod", hostName: "Production", jumpHost: false, elapsedMs: 3, method: null,
+        stage: "reach", status: "failed", from: { kind: "jumpHost", name: "Bastion" },
+      });
+      throw { kind: "unreachable", message: "the Jump host could not open the tunnel" };
+    });
+    await renderEditor({ testConnection });
+
+    await act(async () => button("Test connection").click());
+
+    expect(steps("Jump host: Bastion")).toContain("Resolve addressComplete");
+    const target = steps("Production");
+    expect(target).not.toContain("Resolve addressPending");
+    expect(target).toContain("Resolve address and reach server · from Jump host “Bastion”Failed");
   });
 
   it("shows the existing reason when a connection test fails", async () => {
