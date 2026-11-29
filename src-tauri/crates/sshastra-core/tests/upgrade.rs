@@ -13,14 +13,15 @@ use sshastra_core::files::TransferSettings;
 use sshastra_core::forward::ForwardKind;
 use sshastra_core::hosts::{
     AltKey, EnvironmentVariable, GroupId, HostAuth, HostDraft, HostId, HostStore,
-    HostTerminalOptions, InTerminalDownloads, TerminalDirectory,
+    HostTerminalOptions, InTerminalDownloads, KnockPort, KnockProtocol, PortKnock,
+    TerminalDirectory,
 };
 use sshastra_core::settings::SettingsStore;
 use sshastra_core::ssh::ConnectionSettings;
 use sshastra_core::terminal::{CommandHistory, LoginCommand, TerminalDelete, TerminalSettings};
 
 /// The Host file version this build writes.
-const CURRENT: u32 = 32;
+const CURRENT: u32 = 33;
 
 /// A config dir holding the files `version` wrote.
 fn config_dir_from(version: &str) -> tempfile::TempDir {
@@ -166,6 +167,7 @@ fn saving_after_upgrading_from_v0_1_0_keeps_every_host() {
                 in_terminal_downloads: Default::default(),
                 notes: String::new(),
                 elevated_files: false,
+                port_knock: None,
                 terminal: Default::default(),
             },
         )
@@ -223,6 +225,7 @@ fn saving_automatic_auth_keeps_the_explicit_auth_of_v0_3_0_hosts() {
                     in_terminal_downloads: Default::default(),
                     notes: String::new(),
                     elevated_files: false,
+                    port_knock: None,
                     terminal: Default::default(),
                 },
             )
@@ -1290,4 +1293,105 @@ fn idle_keepalive_in_a_file_older_than_version_32_is_ignored() {
         store.list()[1].terminal.terminal_type.as_deref(),
         Some("vt100")
     );
+}
+
+fn knock_sequence() -> PortKnock {
+    PortKnock {
+        ports: vec![
+            KnockPort {
+                port: 7001,
+                protocol: KnockProtocol::Tcp,
+            },
+            KnockPort {
+                port: 7002,
+                protocol: KnockProtocol::Udp,
+            },
+        ],
+        delay_ms: 150,
+    }
+}
+
+#[test]
+fn a_hosts_port_knock_is_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    fs::write(&path, include_str!("fixtures/hosts-v30/hosts.json")).unwrap();
+    let mut store = HostStore::open(&path).unwrap();
+    let mut draft: HostDraft = serde_json::from_value(current_host(
+        &serde_json::from_str::<serde_json::Value>(include_str!("fixtures/hosts-v30/hosts.json"))
+            .unwrap()["hosts"][1],
+    ))
+    .unwrap();
+    draft.port_knock = Some(knock_sequence());
+    store.upsert(Some(id("h-web")), draft).unwrap();
+
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["version"], CURRENT);
+    assert_eq!(
+        saved["hosts"][1]["portKnock"],
+        json!({
+            "ports": [{ "port": 7001, "protocol": "tcp" }, { "port": 7002, "protocol": "udp" }],
+            "delayMs": 150,
+        })
+    );
+    assert!(saved["hosts"][0].get("portKnock").is_none());
+    let reopened = HostStore::open(&path).unwrap();
+    assert_eq!(reopened.list()[1].port_knock, Some(knock_sequence()));
+    assert_eq!(reopened.list()[0].port_knock, None);
+}
+
+#[test]
+fn a_version_32_file_opens_with_no_port_knock_and_saves_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    let mut expected = version_31_file();
+    expected["version"] = json!(32);
+    expected["hosts"][1]
+        .as_object_mut()
+        .unwrap()
+        .insert("idleKeepaliveSeconds".into(), json!(60));
+    fs::write(&path, expected.to_string()).unwrap();
+
+    let mut store = HostStore::open(&path).unwrap();
+    assert!(store.list().iter().all(|host| host.port_knock.is_none()));
+    assert_eq!(store.list()[1].terminal.idle_keepalive_seconds, Some(60));
+    let draft = serde_json::from_value(expected["hosts"][1].clone()).unwrap();
+    store.upsert(Some(id("h-web")), draft).unwrap();
+
+    expected["version"] = json!(CURRENT);
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved, expected);
+}
+
+#[test]
+fn port_knock_in_a_file_older_than_version_33_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    let mut file = version_31_file();
+    file["version"] = json!(32);
+    file["hosts"][1].as_object_mut().unwrap().insert(
+        "portKnock".into(),
+        json!({ "ports": [{ "port": 7001 }], "delayMs": 100 }),
+    );
+    fs::write(&path, file.to_string()).unwrap();
+
+    let store = HostStore::open(&path).unwrap();
+    assert_eq!(store.list()[1].port_knock, None);
+}
+
+#[test]
+fn a_damaged_port_knock_is_dropped_and_the_host_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    let mut file = version_31_file();
+    file["version"] = json!(CURRENT);
+    file["hosts"][1].as_object_mut().unwrap().insert(
+        "portKnock".into(),
+        json!({ "ports": [{ "port": 7001 }, { "port": 0 }], "delayMs": 100 }),
+    );
+    fs::write(&path, file.to_string()).unwrap();
+
+    let store = HostStore::open(&path).unwrap();
+    assert_eq!(store.list()[1].port_knock, None);
+    assert_eq!(store.list()[1].name, file["hosts"][1]["name"]);
 }

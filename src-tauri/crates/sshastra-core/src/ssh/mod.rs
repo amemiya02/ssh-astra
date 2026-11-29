@@ -35,6 +35,7 @@ pub mod host_run;
 mod link;
 mod os_detection;
 mod outbound_proxy;
+mod port_knock;
 mod progress;
 mod prompt_kind;
 mod proxy_command;
@@ -65,7 +66,7 @@ use remote_listen::Routes;
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::net::Ipv6Addr;
+use std::net::{Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -364,6 +365,14 @@ pub enum ConnectError {
     TooManyAgentKeys { host: HostId, agent_keys: usize },
     #[error("SSH error: {0}")]
     Protocol(String),
+    /// A knock of the Host's port knocking sequence could not be sent (its
+    /// address did not resolve, or the network refused the packet).
+    #[error("port knocking failed: {reason}")]
+    PortKnockFailed { reason: String },
+    /// The knocks went out, but the SSH port stayed closed: the server said
+    /// nothing before the connection ended or timed out.
+    #[error("the SSH port stayed closed after port knocking ({reason})")]
+    PortKnockClosed { reason: String },
     /// A hop before the target failed: `name` is that Jump host's name.
     #[error("jump host {name}: {source}")]
     JumpHost {
@@ -406,6 +415,8 @@ impl ConnectError {
             Self::NoCommonAlgorithm { .. } => "noCommonAlgorithm",
             Self::TooManyAgentKeys { .. } => "tooManyAgentKeys",
             Self::Protocol(_) => "protocol",
+            Self::PortKnockFailed { .. } => "portKnockFailed",
+            Self::PortKnockClosed { .. } => "portKnockClosed",
             Self::JumpHost { source, .. } => source.log_kind(),
         }
     }
@@ -694,6 +705,7 @@ impl ConnectionManager {
             in_terminal_downloads: Default::default(),
             notes: String::new(),
             elevated_files: false,
+            port_knock: None,
             terminal: Default::default(),
         }
         .into_host(HostId::generate())?;
@@ -800,6 +812,10 @@ impl ConnectionManager {
                             self.establish(progress, stream, prompter.clone(), None, purpose)
                                 .await
                         }
+                        FirstHop::Knocked(stream, heard) => self
+                            .establish(progress, stream, prompter.clone(), None, purpose)
+                            .await
+                            .map_err(|error| port_knock::closed_after_knocking(error, &heard)),
                         FirstHop::Command(stream, process) => {
                             match self
                                 .establish(progress, stream, prompter.clone(), None, purpose)
@@ -869,9 +885,22 @@ impl ConnectionManager {
                     .await
                     .map(FirstHop::Socket)
             }
-            None => open_tcp(host)
-                .await
-                .map(|stream| FirstHop::Socket(BufReader::new(stream))),
+            None => match &host.port_knock {
+                None => open_tcp(host)
+                    .await
+                    .map(|stream| FirstHop::Socket(BufReader::new(stream))),
+                // Only a Host this computer dials itself is knocked on: a
+                // proxy or a Jump host would have to send the knocks.
+                Some(sequence) => {
+                    let knocked = port_knock::knock(&host.address, sequence).await?;
+                    let target = SocketAddr::new(knocked.ip(), host.port);
+                    let stream = open_tcp_to(target).await.map_err(|error| {
+                        port_knock::closed_after_knocking(error, &Default::default())
+                    })?;
+                    let (stream, heard) = port_knock::Listening::new(BufReader::new(stream));
+                    Ok(FirstHop::Knocked(stream, heard))
+                }
+            },
         }
     }
 
@@ -1184,17 +1213,30 @@ async fn disconnect_route(mut connection: Arc<Connection>) {
 
 enum FirstHop {
     Socket(BufReader<TcpStream>),
+    /// Reached after port knocking; [`port_knock::Heard`] tells whether the
+    /// server said anything, so a silent close reads as a closed port.
+    Knocked(
+        port_knock::Listening<BufReader<TcpStream>>,
+        port_knock::Heard,
+    ),
     Command(proxy_command::Stream, proxy_command::Process),
 }
 
 async fn open_tcp(host: &Host) -> Result<TcpStream, ConnectError> {
-    let stream = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        TcpStream::connect((host.address.as_str(), host.port)),
-    )
-    .await
-    .map_err(|_| ConnectError::TimedOut)?
-    .map_err(|e| ConnectError::Unreachable(e.to_string()))?;
+    with_connect_timeout(TcpStream::connect((host.address.as_str(), host.port))).await
+}
+
+async fn open_tcp_to(target: SocketAddr) -> Result<TcpStream, ConnectError> {
+    with_connect_timeout(TcpStream::connect(target)).await
+}
+
+async fn with_connect_timeout(
+    connect: impl Future<Output = std::io::Result<TcpStream>>,
+) -> Result<TcpStream, ConnectError> {
+    let stream = tokio::time::timeout(CONNECT_TIMEOUT, connect)
+        .await
+        .map_err(|_| ConnectError::TimedOut)?
+        .map_err(|e| ConnectError::Unreachable(e.to_string()))?;
     let _ = stream.set_nodelay(true);
     Ok(stream)
 }

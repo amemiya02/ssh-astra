@@ -69,6 +69,7 @@ fn host(sshd: &Sshd) -> Host {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
     }
 }

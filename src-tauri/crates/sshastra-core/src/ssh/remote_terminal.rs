@@ -2365,6 +2365,8 @@ fn is_transient(error: &ConnectError) -> bool {
     match error {
         ConnectError::Unreachable(_) | ConnectError::TimedOut | ConnectError::Protocol(_) => true,
         ConnectError::Proxy(super::ProxyError::Unreachable | super::ProxyError::TimedOut) => true,
+        // A lost knock or a network hiccup: the next try knocks again.
+        ConnectError::PortKnockFailed { .. } | ConnectError::PortKnockClosed { .. } => true,
         ConnectError::JumpHost { source, .. } => is_transient(source),
         _ => false,
     }
@@ -2376,6 +2378,21 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_reconnect_knocks_again_after_a_port_knocking_failure() {
+        for error in [
+            ConnectError::PortKnockFailed {
+                reason: "port 7001: network is unreachable".into(),
+            },
+            ConnectError::PortKnockClosed {
+                reason: "eof".into(),
+            },
+        ] {
+            assert!(is_transient(&error), "{error:?}");
+        }
+        assert!(!is_transient(&ConnectError::AuthenticationFailed));
     }
 
     #[test]

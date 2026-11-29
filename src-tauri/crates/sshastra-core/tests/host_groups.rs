@@ -32,6 +32,7 @@ fn draft(name: &str) -> HostDraft {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
     }
 }
@@ -87,7 +88,7 @@ fn a_version_1_file_opens_with_every_host_at_the_top_level() {
     store.create_group("Prod", None).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 32);
+    assert_eq!(json["version"], 33);
     assert_eq!(json["hosts"][0]["name"], "web");
 }
 

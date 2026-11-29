@@ -9,7 +9,8 @@ use sshastra_core::credentials::{CredentialKind, CredentialVault, MemoryVault};
 use sshastra_core::forward::{ForwardDraft, ForwardKind};
 use sshastra_core::hosts::{
     AltKey, EnvironmentVariable, GroupId, HostAuth, HostColor, HostDraft, HostIcon, HostId,
-    HostStore, HostStoreError, HostTerminalOptions, HostTree, TerminalDirectory,
+    HostStore, HostStoreError, HostTerminalOptions, HostTree, KnockPort, KnockProtocol, PortKnock,
+    TerminalDirectory,
 };
 use sshastra_core::terminal::{LoginCommand, TerminalDelete};
 
@@ -104,6 +105,7 @@ fn draft(name: &str) -> HostDraft {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
     }
 }
@@ -361,7 +363,7 @@ fn exporting_then_importing_into_an_empty_store_gives_the_same_host_list() {
         exported_web["tags"],
         serde_json::json!(["Production", "East Coast"])
     );
-    assert_eq!(exported["version"], 32);
+    assert_eq!(exported["version"], 33);
     assert_eq!(exported_web["icon"], "server");
     assert_eq!(exported_web["color"], "magenta");
     assert_eq!(renamed(&source.tree(), &imported), imported);
@@ -749,4 +751,30 @@ fn a_hosts_terminal_options_travel_through_export_and_import() {
     let (_b, mut target) = store();
     target.import(&file).unwrap();
     assert_eq!(target.list()[0].terminal, options);
+}
+
+#[test]
+fn a_hosts_port_knock_travels_through_export_and_import() {
+    let (_a, mut source) = store();
+    let knock = PortKnock {
+        ports: vec![KnockPort {
+            port: 7001,
+            protocol: KnockProtocol::Udp,
+        }],
+        delay_ms: 300,
+    };
+    source
+        .upsert(
+            None,
+            HostDraft {
+                port_knock: Some(knock.clone()),
+                ..draft("web")
+            },
+        )
+        .unwrap();
+    let file = source.export();
+
+    let (_b, mut target) = store();
+    target.import(&file).unwrap();
+    assert_eq!(target.list()[0].port_knock, Some(knock));
 }

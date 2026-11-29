@@ -336,7 +336,9 @@
       "environment": "Environment variables",
       "terminalDelete": "Delete sends",
       "altKey": "Option key",
-      "idleKeepalive": "Idle keepalive"
+      "idleKeepalive": "Idle keepalive",
+      "portKnock": "Port knocking",
+      "portKnockDelayMs": "Wait after each knock (ms)"
     },
     "noJumpHost": "None (connect directly)",
     "icons": {
@@ -414,7 +416,9 @@
       "terminalDirectory": "Enter a path starting with /, ~ or ~/",
       "terminalType": "Use only letters, digits and . _ + -",
       "environment": "Each name once, of letters, digits and _, not starting with a digit",
-      "idleKeepaliveSeconds": "Enter a whole number of seconds from 10 to 3600"
+      "idleKeepaliveSeconds": "Enter a whole number of seconds from 10 to 3600",
+      "portKnock": "Enter up to 16 ports from 1 to 65535, each optionally followed by /tcp or /udp",
+      "portKnockDelayMs": "Enter a whole number from 0 to 5,000"
     },
     "save": "Save",
     "connectionTest": {
@@ -744,7 +748,9 @@
       "after": "After",
       "seconds": "seconds idle",
       "shellIntegrationOff": "Shell integration is off in Terminal settings, which idle keepalive needs."
-    }
+    },
+    "portKnockHint": "Ports knocked on, in order, before connecting: TCP, or UDP with /udp. Only when this computer connects to the Host itself, not through a Jump host or a proxy. Blank knocks on none.",
+    "portKnockJumpHost": "This Host is reached through a Jump host, so it is not knocked on. Set the knocks on the first Host of the route."
   },
   "sftp": {
     "open": "Open SFTP workspace",
@@ -2245,7 +2251,9 @@
       "agentKeysRejected": "The server rejected every key in ssh-agent.",
       "noSupportedMethod": "No usable sign-in method. The server accepts: {{methods}}.",
       "noCommonAlgorithm": "The server and this Host have no {{algorithm}} algorithm in common. The server offers: {{offered}}.",
-      "tooManyAgentKeys": "The server disconnected after too many sign-in tries: ssh-agent offered {{agentKeys}} keys, and the server counts each one. Choose this Host's key so only that one is offered."
+      "tooManyAgentKeys": "The server disconnected after too many sign-in tries: ssh-agent offered {{agentKeys}} keys, and the server counts each one. Choose this Host's key so only that one is offered.",
+      "portKnockFailed": "Port knocking failed: a knock could not be sent.",
+      "portKnockClosed": "The SSH port stayed closed after port knocking. Check the knock ports, their order and the wait."
     },
     "atJumpHost": "At jump host {{name}}:",
     "save": {

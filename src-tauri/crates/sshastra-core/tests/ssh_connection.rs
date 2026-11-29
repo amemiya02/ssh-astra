@@ -234,6 +234,7 @@ fn host_at(address: &str, port: u16, user: &str) -> Host {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
         group_id: None,
     }
@@ -772,6 +773,7 @@ async fn an_unreachable_address_is_reported() {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
         group_id: None,
     };
@@ -1350,6 +1352,7 @@ fn behind(name: &str, jump: &Host) -> Host {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
         group_id: None,
     }

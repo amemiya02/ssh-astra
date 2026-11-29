@@ -336,7 +336,9 @@
       "environment": "环境变量",
       "terminalDelete": "Delete 键发送",
       "altKey": "Option 键",
-      "idleKeepalive": "空闲保活"
+      "idleKeepalive": "空闲保活",
+      "portKnock": "端口敲门",
+      "portKnockDelayMs": "每次敲门后等待（毫秒）"
     },
     "noJumpHost": "无（直接连接）",
     "icons": {
@@ -414,7 +416,9 @@
       "terminalDirectory": "请输入以 /、~ 或 ~/ 开头的路径",
       "terminalType": "只能使用字母、数字和 . _ + -",
       "environment": "名称由字母、数字和 _ 组成，不能以数字开头，且不能重复",
-      "idleKeepaliveSeconds": "请输入 10 到 3600 之间的整数秒"
+      "idleKeepaliveSeconds": "请输入 10 到 3600 之间的整数秒",
+      "portKnock": "最多填写 16 个 1 到 65535 之间的端口，每个端口后可加 /tcp 或 /udp",
+      "portKnockDelayMs": "请输入 0 到 5000 之间的整数"
     },
     "save": "保存",
     "connectionTest": {
@@ -744,7 +748,9 @@
       "after": "空闲",
       "seconds": "秒后",
       "shellIntegrationOff": "空闲保活需要 Shell 集成，而它在 Terminal 设置里已关闭。"
-    }
+    },
+    "portKnockHint": "连接前按顺序敲这些端口：默认 TCP，加 /udp 为 UDP。只在本机直接连接这台主机时敲门，经 Jump host 或代理时不敲。留空则不敲门。",
+    "portKnockJumpHost": "这台主机经 Jump host 连接，因此不会敲门。请在路线上的第一台主机上设置敲门。"
   },
   "sftp": {
     "open": "打开 SFTP 工作区",
@@ -2245,7 +2251,9 @@
       "agentKeysRejected": "服务器拒绝了 ssh-agent 中的所有密钥。",
       "noSupportedMethod": "没有可用的认证方式。服务器只接受：{{methods}}。",
       "noCommonAlgorithm": "服务器与此主机没有共同的{{algorithm}}算法。服务器提供：{{offered}}。",
-      "tooManyAgentKeys": "尝试登录次数过多，服务器断开了连接：ssh-agent 提供了 {{agentKeys}} 把密钥，服务器把每一把都算作一次尝试。为此主机选择密钥后，只会提供那一把。"
+      "tooManyAgentKeys": "尝试登录次数过多，服务器断开了连接：ssh-agent 提供了 {{agentKeys}} 把密钥，服务器把每一把都算作一次尝试。为此主机选择密钥后，只会提供那一把。",
+      "portKnockFailed": "端口敲门失败：有一次敲门没能发出。",
+      "portKnockClosed": "端口敲门后 SSH 端口仍未打开。请检查敲门端口、顺序和等待时间。"
     },
     "atJumpHost": "跳板机 {{name}}：",
     "save": {

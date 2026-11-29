@@ -1,3 +1,4 @@
+import { defaultKnockDelayMs, formatKnockPorts, maxKnockDelayMs, parseKnockPorts } from "@/features/hosts/port-knock";
 import { parseProxyForm, proxyFormFrom, type ProxyField, type ProxyFormValues } from "@/features/connect/proxy-form";
 import type {
   AgentPermission, AltKey, EnvironmentVariable, Host, HostAuth, HostDefaultField, HostDraft, HostIcon, InTerminalDownloads, LoginCommand,
@@ -58,6 +59,10 @@ export interface HostFormValues {
   /** Idle keepalive on, every `idleKeepaliveSeconds` quiet seconds (checked only while on). */
   idleKeepalive: boolean;
   idleKeepaliveSeconds: string;
+  /** Port knocking ports in order, `7001, 7002/udp` (`formatKnockPorts`); blank knocks on none. */
+  portKnock: string;
+  /** The wait after each knock, in milliseconds (checked only with ports). */
+  portKnockDelayMs: string;
 }
 
 export const terminalDirectoryModes = ["home", "filePanel", "path"] as const;
@@ -71,7 +76,8 @@ type HostInputField = Exclude<
   "terminalDirectoryMode" | "terminalDelete" | "altKey" | "idleKeepalive"
 >;
 /** Error codes; the UI maps them to copy under `hosts.errors.*`. */
-export type HostFormError = "required" | "port" | "keepaliveSeconds" | "loginDelay" | "terminalDirectory" | "terminalType" | "environment" | "idleKeepaliveSeconds";
+export type HostFormError = "required" | "port" | "keepaliveSeconds" | "loginDelay" | "terminalDirectory" | "terminalType" | "environment" | "idleKeepaliveSeconds"
+  | "portKnock" | "portKnockDelayMs";
 export type HostFormField = HostInputField | ProxyField;
 type HostFormErrors = Partial<Record<HostInputField, HostFormError> & Record<ProxyField, ProxyField>>;
 
@@ -108,6 +114,8 @@ export const emptyHostForm: HostFormValues = {
   altKey: "setting",
   idleKeepalive: false,
   idleKeepaliveSeconds: "300",
+  portKnock: "",
+  portKnockDelayMs: String(defaultKnockDelayMs),
 };
 
 /** The idle keepalive interval's bounds, in seconds (`MIN_IDLE_KEEPALIVE_SECONDS` / `MAX_IDLE_KEEPALIVE_SECONDS`). */
@@ -214,6 +222,8 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
     altKey: host.altKey ?? emptyHostForm.altKey,
     idleKeepalive: host.idleKeepaliveSeconds !== undefined,
     idleKeepaliveSeconds: host.idleKeepaliveSeconds !== undefined ? String(host.idleKeepaliveSeconds) : emptyHostForm.idleKeepaliveSeconds,
+    portKnock: host.portKnock ? formatKnockPorts(host.portKnock.ports) : "",
+    portKnockDelayMs: host.portKnock ? String(host.portKnock.delayMs) : emptyHostForm.portKnockDelayMs,
   };
   if (host.proxy && !inherits("proxy")) form.proxy = proxyFormFrom(host.proxy);
   if (!inherits("terminalScheme") && isTerminalColorScheme(host.terminalScheme, importedSchemes)) {
@@ -265,6 +275,13 @@ export function parseHostForm(
     || idleKeepaliveSeconds < minIdleKeepaliveSeconds || idleKeepaliveSeconds > maxIdleKeepaliveSeconds)) {
     errors.idleKeepaliveSeconds = "idleKeepaliveSeconds";
   }
+  const knockPorts = parseKnockPorts(values.portKnock);
+  if (!knockPorts) errors.portKnock = "portKnock";
+  const knockDelayText = values.portKnockDelayMs.trim();
+  const knockDelayMs = Number(knockDelayText);
+  if (knockPorts && knockPorts.length > 0 && (!/^\d+$/.test(knockDelayText) || knockDelayMs > maxKnockDelayMs)) {
+    errors.portKnockDelayMs = "portKnockDelayMs";
+  }
 
   const proxy = parseProxyForm(purpose === "test" && values.jumpHost ? undefined : values.proxy);
   if (!proxy.ok) return { ok: false, errors: { ...errors, ...proxy.errors } };
@@ -302,6 +319,7 @@ export function parseHostForm(
   if (values.terminalDelete !== emptyHostForm.terminalDelete) draft.terminalDelete = values.terminalDelete;
   if (values.altKey !== "setting") draft.altKey = values.altKey;
   if (values.idleKeepalive) draft.idleKeepaliveSeconds = idleKeepaliveSeconds;
+  if (knockPorts && knockPorts.length > 0) draft.portKnock = { ports: knockPorts, delayMs: knockDelayMs };
   return { ok: true, draft };
 }
 

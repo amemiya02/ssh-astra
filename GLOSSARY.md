@@ -40,6 +40,10 @@ _Avoid_: Session, link
 How a live Connection's server answers: normal, slow (an answer took 500 ms or more, a request has waited that long, or typed characters echo that late) or unresponsive (a request has waited 3 s with no answer while the transport has not failed). Only shown, never acted on: the keepalive limit decides when a Connection drops. Past that limit a Connection is suspected lost and probed for a grace period (10 s); an answer keeps the original Connection and its shells, otherwise it is dropped and its Terminals reconnect.
 _Avoid_: Connection quality, link status
 
+**Port knocking**:
+A Host option: an ordered list of ports (TCP or UDP) the app knocks on, with a wait after each, before it opens the SSH connection, so a firewall opens the SSH port. Only for a Host this computer dials itself (the first hop, without a proxy).
+_Avoid_: Port sequence, knock-knock
+
 **Idle keepalive**:
 A Host option for shells that log out when left idle (`TMOUT`): after a quiet interval at an empty prompt Shell integration found, the app types an empty line whose echo and repeated prompt it hides, so the screen and history stay as they were. Never while something is typed, a full-screen program or a password question shows, or tmux view, Broadcast, Browse mode or an In-terminal transfer has the shell.
 _Avoid_: Keepalive (that is the Connection's own SSH keepalive), anti-idle

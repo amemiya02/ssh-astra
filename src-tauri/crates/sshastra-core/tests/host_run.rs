@@ -175,6 +175,7 @@ fn host(name: &str, address: &str, port: u16) -> Host {
         open_ssh_source: None,
         durable_terminal: false,
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
         in_terminal_downloads: Default::default(),
         notes: String::new(),

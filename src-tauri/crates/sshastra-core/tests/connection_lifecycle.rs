@@ -110,6 +110,7 @@ impl Fixture {
             in_terminal_downloads: Default::default(),
             notes: String::new(),
             elevated_files: false,
+            port_knock: None,
             terminal: Default::default(),
         };
         Self {
@@ -178,6 +179,7 @@ fn draft(host: &Host) -> HostDraft {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
     }
 }
@@ -442,6 +444,7 @@ fn behind(name: &str, jump: &Host) -> Host {
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         elevated_files: false,
+        port_knock: None,
         terminal: Default::default(),
     }
 }

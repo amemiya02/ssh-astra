@@ -37,6 +37,11 @@
 #             (`Sshd::pause`) to make Connections drop.
 #   silent    published: accepts TCP connections on port 22 but never says
 #             anything (no SSH banner), for the handshake timeout test.
+#   knock     published: port knocking. Port 22 reaches sshd only right
+#             after knocks on TCP 7001, UDP 7002 and TCP 7003 in that order
+#             (`knock-gate.sh`, a small knock daemon); otherwise it closes
+#             the connection at once. Every connect must knock again. Only
+#             `tests/port_knock.rs` uses it.
 #   delayed   benchmark-only OpenSSH server with 100 ms added round-trip
 #             delay. Enabled explicitly via the performance profile.
 #   webdav    published: Apache httpd with mod_dav (`webdav/`), a WebDAV
@@ -259,6 +264,28 @@ services:
     command: [socat, "TCP-LISTEN:22,fork,reuseaddr", "SYSTEM:sleep 3600"]
     healthcheck:
       test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/22"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  knock:
+    <<: *sshd
+    hostname: knock
+    ports: ["127.0.0.1::22", "127.0.0.1::7001", "127.0.0.1::7002/udp", "127.0.0.1::7003"]
+    networks: [public]
+    volumes: ["./knock-gate.sh:/knock/gate.sh:ro"]
+    command:
+      - sh
+      - -ec
+      - |
+        socat TCP-LISTEN:7001,fork,reuseaddr SYSTEM:'sh /knock/gate.sh knock 1' &
+        socat -u UDP-RECVFROM:7002,fork SYSTEM:'sh /knock/gate.sh knock 2' &
+        socat TCP-LISTEN:7003,fork,reuseaddr SYSTEM:'sh /knock/gate.sh knock 3' &
+        /usr/sbin/sshd -D -e -o ListenAddress=127.0.0.1:2222 &
+        exec socat TCP-LISTEN:22,fork,reuseaddr SYSTEM:'sh /knock/gate.sh ssh 3'
+    # Never connects to a port: that would count as a knock or use one up.
+    healthcheck:
+      test: [CMD, sh, -c, "ss -ltn | grep -q '127.0.0.1:2222 ' && ss -ltn | grep -q ':22 ' && ss -lun | grep -q ':7002 '"]
       interval: 1s
       timeout: 2s
       retries: 30

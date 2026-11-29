@@ -124,6 +124,23 @@ export interface HostDraft {
    * Needs Shell integration. Off when absent.
    */
   idleKeepaliveSeconds?: number;
+  /**
+   * Ports knocked on, in order, before this computer opens the SSH connection (only when it dials the
+   * Host itself: the first hop, without a proxy). Absent knocks on none.
+   */
+  portKnock?: PortKnock;
+}
+
+/** A port knocking sequence (core `hosts::PortKnock`): the wait `delayMs` follows every knock. */
+export interface PortKnock {
+  ports: KnockPort[];
+  delayMs: number;
+}
+
+/** One knock: a TCP connection attempt or one UDP datagram. */
+export interface KnockPort {
+  port: number;
+  protocol: "tcp" | "udp";
 }
 
 /**
