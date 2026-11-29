@@ -10,9 +10,9 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::oneshot;
 
 use super::{
-    ArchiveTools, FileEntry, FileReader, FileStat, FileWriter, FsCapabilities, FsResult,
-    KeptMetadata, NameSearchMode, NameSearchResult, OpenRemote, PackedKeep, PackedRead,
-    PackedWrite, RemoteFs,
+    ArchiveTools, DiskSpace, FileChecksum, FileEntry, FileReader, FileStat, FileWriter,
+    FsCapabilities, FsResult, KeptMetadata, NameSearchMode, NameSearchResult, OpenRemote,
+    OwnerNames, PackedKeep, PackedRead, PackedWrite, RemoteFs,
 };
 use crate::ssh::BoxFuture;
 
@@ -93,6 +93,26 @@ impl RemoteFs for LiveHostFs {
         cancelled: oneshot::Receiver<()>,
     ) -> BoxFuture<'a, FsResult<Option<u64>>> {
         Box::pin(async move { self.fs().await?.folder_size(path, cancelled).await })
+    }
+
+    fn checksum<'a>(
+        &'a self,
+        path: &'a str,
+        cancelled: oneshot::Receiver<()>,
+    ) -> BoxFuture<'a, FsResult<Option<FileChecksum>>> {
+        Box::pin(async move { self.fs().await?.checksum(path, cancelled).await })
+    }
+
+    fn owner_names(
+        &self,
+        uid: Option<u32>,
+        gid: Option<u32>,
+    ) -> BoxFuture<'_, FsResult<OwnerNames>> {
+        Box::pin(async move { self.fs().await?.owner_names(uid, gid).await })
+    }
+
+    fn disk_space<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<Option<DiskSpace>>> {
+        Box::pin(async move { self.fs().await?.disk_space(path).await })
     }
 
     fn search_names<'a>(

@@ -488,3 +488,42 @@ async fn a_sudoers_file_is_replaced_only_once_visudo_accepts_it() {
         format!("root:root 440\n{valid}0\n0\n")
     );
 }
+
+/// Commands would run as the login user, who cannot read root's files: an
+/// elevated panel works out checksums and folder sizes as root through its
+/// own session, and names and free space come from the same server.
+#[tokio::test]
+async fn an_elevated_panel_reads_roots_files_for_their_properties() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, _prompter, _connection, _dir) = elevated(&sshd, NOPASSWD_USER, &[]).await;
+    let fs = fs.unwrap();
+    let dir = format!(
+        "/root/elevated-properties-{}",
+        uuid::Uuid::new_v4().simple()
+    );
+    let expected = sshd.run_as_root(&format!(
+        "mkdir -p {dir}/sub && printf 'root data' > {dir}/sub/f && chmod 700 {dir} && \
+         sha256sum < {dir}/sub/f | cut -d' ' -f1"
+    ));
+    let (_cancel, cancelled) = tokio::sync::oneshot::channel();
+    assert_eq!(
+        fs.checksum(&format!("{dir}/sub/f"), cancelled).await,
+        Ok(Some(files::FileChecksum {
+            sha256: expected.trim().to_owned(),
+            computed_by: files::ComputedBy::ThisComputer,
+        }))
+    );
+    let (_cancel, cancelled) = tokio::sync::oneshot::channel();
+    assert_eq!(fs.folder_size(&dir, cancelled).await, Ok(Some(9)));
+    assert_eq!(
+        fs.owner_names(Some(0), Some(0)).await,
+        Ok(files::OwnerNames {
+            user: Some("root".into()),
+            group: Some("root".into()),
+        })
+    );
+    assert!(fs.disk_space(&dir).await.unwrap().is_some());
+    sshd.run_as_root(&format!("rm -rf {dir}"));
+}

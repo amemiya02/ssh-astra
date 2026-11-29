@@ -16,9 +16,10 @@ use tokio::sync::{oneshot, OnceCell};
 use tokio::task::JoinSet;
 
 use super::{
-    cancellable_scan, join, publish_by_plain_rename, sum_folder, ArchiveTools, FileEntry, FileKind,
-    FileReader, FileStat, FileWriter, FsCapabilities, FsError, FsResult, KeptMetadata, NameMatch,
-    NameSearchMode, NameSearchResult, PackedKeep, PackedRead, PackedWrite, RemoteFs, SftpMux,
+    cancellable_scan, join, properties, publish_by_plain_rename, sum_folder, ArchiveTools,
+    DiskSpace, FileChecksum, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities,
+    FsError, FsResult, KeptMetadata, NameMatch, NameSearchMode, NameSearchResult, OwnerNames,
+    PackedKeep, PackedRead, PackedWrite, RemoteFs, SftpMux,
 };
 use crate::agent::{CurrentFile, DirectoryRead, FILE_BYTE_LIMIT, PREVIEW_BYTE_LIMIT};
 use crate::ssh::{BoxFuture, Connection, ExecError};
@@ -580,6 +581,43 @@ impl SftpFs {
         limit
     }
 
+    /// The names of `uid` and `gid` through the `users-groups-by-id`
+    /// extension; nothing when the server lacks it or cannot answer.
+    async fn query_owner_names(
+        &self,
+        session: &RawSftpSession,
+        uid: Option<u32>,
+        gid: Option<u32>,
+    ) -> OwnerNames {
+        let Ok(version) = session.init().await else {
+            return OwnerNames::default();
+        };
+        if version
+            .extensions
+            .get(properties::USERS_GROUPS_BY_ID)
+            .map(String::as_str)
+            != Some("1")
+        {
+            return OwnerNames::default();
+        }
+        let uids: Vec<u32> = uid.into_iter().collect();
+        let gids: Vec<u32> = gid.into_iter().collect();
+        let request = properties::ids_request(&uids, &gids);
+        let Ok(Packet::ExtendedReply(reply)) = session
+            .extended(properties::USERS_GROUPS_BY_ID, request)
+            .await
+        else {
+            return OwnerNames::default();
+        };
+        let Some((users, groups)) = properties::names_reply(&reply.data) else {
+            return OwnerNames::default();
+        };
+        OwnerNames {
+            user: uid.and(users.into_iter().next().flatten()),
+            group: gid.and(groups.into_iter().next().flatten()),
+        }
+    }
+
     /// How this server reads a symlink request, from the extensions it
     /// announces on a short-lived session; OpenSSH's order if it says none.
     async fn query_symlink_order(&self) -> SymlinkOrder {
@@ -773,13 +811,83 @@ impl RemoteFs for SftpFs {
     fn folder_size<'a>(
         &'a self,
         path: &'a str,
-        cancelled: oneshot::Receiver<()>,
+        mut cancelled: oneshot::Receiver<()>,
     ) -> BoxFuture<'a, FsResult<Option<u64>>> {
-        Box::pin(self.scan_here(cancelled, move |stream| async move {
-            let source = self.source.clone();
-            let scan = Self::from_stream(Arc::clone(&self.connection), stream, source).await?;
-            sum_folder(&scan, path).await
-        }))
+        Box::pin(async move {
+            // Commands run as the login user, so an elevated session walks.
+            if !self.is_elevated() {
+                tokio::select! {
+                    biased;
+                    _ = &mut cancelled => return Ok(None),
+                    bytes = properties::folder_size_on_host(&self.connection, path) => {
+                        if let Some(bytes) = bytes? {
+                            return Ok(Some(bytes));
+                        }
+                    }
+                }
+            }
+            self.scan_here(cancelled, move |stream| async move {
+                let source = self.source.clone();
+                let scan = Self::from_stream(Arc::clone(&self.connection), stream, source).await?;
+                sum_folder(&scan, path).await
+            })
+            .await
+        })
+    }
+
+    fn checksum<'a>(
+        &'a self,
+        path: &'a str,
+        mut cancelled: oneshot::Receiver<()>,
+    ) -> BoxFuture<'a, FsResult<Option<FileChecksum>>> {
+        Box::pin(async move {
+            // Commands run as the login user, so an elevated session reads
+            // the file through this computer as the user `sudo` runs it as.
+            if !self.is_elevated() {
+                tokio::select! {
+                    biased;
+                    _ = &mut cancelled => return Ok(None),
+                    sha256 = properties::checksum_on_host(&self.connection, path) => {
+                        if let Some(sha256) = sha256? {
+                            return Ok(Some(FileChecksum {
+                                sha256,
+                                computed_by: properties::ComputedBy::Host,
+                            }));
+                        }
+                    }
+                }
+            }
+            cancellable_scan(cancelled, properties::checksum_through(self, path)).await
+        })
+    }
+
+    fn owner_names(
+        &self,
+        uid: Option<u32>,
+        gid: Option<u32>,
+    ) -> BoxFuture<'_, FsResult<OwnerNames>> {
+        Box::pin(async move {
+            let session = self.raw_session().await?;
+            let names = self.query_owner_names(&session, uid, gid).await;
+            let _ = session.close_session();
+            Ok(names)
+        })
+    }
+
+    fn disk_space<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<Option<DiskSpace>>> {
+        Box::pin(async move {
+            match self.session.fs_info(path).await {
+                Ok(Some(info)) => Ok(Some(DiskSpace::from_blocks(
+                    info.fragment_size,
+                    info.blocks,
+                    info.blocks_avail,
+                ))),
+                Ok(None) => Ok(None),
+                Err(e) if connection_was_lost(&self.connection, &e) => Err(self.error(path, e)),
+                // The server has the extension yet cannot say for this path.
+                Err(_) => Ok(None),
+            }
+        })
     }
 
     fn search_names<'a>(

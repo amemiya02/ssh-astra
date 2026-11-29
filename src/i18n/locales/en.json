@@ -1424,6 +1424,36 @@
       "dismiss": "Dismiss",
       "elevated": "Auto-upload is not available in a File panel opened with sudo.",
       "startFailed": "Could not start auto-upload: {{message}}"
+    },
+    "propertiesAction": "Properties…",
+    "properties": {
+      "title": "Properties of “{{name}}”",
+      "description": "Details of this item on the Host.",
+      "location": "Folder",
+      "kind": "Kind",
+      "kinds": {
+        "file": "File",
+        "dir": "Folder",
+        "symlink": "Symbolic link",
+        "other": "Other"
+      },
+      "size": "Size",
+      "bytes": "{{size}} ({{bytes}} bytes)",
+      "modified": "Modified",
+      "permissions": "Permissions",
+      "owner": "Owner",
+      "group": "Group",
+      "named": "{{name}} ({{id}})",
+      "freeSpace": "Free space",
+      "freeOf": "{{free}} free of {{total}}",
+      "unknown": "Unknown",
+      "loading": "Loading…",
+      "calculate": "Calculate",
+      "sha256": "SHA-256",
+      "checksumCalculating": "Calculating SHA-256…",
+      "checksumCancel": "Cancel SHA-256 calculation",
+      "checksumCopy": "Copy SHA-256",
+      "close": "Close"
     }
   },
   "transfers": {

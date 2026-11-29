@@ -152,6 +152,32 @@ describe("fileBrowserStore", () => {
     expect(limited.store.getState().archiveTools).toBeNull();
   });
 
+  it("asks the open session for owner names and free space, and shows them unknown when it cannot say", async () => {
+    const fileProperties = vi.fn(() => Promise.resolve({ owner: "root", group: "staff", disk: { total: 100, available: 40 } }));
+    const { store } = await connected({ fileProperties });
+    expect(await store.getState().properties("notes.txt", 0, 20)).toEqual({ owner: "root", group: "staff", disk: { total: 100, available: 40 } });
+    expect(fileProperties).toHaveBeenCalledWith(7, "/home/me/notes.txt", 0, 20);
+
+    const unknown = { owner: null, group: null, disk: null };
+    const failing = await connected({ fileProperties: vi.fn(() => Promise.reject({ kind: "protocol", message: "x" })) });
+    expect(await failing.store.getState().properties("notes.txt", 0, 0)).toEqual(unknown);
+    const without = await connected();
+    expect(await without.store.getState().properties("notes.txt", 0, 0)).toEqual(unknown);
+  });
+
+  it("works out a file's checksum through the open session, and refuses one without the API", async () => {
+    const fileChecksum = vi.fn(() => Promise.resolve({ sha256: "ab".repeat(32), computedBy: "host" as const }));
+    const { store } = await connected({ fileChecksum });
+    expect(store.getState().canChecksum).toBe(true);
+    const signal = new AbortController().signal;
+    await expect(store.getState().checksum("notes.txt", signal)).resolves.toEqual({ sha256: "ab".repeat(32), computedBy: "host" });
+    expect(fileChecksum).toHaveBeenCalledWith(7, "/home/me/notes.txt", signal);
+
+    const without = await connected();
+    expect(without.store.getState().canChecksum).toBe(false);
+    await expect(without.store.getState().checksum("notes.txt", signal)).rejects.toMatchObject({ kind: "notOpen" });
+  });
+
   it("compares a local folder with a remote one through its open session", async () => {
     const result = { entries: [], excluded: 0 };
     const { api, store } = await connected({ compareFolders: vi.fn(() => Promise.resolve(result)) });
