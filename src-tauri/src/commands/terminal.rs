@@ -35,6 +35,9 @@
 //!   a new shell that could not attach to that session again says
 //!   `{ "tmux": { "type": "notResumed" } }`; a command's reply is the result of
 //!   `terminal_tmux_command`,
+//! - an output chunk may follow JSON `{ "outputTime": epochMs }`, its arrival
+//!   time, for the time column (`OutputClock`: the first chunk, then at most
+//!   one every 100 ms; the chunks after it arrived no earlier),
 //! - the final message is JSON `{ "exitCode": number | null }`.
 //!
 //! The renderer acknowledges output bytes once xterm has written them
@@ -56,9 +59,9 @@ use sshastra_core::terminal::tmux::{
 };
 use sshastra_core::terminal::{
     local_shell_command, local_shells, local_wsl_paths, ConnectionState, InTerminalTransfer,
-    LocalPty, LocalShell, OutputBuffer, OutputKind, OutputStatus, SavedTerminalMetadata,
-    ShellCommand, ShellIntegrationEvent, TerminalError, TerminalEvent, TerminalId, TerminalOutput,
-    TerminalRegistry, TerminalSettings, TerminalSize, REPORT_CWD,
+    LocalPty, LocalShell, OutputBuffer, OutputClock, OutputKind, OutputStatus,
+    SavedTerminalMetadata, ShellCommand, ShellIntegrationEvent, TerminalError, TerminalEvent,
+    TerminalId, TerminalOutput, TerminalRegistry, TerminalSettings, TerminalSize, REPORT_CWD,
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{Manager, State, Webview, WebviewWindow};
@@ -78,6 +81,12 @@ use crate::windows;
 #[serde(rename_all = "camelCase")]
 struct ExitMessage {
     exit_code: Option<u32>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OutputTimeMessage {
+    output_time: u64,
 }
 
 #[derive(Serialize)]
@@ -240,6 +249,7 @@ fn send_routed_json(route: &TerminalRoute, message: &impl Serialize) {
 
 /// Forwards a Terminal's events to its current Window in the wire format above.
 fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
+    let mut clock = OutputClock::default();
     move |event| {
         if matches!(
             event,
@@ -248,7 +258,15 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
             route.connection_event(&event);
         }
         match event {
-            TerminalEvent::Output(bytes) => route.send(InvokeResponseBody::Raw(bytes)),
+            TerminalEvent::Output(bytes) => {
+                let stamp = (!bytes.is_empty())
+                    .then(|| clock.stamp(OutputClock::now_ms()))
+                    .flatten();
+                if let Some(output_time) = stamp {
+                    send_routed_json(&route, &OutputTimeMessage { output_time });
+                }
+                route.send(InvokeResponseBody::Raw(bytes));
+            }
             TerminalEvent::Connection(connection) => {
                 send_routed_json(&route, &ConnectionMessage { connection });
             }
