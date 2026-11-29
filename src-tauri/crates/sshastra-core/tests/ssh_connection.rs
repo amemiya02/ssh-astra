@@ -18,7 +18,7 @@ use sshastra_core::known_hosts::{HostKey, KnownHosts};
 use sshastra_core::ssh::{
     AlgorithmKind, AuthMethod, BoxFuture, ConnectError, ConnectProgress, ConnectStage, Connection,
     ConnectionManager, ExecLimits, HostKeyDecision, HostKeyPrompt, HostKeyRecord, PasswordPrompt,
-    ProgressStatus, Prompter, RemoteTerminal, RemoteTerminalOptions, Secret,
+    ProgressStatus, Prompter, ReachFrom, RemoteTerminal, RemoteTerminalOptions, Secret,
 };
 use sshastra_core::terminal::{Terminal, TerminalEvent, TerminalSize};
 use support::{Service, Sshd};
@@ -975,7 +975,11 @@ async fn a_direct_terminal_reports_each_connection_step_in_order() {
 
     assert_eq!(
         reported_steps(&prompter),
-        successful_steps(&target.name, false, &[Reach, HostKey, Authenticate, Shell])
+        successful_steps(
+            &target.name,
+            false,
+            &[Resolve, Reach, HostKey, Authenticate, Shell]
+        )
     );
     assert!(prompter.progress.lock().unwrap().iter().any(|event| {
         event.stage == Authenticate
@@ -999,10 +1003,122 @@ async fn a_terminal_via_a_jump_host_reports_the_named_hops_in_order() {
     assert_eq!(
         reported_steps(&prompter),
         [
-            successful_steps(&jump.name, true, &[Reach, HostKey, Authenticate]),
+            successful_steps(&jump.name, true, &[Resolve, Reach, HostKey, Authenticate]),
             successful_steps(&target.name, false, &[Reach, HostKey, Authenticate, Shell]),
         ]
         .concat()
+    );
+    // This computer resolves and reaches the Jump host; the Jump host
+    // resolves and reaches the target through its `direct-tcpip` tunnel.
+    let events = prompter.progress.lock().unwrap();
+    let origin = |name: &str, stage| {
+        events
+            .iter()
+            .find(|e| e.host_name == name && e.stage == stage)
+            .map(|e| e.from.clone())
+    };
+    assert_eq!(origin(&jump.name, Resolve), Some(Some(ReachFrom::Here)));
+    assert_eq!(origin(&jump.name, Reach), Some(Some(ReachFrom::Here)));
+    assert_eq!(
+        origin(&target.name, Reach),
+        Some(Some(ReachFrom::JumpHost {
+            name: jump.name.clone()
+        }))
+    );
+}
+
+/// The steps a connection test reported, in order, with how each ended.
+fn test_steps(prompter: &ScriptedPrompter) -> Vec<(ConnectStage, ProgressStatus)> {
+    prompter
+        .progress
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.status != ProgressStatus::Running)
+        .map(|event| (event.stage, event.status))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_connection_test_stops_at_an_address_that_does_not_resolve() {
+    use ConnectStage::*;
+    use ProgressStatus::*;
+    let kh = KnownHostsFile::empty();
+    let prompter = ScriptedPrompter::new(HostKeyDecision::TrustForRun, &[]);
+    // `.invalid` never resolves (RFC 2606).
+    let target = host_at("nowhere.invalid", 22, support::USER);
+
+    let result = kh
+        .manager()
+        .test_connection(&[], &target, prompter.clone())
+        .await;
+
+    assert!(
+        matches!(result, Err(ConnectError::Unreachable(_))),
+        "{result:?}"
+    );
+    assert_eq!(test_steps(&prompter), [(Resolve, Failed)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_test_stops_at_a_closed_port() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    use ConnectStage::*;
+    use ProgressStatus::*;
+    // A port nothing listens on: bound once to pick it, then let go.
+    let closed = std::net::TcpListener::bind((sshd.host.as_str(), 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let kh = KnownHostsFile::empty();
+    let prompter = ScriptedPrompter::trusting(&sshd);
+    let target = host_at(&sshd.host, closed, sshd.user);
+
+    let result = kh
+        .manager()
+        .test_connection(&[], &target, prompter.clone())
+        .await;
+
+    assert!(
+        matches!(result, Err(ConnectError::Unreachable(_))),
+        "{result:?}"
+    );
+    assert_eq!(
+        test_steps(&prompter),
+        [(Resolve, Succeeded), (Reach, Failed)]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_test_stops_at_a_failed_login() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    use ConnectStage::*;
+    use ProgressStatus::*;
+    let kh = KnownHostsFile::empty();
+    let prompter = ScriptedPrompter::new(HostKeyDecision::TrustForRun, &[Some("incorrect"); 3]);
+
+    let result = kh
+        .manager()
+        .test_connection(&[], &host(&sshd), prompter.clone())
+        .await;
+
+    assert!(
+        matches!(result, Err(ConnectError::AuthenticationFailed)),
+        "{result:?}"
+    );
+    assert_eq!(
+        test_steps(&prompter),
+        [
+            (Resolve, Succeeded),
+            (Reach, Succeeded),
+            (HostKey, Succeeded),
+            (Authenticate, Failed)
+        ]
     );
 }
 
