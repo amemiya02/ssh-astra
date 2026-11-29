@@ -4,7 +4,7 @@ import * as files from "@/lib/ipc/files";
 import type { DragStageId } from "@/lib/ipc/files";
 import * as transfersIpc from "@/lib/ipc/transfers";
 import type { Transfer, TransferHost, TransferId } from "@/lib/ipc/transfers";
-import { transfersStore } from "@/features/transfers/transfersStore";
+import { isFinished, transfersStore } from "@/features/transfers/transfersStore";
 
 /** The commands a staged drag out uses (ADR 0008); a fake in tests. */
 export type DragOutApi = Pick<typeof files, "stageDragOut" | "dragStagedOut" | "discardDragOut">
@@ -56,10 +56,11 @@ export function createDragOutStaging(
   transfers: StoreApi<{ transfers: Transfer[] }>,
 ): StoreApi<DragOutStagingState> {
   const store = createStore<DragOutStagingState>()((set, get) => {
-    /** Downloads of staged drags seen done. */
+    /** Downloads of the staged drags listed that were seen done; an item's go when it is dismissed. */
     const done = new Set<TransferId>();
     const statusOf = (item: StagedDrag, list: readonly Transfer[]) => {
-      for (const transfer of list) if (transfer.state.type === "done") done.add(transfer.id);
+      const ids = new Set(item.transfers);
+      for (const transfer of list) if (ids.has(transfer.id) && transfer.state.type === "done") done.add(transfer.id);
       return stagedDragStatus(item.transfers, list, done);
     };
     const refresh = (list: readonly Transfer[]) => {
@@ -92,8 +93,9 @@ export function createDragOutStaging(
         if (!item) return;
         set({ items: get().items.filter((staged) => staged.id !== id) });
         const ids = new Set(item.transfers);
+        for (const transferId of ids) done.delete(transferId);
         const running = transfers.getState().transfers
-          .filter((transfer) => ids.has(transfer.id) && !["done", "failed", "cancelled"].includes(transfer.state.type));
+          .filter((transfer) => ids.has(transfer.id) && !isFinished(transfer));
         await Promise.all(running.map((transfer) => api.cancelTransfer(transfer.id).catch(() => {})));
         await api.discardDragOut(id);
       },
