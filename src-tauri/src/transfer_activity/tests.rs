@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use sshastra_core::files::TransferSettings;
+use sshastra_core::files::{ConflictSide, TransferSettings};
 
 use super::*;
 
@@ -52,6 +52,14 @@ fn one_lease_follows_running_transfers_and_the_setting_until_shutdown() {
         id(2),
         &TransferState::Conflict {
             path: String::new(),
+            source: ConflictSide {
+                size: 1,
+                modified: None,
+            },
+            destination: ConflictSide {
+                size: 1,
+                modified: None,
+            },
         },
         (40, 100),
     );

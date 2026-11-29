@@ -405,9 +405,15 @@ async fn a_hostile_archive_is_refused_and_the_folder_copies_file_by_file() {
 
 #[tokio::test]
 async fn conflicts_are_answered_before_anything_is_unpacked() {
-    for (answer, expected) in [
-        (ConflictAnswer::Skip, b"mine".to_vec()),
-        (ConflictAnswer::Overwrite, "file 3\n".repeat(3).into_bytes()),
+    let theirs = "file 3\n".repeat(3).into_bytes();
+    for (answer, f03, beside) in [
+        (ConflictAnswer::Skip, b"mine".to_vec(), None),
+        (ConflictAnswer::Overwrite, theirs.clone(), None),
+        (
+            ConflictAnswer::KeepBoth,
+            b"mine".to_vec(),
+            Some(theirs.clone()),
+        ),
     ] {
         let h = Harness::new();
         std::fs::create_dir_all(h.local.join("project/src")).unwrap();
@@ -416,12 +422,16 @@ async fn conflicts_are_answered_before_anything_is_unpacked() {
         let asked = h
             .until(id, |state| matches!(state, TransferState::Conflict { .. }))
             .await;
-        assert_eq!(
-            asked.state,
-            TransferState::Conflict {
-                path: h.local.join("project/f03.txt").display().to_string()
-            }
-        );
+        let TransferState::Conflict {
+            path,
+            source,
+            destination,
+        } = asked.state
+        else {
+            unreachable!()
+        };
+        assert_eq!(path, h.local.join("project/f03.txt").display().to_string());
+        assert_eq!((source.size, destination.size), (theirs.len() as u64, 4));
         assert_eq!(h.host.packed_reads.load(Ordering::SeqCst), 0, "{answer:?}");
         h.queue.answer(id, answer);
         let done = h.finished(id).await;
@@ -429,10 +439,13 @@ async fn conflicts_are_answered_before_anything_is_unpacked() {
         assert_eq!(done.files_done, FILES as u64, "{answer:?}");
         assert_eq!(h.host.packed_reads.load(Ordering::SeqCst), 1, "{answer:?}");
         let mut expected_tree = tree(&h.remote.join("project"));
-        expected_tree.insert("f03.txt".into(), Some(expected.clone()));
+        expected_tree.insert("f03.txt".into(), Some(f03.clone()));
+        if let Some(beside) = &beside {
+            expected_tree.insert("f03 (1).txt".into(), Some(beside.clone()));
+        }
         assert_eq!(tree(&h.local.join("project")), expected_tree, "{answer:?}");
-        // Only the file to overwrite copies on its own.
-        let reads = usize::from(answer == ConflictAnswer::Overwrite);
+        // Only the file to overwrite or keep beside copies on its own.
+        let reads = usize::from(answer != ConflictAnswer::Skip);
         assert_eq!(
             h.host.file_reads.load(Ordering::SeqCst),
             reads,

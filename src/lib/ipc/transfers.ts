@@ -17,8 +17,8 @@ export type TransferState =
   /** Running, but nothing has moved for a while (`STALL_AFTER`); `retryTransfer` starts it over. */
   | { type: "stalled" }
   | { type: "paused" }
-  /** Waiting until `answerConflict`: `path` already exists at the destination. */
-  | { type: "conflict"; path: string }
+  /** Waiting until `answerConflict`: `path` already exists at the destination (`destination`); `source` would replace it. */
+  | { type: "conflict"; path: string; source: ConflictSide; destination: ConflictSide }
   | { type: "done" }
   | { type: "failed"; message: string }
   | { type: "cancelled" };
@@ -55,8 +55,23 @@ export interface Transfer {
   filesTotal: number;
 }
 
-/** Mirrors `sshastra_core::files::ConflictAnswer`; the `All` answers hold until the queue is idle. */
-export type ConflictAnswer = "overwrite" | "skip" | "overwriteAll" | "skipAll";
+/** Mirrors `sshastra_core::files::ConflictSide`: one file of a conflict. */
+export interface ConflictSide {
+  size: number;
+  /** Seconds since the Unix epoch; `null` when unknown. */
+  modified: number | null;
+}
+
+/** Mirrors `sshastra_core::files::ConflictAction`: what to do with a file already at the destination. */
+export type ConflictAction = "overwrite" | "skip" | "keepBoth" | "overwriteIfNewer";
+
+export const conflictActions: readonly ConflictAction[] = ["overwrite", "skip", "keepBoth", "overwriteIfNewer"];
+
+/**
+ * Mirrors `sshastra_core::files::ConflictAnswer`: an action for this file, or with `All` for
+ * every later conflict of the same batch (the files of one upload, download or copy request).
+ */
+export type ConflictAnswer = ConflictAction | `${ConflictAction}All`;
 
 /**
  * Sends every later change to `onEvent` (progress at most every 100 ms per transfer) and
