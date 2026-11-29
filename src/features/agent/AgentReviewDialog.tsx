@@ -4,12 +4,10 @@ import { useStore } from "zustand";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DiffLines } from "@/features/files/DiffLines";
-import { formatSize } from "@/features/files/fileList";
 import type { FileSummary, WritePreview } from "@/lib/ipc/agent-review";
 import { cn } from "@/lib/utils";
 import { useSetting } from "@/lib/storage";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
-import { maxPreviewSize } from "@/features/files/filePreview";
 import { agentAccessSetting } from "./agent-access";
 import { decideAgentReview, agentReview } from "./agent-review";
 
@@ -59,6 +57,11 @@ export function AgentReviewDialog() {
             <Fragment key={index}>/<bdi>{segment}</bdi></Fragment>
           )) : request.command}</code>
         </pre>
+        {file && request.preview.writesTo && (
+          <p className="text-muted-foreground text-sm">
+            {t("agentAccess.fileReview.writesTo")} <bdi dir="ltr" className="text-foreground break-all">{request.preview.writesTo}</bdi>
+          </p>
+        )}
         {file && <WritePreviewBody preview={request.preview} />}
         <DialogFooter>
           <Button ref={reject} variant="outline" onClick={decline}>{t("agentAccess.review.reject")}</Button>
@@ -76,9 +79,7 @@ function WritePreviewBody({ preview }: { preview: WritePreview }) {
   const { t } = useTranslation();
   const { body } = preview;
   if (body.kind !== "diff") {
-    const note = body.kind === "binary"
-      ? t("agentAccess.fileReview.binary")
-      : t("agentAccess.fileReview.tooLarge", { size: formatSize(maxPreviewSize) });
+    const note = t("agentAccess.fileReview.binary");
     return (
       <section aria-label={t("agentAccess.fileReview.changes")} className="flex flex-col gap-2 text-sm">
         <p className="text-muted-foreground">{note}</p>
@@ -125,7 +126,7 @@ function Digest({ label, summary }: { label: string; summary: FileSummary | null
             bytes: new Intl.NumberFormat(i18n.resolvedLanguage).format(summary.size),
           })}</span>
           <span className="font-mono text-xs break-all">
-            {t("agentAccess.fileReview.sha256", { hash: summary.sha256 ?? t("agentAccess.fileReview.notRead") })}
+            {t("agentAccess.fileReview.sha256", { hash: summary.sha256 })}
           </span>
         </> : t("agentAccess.fileReview.newFile")}
       </dd>

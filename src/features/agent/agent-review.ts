@@ -46,6 +46,7 @@ export function decideAgentReview(review: PendingReview, choice: AgentReviewChoi
     if (choice === "approve") {
       if (outcome === "written") showToast((t) => t("agentAccess.fileReview.written"));
       else if (outcome === "writeUnconfirmed") showToast((t) => t("agentAccess.fileReview.writeUnconfirmed"), "error");
+      else if (outcome === "fileChanged") showToast((t) => t("agentAccess.fileReview.fileChanged"), "error");
       else showToast((t) => t("agentAccess.fileReview.writeFailed"), "error");
     }
   }, () => {

@@ -1,6 +1,7 @@
 //! What the user sees before approving an agent's file write: a unified diff
-//! of the file now at the path and the proposed bytes, or, for a binary file or
-//! one too large to compare, each side's size and SHA-256.
+//! of the file now at the path and the proposed bytes, or, when either side is
+//! not UTF-8 text, each side's size and SHA-256. A current file too large to
+//! read is too large to back up, so such a write is refused before review.
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -15,6 +16,7 @@ use crate::text_diff::{
 pub const PREVIEW_BYTE_LIMIT: u64 = crate::files::READ_FILE_LIMIT;
 
 /// What a write's destination holds now, as read for its review.
+#[derive(Debug)]
 pub enum CurrentFile {
     Content(Vec<u8>),
     /// Over `PREVIEW_BYTE_LIMIT`, so not read.
@@ -30,13 +32,16 @@ pub struct WritePreview {
     pub current: Option<FileSummary>,
     pub proposed: FileSummary,
     pub body: PreviewBody,
+    /// The path the write goes to when the requested one is a link to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writes_to: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct FileSummary {
     pub size: u64,
-    /// Lowercase hex; `None` for a file too large to read.
-    pub sha256: Option<String>,
+    /// Lowercase hex.
+    pub sha256: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,34 +61,19 @@ pub enum PreviewBody {
         line_endings: Sides<LineEndings>,
         final_newline: Sides<bool>,
     },
+    /// Either side is not UTF-8 text (binary, or another encoding).
     Binary,
-    TooLarge,
 }
 
 impl WritePreview {
-    /// `current` is `None` for a file that does not exist yet.
-    pub fn new(current: Option<&CurrentFile>, proposed: &[u8]) -> Self {
-        let proposed_summary = summary(proposed);
-        let (current, old) = match current {
-            None => (None, Some(&[][..])),
-            Some(CurrentFile::TooLarge { size }) => (
-                Some(FileSummary {
-                    size: *size,
-                    sha256: None,
-                }),
-                None,
-            ),
-            Some(CurrentFile::Content(bytes)) => (Some(summary(bytes)), Some(&bytes[..])),
-        };
-        let body = match old {
-            None => PreviewBody::TooLarge,
-            Some(old) if looks_binary(old) || looks_binary(proposed) => PreviewBody::Binary,
-            Some(old) => {
-                let comparison = compare_texts(
-                    &String::from_utf8_lossy(old),
-                    &String::from_utf8_lossy(proposed),
-                    DIFF_BUDGET,
-                );
+    /// `current` is `None` for a file that does not exist yet; `writes_to` is
+    /// the path a link at the requested one leads to.
+    pub fn new(current: Option<&[u8]>, proposed: &[u8], writes_to: Option<String>) -> Self {
+        let old = current.unwrap_or_default();
+        let text = |bytes: &[u8]| !looks_binary(bytes) && std::str::from_utf8(bytes).is_ok();
+        let body = match (std::str::from_utf8(old), std::str::from_utf8(proposed)) {
+            (Ok(old_text), Ok(new_text)) if text(old) && text(proposed) => {
+                let comparison = compare_texts(old_text, new_text, DIFF_BUDGET);
                 PreviewBody::Diff {
                     rows: unified_rows(comparison.lines, CONTEXT_LINES),
                     added: comparison.added,
@@ -94,23 +84,30 @@ impl WritePreview {
                     final_newline: comparison.final_newline,
                 }
             }
+            _ => PreviewBody::Binary,
         };
         Self {
-            current,
-            proposed: proposed_summary,
+            current: current.map(summary),
+            proposed: summary(proposed),
             body,
+            writes_to,
         }
     }
 }
 
-fn summary(bytes: &[u8]) -> FileSummary {
+/// Lowercase hex SHA-256 of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(64);
     for byte in digest {
         hex.push_str(&format!("{byte:02x}"));
     }
+    hex
+}
+
+fn summary(bytes: &[u8]) -> FileSummary {
     FileSummary {
         size: bytes.len() as u64,
-        sha256: Some(hex),
+        sha256: sha256_hex(bytes),
     }
 }

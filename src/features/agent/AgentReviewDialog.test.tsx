@@ -92,28 +92,26 @@ it("shows a change as a unified diff with folded unchanged lines", () => {
   expect(dialog.textContent).toContain("The proposed file has no line break at the end.");
 });
 
-it("falls back to sizes and SHA-256 hashes for binary and oversized files", () => {
-  let dialog = review({
+it("falls back to sizes and SHA-256 hashes for binary and non-UTF-8 files", () => {
+  const dialog = review({
     current: { size: 3, sha256: hash("d") },
     proposed: { size: 4, sha256: hash("e") },
     body: { kind: "binary" },
   });
-  expect(dialog.textContent).toContain("Binary content is not shown.");
+  expect(dialog.textContent).toContain("Binary content, or text that is not UTF-8, is not shown.");
   expect(dialog.textContent).toContain(`SHA-256: ${hash("d")}`);
   expect(dialog.textContent).toContain(`SHA-256: ${hash("e")}`);
   expect(lines(dialog)).toEqual([]);
-  act(() => root?.unmount());
-  agentReview.setState(null, true);
+});
 
-  dialog = review({
-    current: { size: 20 * 1024 * 1024, sha256: null },
-    proposed: { size: 4, sha256: hash("f") },
-    body: { kind: "tooLarge" },
+it("names the file a link leads to", () => {
+  const dialog = review({
+    current: { size: 3, sha256: hash("d") },
+    proposed: { size: 4, sha256: hash("e") },
+    body: { kind: "binary" },
+    writesTo: "/srv/app/real.conf",
   });
-  expect(dialog.textContent).toContain("larger than 10 MiB, so it was not read");
-  expect(dialog.textContent).toContain("20,971,520 bytes");
-  expect(dialog.textContent).toContain("SHA-256: not read");
-  expect(dialog.textContent).toContain(`SHA-256: ${hash("f")}`);
+  expect(dialog.textContent).toContain("The path is a link; the write replaces /srv/app/real.conf");
 });
 
 it("says so when the proposed content is the current content", () => {
