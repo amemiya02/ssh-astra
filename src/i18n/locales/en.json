@@ -1218,6 +1218,25 @@
       "dynamic": "SOCKS5",
       "http": "HTTP CONNECT"
     },
+    "description": {
+      "sentences": "{{main}} {{reach}}",
+      "local": "Connections to {{from}} on this computer go through the Host to {{to}}.",
+      "remote": "Connections to {{from}} on the Host come back through the Connection to {{to}} on this computer.",
+      "dynamic": "Programs set to use the SOCKS5 proxy {{from}} on this computer reach any address through the Host.",
+      "http": "Programs set to use the HTTP proxy {{from}} on this computer reach any address through the Host.",
+      "audience": {
+        "local": {
+          "loopback": "Only programs on this computer can connect.",
+          "any": "Any device that can reach this computer can connect.",
+          "address": "Devices that reach this computer at {{address}} can connect."
+        },
+        "host": {
+          "loopback": "Only programs on the Host can connect.",
+          "any": "Any device that can reach the Host can connect, if the Host's GatewayPorts setting allows it.",
+          "address": "Devices that reach the Host at {{address}} can connect, if the Host's GatewayPorts setting allows it."
+        }
+      }
+    },
     "autoStartHint": "Runs whenever this Host connects: opening a Terminal, starting another Port forward, or Connect only.",
     "autoStartBadge": "Auto",
     "sidebar": {

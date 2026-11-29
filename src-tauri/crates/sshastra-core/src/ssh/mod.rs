@@ -1342,19 +1342,19 @@ impl client::Handler for ClientHandler {
         Ok(())
     }
 
-    /// A connection the server accepted on a port it listens on for us goes
-    /// to that port's [`RemoteListener`]; with none, it is refused.
+    /// A connection the server accepted on an address and port it listens on
+    /// for us goes to that [`RemoteListener`]; with none, it is refused.
     async fn server_channel_open_forwarded_tcpip(
         &mut self,
         channel: russh::Channel<client::Msg>,
-        _connected_address: &str,
+        connected_address: &str,
         connected_port: u32,
         _originator_address: &str,
         _originator_port: u32,
         reply: client::ChannelOpenHandle,
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
-        match self.routes.route(connected_port) {
+        match self.routes.route(connected_address, connected_port) {
             Some(route) => {
                 reply.accept().await;
                 let _ = route.send(channel.into_stream());

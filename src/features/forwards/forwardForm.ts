@@ -48,7 +48,7 @@ export function forwardFormFrom(rule: PortForward): ForwardFormValues {
   };
 }
 
-function parsePort(text: string): number | null {
+export function parsePort(text: string): number | null {
   const trimmed = text.trim();
   const port = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
   return port >= 1 && port <= 65535 ? port : null;
@@ -75,7 +75,12 @@ export function parseForwardForm(values: ForwardFormValues): ForwardFormResult {
   return { ok: true, draft };
 }
 
-const hostPort = (host: string, port: number) => (host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`);
+/** `host:port`, with an IPv6 address in brackets. */
+export const hostPort = (host: string, port: number | string) =>
+  host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
+
+/** How a listen address is shown: this machine's loopback as `localhost`. */
+export const shownBindAddress = (address: string) => (address === "127.0.0.1" ? "localhost" : address);
 
 /**
  * The two ends of a rule, as `host:port` text: where it listens (on the server for a remote
@@ -83,7 +88,7 @@ const hostPort = (host: string, port: number) => (host.includes(":") ? `[${host}
  * shows the addresses' stand-ins.
  */
 export function describeForward(rule: ForwardDraft, privacyMode = false): { from: string; to: string | null } {
-  const bind = rule.bindAddress === "127.0.0.1" ? "localhost" : rule.bindAddress;
+  const bind = shownBindAddress(rule.bindAddress);
   const target = forwardKind(rule.type).target(rule);
   const end = (host: string, port: number) => hostPort(privateAddress(host, privacyMode), port);
   return { from: end(bind, rule.bindPort), to: target && end(target.host, target.port) };
