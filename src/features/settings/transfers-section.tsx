@@ -6,9 +6,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import {
   concurrencyChoices,
   conflictDefaults,
+  speedLimitChoices,
   transferSetting,
   type ConflictDefault,
 } from "@/features/transfers/transfer-settings";
+import { formatSpeed } from "@/features/files/fileList";
 import { readCommandError } from "@/lib/ipc/connect";
 import { pickTerminalOutputDirectory } from "@/lib/ipc/terminal";
 import { useSetting } from "@/lib/storage";
@@ -23,6 +25,11 @@ export function TransfersSection() {
   const choices = concurrencyChoices.some((n) => n === settings.concurrency)
     ? [...concurrencyChoices]
     : [...concurrencyChoices, settings.concurrency].sort((a, b) => a - b);
+  const limit = settingRows.transferSpeedLimit;
+  // A hand-edited limit outside the choices still shows, as its own option.
+  const limits: number[] = speedLimitChoices.some((n) => n === settings.speedLimit)
+    ? [...speedLimitChoices]
+    : [...speedLimitChoices, settings.speedLimit].sort((a, b) => a - b);
   const sleep = settingRows.preventTransferSleep;
   const pack = settingRows.packFolders;
   const keep = settingRows.keepTransferMetadata;
@@ -52,6 +59,23 @@ export function TransfersSection() {
           options={choices.map((n) => ({ value: String(n), label: String(n) }))}
           onChange={(value) => setSettings({ ...settings, concurrency: Number(value) })}
         />
+      </SettingRow>
+      <SettingRow setting={limit}>
+        <Select
+          value={String(settings.speedLimit)}
+          onValueChange={(value) => setSettings({ ...settings, speedLimit: Number(value) })}
+        >
+          <SelectTrigger aria-label={t(limit.title)} size="sm" className="w-44">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {limits.map((n) => (
+              <SelectItem key={n} value={String(n)}>
+                {n === 0 ? t("settings.transfers.speedLimit.off") : formatSpeed(n)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </SettingRow>
       <SettingRow setting={sleep}>
         <SegmentedControl

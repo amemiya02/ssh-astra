@@ -3,8 +3,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { connectionHealths } from "@/features/connect/connection-health";
+import { transferSetting } from "@/features/transfers/transfer-settings";
 import { startI18n } from "@/i18n";
 import type { Host } from "@/lib/ipc/hosts";
+import { getSetting, setSetting } from "@/lib/storage";
 import { ThemeProvider } from "@/theme/ThemeProvider";
 import { StatusBar, type StatusInfo } from "./StatusBar";
 
@@ -25,6 +27,7 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   connectionHealths.clear("web-pane");
+  setSetting(transferSetting, { ...getSetting(transferSetting), speedLimit: 0 });
   document.body.innerHTML = "";
 });
 
@@ -59,5 +62,33 @@ describe("StatusBar: Connection health", () => {
     act(() => connectionHealths.report("web-pane", "web", "unresponsive"));
     expect(segment().textContent).toBe("webNot responding");
     expect(container.querySelector("[data-health]")!.className).toContain("bg-destructive");
+  });
+});
+
+describe("StatusBar: transfers", () => {
+  function render(status: StatusInfo) {
+    const container = document.body.appendChild(document.createElement("div"));
+    root = createRoot(container);
+    act(() => root!.render(
+      <ThemeProvider>
+        <TooltipProvider>
+          <StatusBar info={status} onShowForwards={() => {}} onOpenTransfers={() => {}} onOpenSettings={() => {}} />
+        </TooltipProvider>
+      </ThemeProvider>,
+    ));
+    return container;
+  }
+
+  it("marks the transfer summary with the speed limit while one is set", () => {
+    const container = render({ ...info, transfers: { count: 2, bytesPerSecond: 512 * 1024 } });
+    const badge = () => container.querySelector("[data-speed-limit]");
+    expect(badge()).toBeNull();
+
+    act(() => setSetting(transferSetting, { ...getSetting(transferSetting), speedLimit: 1024 * 1024 }));
+    expect(badge()?.textContent).toBe("1 MiB/s");
+    expect(badge()?.getAttribute("title")).toBe("Speed limit: 1 MiB/s");
+    const segment = badge()!.closest("button")!;
+    expect(segment.textContent).toBe("Transfers: 2 · 512 KiB/s1 MiB/s");
+    expect(segment.getAttribute("aria-description")).toBe("Transfers: 2 · 512 KiB/s · Speed limit: 1 MiB/s");
   });
 });

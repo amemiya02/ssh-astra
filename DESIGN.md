@@ -620,7 +620,7 @@ A Host with Elevated file access on (Host editor, Advanced) opens every File pan
 
 ### Global Transfers pane
 
-The status bar's transfer summary and the command palette open or focus the same Transfers tab. The summary shows the current count and speed while transfers run and stays available when the queue is idle. The pane fills the workspace on the surface colour and uses the same rows and actions as the File panel's transfer list.
+The status bar's transfer summary and the command palette open or focus the same Transfers tab. The summary shows the current count and speed while transfers run and stays available when the queue is idle. While a speed limit is set it ends with a warning-coloured gauge and the limit (`1 MiB/s`), whose title and the segment's description say "Speed limit". The pane fills the workspace on the surface colour and uses the same rows and actions as the File panel's transfer list.
 
 The All, In progress, Failed and Completed filters sit above the scrolling list. In progress includes paused transfers and those waiting for a conflict decision. Groups use the destination Host for uploads and the source Host for downloads and Host-to-Host copies. A copy row shows both Host names.
 

@@ -12,7 +12,16 @@ describe("transfers settings section", () => {
       skipIdentical: true,
       conflictAnswer: "ask",
       inTerminalDownloadDirectory: null,
+      speedLimit: 0,
     });
+  });
+
+  it("keeps a speed limit in whole bytes per second, with none for anything else", () => {
+    expect(transferSetting.parse({ speedLimit: 1048576 }).speedLimit).toBe(1048576);
+    expect(transferSetting.parse({ speedLimit: 1500.4 }).speedLimit).toBe(1500);
+    expect(transferSetting.parse({ speedLimit: -5 }).speedLimit).toBe(0);
+    expect(transferSetting.parse({ speedLimit: "1M" }).speedLimit).toBe(0);
+    expect(transferSetting.parse({ speedLimit: Number.POSITIVE_INFINITY }).speedLimit).toBe(0);
   });
 
   it("asks about conflicts unless a known answer is the default", () => {

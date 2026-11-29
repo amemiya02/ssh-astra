@@ -8,7 +8,8 @@ export const conflictDefaults: readonly ConflictDefault[] = ["ask", ...conflictA
 
 /**
  * The `transfers` section of the settings file. The backend applies `concurrency`,
- * `preventSleep`, `packFolders`, `keepMetadata`, `skipIdentical` and `conflictAnswer` as soon as they are saved, and
+ * `speedLimit`, `preventSleep`, `packFolders`, `keepMetadata`, `skipIdentical` and `conflictAnswer` as soon as they are saved (a
+ * new speed limit reaches running transfers at once), and
  * reads `inTerminalDownloadDirectory` when an In-terminal transfer starts.
  * `panelCollapsed` is the transfer panel's UI state.
  */
@@ -24,6 +25,8 @@ export interface TransferSettings {
   skipIdentical: boolean;
   /** What to do with a file already at the destination without asking; `ask` asks each time. */
   conflictAnswer: ConflictDefault;
+  /** The most bytes per second all running transfers move together; 0 is no limit. Kept per computer. */
+  speedLimit: number;
   /** Where In-terminal downloads (`tsz`) are saved; `null` asks for a folder each time. */
   inTerminalDownloadDirectory: string | null;
   panelCollapsed: boolean;
@@ -38,12 +41,19 @@ export const defaultTransferSettings: TransferSettings = {
   keepMetadata: true,
   skipIdentical: true,
   conflictAnswer: "ask",
+  speedLimit: 0,
   inTerminalDownloadDirectory: null,
   panelCollapsed: false,
 };
 
 /** The choices on the Settings tab. */
 export const concurrencyChoices = [1, 2, 3, 5, 8] as const;
+
+const kib = 1024;
+const mib = 1024 * kib;
+
+/** The speed limits on the Settings tab, in bytes per second; 0 is no limit. */
+export const speedLimitChoices = [0, 256 * kib, 512 * kib, mib, 2 * mib, 5 * mib, 10 * mib, 20 * mib, 50 * mib] as const;
 
 export const transferSetting = defineSection<TransferSettings>("transfers", defaultTransferSettings, (raw) => {
   const value = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
@@ -58,6 +68,10 @@ export const transferSetting = defineSection<TransferSettings>("transfers", defa
     keepMetadata: value.keepMetadata !== false,
     skipIdentical: value.skipIdentical !== false,
     conflictAnswer: conflictDefaults.find((answer) => answer === value.conflictAnswer) ?? "ask",
+    speedLimit:
+      typeof value.speedLimit === "number" && Number.isFinite(value.speedLimit) && value.speedLimit > 0
+        ? Math.round(value.speedLimit)
+        : 0,
     inTerminalDownloadDirectory:
       typeof value.inTerminalDownloadDirectory === "string" && value.inTerminalDownloadDirectory !== ""
         ? value.inTerminalDownloadDirectory
