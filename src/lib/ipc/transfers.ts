@@ -5,7 +5,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
 import { e2eHooks } from "@/lib/e2e";
 import { resolveLanguage } from "@/i18n/language";
-import type { FsId } from "./files";
+import type { FolderEntry, FsId } from "./files";
 import { isTemporaryHost, type Host, type HostId } from "./hosts";
 
 /** Mirrors `sshastra_core::files::TransferId`. */
@@ -99,6 +99,31 @@ export function uploadFiles(host: TransferHost, paths: string[], remoteDir: stri
 /** Queues downloading remote files or folders (absolute paths) into the local folder `localDir`. */
 export function downloadFiles(host: TransferHost, paths: string[], localDir: string): Promise<TransferId[]> {
   return invoke<TransferId[]>("transfers_download", { host, paths, localDir });
+}
+
+/** Mirrors `sshastra_core::files::SyncLeft`: why a checked entry was left alone. */
+export type SyncLeft = "same" | "kind" | "undecided" | "notDeleted";
+
+/** Mirrors `sshastra_core::files::SyncReport`. */
+export interface SyncReport {
+  /** The copies queued, one batch. */
+  queued: TransferId[];
+  /** Entries deleted (a folder counts once). */
+  removed: number;
+  failures: { path: string; message: string }[];
+  left: { path: string; reason: SyncLeft }[];
+}
+
+/**
+ * Syncs the checked `entries` of a comparison of the local folder `localPath` with the remote
+ * folder `remotePath`: deletes first (only with `deletes`, which the user confirmed), then every
+ * copy as one batch whose conflicts `direction` settles.
+ */
+export function syncFolders(
+  host: TransferHost, localPath: string, remotePath: string, entries: FolderEntry[],
+  direction: "upload" | "download" | "newer", deletes: boolean,
+): Promise<SyncReport> {
+  return invoke<SyncReport>("transfers_sync_folders", { host, localPath, remotePath, entries, direction, delete: deletes });
 }
 
 /** Queues copying absolute paths from one Host into a directory on another. */
