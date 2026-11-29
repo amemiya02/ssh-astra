@@ -16,6 +16,7 @@ import { HostTagFilter } from "@/features/hosts/HostTagFilter";
 import { recentHostIds, recentHostsSetting } from "@/features/hosts/host-history";
 import { hostSortSetting, sortHostTree } from "@/features/hosts/host-sort";
 import { hasHostTag } from "@/features/hosts/host-tags";
+import { shownNotes } from "@/features/hosts/host-notes";
 import { hostHue, hueClasses } from "@/features/hosts/hostHue";
 import { hostMenuEntries } from "@/features/hosts/hostMenu";
 import type { HostMatches } from "@/features/hosts/hostTree";
@@ -254,6 +255,7 @@ function HomeHost({
   const { actions } = controller;
   const entries = hostMenuEntries(host, actions, t);
   const shownName = workspaceHostName(host, privacyMode);
+  const notes = shownNotes(host, privacyMode);
   return (
     <RowContextMenu entries={entries}>
       <div className="group/card relative">
@@ -263,6 +265,7 @@ function HomeHost({
             "bg-background hover:bg-accent active:bg-accent/70 focus-visible:ring-ring/50 relative flex w-full min-w-0 items-center gap-3 rounded-lg border px-3 pr-9 text-left transition-colors outline-none focus-visible:ring-[3px]",
             listView ? "min-h-12 py-2" : "h-14",
           )}
+          title={notes}
           onClick={() => actions.open(host)}
         >
           {listView && (
@@ -288,6 +291,7 @@ function HomeHost({
                   </>
                 )}
               </span>
+              {listView && notes && <span className="text-muted-foreground block truncate text-xs">{notes}</span>}
             </span>
             {listView && host.tags && host.tags.length > 0 && (
               <span className="flex min-w-0 max-w-full flex-wrap gap-1">

@@ -50,32 +50,58 @@ export function fuzzyMatch(text: string, query: string): number[] | null {
   return indexes;
 }
 
+/** A search's terms: split on commas (ASCII or full-width), each trimmed, blanks dropped. */
+export function searchTerms(query: string): string[] {
+  return query.split(/[,，]/).map((term) => term.trim()).filter(Boolean);
+}
+
+/**
+ * Where one search term matches `host`: the characters it matched by field, or null. A `tag:`
+ * term names one complete Tag; any other matches the name, address or user fuzzily, a Tag
+ * fuzzily, or the notes as a plain substring (scattered letters in long text match too much).
+ */
+function matchTerm(host: Host, term: string): HostMatches | null {
+  const tag = explicitTagQuery(term);
+  if (tag !== undefined) return hasHostTag(host.tags, tag) ? {} : null;
+  const found: HostMatches = {};
+  for (const field of ["name", "address", "user"] as const) {
+    const hit = fuzzyMatch(host[field], term);
+    if (hit) found[field] = hit;
+  }
+  if (Object.keys(found).length > 0) return found;
+  if (host.tags?.some((value) => fuzzyMatch(value, term) !== null)) return found;
+  return host.notes?.toLowerCase().includes(term.toLowerCase()) ? found : null;
+}
+
+/** Where every term matches `host`, the characters matched by field; null if any term misses. */
+function matchHost(host: Host, terms: readonly string[]): HostMatches | null {
+  const all: Partial<Record<keyof HostMatches, Set<number>>> = {};
+  for (const term of terms) {
+    const found = matchTerm(host, term);
+    if (!found) return null;
+    for (const [field, indexes] of Object.entries(found) as [keyof HostMatches, number[]][]) {
+      const set = (all[field] ??= new Set());
+      for (const index of indexes) set.add(index);
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(all).map(([field, set]) => [field, [...set].sort((a, b) => a - b)]),
+  ) as HostMatches;
+}
+
 /**
  * The tree narrowed by the search and an optional selected Tag, inside the
- * Groups that hold the matching Hosts.
+ * Groups that hold the matching Hosts. Comma-separated terms must all match.
  */
 export function searchTree(tree: HostTree, query: string, selectedTag: string | null = null): TreeNode[] {
-  const q = query.trim();
-  if (!q && selectedTag === null) return buildTree(tree);
+  const terms = searchTerms(query);
+  if (terms.length === 0 && selectedTag === null) return buildTree(tree);
 
-  const tagQuery = explicitTagQuery(q);
   const matches = new Map<HostId, HostMatches>();
   for (const host of tree.hosts) {
     if (selectedTag !== null && !hasHostTag(host.tags, selectedTag)) continue;
-    if (tagQuery !== undefined) {
-      if (hasHostTag(host.tags, tagQuery)) matches.set(host.id, {});
-      continue;
-    }
-    const found: HostMatches = {};
-    if (q) {
-      for (const field of ["name", "address", "user"] as const) {
-        const hit = fuzzyMatch(host[field], q);
-        if (hit) found[field] = hit;
-      }
-    }
-    if (!q || Object.keys(found).length > 0 || host.tags?.some((tag) => fuzzyMatch(tag, q) !== null)) {
-      matches.set(host.id, found);
-    }
+    const found = matchHost(host, terms);
+    if (found) matches.set(host.id, found);
   }
 
   const prune = (nodes: TreeNode[]): TreeNode[] =>
@@ -85,6 +111,23 @@ export function searchTree(tree: HostTree, query: string, selectedTag: string | 
       return children.length > 0 ? [{ ...node, children }] : [];
     });
   return prune(buildTree(tree, matches));
+}
+
+/** The Hosts in Group `id` and the Groups inside it, in the order the Host list shows them. */
+export function groupHosts(tree: HostTree, id: GroupId): Host[] {
+  const find = (nodes: TreeNode[]): TreeNode | undefined => {
+    for (const node of nodes) {
+      if (node.kind !== "group") continue;
+      if (node.group.id === id) return node;
+      const inside = find(node.children);
+      if (inside) return inside;
+    }
+    return undefined;
+  };
+  const hosts = (nodes: TreeNode[]): Host[] =>
+    nodes.flatMap((node) => (node.kind === "host" ? [node.host] : hosts(node.children)));
+  const group = find(buildTree(tree));
+  return group?.kind === "group" ? hosts(group.children) : [];
 }
 
 export type DragItem = { kind: "host"; id: HostId } | { kind: "group"; id: GroupId };

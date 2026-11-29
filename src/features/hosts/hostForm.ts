@@ -37,13 +37,15 @@ export interface HostFormValues {
   terminalScheme?: TerminalColorScheme;
   /** Where the File panel opens first; blank is the home directory. */
   defaultDirectory?: string;
+  /** Free-text notes; blank keeps none. */
+  notes: string;
 }
 
 /** The free-text fields, validated here. */
 type HostInputField = Exclude<
   keyof HostFormValues,
   "jumpHost" | "authType" | "identitiesOnly" | "forwardAgent" | "allowLegacyAlgorithms" | "terminalScheme" | "defaultDirectory" |
-  "postLoginCommand" | "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "agentAccess" | "inTerminalDownloads"
+  "postLoginCommand" | "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "agentAccess" | "inTerminalDownloads" | "notes"
 >;
 /** Error codes; the UI maps them to copy under `hosts.errors.*`. */
 export type HostFormError = "required" | "port" | "keepaliveSeconds";
@@ -72,6 +74,7 @@ export const emptyHostForm: HostFormValues = {
   inTerminalDownloads: "ask",
   terminalCharset: "utf8",
   terminalBackspace: "del",
+  notes: "",
 };
 
 /**
@@ -100,6 +103,7 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
     inTerminalDownloads: host.inTerminalDownloads ?? "ask",
     terminalCharset: host.terminalCharset ?? emptyHostForm.terminalCharset,
     terminalBackspace: host.terminalBackspace ?? emptyHostForm.terminalBackspace,
+    notes: host.notes ?? "",
   };
   if (host.proxy && !inherits("proxy")) form.proxy = proxyFormFrom(host.proxy);
   if (!inherits("terminalScheme") && isTerminalColorScheme(host.terminalScheme, importedSchemes)) {
@@ -165,5 +169,7 @@ export function parseHostForm(
   if (values.terminalBackspace !== emptyHostForm.terminalBackspace) draft.terminalBackspace = values.terminalBackspace;
   const defaultDirectory = values.defaultDirectory?.trim();
   if (defaultDirectory) draft.defaultDirectory = defaultDirectory;
+  const notes = values.notes.trim();
+  if (notes) draft.notes = notes;
   return { ok: true, draft };
 }

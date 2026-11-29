@@ -2070,7 +2070,7 @@ async function enter(input: HTMLElement) {
   })));
 }
 
-const homeSearch = () => document.querySelector<HTMLInputElement>('input[aria-label="Search Hosts by name, address, user or Tag"]')!;
+const homeSearch = () => document.querySelector<HTMLInputElement>('input[aria-label="Search Hosts by name, address, user, Tag or notes; separate terms with commas"]')!;
 const paletteSearch = () => dialog()!.querySelector<HTMLInputElement>('input[placeholder="Search Hosts, tabs and actions"]')!;
 const paletteOptions = () => [...dialog()!.querySelectorAll<HTMLElement>('[role="option"]')];
 

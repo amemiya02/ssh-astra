@@ -487,7 +487,11 @@ In the Host editor and the Group defaults dialog, a field a Group fills in shows
 
 The Host list and Home put a horizontally scrolling strip of Tag buttons below search when saved Hosts have Tags. The 24px buttons use the `muted` fill, a border, 6px corners and `text-xs`. The active button uses `selected` fill and exposes its pressed state to assistive technologies. All Tags clears the filter. A selected Tag narrows the results alongside the search, opens matching Groups in the Host list and leaves dragging disabled. Home shows Recent again when the filter and search are cleared.
 
-Plain searches in the Host list, Home and the command palette match Tags. A query such as `tag:East Coast` matches the full Tag name regardless of case, including spaces.
+Plain searches in the Host list, Home and the command palette match Tags. A query such as `tag:East Coast` matches the full Tag name regardless of case, including spaces. In the Host list and Home, commas separate terms that must all match (`web, tag:East`), and a plain term also finds a phrase in a Host's notes.
+
+A Group's menu starts with Open all (the count of its Hosts, nested Groups included; disabled when empty). More than five ask first, like Connect all for a selection, and connect one at a time.
+
+A Host's notes are a 3-row textarea at the end of the editor's basic fields. Home shows them as the card's tooltip and, in List, a muted `text-xs` line under the address; Host rows add them to the tooltip. Privacy mode shows notes nowhere but the editor.
 
 ### Host cards and rows (Home)
 

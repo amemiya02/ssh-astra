@@ -22,6 +22,7 @@ import { emptyHostSelection, type HostSelection } from "./host-selection";
 import { maxHostTags } from "./host-tags";
 import { importReportSummary } from "./importReportSummary";
 import { hostsStore, useHosts } from "./hostsStore";
+import { groupHosts } from "./hostTree";
 
 /** Opening a Host's Terminal, SFTP and Port forwards is the workspace's business, not the controller's. */
 export interface HostOpeners {
@@ -230,6 +231,11 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
     createGroup: (parentId) => void createGroup(parentId),
     startRename: setRenamingGroupId,
     editGroupDefaults: setDefaultsGroup,
+    openGroup: (group) => {
+      const ids = groupHosts(store().tree, group.id).map((host) => host.id);
+      if (ids.length > 5) setBatch({ kind: "connect", ids, group: group.name });
+      else connectSelection(ids);
+    },
     rename: (id, name) => {
       setRenamingGroupId(null);
       void attempt(() => store().renameGroup(id, name));

@@ -19,10 +19,11 @@ import { Input } from "@/components/ui/input";
 import type { Group, GroupId, Host, HostId, HostTree } from "@/lib/ipc/hosts";
 import { defineSection, useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
-import { dropMove, type DragItem, type DropPosition, type DropTarget, type MoveOp, type TreeNode } from "./hostTree";
+import { dropMove, groupHosts, type DragItem, type DropPosition, type DropTarget, type MoveOp, type TreeNode } from "./hostTree";
 import { ConnectionDot } from "@/features/connect/ConnectionDot";
 import type { HostConnection } from "@/features/connect/hostConnection";
 import { privacyModeSetting, privateTarget, workspaceHostName } from "@/features/workspace/privacy-mode";
+import { shownNotes } from "./host-notes";
 import { HostMonogram } from "./HostMonogram";
 import { OpenSshMissing } from "./openSshSync";
 import { emptyHostSelection, selectHost, type HostSelection } from "./host-selection";
@@ -51,6 +52,8 @@ export interface HostListActions {
   startRename(id: GroupId): void;
   /** Opens what the Group gives the Hosts inside it. */
   editGroupDefaults(group: Group): void;
+  /** Opens a Terminal on every Host in the Group and the Groups inside it, asking first when there are many. */
+  openGroup(group: Group): void;
   rename(id: GroupId, name: string): void;
   cancelRename(): void;
   move(op: MoveOp): void;
@@ -159,6 +162,10 @@ export function HostList({
     visit(nodes);
     return ids;
   }, [nodes, collapsed, searching]);
+  const groupHostCounts = useMemo(
+    () => new Map(tree.groups.map((group) => [group.id, groupHosts(tree, group.id).length])),
+    [tree],
+  );
   const selectedInList = new Set(selection.ids);
   const ids = visibleIds.filter((id) => selectedInList.has(id));
   const selectedSet = new Set(ids);
@@ -263,7 +270,16 @@ export function HostList({
       const item: DragItem = { kind: "group", id: group.id };
       const key = keyOf(item);
       const open = searching || !collapsed.has(group.id);
+      const hostCount = groupHostCounts.get(group.id) ?? 0;
       const entries: MenuEntry[] = [
+        {
+          type: "item",
+          label: t("hosts.openGroup", { count: hostCount }),
+          icon: <Terminal />,
+          disabled: hostCount === 0,
+          onSelect: () => actions.openGroup(group),
+        },
+        { type: "separator" },
         {
           type: "item",
           label: t("hosts.newGroup"),
@@ -490,10 +506,11 @@ function HostRowButton({
 }) {
   const { t } = useTranslation();
   const shownName = workspaceHostName(host, privacyMode);
+  const notes = shownNotes(host, privacyMode);
   return (
     <button
       type="button"
-      title={t("hosts.openHint")}
+      title={notes ? `${notes}\n\n${t("hosts.openHint")}` : t("hosts.openHint")}
       aria-pressed={selected}
       aria-keyshortcuts="Enter Space Shift+Space Control+Space Meta+Space"
       className={cn(rowButton, "h-7.5 gap-2 px-2 pr-8", selected ? "bg-selected" : "hover:bg-accent active:bg-accent/70")}

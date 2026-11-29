@@ -409,6 +409,23 @@ describe("Host editor", () => {
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ postLoginCommand: command }), "prod");
   });
 
+  it("shows a Host's notes with the basic fields and saves them edited", async () => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ host: { ...host, notes: "Rack 4" }, save });
+
+    const notes = field("Notes") as HTMLTextAreaElement;
+    expect(notes.closest("[hidden]")).toBeNull();
+    expect(notes.value).toBe("Rack 4");
+    act(() => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setValue.call(notes, "Rack 5\nAsk Mei first\n");
+      notes.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save").click());
+
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ notes: "Rack 5\nAsk Mei first" }), "prod");
+  });
+
   it("opens Terminal charset and Backspace settings in Advanced and saves the selected values", async () => {
     const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
     await renderEditor({ host: { ...host, terminalCharset: "big5" }, save });

@@ -214,6 +214,8 @@
     "new": "新增 Host",
     "newDescription": "依序嘗試 ssh-agent 金鑰、私鑰檔案、密碼或伺服器提出的驗證問題（例如一次性驗證碼）。輸入密碼或私鑰密碼片語時，可選擇儲存到系統鑰匙圈。",
     "openHint": "按兩下或按 Enter 連線。按住 Cmd 或 Ctrl 點選可切換選取狀態，按住 Shift 點選可連續選取。",
+    "openGroup_one": "開啟 {{count}} 個 Host",
+    "openGroup_other": "開啟全部 {{count}} 個 Host",
     "batch": {
       "visible_one": "{{count}} 個 Host",
       "visible_other": "{{count}} 個 Host",
@@ -223,6 +225,7 @@
       "connect": "全部連線",
       "connectTitle": "連線到 {{count}} 個 Host？",
       "connectBody": "SSH Astra 會為每個選取的 Host 開啟一個終端機。",
+      "connectGroupBody": "SSH Astra 會為「{{group}}」及其中各 Group 裡的每個 Host 開啟一個終端機，逐一連線。",
       "deleteTitle_one": "刪除 {{count}} 個 Host？",
       "deleteTitle_other": "刪除 {{count}} 個 Host？",
       "deleteBody": "所選 Host 會從清單中移除。已開啟的終端機會繼續執行。",
@@ -263,7 +266,8 @@
       "terminalBackspace": "Backspace 鍵傳送",
       "terminalScheme": "終端機配色",
       "defaultDirectory": "檔案面板目錄",
-      "inTerminalDownloads": "經終端機下載"
+      "inTerminalDownloads": "經終端機下載",
+      "notes": "備註"
     },
     "noJumpHost": "無（直接連線）",
     "icons": {
@@ -306,6 +310,7 @@
     "openOnStartupHint": "如果應用程式啟動時沒有為此 Host 還原分頁，則開啟終端機並連線。",
     "durableTerminalHint": "Connection 中斷或結束應用程式後，新開的終端機仍在 Host 上繼續執行。為此 SSH Astra 會在 Host 的 ~/.sshastra 中放置一個小型輔助程式。對之後開啟的終端機生效。",
     "inTerminalDownloadsHint": "這個 Host 上的程式用 tsz 傳送檔案時的處理方式。用 cat 顯示的檔案也可能看起來一樣，所以每次詢問最安全。",
+    "notesHint": "可以像名稱一樣搜尋。隱私模式開啟時，Host 清單和首頁上不顯示。",
     "inTerminalDownloads": {
       "ask": "每次詢問",
       "accept": "不詢問，直接接受",
@@ -2813,7 +2818,7 @@
     "failed": "無法開啟臨時主機。"
   },
   "home": {
-    "search": "依名稱、位址、使用者名稱或標籤搜尋 Host",
+    "search": "依名稱、位址、使用者名稱、標籤或備註搜尋 Host；多個詞以逗號分隔",
     "layout": {
       "label": "首頁版面配置",
       "cards": "卡片",

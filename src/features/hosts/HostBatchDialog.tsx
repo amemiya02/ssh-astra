@@ -11,6 +11,8 @@ import { appendHostTag, hostTagNames, maxHostTags, maxTagLength } from "./host-t
 export interface BatchQuestion {
   kind: "addTag" | "removeTag" | "delete" | "connect";
   ids: readonly HostId[];
+  /** For `connect`: the name of the Group being opened whole, if it is one. */
+  group?: string;
 }
 
 const copy = {
@@ -30,7 +32,8 @@ export function HostBatchDialogContent({ question, hosts, onConfirm, onCancel }:
   const inputId = useId();
   const [tag, setTag] = useState("");
   const { kind, ids } = question;
-  const { title, body, action } = copy[kind];
+  const { title, action } = copy[kind];
+  const body = kind === "connect" && question.group !== undefined ? "hosts.batch.connectGroupBody" : copy[kind].body;
   const editingTags = kind === "addTag" || kind === "removeTag";
   const selected = new Set(ids);
   const tags = editingTags
@@ -45,7 +48,7 @@ export function HostBatchDialogContent({ question, hosts, onConfirm, onCancel }:
       }}>
         <DialogHeader>
           <DialogTitle>{t(title, { count: ids.length })}</DialogTitle>
-          <DialogDescription>{t(body, { maxTags: maxHostTags, maxLength: maxTagLength })}</DialogDescription>
+          <DialogDescription>{t(body, { maxTags: maxHostTags, maxLength: maxTagLength, group: question.group })}</DialogDescription>
         </DialogHeader>
         {editingTags && (
           <div className="grid gap-1.5">
