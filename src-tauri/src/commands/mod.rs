@@ -2,6 +2,7 @@
 //! translate IPC arguments into a `sshastra-core` call.
 
 pub mod agent;
+pub mod auto_upload;
 pub mod backup;
 pub mod clipboard;
 pub mod command_history;

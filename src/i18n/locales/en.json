@@ -1375,6 +1375,26 @@
         "sudoTimedOut": "sudo on {{host}} asked something other than the password, or did not answer in time.",
         "cancelled": "Elevated file access was cancelled."
       }
+    },
+    "autoUpload": {
+      "title": "Auto-upload",
+      "start": "Auto-upload a local folder here",
+      "stop": "Stop auto-upload",
+      "pickTitle": "Choose a local folder to auto-upload to {{path}}",
+      "folders": "{{local}} → {{remote}}",
+      "rules": "Changed and new files are uploaded and renames are renamed on the Host; deletes are not copied. The transfer exclude patterns apply.",
+      "starting": "Starting auto-upload…",
+      "counts": "Watching · uploaded {{uploaded}} · renamed {{renamed}} · deletes not copied {{skipped}}",
+      "failure": "The last upload failed: {{message}}",
+      "stopped": {
+        "connectionLost": "Stopped: the Connection dropped.",
+        "folderGone": "Stopped: the local folder was removed or moved.",
+        "watchFailed": "Stopped: the local folder can no longer be watched."
+      },
+      "restart": "Turn on again",
+      "dismiss": "Dismiss",
+      "elevated": "Auto-upload is not available in a File panel opened with sudo.",
+      "startFailed": "Could not start auto-upload: {{message}}"
     }
   },
   "transfers": {

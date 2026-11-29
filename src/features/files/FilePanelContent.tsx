@@ -1,5 +1,5 @@
 import { DndContext, PointerSensor, pointerWithin, useDndContext, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
-import { ArrowRightLeft, Download, Eye, EyeOff, FolderSync, LoaderCircle, PanelsTopLeft, RefreshCw, SquareTerminal, Unplug, Upload } from "lucide-react";
+import { ArrowRightLeft, Download, Eye, EyeOff, FolderSync, FolderUp, LoaderCircle, PanelsTopLeft, RefreshCw, SquareTerminal, Unplug, Upload } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
@@ -16,11 +16,12 @@ import { shortcutLabel } from "@/features/workspace/shortcuts";
 import type { ConnectionStatus } from "@/features/workspace/tabs";
 import { transfersStore } from "@/features/transfers/transfersStore";
 import { useOsFileDrop } from "@/features/transfers/use-os-file-drop";
-import { readCommandError } from "@/lib/ipc/connect";
+import { readCommandError, type CommandError } from "@/lib/ipc/connect";
 import type { Host } from "@/lib/ipc/hosts";
 import { pickDownloadFolder, pickFilesToUpload, transferHost, type TransferHost } from "@/lib/ipc/transfers";
 import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
+import { AutoUploadBar } from "./AutoUpload";
 import { FileBrowser, type FilePanelDropTarget } from "./FileBrowser";
 import type { FileMove } from "./fileBrowserStore";
 import { childPath } from "./fileList";
@@ -217,6 +218,9 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
   const clipboard = useStore(fileClipboard);
   const terminal = useMemo(() => fileTerminal(pane.id), [pane.id]);
   const shortcuts = useResolvedShortcuts();
+  const canAutoUpload = useStore(store, (s) => s.canAutoUpload);
+  const autoUploading = useStore(store, (s) => s.autoUpload !== null && s.autoUpload.state !== "stopped");
+  const [autoUploadError, setAutoUploadError] = useState<CommandError | null>(null);
 
   useEffect(() => {
     if (!collapsed) return fileBrowsers.show(pane.id, pane.status);
@@ -248,6 +252,22 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
   const downloadPaths = async (paths: string[]) => {
     const target = await pickDownloadFolder(t("files.downloadTitle"));
     if (target !== null) void transfersStore.getState().download(panelTransferHost(pane), paths, target);
+  };
+  /** Turns auto-upload on for a local folder the user picks (off again while on). */
+  const toggleAutoUpload = async () => {
+    setAutoUploadError(null);
+    const state = store.getState();
+    if (state.autoUpload && state.autoUpload.state !== "stopped") return state.stopAutoUpload();
+    if (state.elevatedFs !== null) {
+      setAutoUploadError({ kind: "autoUploadElevated", message: "" });
+      return;
+    }
+    if (path === null) return;
+    const local = await pickDownloadFolder(t("files.autoUpload.pickTitle", { path }));
+    if (local !== null) setAutoUploadError(await store.getState().startAutoUpload(local, panelTransferHost(pane)));
+  };
+  const restartAutoUpload = async () => {
+    setAutoUploadError(await store.getState().restartAutoUpload(panelTransferHost(pane)));
   };
   const dropZone = useRef<HTMLDivElement>(null);
   const { over } = useOsFileDrop(dropZone, ready && !collapsed, upload);
@@ -281,6 +301,12 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
       <IconButton label={t("files.download")} disabled={!ready || !hasSelection} onClick={() => void download()}>
         <Download />
       </IconButton>
+      {canAutoUpload && (
+        <IconButton label={autoUploading ? t("files.autoUpload.stop") : t("files.autoUpload.start")} disabled={!ready && !autoUploading}
+          aria-pressed={autoUploading} className={cn(autoUploading && "bg-accent text-primary")} onClick={() => void toggleAutoUpload()}>
+          <FolderUp />
+        </IconButton>
+      )}
       <IconButton
         label={t("files.showHidden")}
         aria-pressed={prefs.showHidden}
@@ -360,7 +386,11 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
     body = <Notice icon={<LoaderCircle className="motion-safe:animate-spin" />} text={t("files.connecting")} />;
   }
 
-  const edits = <RemoteEdits store={store} hostName={hostName} />;
+  const edits = <>
+    <AutoUploadBar store={store} ready={ready} error={autoUploadError}
+      onRestart={() => void restartAutoUpload()} onDismissError={() => setAutoUploadError(null)} />
+    <RemoteEdits store={store} hostName={hostName} />
+  </>;
   const editQuestion = <>
     <EditQuestionDialog store={store} onDownload={(path) => void downloadPaths([path])} />
     {sudoPrompt && <ConnectPromptDialog prompt={sudoPrompt} open onAnswer={(answer) => store.getState().answerSudoPrompt(answer)} />}

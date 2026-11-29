@@ -1375,6 +1375,26 @@
         "sudoTimedOut": "{{host}} 上的 sudo 询问了密码以外的问题，或未及时响应。",
         "cancelled": "已取消提权文件访问。"
       }
+    },
+    "autoUpload": {
+      "title": "自动上传",
+      "start": "自动上传一个本地文件夹到这里",
+      "stop": "停止自动上传",
+      "pickTitle": "选择要自动上传到 {{path}} 的本地文件夹",
+      "folders": "{{local}} → {{remote}}",
+      "rules": "改动和新建的文件会上传，改名会在 Host 上改名；删除不会同步。遵循传输的排除规则。",
+      "starting": "正在开启自动上传…",
+      "counts": "监听中 · 已上传 {{uploaded}} · 已改名 {{renamed}} · 未同步的删除 {{skipped}}",
+      "failure": "上一次上传失败：{{message}}",
+      "stopped": {
+        "connectionLost": "已停止：Connection 已断开。",
+        "folderGone": "已停止：本地文件夹已被删除或移走。",
+        "watchFailed": "已停止：无法再监听本地文件夹。"
+      },
+      "restart": "重新开启",
+      "dismiss": "关闭",
+      "elevated": "用 sudo 打开的 File panel 不能自动上传。",
+      "startFailed": "无法开启自动上传：{{message}}"
     }
   },
   "transfers": {

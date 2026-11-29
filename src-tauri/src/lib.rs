@@ -292,6 +292,7 @@ pub fn run() {
         .manage(TemporaryHosts::default())
         .manage(commands::backup::BackupState::default())
         .manage(FsRegistry::default())
+        .manage(commands::auto_upload::AutoUploads::default())
         .manage(Arc::new(PendingScreens::default()))
         .manage(Arc::new(
             commands::in_terminal_transfer::PendingTransferQuestions::default(),
@@ -510,6 +511,8 @@ pub fn run() {
             commands::transfers::transfers_upload,
             commands::transfers::transfers_download,
             commands::transfers::transfers_sync_folders,
+            commands::auto_upload::auto_upload_start,
+            commands::auto_upload::auto_upload_stop,
             commands::transfers::transfers_copy_remote,
             commands::transfers::transfer_cancel,
             commands::transfers::transfer_pause,
