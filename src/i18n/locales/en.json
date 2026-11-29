@@ -845,6 +845,8 @@
     "loading": "Reading resources…",
     "unsupported": "This system is unsupported.",
     "unavailable": "Could not read resources.",
+    "retrying": "Could not read resources. Retrying (attempt {{attempt}} of {{attempts}})…",
+    "retry": "Retry",
     "waiting": "Measuring…",
     "sampleInterval": "Sampling interval",
     "sampleSeconds_one": "{{count}} second",

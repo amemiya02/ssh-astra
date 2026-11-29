@@ -845,6 +845,8 @@
     "loading": "正在读取资源…",
     "unsupported": "此系统不支持。",
     "unavailable": "无法读取资源。",
+    "retrying": "无法读取资源。正在重试（第 {{attempt}} 次，共 {{attempts}} 次）…",
+    "retry": "重试",
     "waiting": "正在测量…",
     "sampleInterval": "采样间隔",
     "sampleSeconds_one": "{{count}} 秒",
