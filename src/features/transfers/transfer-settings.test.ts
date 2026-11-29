@@ -10,8 +10,16 @@ describe("transfers settings section", () => {
       packFolders: true,
       keepMetadata: true,
       skipIdentical: true,
+      conflictAnswer: "ask",
       inTerminalDownloadDirectory: null,
     });
+  });
+
+  it("asks about conflicts unless a known answer is the default", () => {
+    expect(transferSetting.parse({ conflictAnswer: "keepBoth" }).conflictAnswer).toBe("keepBoth");
+    expect(transferSetting.parse({ conflictAnswer: "overwriteIfNewer" }).conflictAnswer).toBe("overwriteIfNewer");
+    expect(transferSetting.parse({ conflictAnswer: "rename" }).conflictAnswer).toBe("ask");
+    expect(transferSetting.parse({ conflictAnswer: 3 }).conflictAnswer).toBe("ask");
   });
 
   it("asks for an In-terminal download folder unless one is set", () => {

@@ -2,7 +2,13 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { showToast } from "@/features/toasts/toastStore";
-import { concurrencyChoices, transferSetting } from "@/features/transfers/transfer-settings";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  concurrencyChoices,
+  conflictDefaults,
+  transferSetting,
+  type ConflictDefault,
+} from "@/features/transfers/transfer-settings";
 import { readCommandError } from "@/lib/ipc/connect";
 import { pickTerminalOutputDirectory } from "@/lib/ipc/terminal";
 import { useSetting } from "@/lib/storage";
@@ -21,6 +27,7 @@ export function TransfersSection() {
   const pack = settingRows.packFolders;
   const keep = settingRows.keepTransferMetadata;
   const skip = settingRows.skipIdenticalTransfers;
+  const conflicts = settingRows.transferConflictAnswer;
   const onOff = [
     { value: "on", label: t("settings.on") },
     { value: "off", label: t("settings.off") },
@@ -83,6 +90,23 @@ export function TransfersSection() {
           options={onOff}
           onChange={(value) => setSettings({ ...settings, skipIdentical: value === "on" })}
         />
+      </SettingRow>
+      <SettingRow setting={conflicts}>
+        <Select
+          value={settings.conflictAnswer}
+          onValueChange={(value) => setSettings({ ...settings, conflictAnswer: value as ConflictDefault })}
+        >
+          <SelectTrigger aria-label={t(conflicts.title)} size="sm" className="w-44">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {conflictDefaults.map((answer) => (
+              <SelectItem key={answer} value={answer}>
+                {t(`settings.transfers.conflictAnswer.options.${answer}`)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </SettingRow>
       <SettingRow setting={downloads}>
         <div className="flex min-w-0 max-w-72 flex-wrap items-center justify-end gap-2">

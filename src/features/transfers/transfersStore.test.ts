@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Transfer } from "@/lib/ipc/transfers";
+import type { Transfer, TransferState } from "@/lib/ipc/transfers";
 import {
   activeTransfers,
   createTransfersStore,
@@ -26,6 +26,11 @@ const transfer = (id: number, patch: Partial<Transfer> = {}): Transfer => ({
   filesTotal: 1,
   ...patch,
 });
+
+function conflictAt(path: string): TransferState {
+  const file = { size: 1, modified: null };
+  return { type: "conflict", path, source: file, destination: file };
+}
 
 function setup(initial: Transfer[] = []) {
   let push: (t: Transfer) => void = () => {};
@@ -187,7 +192,7 @@ describe("transfer views", () => {
       transfer(1, { state: { type: "done" }, sourceHost: web, direction: "download" }),
       transfer(2, { state: { type: "paused" }, targetHost: web }),
       transfer(3, { state: { type: "failed", message: "boom" }, targetHost: replica }),
-      transfer(4, { state: { type: "conflict", path: "/dest" }, sourceHost: web, targetHost: replica, direction: "copy" }),
+      transfer(4, { state: conflictAt("/dest"), sourceHost: web, targetHost: replica, direction: "copy" }),
       transfer(5, { state: { type: "queued" }, sourceHost: replica, direction: "download" }),
       transfer(6, { state: { type: "cancelled" } }),
       transfer(7, { targetHost: web }),
@@ -203,10 +208,10 @@ describe("transfer views", () => {
 
   const all = [
     transfer(1, { state: { type: "done" } }),
-    transfer(2, { state: { type: "conflict", path: "/remote/x" } }),
+    transfer(2, { state: conflictAt("/remote/x") }),
     transfer(3, { state: { type: "failed", message: "boom" } }),
     transfer(4, { state: { type: "queued" } }),
-    transfer(5, { state: { type: "conflict", path: "/remote/y" } }),
+    transfer(5, { state: conflictAt("/remote/y") }),
   ];
 
   it("splits transfers into active (including failed) and done", () => {

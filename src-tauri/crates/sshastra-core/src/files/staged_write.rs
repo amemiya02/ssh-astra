@@ -176,7 +176,7 @@ impl Side {
         Ok(self.with_name(&staging_name(basename)))
     }
 
-    fn with_name(&self, name: &str) -> Self {
+    pub(super) fn with_name(&self, name: &str) -> Self {
         match self {
             Self::Local(fs, path) => Self::Local(fs.clone(), path.with_file_name(name)),
             Self::Remote(fs, path, host) => {

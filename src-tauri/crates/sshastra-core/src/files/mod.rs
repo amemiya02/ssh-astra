@@ -26,8 +26,9 @@ pub use registry::{FsId, FsRegistry};
 pub use sftp::SftpFs;
 pub use staged_write::StagedRemoteWrite;
 pub use transfer::{
-    ConflictAnswer, OpenRemote, RemoteTransfer, Transfer, TransferDirection, TransferHost,
-    TransferId, TransferQueue, TransferSettings, TransferState, STALL_AFTER,
+    ConflictAction, ConflictAnswer, ConflictDefault, ConflictSide, OpenRemote, RemoteTransfer,
+    Transfer, TransferDirection, TransferHost, TransferId, TransferQueue, TransferSettings,
+    TransferState, STALL_AFTER,
 };
 
 use std::future::Future;
@@ -778,9 +779,29 @@ pub fn join(dir: &str, name: &str) -> String {
     }
 }
 
+/// `name`, or with `n` above 0 `name (n)` before the extension: what a copy
+/// kept beside a file of the same name is called.
+pub fn numbered_name(name: &str, n: u32) -> String {
+    if n == 0 {
+        return name.to_owned();
+    }
+    match name.rfind('.').filter(|&dot| dot > 0) {
+        Some(dot) => format!("{} ({n}){}", &name[..dot], &name[dot..]),
+        None => format!("{name} ({n})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_numbered_name_has_its_number_before_the_extension() {
+        assert_eq!(numbered_name("a.tar.gz", 0), "a.tar.gz");
+        assert_eq!(numbered_name("a.tar.gz", 2), "a.tar (2).gz");
+        assert_eq!(numbered_name(".bashrc", 1), ".bashrc (1)");
+        assert_eq!(numbered_name("empty", 1), "empty (1)");
+    }
 
     #[test]
     fn join_adds_one_separator() {

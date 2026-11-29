@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { Pause } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -10,27 +12,47 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { formatSize } from "@/features/files/fileList";
 import { privacyModeSetting, workspaceHostName } from "@/features/workspace/privacy-mode";
 import { useSetting } from "@/lib/storage";
-import type { ConflictAnswer } from "@/lib/ipc/transfers";
+import type { ConflictAction, ConflictSide } from "@/lib/ipc/transfers";
 import { firstConflict, transfersStore, useTransfers } from "./transfersStore";
 
 /**
  * Asks what to do with a file that already exists at a transfer's destination, one question
- * at a time (oldest first). Closing it without an answer skips the file.
+ * at a time (oldest first), showing the size and time of both files. The answer can hold for
+ * the rest of the transfer's batch. Closing it without an answer skips the file.
  */
 export function ConflictDialog() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [privacyMode] = useSetting(privacyModeSetting);
+  const [forAll, setForAll] = useState(false);
   const conflict = useTransfers((s) => firstConflict(s.transfers));
-  const path = conflict?.state.type === "conflict" ? conflict.state.path : null;
-  const answer = (value: ConflictAnswer) => {
-    if (conflict) void transfersStore.getState().answer(conflict.id, value);
+  const state = conflict?.state.type === "conflict" ? conflict.state : null;
+  const answer = (action: ConflictAction) => {
+    if (!conflict) return;
+    void transfersStore.getState().answer(conflict.id, forAll ? `${action}All` : action);
+    setForAll(false);
   };
+  const dates = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" });
+  const newer =
+    state?.source.modified != null && state.destination.modified != null
+      ? Math.sign(state.source.modified - state.destination.modified)
+      : 0;
+  const side = (label: string, file: ConflictSide, isNewer: boolean) => (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <dt className="text-muted-foreground text-xs">{label}</dt>
+      <dd className="tabular-nums">{formatSize(file.size)}</dd>
+      <dd className="text-muted-foreground text-xs tabular-nums">
+        {file.modified === null ? t("transfers.conflict.unknownTime") : dates.format(file.modified * 1000)}
+        {isNewer && <span className="text-foreground ml-1.5 font-medium">{t("transfers.conflict.newer")}</span>}
+      </dd>
+    </div>
+  );
 
   return (
-    <Dialog open={path !== null} onOpenChange={(open) => !open && answer("skip")}>
-      {path !== null && (
+    <Dialog open={state !== null} onOpenChange={(open) => !open && answer("skip")}>
+      {state !== null && (
         <DialogContent showCloseButton={false} className="max-w-[calc(100%-2rem)] p-5 sm:max-w-130">
           <DialogHeader>
             <div className="flex items-center justify-between gap-2">
@@ -51,25 +73,29 @@ export function ConflictDialog() {
                 {workspaceHostName(conflict.targetHost, privacyMode)}
               </span>
             )}
-            {path}
+            {state.path}
           </p>
-          <DialogFooter className="sm:justify-between">
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => answer("skipAll")}>
-                {t("transfers.conflict.skipAll")}
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => answer("overwriteAll")}>
-                {t("transfers.conflict.overwriteAll")}
-              </Button>
-            </div>
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => answer("skip")}>
-                {t("transfers.conflict.skip")}
-              </Button>
-              <Button type="button" size="sm" autoFocus onClick={() => answer("overwrite")}>
-                {t("transfers.conflict.overwrite")}
-              </Button>
-            </div>
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            {side(t("transfers.conflict.incoming"), state.source, newer > 0)}
+            {side(t("transfers.conflict.existing"), state.destination, newer < 0)}
+          </dl>
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={forAll} onCheckedChange={(checked) => setForAll(checked === true)} />
+            <span>{t("transfers.conflict.forAll")}</span>
+          </label>
+          <DialogFooter className="flex-wrap sm:justify-end">
+            <Button type="button" variant="outline" size="sm" onClick={() => answer("skip")}>
+              {t("transfers.conflict.skip")}
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => answer("keepBoth")}>
+              {t("transfers.conflict.keepBoth")}
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => answer("overwriteIfNewer")}>
+              {t("transfers.conflict.overwriteIfNewer")}
+            </Button>
+            <Button type="button" size="sm" autoFocus onClick={() => answer("overwrite")}>
+              {t("transfers.conflict.overwrite")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       )}
