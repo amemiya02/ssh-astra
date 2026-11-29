@@ -393,6 +393,19 @@ pub async fn files_chmod(
     Ok(files::change_permissions(fs.as_ref(), &path, change).await?)
 }
 
+/// The whole contents of the file `path`, for the File panel's preview: raw
+/// bytes (an `ArrayBuffer` in the renderer). Rejects with `tooLarge` past the
+/// whole-file read limit, the Remote edit limit.
+#[tauri::command]
+pub async fn files_read(
+    registry: State<'_, FsRegistry>,
+    id: FsId,
+    path: String,
+) -> CommandResult<tauri::ipc::Response> {
+    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
+    Ok(tauri::ipc::Response::new(fs.read_file(&path).await?))
+}
+
 /// Closes the SFTP session; closing one that is already gone is fine.
 /// Async so the session is dropped on the Tokio runtime, where it closes its
 /// channel.

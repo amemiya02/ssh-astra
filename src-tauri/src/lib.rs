@@ -424,6 +424,7 @@ pub fn run() {
             commands::files::files_local_reveal,
             commands::files::files_probe_paths,
             commands::files::files_list,
+            commands::files::files_read,
             #[cfg(any(windows, target_os = "macos"))]
             commands::files::files_cancel_drag_exit,
             #[cfg(any(windows, target_os = "macos"))]

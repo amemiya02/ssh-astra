@@ -170,6 +170,14 @@ export function listFiles(id: FsId, path: string): Promise<Listing> {
   return invoke<Listing>("files_list", { id, path });
 }
 
+/**
+ * The whole contents of the file `path`, for the File panel's preview. Rejects with `tooLarge`
+ * past the Remote edit limit (`maxEditSize`).
+ */
+export async function readFile(id: FsId, path: string): Promise<Uint8Array> {
+  return new Uint8Array(await invoke<ArrayBuffer>("files_read", { id, path }));
+}
+
 /** Creates the directory `path`. Rejects with `alreadyExists` when the name is taken. */
 export function createDir(id: FsId, path: string): Promise<void> {
   return invoke("files_create_dir", { id, path });
