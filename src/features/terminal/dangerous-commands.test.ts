@@ -75,6 +75,49 @@ describe("findDangerousCommands", () => {
     expect(hit(command)).toEqual([]);
   });
 
+  it.each([
+    ["/bin/rm -rf /", "/bin/rm -rf"],
+    ["/usr/bin/rm -rf ${dir}", "/usr/bin/rm -rf"],
+    ["\\rm -rf /", "\\rm -rf"],
+    ["./rm -rf build", "./rm -rf"],
+    ["sudo /sbin/reboot", "/sbin/reboot"],
+    ["/usr/bin/sudo rm -rf /opt", "rm -rf"],
+    ["sudo -u root /usr/sbin/shutdown -h now", "/usr/sbin/shutdown"],
+    ["env /bin/rm -rf /", "/bin/rm -rf"],
+    ["env LANG=C rm -rf /", "rm -rf"],
+    ["FORCE=1 rm -rf /", "rm -rf"],
+    ["command /bin/rm -rf x", "/bin/rm -rf"],
+    ["exec /sbin/poweroff", "/sbin/poweroff"],
+    ["/usr/bin/env rm -rf x", "rm -rf"],
+    ["find / -exec /bin/rm {} +", "-exec /bin/rm"],
+    ["/usr/bin/find . -delete", "-delete"],
+    ["/bin/dd if=/dev/zero of=/dev/sdb", "of=/dev/sdb"],
+    ["/sbin/mkfs.ext4 /dev/sdb1", "/sbin/mkfs.ext4"],
+    ["/sbin/wipefs -a /dev/sdb", "/sbin/wipefs"],
+    ["/usr/sbin/shred -u key", "/usr/sbin/shred"],
+    ["/sbin/halt", "/sbin/halt"],
+    ["bash -c 'rm -rf /'", "rm -rf"],
+    ["sh -c \"reboot\"", "reboot"],
+    ["sudo zsh -c 'cd / && /bin/rm -rf tmp'", "/bin/rm -rf"],
+    ["/bin/dash -ec 'shutdown now'", "shutdown"],
+  ])("finds the spelling %s", (command, part) => {
+    expect(hit(command)).toEqual([part]);
+  });
+
+  it.each([
+    "bash -c 'echo rm -rf /'",
+    "sh -c 'ls -la'",
+    "echo bash -c 'rm -rf /'",
+    "/opt/rmtool -rf x",
+    "~/bin/reboot-notes.sh",
+  ])("leaves the spelling %s alone", (command) => {
+    expect(hit(command)).toEqual([]);
+  });
+
+  it("gives the column inside a shell's -c text", () => {
+    expect(findDangerousCommands("bash -c 'rm -rf /'")).toEqual([{ line: 1, column: 10, text: "rm -rf" }]);
+  });
+
   it("gives the line and column of every match", () => {
     expect(findDangerousCommands("ls\ncd / && rm -rf tmp\n\nreboot")).toEqual([
       { line: 2, column: 9, text: "rm -rf" },
