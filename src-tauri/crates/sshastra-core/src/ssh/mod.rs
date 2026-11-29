@@ -34,6 +34,7 @@ pub mod host_run;
 mod os_detection;
 mod outbound_proxy;
 mod progress;
+mod prompt_kind;
 mod proxy_command;
 mod remote_listen;
 mod remote_terminal;
@@ -49,6 +50,7 @@ pub use held::{HeldConnections, HeldEvent};
 pub use host_keys::HostKeyRecord;
 pub use outbound_proxy::ProxyError;
 pub use progress::{AuthMethod, ConnectProgress, ConnectStage, ProgressStatus};
+pub use prompt_kind::{classify_prompt, PromptKind};
 pub use remote_terminal::{DurableStatus, ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions};
 pub use shell::RemoteShell;
 
@@ -240,6 +242,9 @@ pub struct KeyboardInteractiveQuestion {
     pub text: String,
     /// Whether the answer may be shown while typed (false for secrets).
     pub echo: bool,
+    /// What it asks for (`classify_prompt`): only a `Password` question is
+    /// ever answered with the saved password.
+    pub kind: PromptKind,
 }
 
 /// Asks the user to decide and reports progress during a connect.

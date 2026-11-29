@@ -57,7 +57,7 @@ it("shows stand-ins for the address in host key, password and keyboard-interacti
     { ...prompt, host: "db.corp.lan", port: 2222 },
     { type: "password", id: 2, host: "10.9.8.7", user: "deploy", retry: false, canSave: false },
     { type: "keyboardInteractive", id: 3, host: "db.corp.lan", user: "deploy", name: "", instructions: "Code for db.corp.lan (10.9.8.7)",
-      prompts: [{ text: "Code sent to 10.9.8.7:", echo: true }] },
+      prompts: [{ text: "Code sent to 10.9.8.7:", echo: true, kind: "oneTimeCode" }] },
   ];
   try {
     for (const question of questions) {
@@ -74,5 +74,26 @@ it("shows stand-ins for the address in host key, password and keyboard-interacti
     act(() => root.unmount());
     container.remove();
     setSetting(privacyModeSetting, false);
+  }
+});
+
+it("lets a verification code question offer one-time codes and nothing else", async () => {
+  await i18n.changeLanguage("en");
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const question: ConnectPrompt = {
+    type: "keyboardInteractive", id: 4, host: "web-01", user: "deploy", name: "", instructions: "",
+    prompts: [
+      { text: "Password:", echo: false, kind: "password" },
+      { text: "Verification code:", echo: false, kind: "oneTimeCode" },
+    ],
+  };
+  try {
+    await act(async () => root.render(<ConnectPromptDialog prompt={question} open onAnswer={() => {}} />));
+    const inputs = [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')];
+    expect(inputs.map((input) => input.getAttribute("autocomplete"))).toEqual(["off", "one-time-code"]);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
   }
 });

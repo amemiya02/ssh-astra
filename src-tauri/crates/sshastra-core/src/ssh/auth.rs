@@ -5,7 +5,10 @@
 //!
 //! A password or key passphrase saved in the CredentialVault is tried before
 //! asking; one that no longer works is forgotten, and a typed one the user
-//! asked to save is saved once it proves right.
+//! asked to save is saved once it proves right. In keyboard-interactive, the
+//! saved password answers only rounds whose questions all ask for the
+//! password (`classify_prompt`); a verification code is always asked for,
+//! never saved and never sent twice.
 //!
 //! When nothing succeeds, the error describes the last method that failed
 //! (e.g. a rejected key) so the UI can say why.
@@ -27,8 +30,8 @@ use russh::{AgentAuthError, MethodKind, MethodSet, Signer};
 use super::handshake::Deadline;
 use super::progress::ActiveStep;
 use super::{
-    AuthMethod, ConnectError, KeyboardInteractivePrompt, KeyboardInteractiveQuestion,
-    PassphrasePrompt, PasswordPrompt, Prompter,
+    classify_prompt, AuthMethod, ConnectError, KeyboardInteractivePrompt,
+    KeyboardInteractiveQuestion, PassphrasePrompt, PasswordPrompt, PromptKind, Prompter,
 };
 use crate::credentials::{CredentialKind, CredentialVault};
 use crate::hosts::{Host, HostAuth, HostId};
@@ -556,16 +559,29 @@ impl<H: client::Handler> AuthAttempt<'_, '_, H> {
         Ok(self.settle(result?))
     }
 
+    /// Asks the server's questions. A round whose every question asks for the
+    /// account password (`PromptKind::Password`) is answered once with the
+    /// saved password, which is forgotten if the server rejects it right
+    /// there; every other round, verification codes above all, goes to the
+    /// user, and no answer is ever sent twice or saved.
     async fn keyboard_interactive(&mut self) -> Result<Step, ConnectError> {
         if !self.allows(MethodKind::KeyboardInteractive) {
             return Ok(Step::Skipped);
         }
         self.progress.method(AuthMethod::KeyboardInteractive);
-        for _ in 0..ATTEMPTS {
+        // Set once the server turned the saved password down.
+        let mut saved_rejected = false;
+        let mut attempts = 0;
+        while attempts < ATTEMPTS {
             if !self.allows(MethodKind::KeyboardInteractive) {
                 break;
             }
             log_auth(&self.host.id, "keyboard-interactive", "attempting");
+            // A try that asked the user nothing (the saved password was
+            // rejected) is not one of the user's tries.
+            let mut asked_user = false;
+            // The last round was answered from the vault.
+            let mut from_vault = false;
             let mut response = self
                 .handle
                 .authenticate_keyboard_interactive_start(&self.host.user, None)
@@ -593,6 +609,11 @@ impl<H: client::Handler> AuthAttempt<'_, '_, H> {
                         if let Some(step) = self.settle(result) {
                             return Ok(step);
                         }
+                        if from_vault {
+                            // Changed on the server: forget it and ask.
+                            self.saved.delete(CredentialKind::Password).await;
+                            saved_rejected = true;
+                        }
                         break;
                     }
                     KeyboardInteractiveAuthResponse::InfoRequest {
@@ -600,21 +621,36 @@ impl<H: client::Handler> AuthAttempt<'_, '_, H> {
                         instructions,
                         prompts,
                     } => {
-                        let answers = if prompts.is_empty() {
+                        let questions: Vec<KeyboardInteractiveQuestion> = prompts
+                            .into_iter()
+                            .map(|p| KeyboardInteractiveQuestion {
+                                kind: classify_prompt(&p.prompt, p.echo),
+                                text: p.prompt,
+                                echo: p.echo,
+                            })
+                            .collect();
+                        let saved = if !saved_rejected
+                            && !questions.is_empty()
+                            && questions.iter().all(|q| q.kind == PromptKind::Password)
+                        {
+                            self.saved.get(CredentialKind::Password).await
+                        } else {
+                            None
+                        };
+                        from_vault = saved.is_some();
+                        let answers = if let Some(password) = saved {
+                            log_auth(&self.host.id, "keyboard-interactive", "saved-password");
+                            vec![password; questions.len()]
+                        } else if questions.is_empty() {
                             Vec::new()
                         } else {
+                            asked_user = true;
                             let prompt = KeyboardInteractivePrompt {
                                 host: self.host.address.clone(),
                                 user: self.host.user.clone(),
                                 name,
                                 instructions,
-                                prompts: prompts
-                                    .into_iter()
-                                    .map(|p| KeyboardInteractiveQuestion {
-                                        text: p.prompt,
-                                        echo: p.echo,
-                                    })
-                                    .collect(),
+                                prompts: questions,
                             };
                             self.prompter
                                 .keyboard_interactive(prompt)
@@ -627,6 +663,9 @@ impl<H: client::Handler> AuthAttempt<'_, '_, H> {
                             .await?;
                     }
                 }
+            }
+            if asked_user || !from_vault {
+                attempts += 1;
             }
         }
         Ok(if self.allows(MethodKind::KeyboardInteractive) {

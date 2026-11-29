@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use sshastra_core::ssh::{
     BoxFuture, ConnectProgress, HostKeyDecision, HostKeyPrompt, KeyboardInteractivePrompt,
-    PassphrasePrompt, PasswordPrompt, Prompter, Secret, SudoPasswordPrompt,
+    PassphrasePrompt, PasswordPrompt, PromptKind, Prompter, Secret, SudoPasswordPrompt,
 };
 use sshastra_core::terminal::ConnectionState;
 use tauri::ipc::Channel;
@@ -78,6 +78,8 @@ pub struct KeyboardInteractiveField {
     pub text: String,
     /// Show the answer while typing (false for secrets).
     pub echo: bool,
+    /// `password`, `oneTimeCode` or `other`.
+    pub kind: PromptKind,
 }
 
 /// The user's reply, sent back with `prompt_answer`.
@@ -279,6 +281,7 @@ impl Prompter for ChannelPrompter {
                         .map(|q| KeyboardInteractiveField {
                             text: q.text,
                             echo: q.echo,
+                            kind: q.kind,
                         })
                         .collect(),
                 })
