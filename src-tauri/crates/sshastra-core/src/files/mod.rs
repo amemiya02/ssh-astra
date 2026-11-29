@@ -14,6 +14,7 @@ mod environment;
 mod exclude;
 mod folder_compare;
 mod folder_sync;
+mod host_copy;
 mod limited;
 mod live;
 mod local;
@@ -41,13 +42,14 @@ pub use folder_sync::{
     plan_sync, queue_planned, remove_planned, sync_folders, LeftEntry, SyncDirection, SyncFailure,
     SyncLeft, SyncPlan, SyncReport,
 };
+pub use host_copy::{copy_entry, copy_through, CopyRoute};
 pub use limited::LimitedFs;
 pub use live::LiveHostFs;
 pub use local::{DiskBrowser, DiskFs, LocalFs};
 pub use mux::SftpMux;
 pub use packed::{PackedKeep, PackedPublished, PackedRead, PackedWrite};
 pub use registry::{FsId, FsRegistry};
-pub use sftp::SftpFs;
+pub use sftp::{SftpFs, SymlinkOrder};
 pub use staged_write::StagedRemoteWrite;
 pub use sudo_save::{is_sudoers, save_as_root, SudoersCheck};
 pub use transfer::{
@@ -195,6 +197,8 @@ pub struct FsCapabilities {
     pub packed: bool,
     /// [`RemoteFs::environment_variable`], for `$NAME` in the path bar.
     pub environment: bool,
+    /// [`RemoteFs::create_symlink`] and [`RemoteFs::read_link`].
+    pub symlink: bool,
     /// Limited file access ([`LimitedFs`]): the server has no SFTP, so the
     /// File panel says so. Not an operation; never part of [`Self::ALL`].
     pub limited: bool,
@@ -209,6 +213,7 @@ impl FsCapabilities {
         resume: true,
         packed: true,
         environment: true,
+        symlink: true,
         limited: false,
     };
 }
@@ -291,6 +296,14 @@ pub enum FsError {
     /// the SFTP server in time (e.g. it asked another question); its output.
     #[error("sudo did not start the SFTP server in time: {0}")]
     SudoTimedOut(String),
+    /// This file system cannot copy on the Host itself (no commands, or
+    /// they would run as another user): [`copy_entry`] copies through this
+    /// computer instead. Never reaches the UI.
+    #[error("copying on the Host is unavailable")]
+    CopyUnavailable,
+    /// Copying a folder into itself or one of its folders.
+    #[error("cannot copy a folder into itself: {0}")]
+    CopyIntoItself(String),
     /// The user cancelled a question (the `sudo` password).
     #[error("cancelled")]
     Cancelled,
@@ -332,6 +345,8 @@ impl FsError {
             Self::SudoPasswordIncorrect => "sudoPasswordIncorrect",
             Self::SudoRefused(_) => "sudoRefused",
             Self::SudoTimedOut(_) => "sudoTimedOut",
+            Self::CopyUnavailable => "copyUnavailable",
+            Self::CopyIntoItself(_) => "copyIntoItself",
             Self::Cancelled => "cancelled",
             Self::SudoersInvalid(_) => "sudoersInvalid",
         }
@@ -431,6 +446,31 @@ pub trait RemoteFs: Send + Sync {
     /// Renames (or moves) `from` to `to`; fails with
     /// [`FsError::AlreadyExists`] rather than replacing an existing `to`.
     fn rename<'a>(&'a self, from: &'a str, to: &'a str) -> BoxFuture<'a, FsResult<()>>;
+    /// Copies the file, folder or symlink `from` to `to` (both absolute) on
+    /// the Host itself, never replacing an existing `to`
+    /// ([`FsError::AlreadyExists`]) and keeping modes and times.
+    /// [`FsError::CopyUnavailable`] when this file system cannot, so
+    /// [`copy_entry`] copies through this computer; call that instead.
+    fn copy_on_host<'a>(&'a self, _from: &'a str, _to: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async { Err(FsError::CopyUnavailable) })
+    }
+
+    /// What the symlink `path` points to, exactly as stored.
+    fn read_link<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<String>> {
+        Box::pin(async move { Err(FsError::Protocol(format!("{path}: cannot read links"))) })
+    }
+
+    /// Creates the symlink `link` pointing to `target` (stored as given, so a
+    /// relative target is relative to the link's folder); never replaces an
+    /// existing `link` ([`FsError::AlreadyExists`]).
+    fn create_symlink<'a>(
+        &'a self,
+        _target: &'a str,
+        link: &'a str,
+    ) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move { Err(FsError::Protocol(format!("{link}: cannot create links"))) })
+    }
+
     /// Packs direct children of the absolute directory into a new `.tar.gz`.
     /// Both the selected entries and the output are leaf names in that directory.
     fn compress<'a>(

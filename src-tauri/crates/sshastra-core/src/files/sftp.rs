@@ -46,8 +46,49 @@ pub struct SftpFs {
     rename_session: OnceCell<Option<RawSftpSession>>,
     handle_limit: OnceCell<Option<usize>>,
     packed: OnceCell<bool>,
+    symlink_order: OnceCell<SymlinkOrder>,
     source: SftpSource,
     connection: Arc<Connection>,
+}
+
+/// How a server reads `SSH_FXP_SYMLINK`'s two paths. The protocol draft
+/// sends the link's path, then its target; OpenSSH's `sftp-server` (and
+/// servers following it) reads them the other way round.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SymlinkOrder {
+    /// Link path first, as the draft says.
+    LinkFirst,
+    /// Target first, as OpenSSH reads them.
+    TargetFirst,
+}
+
+impl SymlinkOrder {
+    /// The order of a server announcing these SFTP extensions: OpenSSH's
+    /// (any `@openssh.com` name) take the target first.
+    pub fn of_server<'a>(mut extensions: impl Iterator<Item = &'a str>) -> Self {
+        if extensions.any(|name| name.ends_with("@openssh.com")) {
+            Self::TargetFirst
+        } else {
+            Self::LinkFirst
+        }
+    }
+
+    /// The other order.
+    pub fn swapped(self) -> Self {
+        match self {
+            Self::LinkFirst => Self::TargetFirst,
+            Self::TargetFirst => Self::LinkFirst,
+        }
+    }
+
+    /// The paths in the request's order, for russh-sftp's
+    /// `symlink(linkpath, targetpath)`, which sends them as named.
+    pub fn arguments<'a>(self, target: &'a str, link: &'a str) -> (&'a str, &'a str) {
+        match self {
+            Self::LinkFirst => (link, target),
+            Self::TargetFirst => (target, link),
+        }
+    }
 }
 
 /// Where an [`SftpFs`] gets its SFTP streams: the main session's and those
@@ -460,6 +501,7 @@ impl SftpFs {
             rename_session: OnceCell::new(),
             handle_limit: OnceCell::new(),
             packed: OnceCell::new(),
+            symlink_order: OnceCell::new(),
             source,
             connection,
         })
@@ -536,6 +578,63 @@ impl SftpFs {
         .await;
         let _ = session.close_session();
         limit
+    }
+
+    /// How this server reads a symlink request, from the extensions it
+    /// announces on a short-lived session; OpenSSH's order if it says none.
+    async fn query_symlink_order(&self) -> SymlinkOrder {
+        let Ok(session) = self.raw_session().await else {
+            return SymlinkOrder::TargetFirst;
+        };
+        let order = match session.init().await {
+            Ok(version) => SymlinkOrder::of_server(version.extensions.keys().map(String::as_str)),
+            Err(_) => SymlinkOrder::TargetFirst,
+        };
+        let _ = session.close_session();
+        order
+    }
+
+    /// Creates the symlink `link` to `target` sending the paths in `order`
+    /// first. When the server read them the other way round (nothing at
+    /// `link` afterwards: it made a link at `target`, which is deleted, or
+    /// refused because `target` exists), the request goes again in the other
+    /// order, so a wrong guess about the server never leaves a wrong link.
+    pub async fn create_symlink_in_order(
+        &self,
+        order: SymlinkOrder,
+        target: &str,
+        link: &str,
+    ) -> FsResult<()> {
+        if self.session.symlink_metadata(link).await.is_ok() {
+            return Err(FsError::AlreadyExists(link.to_owned()));
+        }
+        let (first, second) = order.arguments(target, link);
+        let made = self.session.symlink(first, second).await;
+        if made.is_ok() && self.session.symlink_metadata(link).await.is_ok() {
+            return Ok(());
+        }
+        if made.is_ok() {
+            // Read the other way round, the request made `target` a link to
+            // `link`; relative paths are the session's, so from home.
+            let wrong = if target.starts_with('/') {
+                target.to_owned()
+            } else {
+                join(&self.canonicalize(".").await?, target)
+            };
+            if self.session.read_link(&wrong).await.ok().as_deref() == Some(link) {
+                self.session
+                    .remove_file(&wrong)
+                    .await
+                    .map_err(|e| self.error(&wrong, e))?;
+            }
+        } else if self.session.symlink_metadata(link).await.is_ok() {
+            return Err(FsError::AlreadyExists(link.to_owned()));
+        }
+        let (first, second) = order.swapped().arguments(target, link);
+        match self.session.symlink(first, second).await {
+            Ok(()) => Ok(()),
+            Err(e) => Err(self.unless_taken(link, self.error(link, e)).await),
+        }
     }
 
     async fn posix_rename(&self, session: &RawSftpSession, from: &str, to: &str) -> FsResult<()> {
@@ -852,6 +951,38 @@ impl RemoteFs for SftpFs {
         name: &'a str,
     ) -> BoxFuture<'a, FsResult<Option<String>>> {
         Box::pin(super::environment::variable(&self.connection, name))
+    }
+
+    fn copy_on_host<'a>(&'a self, from: &'a str, to: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        if self.is_elevated() {
+            // Commands run as the login user: copy through this computer as
+            // the user `sudo` runs the session as.
+            return Box::pin(async { Err(FsError::CopyUnavailable) });
+        }
+        Box::pin(super::host_copy::copy_with_commands(
+            &self.connection,
+            from,
+            to,
+        ))
+    }
+
+    fn read_link<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<String>> {
+        Box::pin(async move {
+            self.session
+                .read_link(path)
+                .await
+                .map_err(|e| self.error(path, e))
+        })
+    }
+
+    fn create_symlink<'a>(&'a self, target: &'a str, link: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move {
+            let order = *self
+                .symlink_order
+                .get_or_init(|| self.query_symlink_order())
+                .await;
+            self.create_symlink_in_order(order, target, link).await
+        })
     }
 
     fn compress<'a>(
@@ -1305,6 +1436,21 @@ mod tests {
 
     fn replies(messages: impl IntoIterator<Item = ChannelMsg>) -> Scripted {
         Scripted(messages.into_iter().collect())
+    }
+
+    #[test]
+    fn openssh_takes_the_symlink_target_first_and_the_draft_the_link() {
+        let openssh = ["posix-rename@openssh.com", "hardlink@openssh.com"];
+        let order = SymlinkOrder::of_server(openssh.into_iter());
+        assert_eq!(order, SymlinkOrder::TargetFirst);
+        assert_eq!(order.arguments("target", "link"), ("target", "link"));
+        let draft = SymlinkOrder::of_server(["check-file", "copy-data"].into_iter());
+        assert_eq!(draft, SymlinkOrder::LinkFirst);
+        assert_eq!(draft.arguments("target", "link"), ("link", "target"));
+        assert_eq!(
+            SymlinkOrder::of_server(std::iter::empty()),
+            SymlinkOrder::LinkFirst
+        );
     }
 
     #[tokio::test]

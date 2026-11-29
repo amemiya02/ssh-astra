@@ -74,6 +74,18 @@ impl RemoteFs for LiveHostFs {
         Box::pin(async move { self.fs().await?.lstat(path).await })
     }
 
+    fn copy_on_host<'a>(&'a self, from: &'a str, to: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move { self.fs().await?.copy_on_host(from, to).await })
+    }
+
+    fn read_link<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<String>> {
+        Box::pin(async move { self.fs().await?.read_link(path).await })
+    }
+
+    fn create_symlink<'a>(&'a self, target: &'a str, link: &'a str) -> BoxFuture<'a, FsResult<()>> {
+        Box::pin(async move { self.fs().await?.create_symlink(target, link).await })
+    }
+
     fn folder_size<'a>(
         &'a self,
         path: &'a str,
