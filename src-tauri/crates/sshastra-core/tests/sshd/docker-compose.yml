@@ -43,7 +43,9 @@
 #             self-signed certificate, for the WebDAV Sync target tests.
 #   echo      on the public network only, not published: a TCP echo server
 #             on port 7777 (`support::ECHO`), the target of Port forward
-#             tests, reached through an sshd as `echo:7777`.
+#             tests, reached through an sshd as `echo:7777`. It also runs
+#             sshd, reached through `jump` as `echo:22`, so listening port
+#             discovery can find 7777 there.
 #
 # Each server's hostname is its service name, so a test can tell where a
 # shell landed.
@@ -213,9 +215,9 @@ services:
     <<: *sshd
     hostname: echo
     networks: [public]
-    command: [socat, "TCP-LISTEN:7777,fork,reuseaddr", "EXEC:cat"]
+    command: [bash, -c, "socat TCP-LISTEN:7777,fork,reuseaddr EXEC:cat & exec /usr/sbin/sshd -D -e"]
     healthcheck:
-      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/7777"]
+      test: [CMD, bash, -c, "exec 3<>/dev/tcp/127.0.0.1/7777 4<>/dev/tcp/127.0.0.1/22"]
       interval: 1s
       timeout: 2s
       retries: 30
