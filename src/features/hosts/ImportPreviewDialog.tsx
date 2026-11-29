@@ -8,8 +8,9 @@ import { Input } from "@/components/ui/input";
 import { visibleRows } from "@/features/files/fileList";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { readCommandError } from "@/lib/ipc/connect";
-import type { HostImportSource, ImportCandidate, ImportChoices, ImportIssue, ImportPreview, NameClash } from "@/lib/ipc/hosts";
+import type { HostImportSource, ImportCandidate, ImportChoices, ImportFormat, ImportIssue, ImportPreview, NameClash } from "@/lib/ipc/hosts";
 import { checkable, defaultSelection, importOutcome, neededJumpHosts } from "./import-preview";
+import { formatsWithLayout, layoutOf } from "./import-sources";
 
 const rowHeight = 52;
 const overscan = 6;
@@ -37,10 +38,12 @@ function matches(host: ImportCandidate, query: string, addresses: boolean): bool
  * The import preview: every Host the source offers with its warnings, checkboxes and the answer
  * for names already used. Nothing is saved until Import.
  */
-export function ImportPreviewDialogContent({ preview, source, onCommit, onCancel }: {
+export function ImportPreviewDialogContent({ preview, source, onCommit, onReadAs, onCancel }: {
   preview: ImportPreview;
   source: HostImportSource["kind"];
   onCommit(choices: ImportChoices): Promise<void>;
+  /** Reads the same file or folder again as another source of its layout; resolves once that preview shows. */
+  onReadAs?(kind: ImportFormat): Promise<void>;
   onCancel(): void;
 }) {
   const { t } = useTranslation();
@@ -84,6 +87,17 @@ export function ImportPreviewDialogContent({ preview, source, onCommit, onCancel
     return next;
   });
 
+  const readAs = async (kind: ImportFormat) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onReadAs!(kind);
+    } catch (e) {
+      setError(t(`hosts.import.${kind}.error`, { message: readCommandError(e).message }));
+    }
+    setBusy(false);
+  };
+
   const commit = async () => {
     setBusy(true);
     setError(null);
@@ -108,6 +122,17 @@ export function ImportPreviewDialogContent({ preview, source, onCommit, onCancel
           {hosts.length === 0 ? t(`hosts.import.${source}.nothing`) : t("hosts.import.preview.description")}
         </DialogDescription>
       </DialogHeader>
+      {onReadAs && source !== "sshConfig" && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-muted-foreground">{t("hosts.import.readAs")}</span>
+          <SegmentedControl<ImportFormat>
+            label={t("hosts.import.readAs")}
+            value={source}
+            options={formatsWithLayout(layoutOf(source)).map((kind) => ({ value: kind, label: t(`hosts.import.${kind}.name`) }))}
+            onChange={(kind) => { if (!busy && kind !== source) void readAs(kind); }}
+          />
+        </div>
+      )}
       <form
         className="flex min-h-0 flex-col gap-3"
         aria-busy={busy}

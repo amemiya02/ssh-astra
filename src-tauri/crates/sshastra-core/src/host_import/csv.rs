@@ -7,13 +7,7 @@ use super::{ConfigHost, ImportIssue, ImportProblem, ParsedConfig};
 /// Parses a Host CSV with a header. Name, Address, and Username are required.
 /// Port defaults to 22, Group uses `/` for nesting, and other columns are ignored.
 pub fn parse_csv(text: &str) -> ParsedConfig {
-    let mut records = Records {
-        input: text.trim_start_matches('\u{feff}').chars().peekable(),
-        line: 1,
-    }
-    .filter(|(_, fields)| {
-        !matches!(fields, Ok(fields) if fields.len() == 1 && fields[0].trim().is_empty())
-    });
+    let mut records = records(text);
     let mut parsed = ParsedConfig::default();
     let Some((line, header)) = records.next() else {
         return parsed;
@@ -33,6 +27,24 @@ pub fn parse_csv(text: &str) -> ParsedConfig {
         }
     }
     parsed
+}
+
+/// The text starts with a header that [`parse_csv`] reads.
+pub(super) fn has_host_header(text: &str) -> bool {
+    records(text)
+        .next()
+        .is_some_and(|(_, header)| header.and_then(|fields| Columns::read(&fields)).is_ok())
+}
+
+/// The records of `text`, without blank lines.
+fn records(text: &str) -> impl Iterator<Item = (usize, Result<Vec<String>, ImportProblem>)> + '_ {
+    Records {
+        input: text.trim_start_matches('\u{feff}').chars().peekable(),
+        line: 1,
+    }
+    .filter(|(_, fields)| {
+        !matches!(fields, Ok(fields) if fields.len() == 1 && fields[0].trim().is_empty())
+    })
 }
 
 fn issue(line: usize, problem: ImportProblem) -> ImportIssue {

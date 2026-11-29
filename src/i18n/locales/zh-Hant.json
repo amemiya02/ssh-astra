@@ -389,9 +389,22 @@
     "connectFailed": "無法連線到 {{name}}：{{message}}",
     "import": {
       "action": "匯入 Host…",
-      "keywords": "ssh config openssh csv 匯入 putty mobaxterm mxtsessions xshell xsh securecrt ini",
+      "keywords": "ssh config openssh csv 匯入 putty mobaxterm mxtsessions xshell xsh securecrt ini 檔案 資料夾 辨識",
       "pickerTitle": "匯入 Host",
       "chooseSource": "選擇要從哪裡匯入 Host。",
+      "file": {
+        "action": "選擇檔案…",
+        "help": "依內容辨識來源：{{sources}}。",
+        "choose": "選擇要從中匯入 Host 的檔案"
+      },
+      "folder": {
+        "action": "選擇資料夾…",
+        "help": "{{sources}} 的工作階段資料夾，依內容辨識。子資料夾將匯入為群組。",
+        "choose": "選擇要從中匯入 Host 的資料夾"
+      },
+      "unrecognized": "無法判斷 {{name}} 來自哪個應用程式。請選擇它的來源。",
+      "recognizeError": "無法讀取 {{name}}：{{message}}",
+      "readAs": "讀取為",
       "sshConfig": {
         "action": "匯入 ~/.ssh/config",
         "title": "匯入 ~/.ssh/config",
@@ -399,44 +412,36 @@
         "error": "無法匯入 ~/.ssh/config：{{message}}"
       },
       "csv": {
-        "action": "CSV 檔案…",
+        "name": "CSV",
         "help": "標題列需包含 Name、Address 和 Username。Port 和 Group 可省略，Port 預設為 22。用 / 分隔巢狀群組，例如 工作/正式環境。",
-        "chooseFile": "選擇要匯入的 CSV 檔案",
-        "fileType": "CSV 檔案",
         "title": "從 CSV 檔案匯入",
         "nothing": "CSV 檔案中沒有可匯入的 Host。",
         "error": "無法匯入 CSV 檔案：{{message}}"
       },
       "xshell": {
-        "action": "Xshell 工作階段資料夾…",
-        "help": "選擇包含 .xsh 檔案的資料夾。子資料夾將匯入為群組。",
-        "chooseFolder": "選擇 Xshell 工作階段資料夾",
+        "name": "Xshell",
+        "help": "包含 .xsh 檔案的資料夾。子資料夾將匯入為群組。",
         "title": "從 Xshell 匯入",
         "nothing": "Xshell 資料夾中沒有可匯入的 Host。",
         "error": "無法匯入 Xshell 資料夾：{{message}}"
       },
       "securecrt": {
-        "action": "SecureCRT 工作階段資料夾…",
-        "help": "選擇包含 .ini 檔案的 SecureCRT Sessions 資料夾。子資料夾會成為群組。",
-        "chooseFolder": "選擇 SecureCRT 工作階段資料夾",
+        "name": "SecureCRT",
+        "help": "包含 .ini 檔案的 SecureCRT Sessions 資料夾。子資料夾將匯入為群組。",
         "title": "從 SecureCRT 匯入",
         "nothing": "SecureCRT 資料夾中沒有可匯入的 Host。",
         "error": "無法匯入 SecureCRT 資料夾：{{message}}"
       },
       "mobaxterm": {
-        "action": "MobaXterm 工作階段…",
+        "name": "MobaXterm",
         "help": "選擇工作階段資料夾匯出檔（.mxtsessions）或單一工作階段匯出檔（.moba）。",
-        "chooseFile": "選擇 MobaXterm 工作階段匯出檔",
-        "fileType": "MobaXterm 工作階段匯出檔",
         "title": "從 MobaXterm 匯入",
         "nothing": "MobaXterm 檔案中沒有可匯入的 Host。",
         "error": "無法匯入 MobaXterm 檔案：{{message}}"
       },
       "putty": {
-        "action": "PuTTY 登錄匯出檔…",
+        "name": "PuTTY",
         "help": "選擇從 PuTTY 的 Sessions 登錄機碼匯出的 .reg 檔案。",
-        "chooseFile": "選擇 PuTTY 登錄匯出檔",
-        "fileType": "PuTTY 登錄匯出檔",
         "title": "從 PuTTY 匯入",
         "nothing": "PuTTY 登錄匯出檔中沒有可匯入的主機。",
         "error": "無法匯入 PuTTY 登錄匯出檔：{{message}}"

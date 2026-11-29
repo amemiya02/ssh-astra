@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::net::Ipv6Addr;
 use std::path::{Component, Path, PathBuf};
 
-use encoding_rs::{Encoding, WINDOWS_1252};
+use encoding_rs::{Encoding, GBK, WINDOWS_1252};
 use serde::{Deserialize, Serialize};
 
 use crate::forward::ForwardDraft;
@@ -17,6 +17,9 @@ pub use mobaxterm::parse_mobaxterm;
 
 mod putty;
 pub use putty::parse_putty;
+
+mod recognize;
+pub use recognize::{recognize_file, recognize_folder, ImportFormat, SourceLayout};
 
 mod securecrt;
 pub use securecrt::{parse_securecrt, SECURECRT_NON_SESSION_FILES};
@@ -200,15 +203,24 @@ impl ParsedConfig {
     }
 }
 
-fn decode_windows_text(bytes: &[u8]) -> Option<Cow<'_, str>> {
+/// Reads the text of an import source: by its byte order mark (whose text
+/// must then be valid), else as UTF-8, GBK or Windows-1252, the first that
+/// fits. `None` only for text that its byte order mark says it is not.
+pub fn decode_text(bytes: &[u8]) -> Option<Cow<'_, str>> {
     if let Some((encoding, bom_length)) = Encoding::for_bom(bytes) {
-        let (text, malformed) = encoding.decode_without_bom_handling(&bytes[bom_length..]);
-        return (!malformed).then_some(text);
+        return encoding.decode_without_bom_handling_and_without_replacement(&bytes[bom_length..]);
     }
-    Some(match std::str::from_utf8(bytes) {
-        Ok(text) => text.into(),
-        Err(_) => WINDOWS_1252.decode_without_bom_handling(bytes).0,
-    })
+    Some(decode_ansi(bytes))
+}
+
+/// Text written in a Windows code page without saying which one: UTF-8 if
+/// it is valid, else GBK, else Windows-1252.
+fn decode_ansi(bytes: &[u8]) -> Cow<'_, str> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.into();
+    }
+    GBK.decode_without_bom_handling_and_without_replacement(bytes)
+        .unwrap_or_else(|| WINDOWS_1252.decode_without_bom_handling(bytes).0)
 }
 
 fn valid_label(value: &str) -> bool {

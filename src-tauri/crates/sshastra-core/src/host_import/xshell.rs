@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::{
-    decode_windows_text, portable_key_path, relative_session_path, ssh_address, valid_label,
-    ConfigHost, ImportIssue, ImportProblem, ParsedConfig,
+    decode_text, portable_key_path, relative_session_path, ssh_address, valid_label, ConfigHost,
+    ImportIssue, ImportProblem, ParsedConfig,
 };
 
 /// Parses `.xsh` session files supplied as (relative path, contents). The
@@ -73,6 +73,23 @@ fn issue(entry: &str, dropped: bool, problem: ImportProblem) -> ImportIssue {
     }
 }
 
+/// The text is an Xshell session: its `[CONNECTION]` section names a protocol.
+pub(super) fn looks_like_session(text: &str) -> bool {
+    let mut section = "";
+    for line in text.lines().map(str::trim) {
+        if let Some(header) = line.strip_prefix('[') {
+            section = header.strip_suffix(']').unwrap_or_default().trim();
+        } else if section.eq_ignore_ascii_case("connection")
+            && line
+                .split_once('=')
+                .is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("protocol"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn parse_session(
     path: &Path,
     group: &[&str],
@@ -85,7 +102,7 @@ fn parse_session(
         .map(str::trim)
         .filter(|name| valid_label(name))
         .ok_or(ImportProblem::XshellFile)?;
-    let decoded = decode_windows_text(bytes).ok_or(ImportProblem::XshellFile)?;
+    let decoded = decode_text(bytes).ok_or(ImportProblem::XshellFile)?;
     let settings = Settings::parse(&decoded)?;
     if !settings.get("protocol").is_some_and(|protocol| {
         protocol.eq_ignore_ascii_case("ssh") || protocol.eq_ignore_ascii_case("sftp")
