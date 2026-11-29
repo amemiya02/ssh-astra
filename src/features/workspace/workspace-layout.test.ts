@@ -451,3 +451,23 @@ describe("Broadcast groups", () => {
     expect(restoreBroadcastGroups(saved, restoreWorkspaceLayout(saved, [host], "none"))).toEqual([]);
   });
 });
+
+describe("an SFTP tab's linked browsing", () => {
+  it("is saved with the tab, kept through a restart, and saves nothing while off", () => {
+    let state = tabsReducer(emptyTabs, { type: "open", tabId: "files", pane: newPane({ kind: "sftp", host }, "a") });
+    const off = state;
+    state = tabsReducer(state, { type: "sftpLinked", paneId: "a", linked: true });
+    expect(tabsReducer(state, { type: "sftpLinked", paneId: "a", linked: true })).toBe(state);
+
+    const saved = workspaceLayoutSetting.parse(JSON.parse(JSON.stringify(serializeWorkspaceLayout(state))));
+    expect(saved.tabs[0]?.layout).toEqual({ type: "pane", pane: { id: "a", kind: "sftp", hostId: "kept", linked: true } });
+    const restored = restoreWorkspaceLayout(saved, [host], "layout");
+    expect(tabPanes(restored.tabs[0]!)[0]).toMatchObject({ id: "a", kind: "sftp", linked: true });
+
+    expect(serializeWorkspaceLayout(off).tabs[0]?.layout).toEqual({ type: "pane", pane: { id: "a", kind: "sftp", hostId: "kept" } });
+    const unlinked = tabsReducer(state, { type: "sftpLinked", paneId: "a", linked: false });
+    expect(serializeWorkspaceLayout(unlinked).tabs[0]?.layout).toEqual({ type: "pane", pane: { id: "a", kind: "sftp", hostId: "kept" } });
+    const raw = { activeId: "files", tabs: [{ id: "files", activePaneId: "a", layout: { type: "pane", pane: { id: "a", kind: "sftp", hostId: "kept", linked: "yes" } } }] };
+    expect(workspaceLayoutSetting.parse(raw).tabs[0]?.layout).toEqual({ type: "pane", pane: { id: "a", kind: "sftp", hostId: "kept" } });
+  });
+});

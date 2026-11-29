@@ -88,6 +88,10 @@ _Avoid_: Shell history, which belongs to the shell
 **Recent directory**:
 A directory a saved Host's shell stayed in for a few seconds, as its remote Terminal reported it, or that its File panel or SFTP tab showed for as long. The app keeps the last 20 per Host on this computer (never in a Backup, cleared when the Host is deleted, none for Temporary Hosts); the command palette offers them for the focused Terminal to `cd` to, and the File panel's path bar to go to, except in privacy mode.
 
+**Linked browsing**:
+An SFTP tab's local and remote columns moving together: entering a folder on one side enters the folder of the same name on the other, and going up goes up as far. Jumps elsewhere (path bar, bookmarks, home) move one side only. When the other side has no such folder it pauses and says so until the user resumes it. Its switch sits on the divider between the columns and is saved with the tab.
+_Avoid_: Sync browsing, which suggests copying files
+
 **Command mark**:
 The place of one executed command in a Terminal's screen history: its prompt, command line, directory, where its output starts and ends, its start and end times and its exit code. It comes from Shell integration, or from prompt markers (OSC 133 / 633) the user's shell already sends for other terminals, and goes away when its lines are trimmed from the screen history. Without either, pressing Enter off the start of a line records a low-confidence mark that only command jumps use.
 _Avoid_: Block, cell

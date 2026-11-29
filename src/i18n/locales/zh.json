@@ -564,7 +564,13 @@
     "uploadSelection": "上传到 Host",
     "downloadSelection": "下载到本地目录",
     "localUnavailable": "请先打开一个本地目录，再下载文件。",
-    "invalidName": "这是 Windows 保留的名称，或名称中含有 Windows 不允许的字符。"
+    "invalidName": "这是 Windows 保留的名称，或名称中含有 Windows 不允许的字符。",
+    "link": "联动浏览：一侧进入或返回文件夹时，另一侧跟着进入或返回",
+    "unlink": "停止联动浏览",
+    "resumeLink": "恢复联动浏览",
+    "linkMissing": "{{side}}中没有文件夹“{{folder}}”，联动浏览已暂停。",
+    "linkTop": "{{side}}已在最上层文件夹，联动浏览已暂停。",
+    "linkFailed": "{{side}}无法跟随，联动浏览已暂停。"
   },
   "tabs": {
     "resizeTabStrip": "调整标签栏宽度",

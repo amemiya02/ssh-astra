@@ -1,7 +1,8 @@
 import { DndContext, PointerSensor, pointerWithin, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { ArrowDownToLine, ArrowUpToLine, Eye, EyeOff, Home, Laptop, LoaderCircle, RefreshCw, Server } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, Eye, EyeOff, Home, Laptop, Link2, Link2Off, LoaderCircle, RefreshCw, Server } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { useStore } from "zustand";
 import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ import { filesSetting } from "./file-prefs";
 import { errorText } from "./fileErrors";
 import { childPath } from "./fileList";
 import { followUploads } from "./followUploads";
+import { createLinkedBrowsing, type LinkPause } from "./linked-browsing";
 import { directoryVisits, followDirectoryVisits } from "./recent-directories";
 import { sharedRemoteEdits } from "./sharedRemoteEdits";
 import { RemoteEdits } from "./RemoteEdits";
@@ -43,12 +45,15 @@ interface PendingPrompt {
 const windows = typeof navigator !== "undefined" && /^Win/i.test(navigator.platform);
 const nativePath = (path: string) => windows ? path.replaceAll("/", "\\") : path;
 
-export function SftpWorkspace({ id, host, active, showPrompts = active, onStatusChange }: {
+export function SftpWorkspace({ id, host, active, showPrompts = active, linked = false, onStatusChange, onLinkedChange }: {
   id: string;
   host: Host;
   active: boolean;
   showPrompts?: boolean;
+  /** Linked browsing is on when the workspace opens (saved with the tab). */
+  linked?: boolean;
   onStatusChange(id: string, status: ConnectionStatus): void;
+  onLinkedChange?(linked: boolean): void;
 }) {
   const { t } = useTranslation();
   const [privacyMode] = useSetting(privacyModeSetting);
@@ -92,6 +97,17 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, onStatus
       },
     };
   });
+
+  const [link] = useState(() => createLinkedBrowsing({ local, remote }, linked));
+  useEffect(() => () => link.getState().dispose(), [link]);
+  const linkMode = useStore(link, (s) => s.mode);
+  const linkPause = useStore(link, (s) => s.pause);
+  const toggleLink = () => {
+    link.getState().toggle();
+    onLinkedChange?.(link.getState().mode !== "off");
+  };
+  const [localWidth, setLocalWidth] = useState<number | null>(null);
+  const hostName = workspaceHostName(host, privacyMode);
 
   useEffect(() => {
     const stopPrompts = listenForPrompts();
@@ -170,22 +186,33 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, onStatus
           nativeDrag.track(event);
         }}
         onDragCancel={() => { nativeDrag.stop(); setDragSide(null); }} onDragEnd={drop}>
-        <div className="min-h-0 flex-1">
+        <div className="relative min-h-0 flex-1">
           <ResizablePanelGroup orientation="horizontal">
-            <ResizablePanel id="local" minSize="32%">
+            <ResizablePanel id="local" minSize="32%" onResize={(size) => setLocalWidth(size.inPixels)}>
               <WorkspaceColumn store={local} side="local" name={t("sftp.local")} copy={copyLocal} dragSide={dragSide} />
             </ResizablePanel>
             <ResizableHandle />
             <ResizablePanel id="remote" minSize="32%">
               <div ref={remoteDrop} className="h-full">
-                <WorkspaceColumn store={remote} side="remote" name={workspaceHostName(host, privacyMode)} copy={copyRemote}
+                <WorkspaceColumn store={remote} side="remote" name={hostName} copy={copyRemote}
                   dragSide={dragSide} osOver={osDrop.over && remoteReady} reconnect={reconnect} bookmarkHostId={host.id}
                   connectionError={connectionError} />
               </div>
             </ResizablePanel>
           </ResizablePanelGroup>
+          <IconButton label={t(linkMode === "on" ? "sftp.unlink" : linkMode === "paused" ? "sftp.resumeLink" : "sftp.link")}
+            aria-pressed={linkMode !== "off"}
+            className={cn("bg-surface hover:bg-accent absolute top-[9px] z-10 -translate-x-1/2 rounded-full border",
+              linkMode === "on" && "text-primary hover:text-primary", linkMode === "paused" && "text-warning hover:text-warning",
+              localWidth === null && "invisible")}
+            style={{ left: localWidth ?? undefined }} onClick={toggleLink}>
+            {linkMode === "on" ? <Link2 /> : <Link2Off />}
+          </IconButton>
         </div>
       </DndContext>
+      {linkPause && <p role="status" className="text-warning border-t px-3 py-2 text-xs">
+        {pauseText(t, linkPause, { local: t("sftp.local"), remote: hostName })}
+      </p>}
       {transferError && <p role="alert" className="text-destructive border-t px-3 py-2 text-xs">{privateText(transferError, privacyMode)}</p>}
       <TransfersPanel dock="right" visible={active} />
       {active && <EditQuestionDialog store={remote} onDownload={(path) => {
@@ -197,6 +224,18 @@ export function SftpWorkspace({ id, host, active, showPrompts = active, onStatus
       )}
     </div>
   );
+}
+
+function pauseText(t: TFunction, pause: LinkPause, names: Record<LinkPause["side"], string>): string {
+  const side = names[pause.side];
+  switch (pause.reason) {
+    case "missing":
+      return t("sftp.linkMissing", { side, folder: pause.folder });
+    case "top":
+      return t("sftp.linkTop", { side });
+    case "failed":
+      return t("sftp.linkFailed", { side });
+  }
 }
 
 function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect, connectionError, bookmarkHostId }: {
@@ -248,7 +287,7 @@ function WorkspaceColumn({ store, side, name, copy, dragSide, osOver, reconnect,
 
   return (
     <section aria-label={name} className="flex h-full min-w-0 flex-col">
-      <header className="bg-muted/40 flex h-11 shrink-0 items-center gap-1 border-b px-2">
+      <header className={cn("bg-muted/40 flex h-11 shrink-0 items-center gap-1 border-b px-2", local ? "pr-5" : "pl-5")}>
         <h2 title={name} className="flex min-w-0 flex-1 items-center gap-2 pl-1 font-semibold [&_svg]:size-4 [&_svg]:shrink-0">
           {heading}<span className="truncate">{name}</span>
         </h2>
