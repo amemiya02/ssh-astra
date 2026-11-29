@@ -305,6 +305,9 @@ fn render(messages: &Value, text: &TransferText) -> String {
         }
         TransferText::Sent { count } => plural("sent", *count),
         TransferText::Stopped => message(&copy["stopped"]),
+        TransferText::Cancelled => message(&copy["cancelled"]),
+        // A name is the Host's text, never read for placeholders.
+        TransferText::Skipped { name } => message(&copy["skipped"]).replace("{{name}}", name),
         TransferText::Interrupted => message(&copy["interrupted"]),
         TransferText::DuringBroadcast => message(&copy["duringBroadcast"]),
         TransferText::DownloadsDeclined => message(&copy["downloadsDeclined"]),
@@ -320,11 +323,13 @@ fn render(messages: &Value, text: &TransferText) -> String {
                 TransferFailure::AlreadyExists { path } => ("alreadyExists", "{{path}}", path),
                 TransferFailure::NotAbsolute { path } => ("notAbsolute", "{{path}}", path),
                 TransferFailure::Changed { path } => ("changed", "{{path}}", path),
+                TransferFailure::TooLarge { path } => ("tooLarge", "{{path}}", path),
                 TransferFailure::NoFreeName { name } => ("noFreeName", "{{name}}", name),
                 TransferFailure::Checksum => ("checksum", "", ""),
                 TransferFailure::Timeout => ("timeout", "", ""),
                 TransferFailure::Protocol => ("protocol", "", ""),
                 TransferFailure::Unsupported => ("unsupported", "", ""),
+                TransferFailure::Aborted => ("aborted", "", ""),
                 TransferFailure::Io { message } => ("io", "{{message}}", message),
             };
             let reason = message(&failures[kind]);
@@ -530,6 +535,10 @@ mod tests {
             TransferText::Sent { count: 1 },
             TransferText::Sent { count: 2 },
             TransferText::Stopped,
+            TransferText::Cancelled,
+            TransferText::Skipped {
+                name: "report.pdf".into(),
+            },
             TransferText::Interrupted,
             TransferText::DuringBroadcast,
             TransferText::DownloadsDeclined,
@@ -539,7 +548,8 @@ mod tests {
             TransferText::Failed(TransferFailure::NotAFile { path: path.clone() }),
             TransferText::Failed(TransferFailure::AlreadyExists { path: path.clone() }),
             TransferText::Failed(TransferFailure::NotAbsolute { path: path.clone() }),
-            TransferText::Failed(TransferFailure::Changed { path }),
+            TransferText::Failed(TransferFailure::Changed { path: path.clone() }),
+            TransferText::Failed(TransferFailure::TooLarge { path }),
             TransferText::Failed(TransferFailure::NoFreeName {
                 name: "a.txt".into(),
             }),
@@ -547,6 +557,7 @@ mod tests {
             TransferText::Failed(TransferFailure::Timeout),
             TransferText::Failed(TransferFailure::Protocol),
             TransferText::Failed(TransferFailure::Unsupported),
+            TransferText::Failed(TransferFailure::Aborted),
             TransferText::Failed(TransferFailure::Io {
                 message: "disk full".into(),
             }),
