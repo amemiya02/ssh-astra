@@ -9,7 +9,7 @@ use sshastra_core::known_hosts::KnownHostsError;
 use sshastra_core::settings::SettingsError;
 use sshastra_core::snippets::SnippetStoreError;
 use sshastra_core::ssh::durable::DurableUnavailable;
-use sshastra_core::ssh::{ConnectError, HostKeyRecord};
+use sshastra_core::ssh::{ConnectError, ExecError, HostKeyRecord};
 use sshastra_core::ssh_config_export::ExportError;
 use sshastra_core::terminal::TerminalError;
 
@@ -295,6 +295,20 @@ impl From<EditError> for CommandError {
             EditError::NotAFile => Self::new("notAFile", err),
             EditError::Binary => Self::new("binary", err),
         }
+    }
+}
+
+impl From<ExecError> for CommandError {
+    fn from(err: ExecError) -> Self {
+        let kind = match &err {
+            ExecError::Ssh(_) => "protocol",
+            ExecError::Signalled(_) => "commandSignalled",
+            ExecError::MissingExitStatus => "missingExitStatus",
+            ExecError::OutputLimit => "outputLimit",
+            ExecError::TimedOut => "commandTimedOut",
+            ExecError::Stopped => "stopped",
+        };
+        Self::new(kind, err)
     }
 }
 

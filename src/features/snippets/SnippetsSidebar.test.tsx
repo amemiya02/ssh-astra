@@ -392,6 +392,22 @@ describe("steps", () => {
   });
 });
 
+it("offers to send a single-step Snippet to several Hosts, and not one with steps", async () => {
+  vi.mocked(listSnippets).mockResolvedValue([
+    snippets[0]!,
+    { id: "steps", name: "Log in", command: "", group: null, hostIds: [], sendEnter: true, steps: [{ type: "text", text: "su", enter: true }, { type: "key", key: "enter" }] },
+  ]);
+  const { render } = fixture();
+  await render();
+
+  expect(button("Run Log in on several Hosts")).toBeUndefined();
+  const ids = paletteActions.list().map((action) => action.id);
+  expect(ids).toContain("snippet.runOnHosts:global");
+  expect(ids).not.toContain("snippet.runOnHosts:steps");
+  act(() => button("Run Show path on several Hosts")!.click());
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain("Run Show path on several Hosts");
+});
+
 it("shows and hides the Snippet bar from its header button and the command palette", async () => {
   const { render } = fixture();
   await render();

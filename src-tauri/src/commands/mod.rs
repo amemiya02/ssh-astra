@@ -13,6 +13,7 @@ pub mod edit;
 pub mod files;
 pub mod forwards;
 pub mod home;
+pub mod host_run;
 pub mod hosts;
 pub mod in_terminal_transfer;
 pub mod known_hosts;

@@ -61,6 +61,10 @@ pub enum ExecError {
     /// The deadline passed. The command was signalled and its channel closed.
     #[error("the command did not finish in time")]
     TimedOut,
+    /// [`Connection::exec_until`]'s stop came first. The command was
+    /// signalled and its channel closed.
+    #[error("the command was stopped")]
+    Stopped,
 }
 
 pub(crate) type ExecChannel = Channel<russh::client::Msg>;
@@ -70,14 +74,29 @@ impl Connection {
     /// `limits`. Past the deadline or the output limit the command is sent
     /// `TERM` and its channel closed.
     pub async fn exec(&self, command: &str, limits: ExecLimits) -> Result<ExecOutput, ExecError> {
+        self.exec_until(command, limits, std::future::pending())
+            .await
+    }
+
+    /// [`Self::exec`] that also ends the command, as
+    /// [`ExecError::Stopped`], once `stop` completes.
+    pub async fn exec_until(
+        &self,
+        command: &str,
+        limits: ExecLimits,
+        stop: impl std::future::Future<Output = ()>,
+    ) -> Result<ExecOutput, ExecError> {
         let deadline = Instant::now() + limits.timeout;
+        // Starting is not raced: a command whose request went out must be ended below.
         let mut channel = self.start_exec(command, deadline).await?;
-        let result = timeout_at(deadline, async {
-            channel.eof().await?;
-            collect(&mut channel, limits.output_limit).await
-        })
-        .await
-        .unwrap_or(Err(ExecError::TimedOut));
+        let result = tokio::select! {
+            biased;
+            () = stop => Err(ExecError::Stopped),
+            result = timeout_at(deadline, async {
+                channel.eof().await?;
+                collect(&mut channel, limits.output_limit).await
+            }) => result.unwrap_or(Err(ExecError::TimedOut)),
+        };
         if result.is_err() {
             end(&channel).await;
         }
