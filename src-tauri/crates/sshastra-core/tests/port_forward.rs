@@ -129,7 +129,7 @@ async fn a_local_forward_carries_data_both_ways() {
 
     forwarder.start(connection, &host.id, &rule).await.unwrap();
 
-    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Running);
+    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Running { port });
     assert_eq!(
         round_trip(port, b"hello through ssh").await,
         b"hello through ssh"
@@ -213,7 +213,8 @@ async fn state_changes_are_reported_and_listed() {
     let events = Arc::new(Mutex::new(Vec::<ForwardStatus>::new()));
     let seen = events.clone();
     let forwarder = PortForwarder::with_listener(move |e| seen.lock().unwrap().push(e.status));
-    let rule = to_echo("listed", free_port());
+    let port = free_port();
+    let rule = to_echo("listed", port);
 
     forwarder
         .start(Arc::clone(&connection), &host.id, &rule)
@@ -226,7 +227,7 @@ async fn state_changes_are_reported_and_listed() {
         [ForwardEvent {
             host_id: host.id.clone(),
             forward_id: rule.id.clone(),
-            status: ForwardStatus::Running,
+            status: ForwardStatus::Running { port },
         }]
     );
     forwarder.stop(&rule.id);
@@ -234,7 +235,7 @@ async fn state_changes_are_reported_and_listed() {
     assert!(forwarder.list().is_empty());
     assert_eq!(
         *events.lock().unwrap(),
-        [ForwardStatus::Running, ForwardStatus::Stopped]
+        [ForwardStatus::Running { port }, ForwardStatus::Stopped]
     );
 }
 
@@ -323,7 +324,10 @@ async fn a_remote_forward_carries_data_from_the_server_to_this_machine() {
         .await
         .unwrap();
 
-    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Running);
+    assert_eq!(
+        forwarder.status(&rule.id),
+        ForwardStatus::Running { port: 17001 }
+    );
     let entry = reach_server_port(&forwarder, &host, &connection, 17001).await;
     assert_eq!(
         round_trip(entry, b"from the server").await,
@@ -462,7 +466,10 @@ async fn a_remote_port_the_server_refuses_fails_with_a_readable_error() {
             reason: err.to_string()
         }
     );
-    assert_eq!(forwarder.status(&first.id), ForwardStatus::Running);
+    assert_eq!(
+        forwarder.status(&first.id),
+        ForwardStatus::Running { port: 17003 }
+    );
 }
 
 fn dynamic(id: &str, bind_port: u16) -> PortForward {
@@ -515,7 +522,7 @@ async fn an_http_forward_connects_to_the_echo_service_and_preserves_tunnel_bytes
     let port = free_port();
     let rule = http(port);
     forwarder.start(connection, &host.id, &rule).await.unwrap();
-    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Running);
+    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Running { port });
 
     let (echo_host, echo_port) = support::ECHO;
     let mut socket = BufReader::new(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
@@ -592,7 +599,7 @@ async fn an_http_forward_rejects_other_methods_and_invalid_connect_requests() {
         .await
         .unwrap();
     assert!(http_reply(&mut socket).await.starts_with("HTTP/1.1 502 "));
-    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Running);
+    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Running { port });
 }
 
 /// Where a SOCKS5 CONNECT goes, as the client names it.
@@ -661,7 +668,10 @@ async fn a_dynamic_forward_is_a_socks5_proxy_through_the_server() {
     let rule = dynamic("socks", proxy);
 
     forwarder.start(connection, &host.id, &rule).await.unwrap();
-    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Running);
+    assert_eq!(
+        forwarder.status(&rule.id),
+        ForwardStatus::Running { port: proxy }
+    );
 
     // By name, resolved by the server: the echo server only it can reach.
     let (echo_host, echo_port) = support::ECHO;
@@ -753,7 +763,7 @@ async fn rules_marked_auto_start_start_on_connect_and_the_others_do_not() {
 
     assert_eq!(
         forwarder.status(&host.forwards[0].id),
-        ForwardStatus::Running
+        ForwardStatus::Running { port: auto_port }
     );
     assert_eq!(
         forwarder.status(&host.forwards[1].id),
@@ -858,10 +868,14 @@ async fn a_manually_started_forward_recovers_on_the_hosts_next_connection() {
     );
 
     assert!(stale.is_empty() && first.is_empty() && second.is_empty());
-    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Running);
+    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Running { port });
     assert_eq!(
         *events.lock().unwrap(),
-        [ForwardStatus::Running, lost(), ForwardStatus::Running]
+        [
+            ForwardStatus::Running { port },
+            lost(),
+            ForwardStatus::Running { port }
+        ]
     );
     assert_eq!(round_trip(port, b"after").await, b"after");
 }
@@ -914,7 +928,11 @@ async fn concurrent_connect_callbacks_restore_one_remote_listener() {
         .collect();
     assert_eq!(
         reported,
-        [ForwardStatus::Running, lost(), ForwardStatus::Running]
+        [
+            ForwardStatus::Running { port: 17004 },
+            lost(),
+            ForwardStatus::Running { port: 17004 }
+        ]
     );
 }
 
@@ -1031,6 +1049,81 @@ async fn a_failed_restore_reports_the_bind_error_and_does_not_retry_on_the_same_
     assert_eq!(forwarder.status(&rule.id), failed);
     assert_eq!(
         *events.lock().unwrap(),
-        [ForwardStatus::Running, lost(), failed]
+        [ForwardStatus::Running { port }, lost(), failed]
     );
+}
+
+/// The port a running rule listens on, from its state.
+fn listening_port(status: ForwardStatus) -> u16 {
+    match status {
+        ForwardStatus::Running { port } => port,
+        other => panic!("not running: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_forward_on_port_zero_listens_on_the_port_its_running_state_reports() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (host, connection, _dir) = connect(&sshd).await;
+    let events = Arc::new(Mutex::new(Vec::<ForwardStatus>::new()));
+    let seen = events.clone();
+    let forwarder = PortForwarder::with_listener(move |e| seen.lock().unwrap().push(e.status));
+    let rule = to_echo("automatic-local", 0);
+
+    forwarder.start(connection, &host.id, &rule).await.unwrap();
+
+    let port = listening_port(forwarder.status(&rule.id));
+    assert_ne!(port, 0);
+    assert_eq!(*events.lock().unwrap(), [ForwardStatus::Running { port }]);
+    assert_eq!(forwarder.list()[0].status, ForwardStatus::Running { port });
+    assert_eq!(round_trip(port, b"automatic").await, b"automatic");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proxy_on_port_zero_listens_on_the_port_its_running_state_reports() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (host, connection, _dir) = connect(&sshd).await;
+    let forwarder = PortForwarder::new();
+    let rule = dynamic("automatic-socks", 0);
+
+    forwarder.start(connection, &host.id, &rule).await.unwrap();
+
+    let proxy = listening_port(forwarder.status(&rule.id));
+    assert_ne!(proxy, 0);
+    let (echo_host, echo_port) = support::ECHO;
+    let (code, socket) = socks5_connect(proxy, Destination::Name(echo_host), echo_port).await;
+    assert_eq!(code, 0);
+    let mut socket = socket.unwrap();
+    socket.write_all(b"via socks").await.unwrap();
+    let mut back = [0; 9];
+    tokio::time::timeout(Duration::from_secs(10), socket.read_exact(&mut back))
+        .await
+        .expect("the echo came back in time")
+        .unwrap();
+    assert_eq!(&back, b"via socks");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_forward_on_port_zero_reports_the_port_the_server_chose() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (host, connection, _dir) = connect(&sshd).await;
+    let forwarder = PortForwarder::new();
+    let target = local_echo().await;
+    let rule = remote("automatic-remote", 0, target);
+
+    forwarder
+        .start(Arc::clone(&connection), &host.id, &rule)
+        .await
+        .unwrap();
+
+    let port = listening_port(forwarder.status(&rule.id));
+    assert_ne!(port, 0);
+    let entry = reach_server_port(&forwarder, &host, &connection, port).await;
+    assert_eq!(round_trip(entry, b"server chose").await, b"server chose");
 }

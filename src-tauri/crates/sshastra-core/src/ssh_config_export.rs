@@ -68,6 +68,9 @@ pub enum ExportIssue {
     HttpForward,
     ManualForward,
     InvalidForward,
+    /// A local or SOCKS forward on an automatic port (0), which OpenSSH
+    /// refuses; only a remote forward's server can choose its port.
+    AutomaticPortForward,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -284,10 +287,8 @@ fn host_entry(
     Ok(lines)
 }
 
+/// `address:port`; port 0 is written as it is.
 fn endpoint(raw: &str, port: u16) -> Option<String> {
-    if port == 0 {
-        return None;
-    }
     let address = endpoint_host(raw)?;
     Some(if address.contains(':') {
         format!("[{address}]:{port}")
@@ -304,7 +305,17 @@ fn forward_entry(kind: &ForwardKind, auto_start: bool) -> Result<String, ExportI
     if !auto_start {
         return Err(ExportIssue::ManualForward);
     }
-    let address = |raw, port| endpoint(raw, port).ok_or(ExportIssue::InvalidForward);
+    let written = |raw, port| endpoint(raw, port).ok_or(ExportIssue::InvalidForward);
+    let address = |raw, port| match port {
+        0 => Err(ExportIssue::InvalidForward),
+        port => written(raw, port),
+    };
+    // Port 0 asks a remote forward's server to choose; OpenSSH refuses it
+    // for the other kinds.
+    let listen = |raw, port| match port {
+        0 => Err(ExportIssue::AutomaticPortForward),
+        port => written(raw, port),
+    };
     Ok(match kind {
         ForwardKind::Local {
             bind_address,
@@ -314,7 +325,7 @@ fn forward_entry(kind: &ForwardKind, auto_start: bool) -> Result<String, ExportI
         } => {
             format!(
                 "    LocalForward {} {}\n",
-                address(bind_address, *bind_port)?,
+                listen(bind_address, *bind_port)?,
                 address(remote_host, *remote_port)?
             )
         }
@@ -326,7 +337,7 @@ fn forward_entry(kind: &ForwardKind, auto_start: bool) -> Result<String, ExportI
         } => {
             format!(
                 "    RemoteForward {} {}\n",
-                address(bind_address, *bind_port)?,
+                written(bind_address, *bind_port)?,
                 address(local_host, *local_port)?
             )
         }
@@ -334,10 +345,7 @@ fn forward_entry(kind: &ForwardKind, auto_start: bool) -> Result<String, ExportI
             bind_address,
             bind_port,
         } => {
-            format!(
-                "    DynamicForward {}\n",
-                address(bind_address, *bind_port)?
-            )
+            format!("    DynamicForward {}\n", listen(bind_address, *bind_port)?)
         }
         ForwardKind::Http { .. } => unreachable!(),
     })

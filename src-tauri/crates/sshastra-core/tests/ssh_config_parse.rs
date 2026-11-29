@@ -442,6 +442,7 @@ Host svc
     LocalForward 8080
     LocalForward /tmp/sock remote:1
     LocalForward 99999 remote:1
+    LocalForward 0 remote:1
 ",
         )
         .hosts(vec![host("svc")])
@@ -449,6 +450,8 @@ Host svc
             issue("svc", false, invalid("LocalForward", "8080")),
             issue("svc", false, invalid("LocalForward", "/tmp/sock remote:1")),
             issue("svc", false, invalid("LocalForward", "99999 remote:1")),
+            // OpenSSH refuses a local forward on port 0.
+            issue("svc", false, invalid("LocalForward", "0 remote:1")),
         ]),
         case(
             "RemoteForward becomes a remote Port forward rule",
@@ -463,6 +466,30 @@ Host r
             .remote("localhost", 9000, "localhost", 3000)
             .remote("0.0.0.0", 9001, "127.0.0.1", 3001)
             .remote("0.0.0.0", 9002, "::1", 3002)]),
+        case(
+            "RemoteForward on port 0 lets the server choose the port, as in OpenSSH",
+            "
+Host r
+    RemoteForward 0 localhost:3000
+    RemoteForward 0.0.0.0:0 127.0.0.1:3001
+",
+        )
+        .hosts(vec![host("r")
+            .remote("localhost", 0, "localhost", 3000)
+            .remote("0.0.0.0", 0, "127.0.0.1", 3001)]),
+        case(
+            "a forward's target never has port 0",
+            "
+Host r
+    RemoteForward 9000 localhost:0
+",
+        )
+        .hosts(vec![host("r")])
+        .issues(vec![issue(
+            "r",
+            false,
+            invalid("RemoteForward", "9000 localhost:0"),
+        )]),
         case(
             "DynamicForward becomes a dynamic (SOCKS) Port forward rule",
             "

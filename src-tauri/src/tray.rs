@@ -175,7 +175,7 @@ fn forwards_label(app: &AppHandle, labels: &TrayLabels) -> String {
         .forwarder
         .list()
         .into_iter()
-        .filter(|event| event.status == ForwardStatus::Running)
+        .filter(|event| matches!(event.status, ForwardStatus::Running { .. }))
         .count();
     labels.running_forwards.replace(COUNT, &count.to_string())
 }

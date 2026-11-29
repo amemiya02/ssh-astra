@@ -263,3 +263,49 @@ fn reads_gbk_names() {
     assert_eq!(parsed.hosts[0].name, "测试");
     assert_eq!(parsed.hosts[0].group_path, ["工作"]);
 }
+
+#[test]
+fn a_tunnel_on_port_zero_listens_on_an_automatic_port_but_never_targets_one() {
+    let bookmarks = br#"{"bookmarks": [{
+        "id": "bm", "type": "ssh", "title": "Auto", "host": "auto.example.test", "port": 22,
+        "username": "ops",
+        "sshTunnels": [
+            { "sshTunnel": "forwardLocalToRemote", "sshTunnelLocalPort": 0,
+              "sshTunnelRemoteHost": "db", "sshTunnelRemotePort": 5432 },
+            { "sshTunnel": "forwardRemoteToLocal", "sshTunnelRemotePort": "0",
+              "sshTunnelLocalHost": "127.0.0.1", "sshTunnelLocalPort": 3000 },
+            { "sshTunnel": "dynamicForward", "sshTunnelLocalPort": 0 },
+            { "sshTunnel": "forwardLocalToRemote", "sshTunnelLocalPort": 8080,
+              "sshTunnelRemoteHost": "web", "sshTunnelRemotePort": 0 }
+        ]
+    }]}"#;
+
+    let parsed = parse_electerm(bookmarks, "local");
+
+    let kinds: Vec<_> = parsed.hosts[0].forwards.iter().map(|f| &f.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            &ForwardKind::Local {
+                bind_address: "127.0.0.1".into(),
+                bind_port: 0,
+                remote_host: "db".into(),
+                remote_port: 5432,
+            },
+            &ForwardKind::Remote {
+                bind_address: "127.0.0.1".into(),
+                bind_port: 0,
+                local_host: "127.0.0.1".into(),
+                local_port: 3000,
+            },
+            &ForwardKind::Dynamic {
+                bind_address: "127.0.0.1".into(),
+                bind_port: 0,
+            },
+        ]
+    );
+    assert!(parsed
+        .issues
+        .iter()
+        .any(|issue| issue.problem == ImportProblem::ElectermUnsupportedTunnel));
+}
