@@ -405,6 +405,7 @@ pub fn run() {
             commands::ssh_config_export::ssh_config_sync_import,
             commands::agent::agent_activity_list,
             commands::agent::agent_activity_clear,
+            commands::agent::agent_backup_restore,
             commands::command_history::command_history_list,
             commands::command_history::command_history_remove,
             commands::command_history::command_history_clear,

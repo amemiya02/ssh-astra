@@ -11,11 +11,14 @@ use std::time::SystemTime;
 
 use serde::Serialize;
 use sshastra_core::agent::{
-    ActivityCursor, ActivityPage, AgentActivityLog, AgentBackend, ApprovedFileWrite, CurrentFile,
-    DirectoryRead, FileWritePublication, OpenTerminal, ReadError, ReadTarget, ReviewOutcome,
-    TerminalScreen, WritePreview, SCREEN_BYTE_LIMIT,
+    restore_backup, ActivityCursor, ActivityPage, AgentActivityLog, AgentBackend,
+    ApprovedFileWrite, BackedUpWrite, BackupId, CurrentFile, DirectoryRead, FileWritePublication,
+    OpenTerminal, ReadError, ReadTarget, ReviewOutcome, TerminalScreen, WritePreview,
+    SCREEN_BYTE_LIMIT,
 };
-use sshastra_core::files::{FsError, FsResult, SftpFs, StagedRemoteWrite};
+use sshastra_core::files::{FsError, FsResult, RemoteFs, SftpFs};
+use sshastra_core::hosts::HostId;
+use sshastra_core::ssh::ConnectionManager;
 use sshastra_core::ssh::{BoxFuture, Connection};
 use sshastra_core::terminal::{TerminalId, TerminalRegistry};
 use tauri::{
@@ -124,13 +127,14 @@ impl DesktopAgent {
         };
         let (keep_staging, mut cancelled) = oneshot::channel::<()>();
         // Wait for an opened SSH channel to be owned and closed even when the
-        // caller disconnects mid-open. This task can only stage and clean up.
+        // caller disconnects mid-open. This task can only stage, back up the
+        // file being replaced, and clean up.
         let task = tauri::async_runtime::spawn(async move {
-            let fs = Arc::new(connection.open_sftp().await?);
+            let fs: Arc<dyn RemoteFs> = Arc::new(connection.open_sftp().await?);
             tokio::select! {
                 biased;
                 _ = &mut cancelled => Ok(None),
-                stage = StagedRemoteWrite::prepare(fs, &path, &bytes) => {
+                stage = BackedUpWrite::prepare(fs, &path, &bytes, SystemTime::now()) => {
                     stage.map(|stage| Some((stage, permit)))
                 }
             }
@@ -141,18 +145,7 @@ impl DesktopAgent {
             return ReviewOutcome::WriteFailed;
         };
         // Publication stays with the original MCP call.
-        let before_rename = || {
-            if !authorized() {
-                return false;
-            }
-            publication.start();
-            true
-        };
-        match stage.publish(&before_rename).await {
-            Ok(true) => ReviewOutcome::Written,
-            Ok(false) => ReviewOutcome::Unavailable,
-            Err(_) => publication.interrupted(ReviewOutcome::WriteFailed),
-        }
+        stage.publish(authorized, publication).await
     }
 }
 
@@ -544,6 +537,19 @@ pub(crate) async fn agent_activity_clear(
     activity: State<'_, Arc<AgentActivityLog>>,
 ) -> CommandResult<()> {
     Ok(activity.clear()?)
+}
+
+/// Puts back the file an agent write replaced, from the backup its activity
+/// entry names, over the Host's live Connection. The user's action only: no
+/// agent tool reaches it.
+#[tauri::command]
+pub(crate) async fn agent_backup_restore(
+    connections: State<'_, ConnectionManager>,
+    host_id: HostId,
+    backup_id: BackupId,
+) -> CommandResult<String> {
+    let fs: Arc<dyn RemoteFs> = connections.live_sftp(&host_id).await?;
+    Ok(restore_backup(fs, &backup_id).await?)
 }
 
 #[cfg(test)]
