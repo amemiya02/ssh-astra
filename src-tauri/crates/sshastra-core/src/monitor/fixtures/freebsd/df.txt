@@ -1,0 +1,10 @@
+Filesystem         1024-blocks    Used    Avail Capacity  Mounted on
+zroot/ROOT/default    93454428 4512340 88942088     5%    /
+devfs                        1       1        0   100%    /dev
+zroot/tmp             88942176      88 88942088     0%    /tmp
+zroot/usr/home        89012340   70252 88942088     0%    /usr/home
+fdescfs                      1       1        0   100%    /dev/fd
+procfs                       4       4        0   100%    /proc
+zroot                 88942184      96 88942088     0%    /zroot
+zroot/var/log         88942532     444 88942088     0%    /var/log
+zroot/var/tmp         88942184      96 88942088     0%    /var/tmp

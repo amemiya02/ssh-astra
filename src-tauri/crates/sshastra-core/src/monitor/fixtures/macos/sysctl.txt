@@ -1,0 +1,7 @@
+hw.ncpu: 8
+hw.pagesize: 16384
+hw.memsize: 25769803776
+vm.loadavg: { 8.60 11.14 18.34 }
+vm.swapusage: total = 22528.00M  used = 22146.88M  free = 381.12M  (encrypted)
+kern.boottime: { sec = 1795236828, usec = 109466 } Sat Nov 21 13:53:48 2026
+kern.monotonicclock_usecs: 7794630519683 16146413252088

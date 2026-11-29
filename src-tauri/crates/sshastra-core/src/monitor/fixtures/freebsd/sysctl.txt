@@ -1,0 +1,9 @@
+hw.ncpu: 4
+hw.pagesize: 4096
+hw.physmem: 8558682112
+vm.loadavg: { 0.42 0.30 0.25 }
+kern.boottime: { sec = 1795900000, usec = 250000 } Sat Nov 28 21:46:40 2026
+kern.cp_time: 51200 120 30480 2210 1945990
+kern.clockrate: { hz = 1000, tick = 1000, profhz = 8128, stathz = 127 }
+vm.stats.vm.v_free_count: 1250000
+vm.stats.vm.v_inactive_count: 300000
