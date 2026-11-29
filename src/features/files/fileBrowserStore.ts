@@ -191,6 +191,11 @@ export interface FileBrowserState {
   /** What the preview shows: the one selected file, `null` while none is (or the preview is closed). */
   preview: FilePreview | null;
   togglePreview(): void;
+  /**
+   * The whole file `path` (absolute) through the open session, as the preview reads it; rejects
+   * with `notOpen` while none is open or the API cannot read files (`canPreview` is false).
+   */
+  read(path: string): Promise<Uint8Array>;
   /** Closes the SFTP session (the Connection dropped, or the pane closed); keeps the path for `connect`. Edits stay open. */
   disconnect(): void;
   /** The pane closed: disconnects and closes every edit. */
@@ -487,6 +492,10 @@ export function createFileBrowserStore(
 
       togglePreview() {
         if (api.readFile) set({ previewOpen: !get().previewOpen });
+      },
+
+      read(path) {
+        return api.readFile && fsId !== null ? api.readFile(fsId, path) : Promise.reject(notOpen);
       },
 
       filePromise(directory, names) {

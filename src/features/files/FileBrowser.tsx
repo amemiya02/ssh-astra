@@ -14,6 +14,7 @@ import {
   File,
   FileArchive,
   FileCode,
+  FileDiff,
   FileImage,
   FilePen,
   FilePlay,
@@ -70,6 +71,7 @@ import { useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import type { FileBrowserStore } from "./fileBrowsers";
 import { FilePreviewPane } from "./FilePreviewPane";
+import { fileCompare, sameFile, type CompareFile, type ComparePlace } from "./file-compare";
 import type { FileMove, FolderSize, SelectMode } from "./fileBrowserStore";
 import { errorText, operationErrorText } from "./fileErrors";
 import { FileOperationDialog, MoveFailureDialog, type FileOperation } from "./FileOperationDialogs";
@@ -138,6 +140,7 @@ export interface FilePanelDropTarget {
  * The path bar and the file table of one File panel. `onDownload` downloads the named
  * entries of the current folder (the row's context menu offers it for the selection).
  * `terminal` is the File panel's own Terminal, which it types paths and `cd` into.
+ * `comparePlace` names where the files are, for comparing two text files (offered only with it).
  */
 export function FileBrowser({
   store,
@@ -148,6 +151,7 @@ export function FileBrowser({
   remoteClipboard,
   bookmarkHostId,
   terminal,
+  comparePlace,
 }: {
   store: FileBrowserStore;
   hostName: string;
@@ -157,6 +161,7 @@ export function FileBrowser({
   remoteClipboard?: RemoteClipboard;
   bookmarkHostId?: HostId;
   terminal?: FileTerminal;
+  comparePlace?: ComparePlace;
 }) {
   const { t, i18n } = useTranslation();
   const path = useStore(store, (s) => s.path);
@@ -257,7 +262,8 @@ export function FileBrowser({
       ) : (
         <FileTable key={`table:${path}`} store={store} path={path}
           onOperation={setOperation} onDownload={onDownload} exchange={exchange}
-          enableMove={enableMove} onPaste={paste} remoteClipboard={remoteClipboard} capabilities={capabilities} terminal={terminal} />
+          enableMove={enableMove} onPaste={paste} remoteClipboard={remoteClipboard} capabilities={capabilities} terminal={terminal}
+          comparePlace={comparePlace} />
       )}
             </div>
             {previewOpen && <FilePreviewPane store={store} hostName={hostName} />}
@@ -507,6 +513,7 @@ function FileTable({
   remoteClipboard,
   capabilities,
   terminal,
+  comparePlace,
 }: {
   store: FileBrowserStore;
   path: string;
@@ -518,9 +525,12 @@ function FileTable({
   remoteClipboard?: RemoteClipboard;
   capabilities: FsCapabilities;
   terminal?: FileTerminal;
+  comparePlace?: ComparePlace;
 }) {
   const { t, i18n } = useTranslation();
   const shortcuts = useResolvedShortcuts();
+  const canRead = useStore(store, (s) => s.canPreview);
+  const marked = useStore(fileCompare, (s) => s.marked);
   const entries = useStore(store, (s) => s.entries);
   const selection = useStore(store, (s) => s.selection);
   const loading = useStore(store, (s) => s.loading);
@@ -666,6 +676,34 @@ function FileTable({
   const insertPaths = terminal && ((names: string[]) => {
     if (names.length > 0) terminal.insertPaths(names.map((name) => childPath(path, name)));
   });
+  /** Comparing text files: two selected ones, or one with the file selected for compare before. */
+  const compareActions = (entry: FileEntry, names: string[]): FileCompareActions | undefined => {
+    if (!comparePlace || !canRead || !isFileLike(entry)) return undefined;
+    const compareFile = (file: FileEntry): CompareFile => {
+      const filePath = childPath(path, file.name);
+      return {
+        place: comparePlace,
+        path: filePath,
+        name: file.name,
+        size: file.kind === "file" && !file.sizeUnknown ? file.size : null,
+        source: store,
+        read: () => store.getState().read(filePath),
+      };
+    };
+    if (names.length === 2) {
+      const pair = names.map((name) => shown.find((candidate) => candidate.name === name));
+      if (!pair.every((file) => file && isFileLike(file))) return undefined;
+      return { pair: () => fileCompare.getState().compare(compareFile(pair[0]!), compareFile(pair[1]!)) };
+    }
+    if (names.length !== 1) return undefined;
+    const file = compareFile(entry);
+    return {
+      mark: () => fileCompare.getState().mark(file),
+      withMarked: marked && !sameFile(marked, file)
+        ? { name: marked.name, run: () => fileCompare.getState().compare(marked, file) }
+        : undefined,
+    };
+  };
   const askDelete = () => {
     const names = selected;
     if (names.length > 0) onOperation({ kind: "delete", names });
@@ -853,6 +891,7 @@ function FileTable({
                             onCopy={paths && (() => exchange?.copy?.(paths))}
                             onInsertPath={insertPaths && (() => insertPaths(names))}
                             onTerminalCd={terminal && isDirLike(entry) ? () => terminal.cd(childPath(path, entry.name)) : undefined}
+                            compare={compareActions(entry, names)}
                             selected={selection.has(entry.name)}
                             focused={index === focusIndex}
                             nameEditor={rename?.name === entry.name ? (
@@ -985,6 +1024,13 @@ function HeaderCell({
   );
 }
 
+/** A row's comparison entries: the two selected files, or the file selected for compare and this one. */
+interface FileCompareActions {
+  pair?: () => void;
+  mark?: () => void;
+  withMarked?: { name: string; run(): void };
+}
+
 function FileRow({
   id,
   index,
@@ -1016,6 +1062,7 @@ function FileRow({
   onInsertPath,
   onTerminalCd,
   folderSize,
+  compare,
 }: {
   id: string;
   index: number;
@@ -1047,6 +1094,7 @@ function FileRow({
   onInsertPath?: () => void;
   onTerminalCd?: () => void;
   folderSize?: { current?: FolderSize; calculate(): void; cancel(): void };
+  compare?: FileCompareActions;
 }) {
   const { t } = useTranslation();
   const renameOnMenuClose = useRef(false);
@@ -1169,6 +1217,24 @@ function FileRow({
           <ContextMenuItem onSelect={onDownload}>
             <Download />
             {t("files.download")}
+          </ContextMenuItem>
+        )}
+        {compare?.pair && (
+          <ContextMenuItem onSelect={compare.pair}>
+            <FileDiff />
+            {t("files.compare.selected")}
+          </ContextMenuItem>
+        )}
+        {compare?.withMarked && (
+          <ContextMenuItem onSelect={compare.withMarked.run}>
+            <FileDiff />
+            {t("files.compare.withMarked", { name: compare.withMarked.name })}
+          </ContextMenuItem>
+        )}
+        {compare?.mark && (
+          <ContextMenuItem onSelect={compare.mark}>
+            <FileDiff />
+            {t("files.compare.mark")}
           </ContextMenuItem>
         )}
         <ContextMenuItem onSelect={() => void copyTextWithToast(childPath(path, entry.name)).catch(() => undefined)}>
