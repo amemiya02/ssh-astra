@@ -254,6 +254,7 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
     body = (
       <div ref={setDropZone} className="relative h-full">
         <FileBrowser store={store} hostName={hostName} bookmarkHostId={pane.host.id} terminal={terminal} onDownload={(names) => void download(names)} enableMove
+          comparePlace={{ kind: "host", host: pane.host }}
           remoteClipboard={{
             paneId: pane.id,
             copy: (paths) => fileClipboard.setState({ host: transferHost(pane.host), paths }, true),

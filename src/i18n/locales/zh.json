@@ -742,6 +742,36 @@
     "networkValue": "接收 {{receive}} · 发送 {{send}}"
   },
   "files": {
+    "compare": {
+      "selected": "比较所选文件",
+      "mark": "选择以比较",
+      "withMarked": "与“{{name}}”比较",
+      "title": "比较文件",
+      "description": "只在第一个文件中的行标为 −，只在第二个文件中的行标为 +。",
+      "first": "第一个文件",
+      "second": "第二个文件",
+      "local": "本机",
+      "loading": "正在读取两个文件…",
+      "identical": "两个文件完全相同。",
+      "summary": "增加 {{added, number}} 行 · 删除 {{removed, number}} 行",
+      "tooLarge": "“{{name}}”超过 {{size}}，太大，无法比较。",
+      "binary": "“{{name}}”不是文本文件，无法比较。",
+      "failed": "无法读取“{{name}}”：{{error}}",
+      "lineEndings": "换行符不同（{{left}} 与 {{right}}）；比较时不计换行符。",
+      "lineEndingNames": {
+        "lf": "LF",
+        "crlf": "CRLF",
+        "mixed": "LF 与 CRLF 混用",
+        "none": "无"
+      },
+      "finalNewline": "“{{name}}”末尾没有换行符。",
+      "approximate": "两个文件差异太多，无法找出最接近的比较结果；部分改动显示为整块删除和整块增加。",
+      "gap_one": "显示 {{count, number}} 行未改动的内容",
+      "gap_other": "显示 {{count, number}} 行未改动的内容",
+      "swap": "交换两侧",
+      "close": "关闭",
+      "lines": "差异"
+    },
     "preview": {
       "toggle": "预览",
       "region": "文件预览",

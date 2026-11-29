@@ -56,6 +56,7 @@ import { useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
 import { currentPlatform, paneFocusShortcuts, paneResizeShortcuts, paneSwapShortcuts, shortcutLabel, type WorkspaceCommand } from "@/features/workspace/shortcuts";
 import { TabPanels } from "@/features/workspace/TabPanels";
 import { ConflictDialog } from "@/features/transfers/ConflictDialog";
+import { FileCompareDialog } from "@/features/files/FileCompareDialog";
 import { TriggerSendDialog } from "@/features/terminal/TriggerSendDialog";
 import { TimedSendDialog, type TimedSendCandidate } from "@/features/terminal/TimedSendDialog";
 import { requestTimedSend, timedSendRequests, useTakesInput } from "@/features/terminal/timed-send-runs";
@@ -979,6 +980,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       {startupTabsAcrossWindows !== null && <OpenSshStartupOffer />}
       {hostsController.dialogs}
       <ConflictDialog />
+      <FileCompareDialog />
       <TriggerSendDialog />
       <NewBroadcastGroupDialog broadcast={broadcast} />
       <TimedSendDialog broadcast={broadcast} request={timedSendRequest} candidates={timedSendCandidates}

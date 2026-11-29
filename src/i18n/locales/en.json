@@ -742,6 +742,36 @@
     "networkValue": "RX {{receive}} · TX {{send}}"
   },
   "files": {
+    "compare": {
+      "selected": "Compare selected files",
+      "mark": "Select for compare",
+      "withMarked": "Compare with “{{name}}”",
+      "title": "Compare files",
+      "description": "Lines only in the first file are marked −, lines only in the second +.",
+      "first": "First file",
+      "second": "Second file",
+      "local": "This computer",
+      "loading": "Reading both files…",
+      "identical": "The files are identical.",
+      "summary": "{{added, number}} added · {{removed, number}} removed",
+      "tooLarge": "“{{name}}” is over {{size}}, too large to compare.",
+      "binary": "“{{name}}” is not a text file, so it cannot be compared.",
+      "failed": "“{{name}}” could not be read: {{error}}",
+      "lineEndings": "Line breaks differ ({{left}} and {{right}}); lines are compared without them.",
+      "lineEndingNames": {
+        "lf": "LF",
+        "crlf": "CRLF",
+        "mixed": "mixed LF and CRLF",
+        "none": "none"
+      },
+      "finalNewline": "“{{name}}” has no line break at the end.",
+      "approximate": "The files differ in too many places for the closest comparison; some changes show as a whole block removed and a whole block added.",
+      "gap_one": "Show {{count, number}} unchanged line",
+      "gap_other": "Show {{count, number}} unchanged lines",
+      "swap": "Swap sides",
+      "close": "Close",
+      "lines": "Differences"
+    },
     "preview": {
       "toggle": "Preview",
       "region": "File preview",
