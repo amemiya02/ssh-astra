@@ -19,7 +19,7 @@ use sshastra_core::settings::SettingsStore;
 use sshastra_core::snippets::SnippetStore;
 use sshastra_core::ssh::{
     BoxFuture, ConnectError, ConnectionManager, HostKeyDecision, HostKeyPrompt, PassphrasePrompt,
-    PasswordPrompt, Prompter, QuickConnectTarget, Secret,
+    PasswordPrompt, Prompter, QuickConnectTarget, Secret, SudoPasswordPrompt,
 };
 use sshastra_core::sync::state::{SyncState, STATE_FILE};
 use sshastra_core::sync::{container, Base, Snapshot, Stamp, SyncDocument};
@@ -83,6 +83,11 @@ impl Prompter for ScriptedPrompter {
         ));
         Box::pin(async move { answer })
     }
+
+    fn sudo_password(&self, prompt: SudoPasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
+        let answer = self.record(format!("sudo retry={}", prompt.retry));
+        Box::pin(async move { answer })
+    }
 }
 
 /// A config directory (known_hosts, HostStore) that lives for the test.
@@ -141,6 +146,7 @@ fn host(sshd: &Sshd, auth: HostAuth) -> Host {
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
+        elevated_files: false,
     }
 }
 
@@ -621,6 +627,60 @@ async fn saved_credentials_never_reach_sshastras_own_files() {
     }
 }
 
+/// Elevated file access asks for the `sudo` password each time and keeps it
+/// nowhere, even when the answer asks to be saved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sudo_password_reaches_no_file_and_no_vault_entry() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let fx = Fixture::new();
+    let memory = Arc::new(MemoryVault::default());
+    let vault: Arc<dyn CredentialVault> = memory.clone();
+    let mut store = HostStore::open(fx.path().join("hosts.json")).unwrap();
+    let sudoer = Sshd {
+        user: support::SUDO_USER,
+        ..sshd.clone()
+    };
+    let host = store
+        .upsert(None, draft(&sudoer, HostAuth::Password))
+        .unwrap();
+    let mut settings = SettingsStore::open(fx.path().join("settings.json")).unwrap();
+    settings
+        .set("appearance", serde_json::json!({ "theme": "dark" }))
+        .unwrap();
+
+    let prompter = ScriptedPrompter::answering([
+        Secret::new(support::SUDO_PASSWORD),
+        Secret::saved(support::SUDO_PASSWORD),
+    ]);
+    let manager = fx.manager(&vault);
+    let connection = manager.connect(&host, prompter.clone()).await.unwrap();
+    let elevated = connection
+        .open_elevated_sftp(prompter.as_ref())
+        .await
+        .unwrap();
+    assert!(browse(&elevated, "/root").await.is_ok());
+    drop(elevated);
+    store
+        .upsert(Some(host.id.clone()), draft(&sudoer, HostAuth::Password))
+        .unwrap();
+
+    assert_eq!(
+        prompter.asked(),
+        ["password retry=false can_save=true", "sudo retry=false"]
+    );
+    assert!(memory.is_empty(), "the vault holds a secret");
+    for file in files_under(&fx.path()) {
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+        assert!(
+            !text.contains(support::SUDO_PASSWORD),
+            "{} contains the sudo password",
+            file.display()
+        );
+    }
+}
+
 fn draft(sshd: &Sshd, auth: HostAuth) -> HostDraft {
     HostDraft {
         name: format!("docker {}", sshd.port),
@@ -647,6 +707,7 @@ fn draft(sshd: &Sshd, auth: HostAuth) -> HostDraft {
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
+        elevated_files: false,
     }
 }
 

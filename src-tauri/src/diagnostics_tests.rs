@@ -8,6 +8,7 @@ use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::ssh::{
     BoxFuture, ConnectionManager, HostKeyDecision, HostKeyPrompt, PasswordPrompt, Prompter, Secret,
+    SudoPasswordPrompt,
 };
 use sshastra_core::terminal::{Terminal, TerminalEvent, TerminalSize};
 
@@ -24,6 +25,23 @@ impl Prompter for PasswordLogin {
 
     fn password(&self, _: PasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
         Box::pin(async { Some(Secret::new(PASSWORD_MARKER)) })
+    }
+}
+
+/// Logs in as the sudo fixture user and answers sudo with the same password.
+struct SudoLogin;
+
+impl Prompter for SudoLogin {
+    fn confirm_host_key(&self, _: HostKeyPrompt) -> BoxFuture<'_, HostKeyDecision> {
+        Box::pin(async { HostKeyDecision::SaveAndTrust })
+    }
+
+    fn password(&self, _: PasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
+        Box::pin(async { Some(Secret::new(support::SUDO_PASSWORD)) })
+    }
+
+    fn sudo_password(&self, _: SudoPasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
+        Box::pin(async { Some(Secret::saved(support::SUDO_PASSWORD)) })
     }
 }
 
@@ -69,6 +87,7 @@ async fn log_files_record_an_ssh_connection_without_password_or_terminal_data() 
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
+        elevated_files: false,
     };
     let manager = ConnectionManager::new(KnownHosts::new(sandbox.path().join("known_hosts")));
     let connection = manager
@@ -107,6 +126,22 @@ async fn log_files_record_an_ssh_connection_without_password_or_terminal_data() 
     assert!(printed, "test Terminal did not produce its marker");
     shell.close().unwrap();
 
+    // Elevated file access logs its outcome, never sudo's password.
+    let sudo_host = Host {
+        id: HostId::from("logging-sudo-test".to_owned()),
+        user: support::SUDO_USER.to_owned(),
+        ..host.clone()
+    };
+    let sudo_connection = manager
+        .connect(&sudo_host, Arc::new(SudoLogin))
+        .await
+        .unwrap();
+    let elevated = sudo_connection
+        .open_elevated_sftp(&SudoLogin)
+        .await
+        .unwrap();
+    drop(elevated);
+
     let files = std::fs::read_dir(log_dir).unwrap();
     let mut logs = String::new();
     for entry in files {
@@ -114,6 +149,11 @@ async fn log_files_record_an_ssh_connection_without_password_or_terminal_data() 
     }
     assert!(logs.contains("Logging test host"));
     assert!(logs.contains("authentication method=password result=accepted"));
+    assert!(logs.contains("elevated files step=launch result=elevated"));
+    assert!(
+        !logs.contains(support::SUDO_PASSWORD),
+        "log files contain the sudo password"
+    );
     assert!(
         !logs.contains(PASSWORD_MARKER),
         "log files contain the test password"

@@ -16,6 +16,8 @@ import type { CommandError } from "@/lib/ipc/connect";
 import type { FileEntry, PermissionChange } from "@/lib/ipc/files";
 import type { FileBrowserStore } from "./fileBrowsers";
 import type { MoveFailure } from "./fileBrowserStore";
+import { ElevatedNote } from "./elevated";
+import { useElevatedHost } from "./elevated-host";
 import { operationErrorText } from "./fileErrors";
 import { archiveFolderName, nameProblem, octalMode, parseOctalMode } from "./fileList";
 
@@ -123,12 +125,16 @@ function OperationDialog({
   description,
   onClose,
   children,
+  marksElevation = false,
 }: {
   title: string;
   description?: string;
   onClose(): void;
   children: ReactNode;
+  /** A confirmation that says when it runs as root (Elevated file access). */
+  marksElevation?: boolean;
 }) {
+  const elevatedHost = useElevatedHost();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent showCloseButton={false} className="max-w-[calc(100%-2rem)] gap-3 p-5 sm:max-w-100">
@@ -137,9 +143,36 @@ function OperationDialog({
           {/* Radix wants a description; an empty one keeps screen readers quiet. */}
           <DialogDescription className={description ? undefined : "sr-only"}>{description ?? title}</DialogDescription>
         </DialogHeader>
+        {marksElevation && <ElevatedNote host={elevatedHost} />}
         {children}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Asks before an elevated File panel moves entries (by drag, or cut and paste) as root. */
+export function MoveQuestionDialog({ store }: { store: FileBrowserStore }) {
+  const { t } = useTranslation();
+  const question = useStore(store, (s) => s.moveQuestion);
+  if (!question) return null;
+  const answer = (confirm: boolean) => store.getState().answerMoveQuestion(confirm);
+  const { names, destination } = question;
+  return (
+    <OperationDialog
+      title={names.length === 1 ? t("files.elevated.moveOne", { name: names[0] }) : t("files.elevated.moveMany", { count: names.length })}
+      description={t("files.elevated.moveTo", { path: destination })}
+      onClose={() => answer(false)}
+      marksElevation
+    >
+      <DialogFooter>
+        <Button type="button" variant="outline" size="sm" autoFocus onClick={() => answer(false)}>
+          {t("files.cancel")}
+        </Button>
+        <Button type="button" size="sm" onClick={() => answer(true)}>
+          {t("files.elevated.move")}
+        </Button>
+      </DialogFooter>
+    </OperationDialog>
   );
 }
 
@@ -277,6 +310,7 @@ function DeleteDialog({ store, names, onClose }: { store: FileBrowserStore; name
       title={title}
       description={count === null ? t("files.delete.counting") : t("files.delete.count", { count })}
       onClose={onClose}
+      marksElevation
     >
       <Failure error={failure ?? countFailure} />
       <DialogFooter>
@@ -359,6 +393,7 @@ export function PermissionsDialog({
       title={t("files.permissions.title", { name: entry.name })}
       description={remote ? t("files.permissions.ownershipHelp") : undefined}
       onClose={onClose}
+      marksElevation
     >
       <form
         className="flex flex-col gap-3"

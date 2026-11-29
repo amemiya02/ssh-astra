@@ -12,10 +12,10 @@ use std::time::Duration;
 
 use sshastra_core::files::{
     AfterQueue, ConflictAction, ConflictAnswer, ConflictDefault, ConflictSide, FileEntry, FileKind,
-    FileReader, FileStat, FileWriter, FsCapabilities, FsError, FsResult, KeptMetadata, LocalFs,
-    OpenRemote, PackedKeep, PackedPublished, PackedWrite, QueueMove, RemoteFs, RemoteTransfer,
-    StagedRemoteWrite, Transfer, TransferDirection, TransferHost, TransferQueue, TransferSettings,
-    TransferState, STALL_AFTER,
+    FileReader, FileStat, FileWriter, FsCapabilities, FsError, FsRegistry, FsResult, KeptMetadata,
+    LocalFs, OpenRemote, PackedKeep, PackedPublished, PackedWrite, QueueMove, RemoteFs,
+    RemoteTransfer, StagedRemoteWrite, Transfer, TransferDirection, TransferHost, TransferQueue,
+    TransferSettings, TransferState, STALL_AFTER,
 };
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::BoxFuture;
@@ -862,6 +862,7 @@ fn remote_endpoint(fs: &Arc<MemoryFs>, id: &str, name: &str) -> RemoteTransfer {
             id: HostId::from(id.to_owned()),
             name: name.to_owned(),
             temporary: false,
+            elevated_fs: None,
         },
         open: Arc::new(move || {
             let fs: Arc<dyn RemoteFs> = fs.clone();
@@ -990,6 +991,7 @@ async fn a_transfer_resumes_when_reconnect_precedes_the_failure_event() {
             id: host.clone(),
             name: "Host".into(),
             temporary: false,
+            elevated_fs: None,
         },
         open,
     };
@@ -1681,6 +1683,40 @@ async fn skip_all_answers_every_later_conflict_of_the_same_batch() {
         .events_for(second)
         .iter()
         .all(|t| conflict_path(t).is_none()));
+}
+
+/// Into an elevated File panel's folder (ADR 0005) each overwrite is
+/// answered on its own: no answer to all and no default overwrites as root.
+#[tokio::test]
+async fn an_elevated_upload_asks_before_each_overwrite() {
+    let h = conflicting_upload();
+    h.queue
+        .set_conflict_default(ConflictDefault::Overwrite.action());
+    let remote = Arc::clone(&h.remote);
+    let target = RemoteTransfer {
+        host: TransferHost {
+            id: HostId::from("root".to_owned()),
+            name: "Root".to_owned(),
+            temporary: false,
+            elevated_fs: Some(FsRegistry::default().insert(remote.clone())),
+        },
+        open: Arc::new(move || {
+            let fs: Arc<dyn RemoteFs> = remote.clone();
+            Box::pin(async move { Ok(fs) })
+        }),
+    };
+    let id = h
+        .queue
+        .upload_to(target, PathBuf::from("/up"), "/".to_owned());
+
+    assert_eq!(next_conflict(&h, id).await, "/up/a");
+    h.queue.answer(id, ConflictAnswer::OverwriteAll);
+    assert_eq!(next_conflict(&h, id).await, "/up/b");
+    h.queue.answer(id, ConflictAnswer::SkipAll);
+    h.until_state(id, TransferState::Done).await;
+    assert_eq!(h.remote.read("/up/a").unwrap(), b"new");
+    assert_eq!(h.remote.read("/up/b").unwrap(), b"old");
+    assert_eq!(h.remote.read("/up/c").unwrap(), b"old");
 }
 
 #[tokio::test]

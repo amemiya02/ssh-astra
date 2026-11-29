@@ -8,12 +8,12 @@ use sshastra_core::edit::{
     EditEvent, EditId, EditOwner, EditSubscription, OpenEditOptions, OpenedEdit, Opener,
     RemoteEditor,
 };
-use sshastra_core::files::LiveHostFs;
+use sshastra_core::files::{FsError, FsId, FsRegistry, LiveHostFs};
 use sshastra_core::hosts::HostId;
 use tauri::ipc::Channel;
 use tauri::{Manager, State, WebviewWindow};
 
-use super::files::live_sftp;
+use super::files::{elevated_session, live_sftp};
 use crate::error::CommandResult;
 use crate::windows;
 
@@ -118,27 +118,45 @@ fn edit_owner(window: &WebviewWindow) -> CommandResult<Arc<EditOwner>> {
 /// Upload and conflict events go to `on_event`. Opening a
 /// file that is already open shows it again and returns the same id. Only
 /// regular files up to 10 MB (`tooLarge`, `notAFile`); one that looks binary
-/// fails with `binary` unless `allow_binary`.
+/// fails with `binary` unless `allow_binary`. `elevated_fs` names the
+/// elevated File panel session it is opened from (ADR 0005): the edit then
+/// reads and uploads through that session only, and is separate from an
+/// ordinary edit of the path.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn edit_open(
     window: WebviewWindow,
     editor: State<'_, RemoteEditor>,
+    registry: State<'_, FsRegistry>,
     host_id: HostId,
     path: String,
     allow_binary: bool,
     application: Option<PathBuf>,
+    elevated_fs: Option<FsId>,
     on_event: Channel<EditEvent>,
 ) -> CommandResult<OpenedEdit> {
-    // An edit outlives File panel sessions and Connections: each save goes
-    // over whatever Connection the Host has then.
     let owner = edit_owner(&window)?;
-    let fs = Arc::new(LiveHostFs::new(live_sftp(
-        window.app_handle().clone(),
-        host_id.clone(),
-    )));
+    let app = window.app_handle().clone();
+    let elevated = match elevated_fs {
+        Some(id) => Some(
+            registry
+                .elevated(id)
+                .map(|_| id)
+                .ok_or(FsError::NotConnected)?,
+        ),
+        None => None,
+    };
+    // An ordinary edit outlives File panel sessions and Connections: each
+    // save goes over whatever Connection the Host has then. An elevated one
+    // goes through its panel's session while it is open.
+    let fs = Arc::new(LiveHostFs::new(match elevated {
+        Some(id) => elevated_session(app, id),
+        None => live_sftp(app, host_id.clone()),
+    }));
     let options = OpenEditOptions {
         allow_binary,
         application: application.as_deref(),
+        elevated: elevated.is_some(),
     };
     Ok(editor
         .open_subscribed(

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { formatSize, formatSpeed } from "@/features/files/fileList";
 import { showToast } from "@/features/toasts/toastStore";
+import { ElevatedBadge } from "@/features/files/elevated";
 import { privacyModeSetting, privateText, workspaceHostName } from "@/features/workspace/privacy-mode";
 import { revealDownload, type QueueMove, type Transfer, type TransferId } from "@/lib/ipc/transfers";
 import { useSetting } from "@/lib/storage";
@@ -99,6 +100,7 @@ export function TransferRow({ transfer, speed, canReveal = false, queuePlace }: 
         <span className="min-w-0 flex-1 truncate font-medium" title={route}>
           {transfer.name}
         </span>
+        {(transfer.sourceHost?.elevatedFs !== undefined || transfer.targetHost?.elevatedFs !== undefined) && <ElevatedBadge />}
         {canReveal && state.type === "done" && transfer.direction === "download" && (
           <IconButton
             label={t("transfers.reveal")}

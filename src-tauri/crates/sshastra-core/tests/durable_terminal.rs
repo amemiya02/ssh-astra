@@ -104,6 +104,7 @@ fn host(sshd: &Sshd) -> Host {
         durable_terminal: true,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
+        elevated_files: false,
     }
 }
 

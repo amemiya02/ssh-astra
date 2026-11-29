@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use sshastra_core::ssh::{
     BoxFuture, ConnectProgress, HostKeyDecision, HostKeyPrompt, KeyboardInteractivePrompt,
-    PassphrasePrompt, PasswordPrompt, Prompter, Secret,
+    PassphrasePrompt, PasswordPrompt, Prompter, Secret, SudoPasswordPrompt,
 };
 use sshastra_core::terminal::ConnectionState;
 use tauri::ipc::Channel;
@@ -59,6 +59,16 @@ pub enum PromptRequest {
         name: String,
         instructions: String,
         prompts: Vec<KeyboardInteractiveField>,
+    },
+    /// The password `sudo` asks for to start Elevated file access; answered
+    /// like `Password`, and never saved.
+    SudoPassword {
+        id: u64,
+        host: String,
+        user: String,
+        /// The account whose password sudo wants (the user, or root).
+        asked_for: String,
+        retry: bool,
     },
 }
 
@@ -278,6 +288,25 @@ impl Prompter for ChannelPrompter {
                 Some(PromptAnswer::KeyboardInteractive {
                     answers: Some(answers),
                 }) if answers.len() == count => Some(answers),
+                _ => None,
+            }
+        })
+    }
+
+    fn sudo_password(&self, prompt: SudoPasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
+        Box::pin(async move {
+            let answer = self
+                .ask(|id| PromptRequest::SudoPassword {
+                    id,
+                    host: prompt.host,
+                    user: prompt.user,
+                    asked_for: prompt.asked_for,
+                    retry: prompt.retry,
+                })
+                .await;
+            match answer {
+                // Never kept, whatever the answer asks.
+                Some(PromptAnswer::Password { password, .. }) => password.map(Secret::new),
                 _ => None,
             }
         })

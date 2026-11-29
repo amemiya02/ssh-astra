@@ -25,6 +25,14 @@ export function errorText(
       return t("files.operationErrors.commandTimedOut");
     case "environmentUnavailable":
       return t("files.errors.environmentUnavailable", { host: hostName, message: error.message });
+    case "sudoUnavailable":
+    case "sftpServerNotFound":
+    case "sudoPasswordIncorrect":
+    case "sudoRefused":
+    case "sudoTimedOut":
+      return t(`files.elevated.errors.${error.kind}`, { host: hostName });
+    case "cancelled":
+      return t("files.elevated.errors.cancelled");
     default:
       return t("files.errors.other", { message: error.message });
   }

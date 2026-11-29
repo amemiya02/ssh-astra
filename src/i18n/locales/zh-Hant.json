@@ -267,7 +267,8 @@
       "terminalScheme": "終端機配色",
       "defaultDirectory": "檔案面板目錄",
       "inTerminalDownloads": "經終端機下載",
-      "notes": "備註"
+      "notes": "備註",
+      "elevatedFiles": "提權檔案存取"
     },
     "noJumpHost": "無（直接連線）",
     "icons": {
@@ -634,7 +635,8 @@
       "terminalScheme": "此群組不設定",
       "proxyHint": "代理只在主機是第一跳時生效。",
       "saveFailed": "無法儲存群組預設值：{{message}}"
-    }
+    },
+    "elevatedFilesHint": "此 Host 的 File panel 透過 sudo 以 root（或 sudo 執行指令時所用的使用者）身分開啟。是否允許由 Host 上的 sudo 決定；SSH Astra 每次都會詢問其密碼，且從不儲存。"
   },
   "sftp": {
     "open": "開啟 SFTP 工作區",
@@ -1112,7 +1114,28 @@
       "packed": "資料夾打包傳輸",
       "environment": "路徑中的環境變數"
     },
-    "filterHint": "直接輸入即可篩選，按 Esc 清除"
+    "filterHint": "直接輸入即可篩選，按 Esc 清除",
+    "elevated": {
+      "badge": "sudo",
+      "badgeTitle": "提權檔案存取：透過 sudo 以 root 身分執行",
+      "note": "在 {{host}} 上透過 sudo 以 root 身分執行。",
+      "moveOne": "以 root 身分移動「{{name}}」？",
+      "moveMany": "以 root 身分移動 {{count}} 項？",
+      "moveTo": "移到 {{path}}",
+      "move": "移動",
+      "uploadTitle_one": "以 root 身分上傳 {{count}} 項？",
+      "uploadTitle_other": "以 root 身分上傳 {{count}} 項？",
+      "upload": "上傳",
+      "openAsUser": "以 {{user}} 身分開啟",
+      "errors": {
+        "sudoUnavailable": "{{host}} 上沒有 sudo，無法開始提權檔案存取。",
+        "sftpServerNotFound": "{{host}} 上沒有可透過 sudo 執行的 sftp-server 程式。請安裝 OpenSSH SFTP 伺服端套件，或關閉提權檔案存取。",
+        "sudoPasswordIncorrect": "{{host}} 上的 sudo 三次未接受該密碼。",
+        "sudoRefused": "{{host}} 上的 sudo 拒絕啟動 SFTP 伺服端。如果它要求終端機（requiretty），請允許 sftp-server 無需終端機執行。",
+        "sudoTimedOut": "{{host}} 上的 sudo 詢問了密碼以外的問題，或未及時回應。",
+        "cancelled": "已取消提權檔案存取。"
+      }
+    }
   },
   "transfers": {
     "title": "傳輸",
@@ -1179,7 +1202,8 @@
       "overwrite": "取代",
       "skip": "略過",
       "keepBoth": "保留兩份",
-      "overwriteIfNewer": "較新時取代"
+      "overwriteIfNewer": "較新時取代",
+      "forAllElevated": "本批其餘檔案同樣略過或都保留（以 root 身分取代的每個檔案都會個別詢問）"
     },
     "order": "佇列順序",
     "moveFirst": "移到最前",
@@ -1947,6 +1971,14 @@
       "connected": "已重新連線",
       "resumed": "已重新連線，沿用原本的 shell",
       "failed": "失敗（{{kind}}）：{{message}}"
+    },
+    "sudo": {
+      "title": "{{host}} 上的 sudo 密碼",
+      "description": "{{user}} 透過 {{host}} 上的 sudo 開啟這些檔案：提權檔案存取。",
+      "label": "{{account}} 的密碼",
+      "retry": "sudo 未接受該密碼，請重試。",
+      "neverSaved": "不會儲存：每次開始提權檔案存取時 SSH Astra 都會詢問。",
+      "submit": "繼續"
     }
   },
   "settings": {

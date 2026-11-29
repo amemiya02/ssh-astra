@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ElevatedNote } from "@/features/files/elevated";
 import { formatSize } from "@/features/files/fileList";
 import { privacyModeSetting, workspaceHostName } from "@/features/workspace/privacy-mode";
 import { useSetting } from "@/lib/storage";
@@ -29,9 +30,13 @@ export function ConflictDialog() {
   const [forAll, setForAll] = useState(false);
   const conflict = useTransfers((s) => firstConflict(s.transfers));
   const state = conflict?.state.type === "conflict" ? conflict.state : null;
+  // As root (Elevated file access) every overwrite is answered on its own; Skip and Keep both may hold.
+  const elevated = conflict?.targetHost?.elevatedFs !== undefined;
+  const overwrites = (action: ConflictAction) => action === "overwrite" || action === "overwriteIfNewer";
   const answer = (action: ConflictAction) => {
     if (!conflict) return;
-    void transfersStore.getState().answer(conflict.id, forAll ? `${action}All` : action);
+    const all = forAll && !(elevated && overwrites(action));
+    void transfersStore.getState().answer(conflict.id, all ? `${action}All` : action);
     setForAll(false);
   };
   const dates = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" });
@@ -79,9 +84,12 @@ export function ConflictDialog() {
             {side(t("transfers.conflict.incoming"), state.source, newer > 0)}
             {side(t("transfers.conflict.existing"), state.destination, newer < 0)}
           </dl>
+          {elevated && conflict?.targetHost && (
+            <ElevatedNote host={workspaceHostName(conflict.targetHost, privacyMode)} />
+          )}
           <label className="flex items-center gap-2 text-sm">
             <Checkbox checked={forAll} onCheckedChange={(checked) => setForAll(checked === true)} />
-            <span>{t("transfers.conflict.forAll")}</span>
+            <span>{t(elevated ? "transfers.conflict.forAllElevated" : "transfers.conflict.forAll")}</span>
           </label>
           <DialogFooter className="flex-wrap sm:justify-end">
             <Button type="button" variant="outline" size="sm" onClick={() => answer("skip")}>

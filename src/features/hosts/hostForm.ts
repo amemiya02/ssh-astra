@@ -23,6 +23,8 @@ export interface HostFormValues {
   openOnStartup: boolean;
   /** New Terminals run as Durable Terminals. */
   durableTerminal: boolean;
+  /** File panels open with Elevated file access. */
+  elevatedFiles: boolean;
   agentAccess: AgentPermission;
   /** The kept answer for In-terminal downloads. */
   inTerminalDownloads: InTerminalDownloads;
@@ -45,7 +47,7 @@ export interface HostFormValues {
 type HostInputField = Exclude<
   keyof HostFormValues,
   "jumpHost" | "authType" | "identitiesOnly" | "forwardAgent" | "allowLegacyAlgorithms" | "terminalScheme" | "defaultDirectory" |
-  "postLoginCommand" | "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "agentAccess" | "inTerminalDownloads" | "notes"
+  "postLoginCommand" | "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "elevatedFiles" | "agentAccess" | "inTerminalDownloads" | "notes"
 >;
 /** Error codes; the UI maps them to copy under `hosts.errors.*`. */
 export type HostFormError = "required" | "port" | "keepaliveSeconds";
@@ -70,6 +72,7 @@ export const emptyHostForm: HostFormValues = {
   allowLegacyAlgorithms: false,
   openOnStartup: false,
   durableTerminal: false,
+  elevatedFiles: false,
   agentAccess: "off",
   inTerminalDownloads: "ask",
   terminalCharset: "utf8",
@@ -99,6 +102,7 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
     allowLegacyAlgorithms: host.allowLegacyAlgorithms ?? false,
     openOnStartup: host.openOnStartup ?? false,
     durableTerminal: host.durableTerminal ?? false,
+    elevatedFiles: host.elevatedFiles ?? false,
     agentAccess: host.agentAccess ?? "off",
     inTerminalDownloads: host.inTerminalDownloads ?? "ask",
     terminalCharset: host.terminalCharset ?? emptyHostForm.terminalCharset,
@@ -157,6 +161,7 @@ export function parseHostForm(
   };
   if (values.agentAccess !== "off") draft.agentAccess = values.agentAccess;
   if (values.durableTerminal) draft.durableTerminal = true;
+  if (values.elevatedFiles) draft.elevatedFiles = true;
   if (values.inTerminalDownloads !== "ask") draft.inTerminalDownloads = values.inTerminalDownloads;
   if (values.tags.length > 0) draft.tags = values.tags;
   if (values.icon) draft.icon = values.icon;

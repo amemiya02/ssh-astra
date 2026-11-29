@@ -162,6 +162,10 @@ pub struct TransferHost {
     pub name: String,
     #[serde(default)]
     pub temporary: bool,
+    /// The elevated File panel session the transfer runs on (ADR 0005); its
+    /// row is marked, and no standing answer overwrites a file through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elevated_fs: Option<super::FsId>,
 }
 
 /// The live filesystem opener for a Host-to-Host transfer endpoint.
@@ -201,6 +205,15 @@ pub struct Transfer {
     pub bytes_total: u64,
     pub files_done: u64,
     pub files_total: u64,
+}
+
+impl Transfer {
+    /// Whether it writes through an elevated session.
+    fn writes_elevated(&self) -> bool {
+        self.target_host
+            .as_ref()
+            .is_some_and(|host| host.elevated_fs.is_some())
+    }
 }
 
 /// Where [`TransferQueue::move_queued`] moves a queued transfer in line.
@@ -1815,9 +1828,19 @@ impl Inner {
     ) -> Result<Resolution, Stop> {
         let standing = || {
             let st = self.lock();
-            let batch = st.entries.get(&id)?.batch;
+            let entry = st.entries.get(&id)?;
+            // As root, every overwrite is the user's answer to its own question.
+            let elevated = entry.info.writes_elevated();
+            let may_stand = |action: &ConflictAction| {
+                !elevated
+                    || !matches!(
+                        action,
+                        ConflictAction::Overwrite | ConflictAction::OverwriteIfNewer
+                    )
+            };
             st.conflict_default
-                .or_else(|| st.answer_all.get(&batch).copied())
+                .filter(may_stand)
+                .or_else(|| st.answer_all.get(&entry.batch).copied().filter(may_stand))
         };
         if let Some(action) = standing() {
             return Ok(resolve(action, source, destination));

@@ -53,7 +53,68 @@ function Question({ prompt, onAnswer, hideCredentialSaving }: Omit<Props, "open"
       return <PassphraseQuestion prompt={prompt} onAnswer={onAnswer} hideCredentialSaving={hideCredentialSaving} />;
     case "keyboardInteractive":
       return <KeyboardInteractiveQuestion prompt={prompt} onAnswer={onAnswer} />;
+    case "sudoPassword":
+      return <SudoPasswordQuestion prompt={prompt} onAnswer={onAnswer} />;
   }
+}
+
+/** The password `sudo` asks for to start Elevated file access. It is never saved, so no checkbox. */
+function SudoPasswordQuestion({
+  prompt,
+  onAnswer,
+}: {
+  prompt: Extract<ConnectPrompt, { type: "sudoPassword" }>;
+  onAnswer: Props["onAnswer"];
+}) {
+  const { t } = useTranslation();
+  const privacy = usePrivacy();
+  const [password, setPassword] = useState("");
+  const inputId = `prompt-${prompt.id}-sudo`;
+  const host = privacy.address(prompt.host);
+  return (
+    <form
+      className="grid gap-3.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onAnswer({ type: "password", password });
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>{t("connect.sudo.title", { host })}</DialogTitle>
+        <DialogDescription>{t("connect.sudo.description", { user: prompt.user, host })}</DialogDescription>
+      </DialogHeader>
+      <div className="grid gap-1.5">
+        <Label htmlFor={inputId} className="text-xs">
+          {t("connect.sudo.label", { account: prompt.askedFor })}
+        </Label>
+        <Input
+          id={inputId}
+          type="password"
+          autoFocus
+          autoComplete="off"
+          className="h-8"
+          aria-invalid={prompt.retry || undefined}
+          aria-describedby={prompt.retry ? `${inputId}-retry ${inputId}-never-saved` : `${inputId}-never-saved`}
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+        {prompt.retry && (
+          <p id={`${inputId}-retry`} role="alert" className="text-destructive text-xs">
+            {t("connect.sudo.retry")}
+          </p>
+        )}
+      </div>
+      <p id={`${inputId}-never-saved`} className="text-muted-foreground text-xs">{t("connect.sudo.neverSaved")}</p>
+      <DialogFooter>
+        <Button type="button" variant="outline" size="sm" onClick={() => onAnswer({ type: "password", password: null })}>
+          {t("connect.cancel")}
+        </Button>
+        <Button type="submit" size="sm">
+          {t("connect.sudo.submit")}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
 }
 
 /**

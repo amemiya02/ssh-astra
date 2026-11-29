@@ -22,12 +22,12 @@ const asking: Transfer = {
 const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
 
-function render() {
+function render(transfer: Transfer = asking) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   startI18n();
   const answer = vi.fn(() => Promise.resolve());
   const original = transfersStore.getState();
-  act(() => transfersStore.setState({ transfers: [asking], answer }));
+  act(() => transfersStore.setState({ transfers: [transfer], answer }));
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   act(() => root.render(<TooltipProvider><ConflictDialog /></TooltipProvider>));
@@ -66,4 +66,16 @@ it("answers for this file, or for the rest of its batch when asked to", () => {
   // The box starts cleared for the next question.
   act(() => button("Skip").click());
   expect(answer).toHaveBeenLastCalledWith(7, "skip");
+});
+
+it("into an elevated File panel says it runs as root and asks before each replacement", () => {
+  const { answer, button, checkbox } = render({ ...asking, targetHost: { id: "web", name: "web", elevatedFs: 9 } });
+  expect(document.body.textContent).toContain("Runs as root through sudo on web.");
+  const forRest = "Skip or keep both for the rest of this batch (each replacement as root is asked)";
+  act(() => checkbox(forRest).click());
+  act(() => button("Replace").click());
+  expect(answer).toHaveBeenLastCalledWith(7, "overwrite");
+  act(() => checkbox(forRest).click());
+  act(() => button("Skip").click());
+  expect(answer).toHaveBeenLastCalledWith(7, "skipAll");
 });

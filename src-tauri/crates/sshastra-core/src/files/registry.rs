@@ -15,6 +15,8 @@ pub struct FsId(u64);
 
 struct OpenFs {
     fs: Arc<dyn RemoteFs>,
+    /// An Elevated file access session (ADR 0005), owned by one File panel.
+    elevated: bool,
     scans: HashMap<u64, oneshot::Sender<()>>,
 }
 
@@ -30,11 +32,22 @@ pub struct FsRegistry {
 
 impl FsRegistry {
     pub fn insert(&self, fs: Arc<dyn RemoteFs>) -> FsId {
+        self.insert_marked(fs, false)
+    }
+
+    /// Adds an elevated session, which [`elevated`](Self::elevated) hands
+    /// out again (for its panel's transfers and remote edits).
+    pub fn insert_elevated(&self, fs: Arc<dyn RemoteFs>) -> FsId {
+        self.insert_marked(fs, true)
+    }
+
+    fn insert_marked(&self, fs: Arc<dyn RemoteFs>, elevated: bool) -> FsId {
         let id = FsId(self.next_id.fetch_add(1, Ordering::Relaxed) + 1);
         self.lock().insert(
             id,
             OpenFs {
                 fs,
+                elevated,
                 scans: HashMap::new(),
             },
         );
@@ -43,6 +56,15 @@ impl FsRegistry {
 
     pub fn get(&self, id: FsId) -> Option<Arc<dyn RemoteFs>> {
         self.lock().get(&id).map(|open| Arc::clone(&open.fs))
+    }
+
+    /// The elevated session `id`, while it is open; `None` for an ordinary
+    /// one, so nothing can claim elevation it does not hold.
+    pub fn elevated(&self, id: FsId) -> Option<Arc<dyn RemoteFs>> {
+        self.lock()
+            .get(&id)
+            .filter(|open| open.elevated)
+            .map(|open| Arc::clone(&open.fs))
     }
 
     /// Registers cancellation before returning the request ID to the File panel.

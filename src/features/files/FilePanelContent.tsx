@@ -6,7 +6,9 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
 import { useFilePanelDock } from "@/features/shell/file-panel-dock";
 import { privacyModeSetting, workspaceHostName } from "@/features/workspace/privacy-mode";
 import { useResolvedShortcuts } from "@/features/workspace/shortcut-settings";
@@ -22,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { FileBrowser, type FilePanelDropTarget } from "./FileBrowser";
 import type { FileMove } from "./fileBrowserStore";
 import { childPath } from "./fileList";
+import { ElevatedBadge, ElevatedNote } from "./elevated";
 import { followUploads } from "./followUploads";
 import { EditQuestionDialog } from "./EditQuestionDialog";
 import { errorText, operationErrorText } from "./fileErrors";
@@ -47,6 +50,52 @@ interface RemoteSelection {
 
 // The clipboard remains available when switching tabs or hiding the dock.
 const fileClipboard = createStore<RemoteSelection | null>()(() => null);
+
+/** An upload into an elevated File panel waiting for the user's yes (ADR 0005). */
+interface UploadQuestion {
+  count: number;
+  destination: string;
+  host: string;
+  run(): void;
+}
+const uploadQuestion = createStore<UploadQuestion | null>()(() => null);
+
+/** The pane's Host as a transfer endpoint, on the panel's elevated session while it has one. */
+function panelTransferHost(pane: FilePanelPane): TransferHost {
+  const elevatedFs = fileBrowsers.find(pane.id)?.getState().elevatedFs ?? null;
+  return { ...transferHost(pane.host), ...(elevatedFs !== null && { elevatedFs }) };
+}
+
+/** Runs `run`, first asking when it uploads `count` items into an elevated panel. */
+function uploadInto(pane: FilePanelPane, hostName: string, count: number, destination: string, run: () => void) {
+  if (fileBrowsers.find(pane.id)?.getState().elevatedFs == null) run();
+  else uploadQuestion.setState({ count, destination, host: hostName, run }, true);
+}
+
+function ElevatedUploadDialog() {
+  const { t } = useTranslation();
+  const question = useStore(uploadQuestion);
+  const close = () => uploadQuestion.setState(null, true);
+  return (
+    <Dialog open={question !== null} onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogContent showCloseButton={false} className="max-w-[calc(100%-2rem)] gap-3 p-5 sm:max-w-100">
+        {question && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{t("files.elevated.uploadTitle", { count: question.count })}</DialogTitle>
+              <DialogDescription className="font-mono break-all">{question.destination}</DialogDescription>
+            </DialogHeader>
+            <ElevatedNote host={question.host} />
+            <DialogFooter>
+              <Button type="button" variant="outline" size="sm" autoFocus onClick={close}>{t("files.cancel")}</Button>
+              <Button type="button" size="sm" onClick={() => { close(); question.run(); }}>{t("files.elevated.upload")}</Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 const filePanelCollisions: CollisionDetection = (args) => {
   const hits = pointerWithin(args);
@@ -81,8 +130,10 @@ export function FilePanelContent({ pane, peers = [], onOpenSftp, tabbed }: {
   const findPanel = (id: string | undefined) => id === pane.id ? pane : id === peer?.id ? peer : undefined;
   const copy = (selection: RemoteSelection, target: FilePanelPane, directory: string) => {
     setCopyError(null);
-    void transfersStore.getState().copyRemote(selection.host, selection.paths, transferHost(target.host), directory)
-      .catch((error: unknown) => setCopyError(operationErrorText(t, readCommandError(error))));
+    uploadInto(target, workspaceHostName(target.host, privacyMode), selection.paths.length, directory, () => {
+      void transfersStore.getState().copyRemote(selection.host, selection.paths, panelTransferHost(target), directory)
+        .catch((error: unknown) => setCopyError(operationErrorText(t, readCommandError(error))));
+    });
   };
   const startDrag = (event: DragStartEvent) => {
     const { active } = event;
@@ -108,7 +159,7 @@ export function FilePanelContent({ pane, peers = [], onOpenSftp, tabbed }: {
       return;
     }
     copy({
-      host: transferHost(source.pane.host),
+      host: panelTransferHost(source.pane),
       paths: source.files.names.map((name) => childPath(source.files.directory, name)),
     }, target, folder === undefined ? state.path : childPath(state.path, folder));
   };
@@ -135,6 +186,7 @@ export function FilePanelContent({ pane, peers = [], onOpenSftp, tabbed }: {
       <RemoteFilePanel key={pane.id} pane={pane} onOpenSftp={onOpenSftp} onCopy={copy} tabbed={tabbed}
         extraActions={peerPicker} copyError={copyError}
         peer={peer && <RemoteFilePanel key={peer.id} pane={peer} onCopy={copy} embedded />} />
+      <ElevatedUploadDialog />
     </DndContext>
   );
 }
@@ -158,6 +210,9 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
   const path = useStore(store, (s) => s.path);
   const loading = useStore(store, (s) => s.loading);
   const error = useStore(store, (s) => s.error);
+  const elevated = useStore(store, (s) => s.elevatedFs !== null);
+  const elevationFailed = useStore(store, (s) => s.elevationFailed);
+  const sudoPrompt = useStore(store, (s) => s.sudoPrompt);
   const [prefs, setPrefs] = useSetting(filesSetting);
   const clipboard = useStore(fileClipboard);
   const terminal = useMemo(() => fileTerminal(pane.id), [pane.id]);
@@ -172,7 +227,10 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
   const hasSelection = useStore(store, (s) => s.selection.size > 0);
 
   const upload = (paths: string[]) => {
-    if (path !== null) void transfersStore.getState().upload(transferHost(pane.host), paths, path);
+    if (path === null) return;
+    uploadInto(pane, hostName, paths.length, path, () => {
+      void transfersStore.getState().upload(panelTransferHost(pane), paths, path);
+    });
   };
   const pickAndUpload = async () => {
     if (path === null) return;
@@ -189,7 +247,7 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
   /** Downloads remote `paths` (absolute) to a folder the user picks. */
   const downloadPaths = async (paths: string[]) => {
     const target = await pickDownloadFolder(t("files.downloadTitle"));
-    if (target !== null) void transfersStore.getState().download(transferHost(pane.host), paths, target);
+    if (target !== null) void transfersStore.getState().download(panelTransferHost(pane), paths, target);
   };
   const dropZone = useRef<HTMLDivElement>(null);
   const { over } = useOsFileDrop(dropZone, ready && !collapsed, upload);
@@ -211,6 +269,7 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
 
   const actions = (
     <>
+      {elevated && <ElevatedBadge className="mr-1" />}
       {onOpenSftp && (
         <IconButton label={t("sftp.open")} onClick={() => onOpenSftp(pane.host)}>
           <ArrowRightLeft />
@@ -257,7 +316,7 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
           comparePlace={{ kind: "host", host: pane.host }}
           remoteClipboard={{
             paneId: pane.id,
-            copy: (paths) => fileClipboard.setState({ host: transferHost(pane.host), paths }, true),
+            copy: (paths) => fileClipboard.setState({ host: panelTransferHost(pane), paths }, true),
             onCut: () => fileClipboard.setState(null, true),
             paste,
           }} />
@@ -269,6 +328,25 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
           </div>
         )}
       </div>
+    );
+  } else if (phase === "closed" && error && elevationFailed) {
+    // Never falls back to the user's own permissions by itself.
+    body = (
+      <Notice icon={<Unplug />} text={errorText(t, error, hostName)}>
+        {typeof error.details?.output === "string" && error.details.output !== "" && (
+          <pre className="bg-muted text-muted-foreground max-h-28 max-w-full overflow-auto rounded-md px-2 py-1 text-left font-mono text-xs whitespace-pre-wrap">
+            {error.details.output}
+          </pre>
+        )}
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => void store.getState().retryElevation()}>
+            {t("files.retry")}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void store.getState().openAsUser()}>
+            {t("files.elevated.openAsUser", { user: pane.host.user })}
+          </Button>
+        </div>
+      </Notice>
     );
   } else if (phase === "closed" && error) {
     body = (
@@ -283,7 +361,10 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
   }
 
   const edits = <RemoteEdits store={store} hostName={hostName} />;
-  const editQuestion = <EditQuestionDialog store={store} onDownload={(path) => void downloadPaths([path])} />;
+  const editQuestion = <>
+    <EditQuestionDialog store={store} onDownload={(path) => void downloadPaths([path])} />
+    {sudoPrompt && <ConnectPromptDialog prompt={sudoPrompt} open onAnswer={(answer) => store.getState().answerSudoPrompt(answer)} />}
+  </>;
   if (embedded) {
     return (
       <section aria-label={hostName} className="bg-surface flex min-h-0 min-w-0 flex-col">

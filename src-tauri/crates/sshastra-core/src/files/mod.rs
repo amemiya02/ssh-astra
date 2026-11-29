@@ -10,6 +10,7 @@ mod compare;
 mod environment;
 mod live;
 mod local;
+mod mux;
 mod packed;
 mod registry;
 mod sftp;
@@ -21,6 +22,7 @@ pub use compare::{compare, Comparison};
 pub use environment::is_variable_name;
 pub use live::LiveHostFs;
 pub use local::{DiskBrowser, DiskFs, LocalFs};
+pub use mux::SftpMux;
 pub use packed::{PackedKeep, PackedPublished, PackedRead, PackedWrite};
 pub use registry::{FsId, FsRegistry};
 pub use sftp::SftpFs;
@@ -235,6 +237,26 @@ pub enum FsError {
     /// A local file could not be read or written.
     #[error("{0}")]
     Io(String),
+    /// Elevated file access (ADR 0005): the Host has no `sudo`.
+    #[error("sudo is not installed on the Host")]
+    SudoUnavailable,
+    /// Elevated file access: no `sftp-server` program to run through `sudo`.
+    #[error("the Host has no sftp-server program to run through sudo")]
+    SftpServerNotFound,
+    /// Elevated file access: three wrong `sudo` passwords.
+    #[error("sudo did not accept the password")]
+    SudoPasswordIncorrect,
+    /// Elevated file access: `sudo` ended without starting the SFTP server;
+    /// what it said, markers removed, at most 2 KiB.
+    #[error("sudo refused: {0}")]
+    SudoRefused(String),
+    /// Elevated file access: `sudo` neither asked for the password nor started
+    /// the SFTP server in time (e.g. it asked another question); its output.
+    #[error("sudo did not start the SFTP server in time: {0}")]
+    SudoTimedOut(String),
+    /// The user cancelled a question (the `sudo` password).
+    #[error("cancelled")]
+    Cancelled,
 }
 
 impl FsError {
@@ -261,6 +283,12 @@ impl FsError {
             Self::EnvironmentUnavailable(_) => "environmentUnavailable",
             Self::Protocol(_) => "protocol",
             Self::Io(_) => "io",
+            Self::SudoUnavailable => "sudoUnavailable",
+            Self::SftpServerNotFound => "sftpServerNotFound",
+            Self::SudoPasswordIncorrect => "sudoPasswordIncorrect",
+            Self::SudoRefused(_) => "sudoRefused",
+            Self::SudoTimedOut(_) => "sudoTimedOut",
+            Self::Cancelled => "cancelled",
         }
     }
 }

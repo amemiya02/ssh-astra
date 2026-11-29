@@ -52,6 +52,7 @@ pub const PORTABLE_HOST_FIELDS: &[&str] = &[
     "bookmarks",
     "durableTerminal",
     "notes",
+    "elevatedFiles",
 ];
 
 /// Every Group field; Groups have no local fields.
@@ -606,6 +607,7 @@ mod tests {
             durable_terminal: true,
             in_terminal_downloads: InTerminalDownloads::Accept,
             notes: "Rack 4".into(),
+            elevated_files: true,
         }
     }
 

@@ -36,6 +36,49 @@ pub async fn files_open(
     track_remote_files(&window, &registry, fs)
 }
 
+/// Opens an Elevated file access session (ADR 0005) on `host_id`'s live
+/// Connection: the Host's `sftp-server` under `sudo`, asking for sudo's
+/// password on `on_prompt` when it wants one. Never connects
+/// (`notConnected`); fails with `sudoUnavailable`, `sftpServerNotFound`,
+/// `sudoPasswordIncorrect`, `sudoRefused`, `sudoTimedOut` or `cancelled`.
+/// The session belongs to this File panel alone.
+#[tauri::command]
+pub async fn files_open_elevated(
+    window: WebviewWindow,
+    connections: State<'_, ConnectionManager>,
+    registry: State<'_, FsRegistry>,
+    host_id: HostId,
+    on_prompt: Channel<PromptRequest>,
+) -> CommandResult<FsId> {
+    let connection = connections
+        .live(&host_id)
+        .await
+        .ok_or(FsError::NotConnected)?;
+    let prompter = ChannelPrompter::new(windows::prompts(&window)?, on_prompt);
+    let fs = connection.open_elevated_sftp(&prompter).await?;
+    let source = Arc::new(fs);
+    let remote = Arc::downgrade(&source);
+    track_files(
+        &window,
+        &registry,
+        registry.insert_elevated(source),
+        Some(remote),
+    )
+}
+
+/// The panel's elevated session `id`, looked up anew on every call, for the
+/// transfers and remote edits it starts: `notConnected` once it closed.
+pub fn elevated_session(app: AppHandle, id: FsId) -> OpenRemote {
+    Arc::new(move || {
+        let app = app.clone();
+        Box::pin(async move {
+            app.state::<FsRegistry>()
+                .elevated(id)
+                .ok_or(FsError::NotConnected)
+        })
+    })
+}
+
 /// Opens the workspace's own SFTP session. It holds the connection without a terminal.
 #[tauri::command]
 pub async fn files_connect(

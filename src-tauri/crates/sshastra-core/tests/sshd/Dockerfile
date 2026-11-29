@@ -40,6 +40,22 @@ RUN useradd -m -s /usr/bin/zsh zester && echo 'zester:testpass' | chpasswd \
  && printf "PROMPT='%%n@%%m:%%~%%# '\n" > /home/zester/.zshrc \
  && chown zester:zester /home/zester/.zshrc
 
+# Elevated file access: `sudoer` / test-sudo-password-marker (a marker the
+# secret exclusion tests look for) may run anything through sudo after
+# typing its password; `nopasswd` / testpass (login shell zsh) may run
+# only the Host's sftp-server, without a password. tester is not in sudoers.
+# `/root/secret.txt` is readable by root only.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends sudo \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd -m -s /bin/bash sudoer && echo 'sudoer:test-sudo-password-marker' | chpasswd \
+ && useradd -m -s /usr/bin/zsh nopasswd && echo 'nopasswd:testpass' | chpasswd \
+ && touch /home/nopasswd/.zshrc && chown nopasswd:nopasswd /home/nopasswd/.zshrc \
+ && printf 'sudoer ALL=(ALL:ALL) ALL\nnopasswd ALL=(root) NOPASSWD: /usr/lib/openssh/sftp-server\n' \
+      > /etc/sudoers.d/elevated-files \
+ && chmod 440 /etc/sudoers.d/elevated-files \
+ && printf 'root only\n' > /root/secret.txt && chmod 600 /root/secret.txt
+
 # An unsupported interactive shell for Shell integration tests.
 RUN useradd -m -s /bin/dash dashuser && echo 'dashuser:testpass' | chpasswd
 

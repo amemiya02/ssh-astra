@@ -5,6 +5,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { open } from "@tauri-apps/plugin-dialog";
 import { e2eHooks } from "@/lib/e2e";
 import { resolveLanguage } from "@/i18n/language";
+import type { FsId } from "./files";
 import { isTemporaryHost, type Host, type HostId } from "./hosts";
 
 /** Mirrors `sshastra_core::files::TransferId`. */
@@ -30,6 +31,8 @@ export interface TransferHost {
   id: HostId;
   name: string;
   temporary?: boolean;
+  /** The elevated File panel session (ADR 0005) it runs on; its row shows the sudo mark. */
+  elevatedFs?: FsId;
 }
 
 export function transferHost(host: Host): TransferHost {

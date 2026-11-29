@@ -89,7 +89,7 @@ describe("hostFormFrom", () => {
       authType: "password",
       identityFile: "",
       identitiesOnly: false,
-      forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false, durableTerminal: false,
+      forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false, durableTerminal: false, elevatedFiles: false,
       agentAccess: "approval",
       inTerminalDownloads: "ask",
       terminalCharset: "utf8",
@@ -118,6 +118,17 @@ describe("hostFormFrom", () => {
     const off = parseHostForm({ ...form, durableTerminal: false });
     expect(off.ok && "durableTerminal" in off.draft).toBe(false);
     expect(hostFormFrom({ ...host, durableTerminal: undefined }).durableTerminal).toBe(false);
+  });
+
+  it("round-trips Elevated file access and leaves it out when off", () => {
+    const host = { id: "5", name: "web", address: "web.local", port: 22, user: "ops", auth: { type: "auto" as const }, elevatedFiles: true, jumpHost: null, groupId: null, forwards: [] };
+    const form = hostFormFrom(host);
+    expect(form.elevatedFiles).toBe(true);
+    const saved = parseHostForm(form);
+    expect(saved.ok && saved.draft.elevatedFiles).toBe(true);
+    const off = parseHostForm({ ...form, elevatedFiles: false });
+    expect(off.ok && "elevatedFiles" in off.draft).toBe(false);
+    expect(hostFormFrom({ ...host, elevatedFiles: undefined }).elevatedFiles).toBe(false);
   });
 
   it("round-trips the kept answer for In-terminal downloads and leaves asking out", () => {

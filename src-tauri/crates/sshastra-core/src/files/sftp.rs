@@ -9,14 +9,14 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::Metadata;
 use russh_sftp::client::{Config, RawSftpSession, SftpSession};
 use russh_sftp::protocol::{File, FileAttributes, OpenFlags, Packet, StatusCode};
-use tokio::io::AsyncSeekExt;
+use tokio::io::{AsyncRead, AsyncSeekExt, AsyncWrite};
 use tokio::sync::{oneshot, OnceCell};
 use tokio::task::JoinSet;
 
 use super::{
     cancellable_scan, join, publish_by_plain_rename, sum_folder, FileEntry, FileKind, FileReader,
     FileStat, FileWriter, FsCapabilities, FsError, FsResult, KeptMetadata, NameMatch,
-    NameSearchMode, NameSearchResult, PackedKeep, PackedRead, PackedWrite, RemoteFs,
+    NameSearchMode, NameSearchResult, PackedKeep, PackedRead, PackedWrite, RemoteFs, SftpMux,
 };
 use crate::agent::{DirectoryRead, FILE_BYTE_LIMIT};
 use crate::ssh::{BoxFuture, Connection};
@@ -42,8 +42,25 @@ pub struct SftpFs {
     rename_session: OnceCell<Option<RawSftpSession>>,
     handle_limit: OnceCell<Option<usize>>,
     packed: OnceCell<bool>,
+    source: SftpSource,
     connection: Arc<Connection>,
 }
+
+/// Where an [`SftpFs`] gets its SFTP streams: the main session's and those
+/// of its scans and extra raw sessions.
+#[derive(Clone)]
+enum SftpSource {
+    /// A new `sftp` subsystem channel on the Connection for each.
+    Subsystem,
+    /// Virtual streams of the one `sftp-server` running under `sudo`
+    /// (Elevated file access, ADR 0005).
+    Elevated(Arc<SftpMux>),
+}
+
+/// An SFTP byte stream, from either [`SftpSource`].
+trait SftpIo: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin + 'static> SftpIo for T {}
+type SftpStream = Box<dyn SftpIo>;
 
 impl SftpFs {
     /// The settings of every [`SftpFs`] session.
@@ -280,7 +297,65 @@ impl SftpFs {
         channel: russh::Channel<russh::client::Msg>,
     ) -> FsResult<Self> {
         Self::request_sftp(&connection, &channel).await?;
-        Self::from_stream(connection, channel.into_stream()).await
+        Self::from_stream(
+            connection,
+            Box::new(channel.into_stream()),
+            SftpSource::Subsystem,
+        )
+        .await
+    }
+
+    /// An SFTP session as the user `sudo` runs `sftp-server` as, over
+    /// `server`. Every stream it needs is one of `server`'s.
+    pub(crate) async fn start_elevated(
+        connection: Arc<Connection>,
+        server: SftpMux,
+    ) -> FsResult<Self> {
+        let server = Arc::new(server);
+        let stream = server.open_stream()?;
+        Self::from_stream(connection, Box::new(stream), SftpSource::Elevated(server)).await
+    }
+
+    /// Whether this session runs as the user `sudo` runs it as.
+    pub fn is_elevated(&self) -> bool {
+        matches!(self.source, SftpSource::Elevated(_))
+    }
+
+    /// A new SFTP stream from this session's source.
+    async fn open_stream(&self) -> FsResult<SftpStream> {
+        match &self.source {
+            SftpSource::Elevated(server) => Ok(Box::new(server.open_stream()?)),
+            SftpSource::Subsystem => {
+                let channel = self
+                    .connection
+                    .open_session_channel()
+                    .await
+                    .map_err(|e| self.connection.sftp_channel_error(e))?;
+                Self::request_sftp(&self.connection, &channel).await?;
+                Ok(Box::new(channel.into_stream()))
+            }
+        }
+    }
+
+    /// Runs a scan on a stream of its own from this session's source.
+    async fn scan_here<T, F>(
+        &self,
+        cancelled: oneshot::Receiver<()>,
+        run: impl FnOnce(SftpStream) -> F,
+    ) -> FsResult<Option<T>>
+    where
+        F: Future<Output = FsResult<T>>,
+    {
+        match &self.source {
+            SftpSource::Subsystem => {
+                Self::scan(&self.connection, cancelled, |stream| run(Box::new(stream))).await
+            }
+            SftpSource::Elevated(server) => {
+                let stream = server.open_stream()?;
+                // Dropping the stream on cancellation drops its replies.
+                cancellable_scan(cancelled, run(Box::new(stream))).await
+            }
+        }
     }
 
     async fn request_sftp(
@@ -295,7 +370,8 @@ impl SftpFs {
 
     async fn from_stream(
         connection: Arc<Connection>,
-        stream: russh::ChannelStream<russh::client::Msg>,
+        stream: SftpStream,
+        source: SftpSource,
     ) -> FsResult<Self> {
         let session = SftpSession::new_with_config(stream, Self::session_config())
             .await
@@ -306,6 +382,7 @@ impl SftpFs {
             rename_session: OnceCell::new(),
             handle_limit: OnceCell::new(),
             packed: OnceCell::new(),
+            source,
             connection,
         })
     }
@@ -345,13 +422,7 @@ impl SftpFs {
     }
 
     async fn raw_session(&self) -> FsResult<RawSftpSession> {
-        let channel = self
-            .connection
-            .open_session_channel()
-            .await
-            .map_err(|e| self.connection.sftp_channel_error(e))?;
-        Self::request_sftp(&self.connection, &channel).await?;
-        let session = RawSftpSession::new(channel.into_stream());
+        let session = RawSftpSession::new(self.open_stream().await?);
         session.set_timeout(REQUEST_TIMEOUT_SECS);
         Ok(session)
     }
@@ -435,7 +506,16 @@ impl Drop for SftpFs {
 
 impl RemoteFs for SftpFs {
     fn capabilities(&self) -> FsCapabilities {
-        FsCapabilities::ALL
+        if self.is_elevated() {
+            // Commands run as the login user, so nothing that runs one.
+            FsCapabilities {
+                archive: false,
+                packed: false,
+                ..FsCapabilities::ALL
+            }
+        } else {
+            FsCapabilities::ALL
+        }
     }
 
     fn transfer_namespace(&self) -> Option<&str> {
@@ -518,14 +598,11 @@ impl RemoteFs for SftpFs {
         path: &'a str,
         cancelled: oneshot::Receiver<()>,
     ) -> BoxFuture<'a, FsResult<Option<u64>>> {
-        Box::pin(Self::scan(
-            &self.connection,
-            cancelled,
-            move |stream| async move {
-                let scan = Self::from_stream(Arc::clone(&self.connection), stream).await?;
-                sum_folder(&scan, path).await
-            },
-        ))
+        Box::pin(self.scan_here(cancelled, move |stream| async move {
+            let source = self.source.clone();
+            let scan = Self::from_stream(Arc::clone(&self.connection), stream, source).await?;
+            sum_folder(&scan, path).await
+        }))
     }
 
     fn search_names<'a>(
@@ -535,14 +612,10 @@ impl RemoteFs for SftpFs {
         mode: NameSearchMode,
         cancelled: oneshot::Receiver<()>,
     ) -> BoxFuture<'a, FsResult<Option<NameSearchResult>>> {
-        Box::pin(Self::scan(
-            &self.connection,
-            cancelled,
-            move |stream| async move {
-                let scan = raw_session(&self.connection, path, stream).await?;
-                search_names(&scan, path, query, mode).await
-            },
-        ))
+        Box::pin(self.scan_here(cancelled, move |stream| async move {
+            let scan = raw_session(&self.connection, path, stream).await?;
+            search_names(&scan, path, query, mode).await
+        }))
     }
 
     fn stat<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<FileStat>> {
@@ -709,6 +782,9 @@ impl RemoteFs for SftpFs {
         names: &'a [String],
         archive: &'a str,
     ) -> BoxFuture<'a, FsResult<()>> {
+        if self.is_elevated() {
+            return Box::pin(async { Err(FsError::ArchiveUnavailable) });
+        }
         Box::pin(super::archive::compress(
             &self.connection,
             directory,
@@ -722,6 +798,9 @@ impl RemoteFs for SftpFs {
         directory: &'a str,
         archive: &'a str,
     ) -> BoxFuture<'a, FsResult<()>> {
+        if self.is_elevated() {
+            return Box::pin(async { Err(FsError::ArchiveUnavailable) });
+        }
         Box::pin(super::archive::extract(
             &self.connection,
             directory,
@@ -730,6 +809,9 @@ impl RemoteFs for SftpFs {
     }
 
     fn packed_available(&self) -> BoxFuture<'_, bool> {
+        if self.is_elevated() {
+            return Box::pin(async { false });
+        }
         Box::pin(async move {
             *self
                 .packed
@@ -743,6 +825,9 @@ impl RemoteFs for SftpFs {
         root: &'a str,
         members: &'a [String],
     ) -> BoxFuture<'a, FsResult<PackedRead>> {
+        if self.is_elevated() {
+            return Box::pin(async { Err(FsError::ArchiveUnavailable) });
+        }
         Box::pin(super::packed::read(&self.connection, root, members))
     }
 
@@ -752,6 +837,9 @@ impl RemoteFs for SftpFs {
         roots: &'a [String],
         keep: PackedKeep,
     ) -> BoxFuture<'a, FsResult<PackedWrite>> {
+        if self.is_elevated() {
+            return Box::pin(async { Err(FsError::ArchiveUnavailable) });
+        }
         Box::pin(super::packed::write(&self.connection, base, roots, keep))
     }
 
@@ -973,7 +1061,7 @@ async fn read_directory_batch(
 async fn raw_session(
     connection: &Connection,
     path: &str,
-    stream: russh::ChannelStream<russh::client::Msg>,
+    stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
 ) -> FsResult<RawSftpSession> {
     let session = RawSftpSession::new(stream);
     session.set_timeout(REQUEST_TIMEOUT_SECS);
