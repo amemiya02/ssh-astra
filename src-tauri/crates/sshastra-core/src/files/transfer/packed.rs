@@ -2,9 +2,10 @@
 //! stream between the local disk and the Host instead of one round trip or
 //! more per file. Only files and folders new at the destination go into the
 //! archive. Files the same as their source are skipped and conflicts all
-//! asked about before anything is unpacked, and files to overwrite then
-//! copy one by one as usual. Files get their source's time and permissions
-//! exactly when a file-by-file copy would give them.
+//! asked about before anything is unpacked, and files to overwrite or keep
+//! beside the existing one then copy one by one as usual. Files get their
+//! source's time and permissions exactly when a file-by-file copy would give
+//! them.
 //!
 //! A download unpacks each entry here, after checking it: a regular file
 //! that was asked for, at its declared size, at a path inside the
@@ -24,8 +25,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 use super::{
-    interruptible, name, parent, Control, Inner, Item, Job, Stop, TransferDirection, TransferId,
-    CHUNK,
+    interruptible, name, parent, Control, Inner, Item, Job, Resolution, Stop, TransferDirection,
+    TransferId, CHUNK,
 };
 use crate::files::staged_write::Side;
 use crate::files::tar::{self, EntryKind};
@@ -52,8 +53,8 @@ enum Found {
 impl Inner {
     /// Moves what it can of a folder transfer as one archive. `None`: copy
     /// every item file by file (files already done are skipped). `Some`: the
-    /// items still to copy file by file, the files to overwrite and the
-    /// folders above them.
+    /// items still to copy file by file, the files to overwrite or keep
+    /// beside the existing one and the folders above them.
     pub(super) async fn pack(
         &self,
         id: TransferId,
@@ -136,21 +137,28 @@ impl Inner {
             if found[&item.rel] != Found::File {
                 continue;
             }
-            let overwrite = match existing.get(&item.rel) {
-                Some(destination) if self.skips(stat, destination) => false,
-                _ => {
-                    let path = target.at(&item.rel).display();
-                    interruptible(control, true, self.overwrite(id, path)).await?
+            let destination = target.at(&item.rel);
+            let resolution = match existing.get(&item.rel) {
+                Some(there) if self.skips(stat, there) => Resolution::Skip,
+                listed => {
+                    let there = match listed {
+                        Some(there) => there.clone(),
+                        // Listed without a size: the question shows the file's.
+                        None => interruptible(control, true, destination.stat()).await?,
+                    };
+                    let path = destination.display();
+                    let settled = self.settle_conflict(id, path, stat, &there);
+                    interruptible(control, true, settled).await?
                 }
             };
-            if overwrite {
+            if resolution != Resolution::Skip {
                 kept.push(item.rel.as_str());
                 self.lock()
                     .entries
                     .get_mut(&id)
                     .expect("a running transfer is listed")
                     .answers
-                    .insert(item.rel.clone(), true);
+                    .insert(item.rel.clone(), resolution);
             } else {
                 self.set_file_offset(id, &item.rel, 0);
                 self.progress(id, &item.rel, stat.size);

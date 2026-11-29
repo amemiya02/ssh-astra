@@ -74,8 +74,14 @@ impl TransfersState {
         self.watcher.unsubscribe(label);
     }
 
-    fn enqueue(&self, app: &AppHandle, start: impl FnOnce() -> Vec<TransferId>) -> Vec<TransferId> {
-        let (ids, summary) = self.batches.track(start);
+    /// Queues one batch: what `start` enqueues on the queue handle it gets.
+    fn enqueue(
+        &self,
+        app: &AppHandle,
+        start: impl FnOnce(&TransferQueue) -> Vec<TransferId>,
+    ) -> Vec<TransferId> {
+        let batch = self.queue.batch();
+        let (ids, summary) = self.batches.track(|| start(&batch));
         if let Some(summary) = summary {
             notify_batch(app, summary);
         }
@@ -94,6 +100,8 @@ impl TransfersState {
         self.queue.set_pack_folders(settings.pack_folders);
         self.queue.set_keep_metadata(settings.keep_metadata);
         self.queue.set_skip_identical(settings.skip_identical);
+        self.queue
+            .set_conflict_default(settings.conflict_answer.action());
     }
 }
 
@@ -153,14 +161,10 @@ pub async fn transfers_upload(
 ) -> Result<Vec<TransferId>, ()> {
     let open = live_sftp(app.clone(), host.id.clone());
     let target = RemoteTransfer { host, open };
-    Ok(transfers.enqueue(&app, || {
+    Ok(transfers.enqueue(&app, |batch| {
         paths
             .into_iter()
-            .map(|path| {
-                transfers
-                    .queue
-                    .upload_to(target.clone(), path, remote_dir.clone())
-            })
+            .map(|path| batch.upload_to(target.clone(), path, remote_dir.clone()))
             .collect()
     }))
 }
@@ -177,14 +181,10 @@ pub async fn transfers_download(
 ) -> Result<Vec<TransferId>, ()> {
     let open = live_sftp(app.clone(), host.id.clone());
     let source = RemoteTransfer { host, open };
-    Ok(transfers.enqueue(&app, || {
+    Ok(transfers.enqueue(&app, |batch| {
         paths
             .into_iter()
-            .map(|path| {
-                transfers
-                    .queue
-                    .download_from(source.clone(), path, local_dir.clone())
-            })
+            .map(|path| batch.download_from(source.clone(), path, local_dir.clone()))
             .collect()
     }))
 }
@@ -207,17 +207,10 @@ pub async fn transfers_copy_remote(
         open: live_sftp(app.clone(), target.id.clone()),
         host: target,
     };
-    Ok(transfers.enqueue(&app, || {
+    Ok(transfers.enqueue(&app, |batch| {
         paths
             .into_iter()
-            .map(|path| {
-                transfers.queue.copy_remote(
-                    source.clone(),
-                    path,
-                    target.clone(),
-                    remote_dir.clone(),
-                )
-            })
+            .map(|path| batch.copy_remote(source.clone(), path, target.clone(), remote_dir.clone()))
             .collect()
     }))
 }

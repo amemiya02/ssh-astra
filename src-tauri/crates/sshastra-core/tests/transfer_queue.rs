@@ -11,10 +11,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use sshastra_core::files::{
-    ConflictAnswer, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities, FsError,
-    FsResult, KeptMetadata, LocalFs, OpenRemote, PackedKeep, PackedPublished, PackedWrite,
-    RemoteFs, RemoteTransfer, StagedRemoteWrite, Transfer, TransferDirection, TransferHost,
-    TransferQueue, TransferState, STALL_AFTER,
+    ConflictAction, ConflictAnswer, ConflictDefault, ConflictSide, FileEntry, FileKind, FileReader,
+    FileStat, FileWriter, FsCapabilities, FsError, FsResult, KeptMetadata, LocalFs, OpenRemote,
+    PackedKeep, PackedPublished, PackedWrite, RemoteFs, RemoteTransfer, StagedRemoteWrite,
+    Transfer, TransferDirection, TransferHost, TransferQueue, TransferSettings, TransferState,
+    STALL_AFTER,
 };
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::BoxFuture;
@@ -1450,7 +1451,7 @@ fn conflicting_upload() -> Harness {
 
 fn conflict_path(t: &Transfer) -> Option<String> {
     match &t.state {
-        TransferState::Conflict { path } => Some(path.clone()),
+        TransferState::Conflict { path, .. } => Some(path.clone()),
         _ => None,
     }
 }
@@ -1537,13 +1538,136 @@ async fn overwrite_all_answers_every_later_conflict() {
 }
 
 #[tokio::test]
-async fn skip_all_answers_every_later_conflict_including_other_transfers() {
+async fn a_conflict_shows_the_size_and_time_of_both_files() {
+    let h = Harness::new();
+    h.local.file("/a", "newer");
+    h.local.touch("/a", 1_700_000_000);
+    h.remote.file("/a", "old");
+    h.remote.touch("/a", 1_600_000_000);
+
+    let id = h.upload("/a", "/");
+    next_conflict(&h, id).await;
+
+    assert_eq!(
+        h.transfer(id).state,
+        TransferState::Conflict {
+            path: "/a".into(),
+            source: ConflictSide {
+                size: 5,
+                modified: Some(1_700_000_000)
+            },
+            destination: ConflictSide {
+                size: 3,
+                modified: Some(1_600_000_000)
+            },
+        }
+    );
+    h.queue.answer(id, ConflictAnswer::Skip);
+    h.until_state(id, TransferState::Done).await;
+}
+
+#[tokio::test]
+async fn keep_both_copies_the_file_beside_the_existing_one_under_a_free_name() {
+    let h = conflicting_upload();
+    h.remote.file("/up/a (1)", "older");
+    h.remote.file("/up/b.tar.gz", "old");
+    h.local.file("/up/b.tar.gz", "new");
+    let id = h.upload("/up", "/");
+
+    assert_eq!(next_conflict(&h, id).await, "/up/a");
+    h.queue.answer(id, ConflictAnswer::KeepBoth);
+    assert_eq!(next_conflict(&h, id).await, "/up/b");
+    h.queue.answer(id, ConflictAnswer::Skip);
+    assert_eq!(next_conflict(&h, id).await, "/up/b.tar.gz");
+    h.queue.answer(id, ConflictAnswer::KeepBoth);
+    assert_eq!(next_conflict(&h, id).await, "/up/c");
+    h.queue.answer(id, ConflictAnswer::Overwrite);
+    h.until_state(id, TransferState::Done).await;
+
+    assert_eq!(h.remote.read("/up/a").unwrap(), b"old");
+    assert_eq!(h.remote.read("/up/a (1)").unwrap(), b"older");
+    assert_eq!(h.remote.read("/up/a (2)").unwrap(), b"new");
+    assert_eq!(h.remote.read("/up/b").unwrap(), b"old");
+    assert_eq!(h.remote.read("/up/b.tar.gz").unwrap(), b"old");
+    assert_eq!(h.remote.read("/up/b.tar (1).gz").unwrap(), b"new");
+    assert_eq!(h.remote.read("/up/c").unwrap(), b"new");
+    assert_eq!(h.remote.tree("/up").len(), 7);
+    let t = h.transfer(id);
+    assert_eq!((t.files_done, t.files_total), (4, 4));
+}
+
+#[tokio::test]
+async fn keep_both_downloads_beside_the_existing_local_file() {
+    let h = Harness::new();
+    h.remote.file("/notes.txt", "remote");
+    h.local.dir("/down");
+    h.local.file("/down/notes.txt", "local");
+    let id = h.download("/notes.txt", "/down");
+
+    next_conflict(&h, id).await;
+    h.queue.answer(id, ConflictAnswer::KeepBoth);
+    h.until_state(id, TransferState::Done).await;
+
+    assert_eq!(h.local.read("/down/notes.txt").unwrap(), b"local");
+    assert_eq!(h.local.read("/down/notes (1).txt").unwrap(), b"remote");
+}
+
+#[tokio::test]
+async fn overwrite_if_newer_replaces_only_files_older_than_their_source() {
+    let h = conflicting_upload();
+    // Older at the destination: replaced.
+    h.local.touch("/up/a", 1_700_000_000);
+    h.remote.touch("/up/a", 1_600_000_000);
+    // Newer at the destination: kept.
+    h.local.touch("/up/b", 1_600_000_000);
+    h.remote.touch("/up/b", 1_700_000_000);
+    // A time unknown: kept, as it cannot be shown to be older.
+    h.local.touch("/up/c", 1_700_000_000);
+    let id = h.upload("/up", "/");
+
+    assert_eq!(next_conflict(&h, id).await, "/up/a");
+    h.queue.answer(id, ConflictAnswer::OverwriteIfNewer);
+    assert_eq!(next_conflict(&h, id).await, "/up/b");
+    h.queue.answer(id, ConflictAnswer::OverwriteIfNewerAll);
+    h.until_state(id, TransferState::Done).await;
+
+    assert_eq!(h.remote.read("/up/a").unwrap(), b"new");
+    assert_eq!(h.remote.read("/up/b").unwrap(), b"old");
+    assert_eq!(h.remote.read("/up/c").unwrap(), b"old");
+    let t = h.transfer(id);
+    assert_eq!((t.files_done, t.bytes_done), (3, 9));
+}
+
+#[tokio::test]
+async fn keep_both_all_answers_every_later_conflict_of_the_transfer() {
+    let h = conflicting_upload();
+    let id = h.upload("/up", "/");
+
+    next_conflict(&h, id).await;
+    h.queue.answer(id, ConflictAnswer::KeepBothAll);
+    h.until_state(id, TransferState::Done).await;
+
+    for name in ["a", "b", "c"] {
+        assert_eq!(h.remote.read(&format!("/up/{name}")).unwrap(), b"old");
+        assert_eq!(h.remote.read(&format!("/up/{name} (1)")).unwrap(), b"new");
+    }
+    let asked = h
+        .events_for(id)
+        .iter()
+        .filter_map(conflict_path)
+        .collect::<HashSet<_>>();
+    assert_eq!(asked, HashSet::from(["/up/a".to_owned()]));
+}
+
+#[tokio::test]
+async fn skip_all_answers_every_later_conflict_of_the_same_batch() {
     let h = conflicting_upload();
     h.local.file("/d", "new");
     h.remote.file("/d", "old");
     h.queue.set_concurrency(1);
-    let first = h.upload("/up", "/");
-    let second = h.upload("/d", "/");
+    let batch = h.queue.batch();
+    let first = batch.upload(h.opener(), PathBuf::from("/up"), "/".into());
+    let second = batch.upload(h.opener(), PathBuf::from("/d"), "/".into());
 
     next_conflict(&h, first).await;
     h.queue.answer(first, ConflictAnswer::SkipAll);
@@ -1560,16 +1684,100 @@ async fn skip_all_answers_every_later_conflict_including_other_transfers() {
 }
 
 #[tokio::test]
-async fn an_answer_to_all_lasts_only_until_the_queue_is_idle() {
+async fn an_answer_to_all_does_not_reach_another_batch() {
     let h = conflicting_upload();
-    let id = h.upload("/up", "/");
+    h.local.file("/d", "new");
+    h.remote.file("/d", "old");
+    h.queue.set_concurrency(1);
+    let first = h.upload("/up", "/");
+    let second = h.upload("/d", "/");
+
+    next_conflict(&h, first).await;
+    h.queue.answer(first, ConflictAnswer::OverwriteAll);
+
+    assert_eq!(next_conflict(&h, second).await, "/d");
+    h.queue.answer(second, ConflictAnswer::Skip);
+    h.until_settled().await;
+    for name in ["a", "b", "c"] {
+        assert_eq!(h.remote.read(&format!("/up/{name}")).unwrap(), b"new");
+    }
+    assert_eq!(h.remote.read("/d").unwrap(), b"old");
+}
+
+#[tokio::test]
+async fn an_answer_to_all_ends_with_its_batch() {
+    let h = conflicting_upload();
+    let batch = h.queue.batch();
+    let id = batch.upload(h.opener(), PathBuf::from("/up"), "/".into());
     next_conflict(&h, id).await;
     h.queue.answer(id, ConflictAnswer::SkipAll);
     h.until_settled().await;
 
-    let again = h.upload("/up", "/");
+    let again = batch.upload(h.opener(), PathBuf::from("/up"), "/".into());
 
     assert_eq!(next_conflict(&h, again).await, "/up/a");
+}
+
+#[tokio::test]
+async fn a_default_answer_settles_every_conflict_without_asking() {
+    for (default, a, a1) in [
+        (ConflictAction::Overwrite, "new", None),
+        (ConflictAction::Skip, "old", None),
+        (ConflictAction::KeepBoth, "old", Some("new")),
+        (ConflictAction::OverwriteIfNewer, "new", None),
+    ] {
+        let h = conflicting_upload();
+        h.local.touch("/up/a", 1_700_000_000);
+        h.remote.touch("/up/a", 1_600_000_000);
+        h.queue.set_conflict_default(Some(default));
+        let id = h.upload("/up", "/");
+        h.until_state(id, TransferState::Done).await;
+
+        assert_eq!(h.remote.read("/up/a").unwrap(), a.as_bytes(), "{default:?}");
+        assert_eq!(
+            h.remote.read("/up/a (1)"),
+            a1.map(|data| data.as_bytes().to_vec()),
+            "{default:?}"
+        );
+        assert!(
+            h.events_for(id).iter().all(|t| conflict_path(t).is_none()),
+            "{default:?}"
+        );
+    }
+}
+
+#[test]
+fn the_default_answer_is_to_ask_and_an_unknown_one_reads_as_asking() {
+    let read = |json: &str| {
+        serde_json::from_str::<TransferSettings>(json)
+            .unwrap()
+            .conflict_answer
+    };
+    assert_eq!(read("{}"), ConflictDefault::Ask);
+    assert_eq!(
+        read(r#"{"conflictAnswer":"keepBoth"}"#),
+        ConflictDefault::KeepBoth
+    );
+    assert_eq!(
+        read(r#"{"conflictAnswer":"keepBoth"}"#).action(),
+        Some(ConflictAction::KeepBoth)
+    );
+    for unknown in [r#""rename""#, "3", "null"] {
+        let json = format!(r#"{{"conflictAnswer":{unknown},"concurrency":5}}"#);
+        let settings: TransferSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(settings.conflict_answer, ConflictDefault::Ask, "{unknown}");
+        assert_eq!(settings.concurrency, 5, "{unknown}");
+    }
+    assert_eq!(ConflictDefault::Ask.action(), None);
+}
+
+#[tokio::test]
+async fn with_no_default_answer_a_conflict_is_asked_again() {
+    let h = conflicting_upload();
+    h.queue.set_conflict_default(Some(ConflictAction::Skip));
+    h.queue.set_conflict_default(None);
+    let id = h.upload("/up", "/");
+    assert_eq!(next_conflict(&h, id).await, "/up/a");
 }
 
 #[tokio::test]
@@ -2784,10 +2992,12 @@ async fn waiting_for_an_answer_or_for_another_transfers_question_is_not_a_stall(
     h.remote.dir("/other");
     h.local.file("/other/x", "new");
     h.remote.file("/other/x", "old");
+    // One batch, so the answer to all reaches the second too.
+    let batch = h.queue.batch();
 
-    let first = h.upload("/up", "/");
+    let first = batch.upload(h.opener(), PathBuf::from("/up"), "/".into());
     next_conflict(&h, first).await;
-    let second = h.upload("/other", "/");
+    let second = batch.upload(h.opener(), PathBuf::from("/other"), "/".into());
     tokio::time::sleep(3 * STALL_AFTER).await;
     assert!(matches!(
         h.transfer(first).state,

@@ -21,7 +21,8 @@ use tokio::sync::{oneshot, watch};
 
 use super::staged_write::{OpenedWrite, Partial, Side, StageLease, StageSlots, StagedWrite};
 use super::{
-    compare, join, Comparison, FileEntry, FileKind, FileStat, FsError, FsResult, LocalFs, RemoteFs,
+    compare, join, numbered_name, Comparison, FileEntry, FileKind, FileStat, FsError, FsResult,
+    LocalFs, RemoteFs,
 };
 use crate::{
     hosts::HostId,
@@ -37,6 +38,9 @@ pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// [`TransferState::Stalled`]. Waiting for an answer, for another
 /// transfer's question or for the Host to unpack an archive does not count.
 pub const STALL_AFTER: Duration = Duration::from_secs(30);
+
+/// How many numbered names a kept-both copy tries before giving up.
+const MAX_NUMBERED_NAMES: u32 = 1000;
 
 /// Bytes read and written per step of a copy.
 const CHUNK: usize = 256 * 1024;
@@ -66,6 +70,9 @@ pub struct TransferSettings {
     /// Skip a file whose destination has the same size and modification
     /// time ([`compare`](super::compare)) instead of asking about it.
     pub skip_identical: bool,
+    /// What to do with a file that already exists at the destination
+    /// without asking.
+    pub conflict_answer: ConflictDefault,
 }
 
 impl Default for TransferSettings {
@@ -76,6 +83,7 @@ impl Default for TransferSettings {
             pack_folders: true,
             keep_metadata: true,
             skip_identical: true,
+            conflict_answer: ConflictDefault::Ask,
         }
     }
 }
@@ -119,9 +127,12 @@ pub enum TransferState {
     /// Stopped at a resumable point and waiting for the user to continue it.
     Paused,
     /// Waiting until [`TransferQueue::answer`] says what to do with `path`,
-    /// which already exists at the destination.
+    /// which already exists at the destination: the file to copy is
+    /// `source`, the one there `destination`.
     Conflict {
         path: String,
+        source: ConflictSide,
+        destination: ConflictSide,
     },
     Done,
     Failed {
@@ -188,15 +199,131 @@ pub struct Transfer {
     pub files_total: u64,
 }
 
-/// What to do with a file that already exists at the destination. The
-/// `All` answers hold for every later conflict until the queue is idle.
+/// One file of a conflict as the question shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictSide {
+    pub size: u64,
+    /// Seconds since the Unix epoch, when known.
+    pub modified: Option<u64>,
+}
+
+impl From<&FileStat> for ConflictSide {
+    fn from(stat: &FileStat) -> Self {
+        Self {
+            size: stat.size,
+            modified: stat.modified,
+        }
+    }
+}
+
+/// What to do with a file that already exists at the destination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictAction {
+    Overwrite,
+    Skip,
+    /// Copy the file beside the existing one, under the first free name
+    /// `name (1).ext`, `name (2).ext`, ...
+    KeepBoth,
+    /// Overwrite only a file whose modification time is older than its
+    /// source's; skip it otherwise, also when either time is unknown.
+    OverwriteIfNewer,
+}
+
+/// The answer to a conflict question: an action for this file, or (the
+/// `All` answers) for every later conflict of the same batch
+/// ([`TransferQueue::batch`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ConflictAnswer {
     Overwrite,
     Skip,
+    KeepBoth,
+    OverwriteIfNewer,
     OverwriteAll,
     SkipAll,
+    KeepBothAll,
+    OverwriteIfNewerAll,
+}
+
+impl ConflictAnswer {
+    pub fn action(self) -> ConflictAction {
+        match self {
+            Self::Overwrite | Self::OverwriteAll => ConflictAction::Overwrite,
+            Self::Skip | Self::SkipAll => ConflictAction::Skip,
+            Self::KeepBoth | Self::KeepBothAll => ConflictAction::KeepBoth,
+            Self::OverwriteIfNewer | Self::OverwriteIfNewerAll => ConflictAction::OverwriteIfNewer,
+        }
+    }
+
+    /// Whether it answers every later conflict of the batch too.
+    pub fn for_all(self) -> bool {
+        matches!(
+            self,
+            Self::OverwriteAll | Self::SkipAll | Self::KeepBothAll | Self::OverwriteIfNewerAll
+        )
+    }
+}
+
+/// [`TransferSettings::conflict_answer`]: ask (the default), or settle every
+/// conflict with one action. A value it does not know reads as `Ask`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictDefault {
+    #[default]
+    Ask,
+    Overwrite,
+    Skip,
+    KeepBoth,
+    OverwriteIfNewer,
+}
+
+impl ConflictDefault {
+    /// The action that settles conflicts without asking, if any.
+    pub fn action(self) -> Option<ConflictAction> {
+        match self {
+            Self::Ask => None,
+            Self::Overwrite => Some(ConflictAction::Overwrite),
+            Self::Skip => Some(ConflictAction::Skip),
+            Self::KeepBoth => Some(ConflictAction::KeepBoth),
+            Self::OverwriteIfNewer => Some(ConflictAction::OverwriteIfNewer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ConflictDefault {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("overwrite") => Self::Overwrite,
+            Some("skip") => Self::Skip,
+            Some("keepBoth") => Self::KeepBoth,
+            Some("overwriteIfNewer") => Self::OverwriteIfNewer,
+            _ => Self::Ask,
+        })
+    }
+}
+
+/// What a conflict comes to for one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resolution {
+    Overwrite,
+    Skip,
+    KeepBoth,
+}
+
+/// What `action` does with `destination`, which `source` would replace.
+fn resolve(action: ConflictAction, source: &FileStat, destination: &FileStat) -> Resolution {
+    match action {
+        ConflictAction::Overwrite => Resolution::Overwrite,
+        ConflictAction::Skip => Resolution::Skip,
+        ConflictAction::KeepBoth => Resolution::KeepBoth,
+        ConflictAction::OverwriteIfNewer => match (source.modified, destination.modified) {
+            (Some(source), Some(destination)) if source > destination => Resolution::Overwrite,
+            _ => Resolution::Skip,
+        },
+    }
 }
 
 type Listener = dyn Fn(&Transfer) + Send + Sync;
@@ -208,6 +335,9 @@ type Listener = dyn Fn(&Transfer) + Send + Sync;
 #[derive(Clone)]
 pub struct TransferQueue {
     inner: Arc<Inner>,
+    /// The batch this handle's enqueues join ([`Self::batch`]); `None`: each
+    /// enqueue is a batch of its own.
+    batch: Option<u64>,
 }
 
 struct Inner {
@@ -228,8 +358,13 @@ struct State {
     pending: VecDeque<TransferId>,
     entries: BTreeMap<TransferId, Entry>,
     connections: HashMap<HostId, ConnectionAvailability>,
-    /// An `OverwriteAll` (`true`) or `SkipAll` (`false`) answer.
-    answer_all: Option<bool>,
+    /// The last batch handed out.
+    next_batch: u64,
+    /// The action an `All` answer gave each batch, until every transfer of
+    /// that batch is finished.
+    answer_all: HashMap<u64, ConflictAction>,
+    /// [`TransferSettings::conflict_answer`].
+    conflict_default: Option<ConflictAction>,
     events: VecDeque<Transfer>,
     publishing: bool,
     /// Counts attempts started, so a folder listing can tell whether another
@@ -246,6 +381,8 @@ struct State {
 struct Entry {
     info: Transfer,
     job: Job,
+    /// The batch it was queued in ([`TransferQueue::batch`]).
+    batch: u64,
     /// Files (relative paths) finished in earlier attempts; a retry skips them.
     done: HashSet<String>,
     completed_bytes: u64,
@@ -257,9 +394,9 @@ struct Entry {
     last_progress: Option<Instant>,
     auto_retry: AutoRetry,
     completion: Option<oneshot::Sender<FsResult<()>>>,
-    /// Conflicts this attempt already asked about, by relative path:
-    /// whether to overwrite.
-    answers: HashMap<String, bool>,
+    /// Conflicts this attempt already settled, by relative path: overwrite
+    /// or keep both.
+    answers: HashMap<String, Resolution>,
     /// An attempt tried to move this transfer as one archive; later
     /// attempts copy file by file.
     packed_tried: bool,
@@ -374,6 +511,17 @@ impl State {
         }
     }
 
+    /// Forgets `batch`'s answer to all once every transfer of it is finished.
+    fn release_batch(&mut self, batch: u64) {
+        if self
+            .entries
+            .values()
+            .all(|entry| entry.batch != batch || entry.info.state.is_finished())
+        {
+            self.answer_all.remove(&batch);
+        }
+    }
+
     fn requeue(&mut self, id: TransferId) {
         let entry = self.entries.get_mut(&id).expect("a transfer is listed");
         entry.info.state = TransferState::Queued;
@@ -400,7 +548,9 @@ impl TransferQueue {
                     pending: VecDeque::new(),
                     entries: BTreeMap::new(),
                     connections: HashMap::new(),
-                    answer_all: None,
+                    next_batch: 0,
+                    answer_all: HashMap::new(),
+                    conflict_default: TransferSettings::default().conflict_answer.action(),
                     events: VecDeque::new(),
                     publishing: false,
                     starts: 0,
@@ -412,7 +562,25 @@ impl TransferQueue {
                 stages: StageSlots::default(),
                 runtime: Mutex::new(None),
             }),
+            batch: None,
         }
+    }
+
+    /// A handle to this queue whose enqueues all join one new batch: the
+    /// files and folders of one drop or pick. An `All` answer to a conflict
+    /// holds for the rest of its batch only.
+    pub fn batch(&self) -> Self {
+        let mut st = self.inner.lock();
+        st.next_batch += 1;
+        Self {
+            inner: Arc::clone(&self.inner),
+            batch: Some(st.next_batch),
+        }
+    }
+
+    /// Settles every conflict with `action` instead of asking; `None` asks.
+    pub fn set_conflict_default(&self, action: Option<ConflictAction>) {
+        self.inner.lock().conflict_default = action;
     }
 
     /// How many transfers may run at once (at least 1). Raising it starts
@@ -610,8 +778,10 @@ impl TransferQueue {
                 }
                 let snapshot = entry.info.clone();
                 let partials = std::mem::take(&mut entry.partials);
+                let batch = entry.batch;
                 st.pending.retain(|p| *p != id);
                 st.events.push_back(snapshot);
+                st.release_batch(batch);
                 drop(st);
                 self.inner.schedule_cleanup(partials);
                 self.inner.publish();
@@ -732,10 +902,9 @@ impl TransferQueue {
             entry.info.state = TransferState::Running;
             entry.touch();
             let snapshot = entry.info.clone();
-            match answer {
-                ConflictAnswer::OverwriteAll => st.answer_all = Some(true),
-                ConflictAnswer::SkipAll => st.answer_all = Some(false),
-                ConflictAnswer::Overwrite | ConflictAnswer::Skip => {}
+            if answer.for_all() {
+                let batch = entry.batch;
+                st.answer_all.insert(batch, answer.action());
             }
             st.events.push_back(snapshot);
         }
@@ -792,6 +961,10 @@ impl TransferQueue {
         let mut st = self.inner.lock();
         st.next_id += 1;
         let id = TransferId(st.next_id);
+        let batch = self.batch.unwrap_or_else(|| {
+            st.next_batch += 1;
+            st.next_batch
+        });
         let info = Transfer {
             id,
             direction: job.direction,
@@ -818,6 +991,7 @@ impl TransferQueue {
                     AutoRetry::Available
                 },
                 job,
+                batch,
                 done: HashSet::new(),
                 completed_bytes: 0,
                 active: HashMap::new(),
@@ -1056,9 +1230,6 @@ impl Inner {
         let (result, late_cleanup) = {
             let mut st = self.lock();
             st.running -= 1;
-            if st.running == 0 && st.pending.is_empty() {
-                st.answer_all = None;
-            }
             let State {
                 entries,
                 connections,
@@ -1111,9 +1282,11 @@ impl Inner {
                 }
             }
             let snapshot = entry.info.clone();
+            let batch = entry.batch;
             st.events.push_back(snapshot);
             // Authentication may have finished while the attempt was settling.
             st.queue_recovered(id);
+            st.release_batch(batch);
             (result, late_cleanup)
         };
         self.schedule_cleanup(late_cleanup);
@@ -1324,7 +1497,7 @@ impl Inner {
         };
         let listing = listing.filter(|listing| self.lock().starts == listing.epoch);
         let listed = listing.as_ref().and_then(|listing| listing.existing(&file));
-        let (original, copy) = interruptible(control, true, async {
+        let decision = interruptible(control, true, async {
             let existing = match listed {
                 Some(existing) => existing,
                 None => match file.stat().await {
@@ -1338,24 +1511,51 @@ impl Inner {
                 Some(stat) if stat.kind == FileKind::Dir => {
                     Err(FsError::NotADirectory(destination.display()).into())
                 }
-                Some(stat) if self.skips(source_stat, &stat) => Ok((Some(stat), false)),
+                Some(stat) if self.skips(source_stat, &stat) => Ok(Decision::Leave),
                 Some(stat) => {
                     let asked = self
                         .lock()
                         .entries
                         .get_mut(&id)
                         .and_then(|entry| entry.answers.remove(rel));
-                    let overwrite = match asked {
-                        Some(overwrite) => overwrite,
-                        None => self.overwrite(id, destination.display()).await?,
+                    let resolution = match asked {
+                        Some(resolution) => resolution,
+                        None => {
+                            let path = destination.display();
+                            self.settle_conflict(id, path, source_stat, &stat).await?
+                        }
                     };
-                    Ok((Some(stat), overwrite))
+                    Ok(match resolution {
+                        Resolution::Overwrite => Decision::Write(Some(stat)),
+                        Resolution::Skip => Decision::Leave,
+                        Resolution::KeepBoth => {
+                            Decision::Beside(free_name(&file, &destination).await?)
+                        }
+                    })
                 }
-                None => Ok((None, true)),
+                None => Ok(Decision::Write(None)),
             }
         })
         .await?;
-        if copy {
+        let original = match decision {
+            Decision::Write(original) => Some(original),
+            Decision::Leave => None,
+            Decision::Beside((file, destination)) => {
+                // Copied under its new name, as a file of its own.
+                drop(partial);
+                return Box::pin(self.copy_file(
+                    id,
+                    job,
+                    source,
+                    (rel, source_stat),
+                    (file, destination),
+                    None,
+                    control.clone(),
+                ))
+                .await;
+            }
+        };
+        if let Some(original) = original {
             let source = source.at(rel);
             let parked_absent = listing
                 .as_ref()
@@ -1428,28 +1628,42 @@ impl Inner {
         self.lock().skip_identical && compare(source, destination) == Comparison::Same
     }
 
-    /// Whether to overwrite `path`: the standing answer, or the user's.
-    async fn overwrite(&self, id: TransferId, path: String) -> Result<bool, Stop> {
-        if let Some(all) = self.lock().answer_all {
-            return Ok(all);
+    /// What to do with `path`, which `source` would replace: the default
+    /// answer, the batch's answer to all, or the user's.
+    async fn settle_conflict(
+        &self,
+        id: TransferId,
+        path: String,
+        source: &FileStat,
+        destination: &FileStat,
+    ) -> Result<Resolution, Stop> {
+        let standing = || {
+            let st = self.lock();
+            let batch = st.entries.get(&id)?.batch;
+            st.conflict_default
+                .or_else(|| st.answer_all.get(&batch).copied())
+        };
+        if let Some(action) = standing() {
+            return Ok(resolve(action, source, destination));
         }
         // Waiting for this question, or for another transfer's, is no stall.
         let _waiting = self.quiet(id);
         let _turn = self.asking.lock().await;
-        if let Some(all) = self.lock().answer_all {
-            return Ok(all);
+        if let Some(action) = standing() {
+            return Ok(resolve(action, source, destination));
         }
         let (tx, rx) = oneshot::channel();
         self.update(id, |entry| {
             entry.answer = Some(tx);
-            entry.info.state = TransferState::Conflict { path };
+            entry.info.state = TransferState::Conflict {
+                path,
+                source: source.into(),
+                destination: destination.into(),
+            };
         });
         // `TransferQueue::answer` has set the state back to running.
         let answer = rx.await.map_err(|_| Stop::Cancelled)?;
-        Ok(matches!(
-            answer,
-            ConflictAnswer::Overwrite | ConflictAnswer::OverwriteAll
-        ))
+        Ok(resolve(answer.action(), source, destination))
     }
 
     /// Copies `source` through `stage`. `skip_parked` says a listing found no
@@ -1775,6 +1989,32 @@ async fn alongside<T>(
             Some(copied) = copies.next(), if !copies.is_empty() => merge(outcome, copied),
         }
     }
+}
+
+/// What a file's copy does with its destination.
+enum Decision {
+    /// Writes it, replacing the file there now, if any.
+    Write(Option<FileStat>),
+    /// Leaves the file there alone.
+    Leave,
+    /// Writes beside it: the free path to copy to, and how the user sees it.
+    Beside((Side, Side)),
+}
+
+/// The first of `file`'s numbered names ([`numbered_name`]) that nothing
+/// holds, with `destination` (the same path as the user sees it) renamed alike.
+async fn free_name(file: &Side, destination: &Side) -> Result<(Side, Side), Stop> {
+    let base = file.file_name().ok_or(FsError::InvalidName)?.to_owned();
+    for n in 1..MAX_NUMBERED_NAMES {
+        let name = numbered_name(&base, n);
+        let candidate = file.with_name(&name);
+        match candidate.lstat().await {
+            Err(FsError::NotFound(_)) => return Ok((candidate, destination.with_name(&name))),
+            Ok(_) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(FsError::AlreadyExists(destination.display()).into())
 }
 
 fn parent(rel: &str) -> &str {

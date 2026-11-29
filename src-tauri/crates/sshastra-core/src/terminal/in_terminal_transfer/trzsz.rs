@@ -697,7 +697,7 @@ pub(super) fn clean_name(name: &str) -> String {
 /// that is not taken in `folder`.
 async fn free_name(fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<String> {
     for n in 0..1000 {
-        let candidate = numbered(name, n);
+        let candidate = crate::files::numbered_name(name, n);
         match fs.lstat(&folder.join(&candidate)).await {
             Err(FsError::NotFound(_)) => return Ok(candidate),
             Ok(_) => {}
@@ -707,16 +707,6 @@ async fn free_name(fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<Strin
     Err(Failure::Local(TransferFailure::NoFreeName {
         name: name.into(),
     }))
-}
-
-fn numbered(name: &str, n: u32) -> String {
-    if n == 0 {
-        return name.to_owned();
-    }
-    match name.rfind('.').filter(|&dot| dot > 0) {
-        Some(dot) => format!("{} ({n}){}", &name[..dot], &name[dot..]),
-        None => format!("{name} ({n})"),
-    }
 }
 
 async fn stage(fs: &dyn LocalFs, folder: &Path, name: &str) -> Outcome<(PathBuf, FileWriter)> {
@@ -974,14 +964,6 @@ mod tests {
         assert_eq!(clean_name("nul.txt"), "_nul.txt");
         assert_eq!(clean_name("name. "), "name");
         assert_eq!(clean_name(&"é".repeat(150)).len(), 200);
-    }
-
-    #[test]
-    fn taken_names_get_a_number_before_the_extension() {
-        assert_eq!(numbered("a.tar.gz", 0), "a.tar.gz");
-        assert_eq!(numbered("a.tar.gz", 2), "a.tar (2).gz");
-        assert_eq!(numbered(".bashrc", 1), ".bashrc (1)");
-        assert_eq!(numbered("empty", 1), "empty (1)");
     }
 
     struct English;
