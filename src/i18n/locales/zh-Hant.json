@@ -2114,7 +2114,9 @@
       "keyPassphraseIncorrect": "私鑰密碼片語錯誤（{{keyPath}}）。",
       "keyRejected": "伺服器拒絕該私鑰（{{keyPath}}）。",
       "agentKeysRejected": "伺服器拒絕 ssh-agent 中的所有金鑰。",
-      "noSupportedMethod": "沒有可用的驗證方式。伺服器只接受：{{methods}}。"
+      "noSupportedMethod": "沒有可用的驗證方式。伺服器只接受：{{methods}}。",
+      "noCommonAlgorithm": "伺服器與此主機沒有共同的{{algorithm}}演算法。伺服器提供：{{offered}}。",
+      "tooManyAgentKeys": "嘗試登入次數過多，伺服器中斷了連線：ssh-agent 提供了 {{agentKeys}} 把金鑰，伺服器把每一把都算作一次嘗試。為此主機選擇金鑰後，只會提供那一把。"
     },
     "atJumpHost": "跳板主機 {{name}}：",
     "save": {
@@ -2188,6 +2190,18 @@
       "unresponsive": "無回應",
       "unresponsiveBody": "Host 已經 3 秒沒有回應，按鍵會等它恢復後再送達。",
       "disconnect": "中斷連線"
+    },
+    "algorithms": {
+      "kex": "金鑰交換",
+      "hostKey": "主機金鑰",
+      "cipher": "加密",
+      "mac": "MAC",
+      "compression": "壓縮"
+    },
+    "fixes": {
+      "allowLegacyAlgorithms": "為此主機允許舊演算法並重試",
+      "allowLegacyAlgorithmsHint": "較舊的 SSH 演算法提供的保護較弱。此操作只變更這台主機，可在主機編輯器中重新關閉。",
+      "chooseKey": "為此主機選擇金鑰"
     }
   },
   "settings": {

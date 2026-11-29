@@ -27,11 +27,16 @@ use russh::keys::{
 };
 use russh::{AgentAuthError, MethodKind, MethodSet, Signer};
 
+use std::time::Duration;
+
+use tokio::sync::watch;
+
 use super::handshake::Deadline;
 use super::progress::ActiveStep;
 use super::{
     classify_prompt, AuthMethod, ConnectError, KeyboardInteractivePrompt,
     KeyboardInteractiveQuestion, PassphrasePrompt, PasswordPrompt, PromptKind, Prompter,
+    ServerParting,
 };
 use crate::credentials::{CredentialKind, CredentialVault};
 use crate::hosts::{Host, HostAuth, HostId};
@@ -189,13 +194,21 @@ struct AuthAttempt<'a, 'step, H: client::Handler> {
     saved: Saved,
     /// Methods the server still accepts.
     allowed: MethodSet,
+    /// Keys from ssh-agent offered to the server.
+    agent_keys: usize,
 }
 
 pub(super) struct AuthSources<'a> {
     pub(super) agent: &'a Agent,
     pub(super) home_dir: Option<&'a Path>,
     pub(super) vault: &'a Arc<dyn CredentialVault>,
+    /// Set once the server ends the Connection with a disconnect message.
+    pub(super) parting: &'a watch::Receiver<Option<ServerParting>>,
 }
+
+/// More agent keys than this, each a try, can use up a server's tries
+/// (OpenSSH allows six by default, often lowered).
+const MANY_AGENT_KEYS: usize = 2;
 
 pub(super) async fn authenticate<H: client::Handler>(
     handle: &mut Handle<H>,
@@ -209,6 +222,7 @@ pub(super) async fn authenticate<H: client::Handler>(
         agent,
         home_dir,
         vault,
+        parting,
     } = sources;
     progress.method(AuthMethod::None);
     log_auth(&host.id, "none", "attempting");
@@ -231,40 +245,78 @@ pub(super) async fn authenticate<H: client::Handler>(
             deadline,
         },
         allowed,
+        agent_keys: 0,
     };
-
-    let mut failure = None;
-    for method in [
-        Method::Agent,
-        Method::KeyFile,
-        Method::Password,
-        Method::KeyboardInteractive,
-    ] {
-        let (name, step) = match method {
-            Method::Agent => ("agent", attempt.agent(agent, home_dir).await),
-            Method::KeyFile => ("key-file", attempt.key_files(home_dir).await),
-            Method::Password => ("password", attempt.password().await),
-            Method::KeyboardInteractive => {
-                ("keyboard-interactive", attempt.keyboard_interactive().await)
-            }
-        };
-        if let Ok(Step::Failed(error)) | Err(error) = &step {
-            log_auth(&host.id, name, error.log_kind());
+    let result = attempt.run(agent, home_dir).await;
+    let agent_keys = attempt.agent_keys;
+    match result {
+        Err(ConnectError::Cancelled | ConnectError::TimedOut) | Ok(()) => result,
+        Err(_)
+            if agent_keys > MANY_AGENT_KEYS
+                && server_parted(attempt.handle.is_closed(), parting).await =>
+        {
+            log_auth(&host.id, "agent", "too-many-keys");
+            Err(ConnectError::TooManyAgentKeys {
+                host: host.id.clone(),
+                agent_keys,
+            })
         }
-        match step? {
-            Step::Done => return Ok(()),
-            Step::Partial => failure = None,
-            Step::Failed(e) => failure = Some(e),
-            Step::Skipped => {}
-        }
+        Err(error) => Err(error),
     }
-    Err(failure.unwrap_or_else(|| ConnectError::NoSupportedMethod {
-        methods: attempt
-            .allowed
-            .iter()
-            .map(|m| <&str>::from(m).to_owned())
-            .collect(),
-    }))
+}
+
+/// Whether the server ended the Connection with a disconnect message. Once
+/// the transport has `closed`, the message may still be on its way from the
+/// session's task, so this waits briefly for it.
+async fn server_parted(closed: bool, parting: &watch::Receiver<Option<ServerParting>>) -> bool {
+    if parting.borrow().is_some() {
+        return true;
+    }
+    if !closed {
+        return false;
+    }
+    let mut parting = parting.clone();
+    tokio::time::timeout(Duration::from_secs(1), parting.wait_for(Option::is_some))
+        .await
+        .is_ok_and(|parted| parted.is_ok())
+}
+
+impl<H: client::Handler> AuthAttempt<'_, '_, H> {
+    async fn run(&mut self, agent: &Agent, home_dir: Option<&Path>) -> Result<(), ConnectError> {
+        let host = self.host;
+        let mut failure = None;
+        for method in [
+            Method::Agent,
+            Method::KeyFile,
+            Method::Password,
+            Method::KeyboardInteractive,
+        ] {
+            let (name, step) = match method {
+                Method::Agent => ("agent", self.agent(agent, home_dir).await),
+                Method::KeyFile => ("key-file", self.key_files(home_dir).await),
+                Method::Password => ("password", self.password().await),
+                Method::KeyboardInteractive => {
+                    ("keyboard-interactive", self.keyboard_interactive().await)
+                }
+            };
+            if let Ok(Step::Failed(error)) | Err(error) = &step {
+                log_auth(&host.id, name, error.log_kind());
+            }
+            match step? {
+                Step::Done => return Ok(()),
+                Step::Partial => failure = None,
+                Step::Failed(e) => failure = Some(e),
+                Step::Skipped => {}
+            }
+        }
+        Err(failure.unwrap_or_else(|| ConnectError::NoSupportedMethod {
+            methods: self
+                .allowed
+                .iter()
+                .map(|m| <&str>::from(m).to_owned())
+                .collect(),
+        }))
+    }
 }
 
 fn log_auth(host: &HostId, method: &str, result: &str) {
@@ -359,6 +411,7 @@ impl<H: client::Handler> AuthAttempt<'_, '_, H> {
         // Prefer certificates while preserving the agent's order within each kind.
         identities.sort_by_key(|identity| matches!(identity, AgentIdentity::PublicKey { .. }));
         let rsa_hash = self.rsa_hash().await?;
+        self.agent_keys = identities.len();
         for identity in identities {
             log_auth(&self.host.id, "agent", "attempting");
             let result = match identity {

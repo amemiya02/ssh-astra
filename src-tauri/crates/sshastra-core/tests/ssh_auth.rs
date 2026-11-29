@@ -822,6 +822,41 @@ async fn identities_only_reaches_the_selected_agent_key_before_the_server_discon
 
 #[cfg(unix)]
 #[tokio::test]
+async fn too_many_agent_keys_before_the_server_disconnects_are_explained() {
+    let Some(sshd) = support::sshd(Service::LimitedAuth) else {
+        return;
+    };
+    let fx = Fixture::new();
+    // The authorized key is the agent's third: the server stops at two tries.
+    let agent = TestAgent::holding(&["id_ecdsa", "id_rsa", "id_ed25519"]);
+    let target = host(&sshd, HostAuth::Auto);
+    let result = agent
+        .manager(&fx)
+        .connect(&target, ScriptedPrompter::silent())
+        .await;
+    assert!(
+        matches!(
+            &result,
+            Err(ConnectError::TooManyAgentKeys { host, agent_keys: 3 }) if host == &target.id
+        ),
+        "{result:?}"
+    );
+
+    // Two keys: running out of tries is not the agent's doing.
+    let agent = TestAgent::holding(&["id_ecdsa", "id_rsa"]);
+    let result = agent
+        .manager(&fx)
+        .connect(&target, ScriptedPrompter::silent())
+        .await;
+    assert!(result.is_err());
+    assert!(
+        !matches!(&result, Err(ConnectError::TooManyAgentKeys { .. })),
+        "{result:?}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn identities_only_skips_unrelated_agent_and_default_keys() {
     let Some(sshd) = support::sshd(Service::KeyOnly) else {
         return;

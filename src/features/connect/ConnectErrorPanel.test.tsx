@@ -6,7 +6,7 @@ import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import type { CommandError } from "@/lib/ipc/connect";
 import { openExternalUrl } from "@/lib/ipc/system";
 import { setSetting } from "@/lib/storage";
-import { ConnectErrorPanel } from "./ConnectErrorPanel";
+import { ConnectErrorPanel, type ConnectErrorFixes } from "./ConnectErrorPanel";
 
 vi.mock("@/lib/ipc/system", () => ({ openExternalUrl: vi.fn(() => Promise.resolve()) }));
 
@@ -72,4 +72,60 @@ it("makes web addresses in a ProxyCommand's output links that open through the o
     act(() => root.unmount());
     container.remove();
   }
+});
+
+function mounted(error: CommandError, fixes: ConnectErrorFixes) {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  act(() => root.render(<ConnectErrorPanel error={error} fixes={fixes} />));
+  const button = (name: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === name);
+  return {
+    container,
+    button,
+    unmount() {
+      act(() => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+it("offers to allow legacy algorithms on the Host the negotiation failed with", () => {
+  const allowLegacyAlgorithms = vi.fn();
+  const view = mounted({
+    kind: "noCommonAlgorithm",
+    message: "the server offers no key exchange algorithm this Host uses",
+    details: { hostId: "jump", algorithm: "kex", offered: "diffie-hellman-group14-sha1", legacyFix: true, jumpHost: "bastion" },
+  }, { allowLegacyAlgorithms });
+  expect(view.container.textContent).toContain("key exchange");
+  expect(view.container.textContent).toContain("diffie-hellman-group14-sha1");
+  act(() => view.button("Allow legacy algorithms for this Host and retry")?.click());
+  expect(allowLegacyAlgorithms).toHaveBeenCalledWith("jump");
+  view.unmount();
+});
+
+it("offers no legacy fix when it would not help or no one can apply it", () => {
+  const error: CommandError = {
+    kind: "noCommonAlgorithm",
+    message: "m",
+    details: { hostId: "h", algorithm: "cipher", offered: "3des-cbc", legacyFix: false },
+  };
+  const noFix = mounted(error, { allowLegacyAlgorithms: vi.fn() });
+  expect(noFix.container.querySelector("button")).toBeNull();
+  noFix.unmount();
+  const noHandler = mounted({ ...error, details: { ...error.details, legacyFix: true } }, {});
+  expect(noHandler.container.querySelector("button")).toBeNull();
+  noHandler.unmount();
+});
+
+it("explains too many agent keys and offers to choose a key for the Host", () => {
+  const chooseKey = vi.fn();
+  const view = mounted({
+    kind: "tooManyAgentKeys",
+    message: "the server disconnected after too many authentication tries",
+    details: { hostId: "h", agentKeys: 4 },
+  }, { chooseKey });
+  expect(view.container.textContent).toContain("4 keys");
+  act(() => view.button("Choose a key for this Host")?.click());
+  expect(chooseKey).toHaveBeenCalledWith("h");
+  view.unmount();
 });

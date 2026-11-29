@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import type { Group, GroupId, Host, HostId, HostTree } from "@/lib/ipc/hosts";
 import { defineSection, useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
+import type { HostEditorFocus } from "./hostForm";
 import { dropMove, groupHosts, type DragItem, type DropPosition, type DropTarget, type MoveOp, type TreeNode } from "./hostTree";
 import { ConnectionDot } from "@/features/connect/ConnectionDot";
 import type { HostConnection } from "@/features/connect/hostConnection";
@@ -45,7 +46,8 @@ export interface HostListActions {
   durableTerminals(host: Host): void;
   /** Shows what SSH Astra keeps on the Host and offers to clear it. */
   clearAppFiles(host: Host): void;
-  edit(host: Host): void;
+  /** Opens the Host editor, at `focus` when given. */
+  edit(host: Host, focus?: HostEditorFocus): void;
   duplicate(host: Host): void;
   remove(item: { kind: "host"; host: Host } | { kind: "group"; group: Group }): void;
   createGroup(parentId: GroupId | null): void;
