@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowUp, ChevronRight, Zap } from "lucide-react";
-import { useId, useState } from "react";
+import { ArrowDown, ArrowUp, Zap } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { readCommandError } from "@/lib/ipc/connect";
 import { signalProcess, type ProcessSignal, type ProcessUsage } from "@/lib/ipc/resources";
 import type { TerminalId } from "@/lib/ipc/terminal";
 import { cn } from "@/lib/utils";
+import { ResourceDisclosure, ResourceNote } from "./ResourceDisclosure";
 import { firstOrder, processRows, toggleOrder, type ProcessOrder, type ProcessSortKey } from "./process-list";
 
 /** Signals offered, the gentlest first. */
@@ -34,28 +35,13 @@ export function ResourceProcesses({ terminalId, expanded, onExpandedChange, proc
   missing: number;
 }) {
   const { t } = useTranslation();
-  const bodyId = useId();
   return (
-    <section className="border-t">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={bodyId}
-        className="hover:bg-accent focus-visible:ring-ring flex w-full items-center gap-1.5 px-4 py-2 text-left text-xs font-semibold outline-none focus-visible:ring-2"
-        onClick={() => onExpandedChange(!expanded)}
-      >
-        <ChevronRight className={cn("text-muted-foreground size-4 transition-transform", expanded && "rotate-90")} aria-hidden />
-        {t("resources.processes.title")}
-      </button>
-      {expanded && (
-        <div id={bodyId} className="px-4 pb-4">
-          {processes ? <ProcessTable terminalId={terminalId} processes={processes} />
-            : <p className="text-muted-foreground text-xs" role="status">
-              {t(missing >= missingListsBeforeFailure ? "resources.processes.unavailable" : "resources.processes.loading")}
-            </p>}
-        </div>
-      )}
-    </section>
+    <ResourceDisclosure title={t("resources.processes.title")} expanded={expanded} onExpandedChange={onExpandedChange}>
+      {processes ? <ProcessTable terminalId={terminalId} processes={processes} />
+        : <ResourceNote>
+          {t(missing >= missingListsBeforeFailure ? "resources.processes.unavailable" : "resources.processes.loading")}
+        </ResourceNote>}
+    </ResourceDisclosure>
   );
 }
 

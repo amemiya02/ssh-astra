@@ -903,6 +903,29 @@
         "cont": "CONT – 繼續",
         "kill": "KILL – 立即結束"
       }
+    },
+    "containers": {
+      "title": "容器",
+      "name": "名稱",
+      "image": "映像",
+      "status": "狀態",
+      "count_one": "{{count}} 個容器",
+      "count_other": "{{count}} 個容器",
+      "empty": "沒有容器。",
+      "notSampled": "正在列出容器…",
+      "denied": "Docker 拒絕存取。將你的使用者加入 docker 群組後才能檢視容器。",
+      "unavailable": "Docker 未執行或沒有回應。"
+    },
+    "gpus": {
+      "title": "顯示卡",
+      "name": "顯示卡 {{index}} · {{name}}",
+      "utilization": "使用率",
+      "memory": "顯示記憶體",
+      "temperature": "溫度",
+      "celsius": "{{value}} °C",
+      "empty": "沒有顯示卡。",
+      "notSampled": "正在讀取顯示卡…",
+      "unavailable": "nvidia-smi 無法讀取顯示卡（未載入驅動程式或沒有顯示卡）。"
     }
   },
   "files": {

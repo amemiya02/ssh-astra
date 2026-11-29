@@ -5,7 +5,7 @@ export const resourceIntervals = [1, 2, 5] as const;
 export type ResourceInterval = (typeof resourceIntervals)[number];
 
 /** The optional sections the panel can show, in panel order. */
-export const resourceSections: readonly ResourceSection[] = ["processes"];
+export const resourceSections: readonly ResourceSection[] = ["processes", "containers", "gpus"];
 
 interface ResourceSettings {
   intervalSeconds: ResourceInterval;
