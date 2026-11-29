@@ -56,6 +56,16 @@ export type NameSearch =
   | { state: "complete"; result: NameSearchResult }
   | { state: "failed"; error: CommandError };
 
+/**
+ * A directory change the user made in a panel: `from` where, `to` where (as listed), and
+ * `entered`, the folder's name when it was entered from the list.
+ */
+export interface Navigation {
+  from: string | null;
+  to: string;
+  entered?: string;
+}
+
 export interface FileBrowserState {
   /** `closed` until `connect`, and again after `disconnect` or a failed open. */
   phase: "closed" | "opening" | "open";
@@ -78,8 +88,16 @@ export interface FileBrowserState {
 
   /** Opens an SFTP session on the Host's live Connection, then lists where it was (first time: home). */
   connect(): Promise<void>;
-  /** Shows `path`: absolute, `~`, `~/x`, or relative to home. */
-  navigate(path: string, source?: "user" | "terminal"): Promise<void>;
+  /**
+   * The last directory change the user made here (never a refresh, reconnect, or one made for
+   * the Terminal or a linked panel); `null` before the first.
+   */
+  navigation: Navigation | null;
+  /**
+   * Shows `path`: absolute, `~`, `~/x`, or relative to home. Only `user` navigations count as
+   * the user's (`navigation`, `onNavigate`).
+   */
+  navigate(path: string, source?: "user" | "terminal" | "linked"): Promise<void>;
   /**
    * Shows a path typed into the path bar: `navigate`, after replacing `$NAME` / `${NAME}` with
    * the variable's value on the Host (as text) when the file system can look them up. An unset
@@ -288,11 +306,12 @@ export function createFileBrowserStore(
     const list = async (
       path: string,
       keepSelection: boolean,
-      { targetIndex, preserveError = false, selectName, userNavigation = false }: {
+      { targetIndex, preserveError = false, selectName, userNavigation = false, entered }: {
         targetIndex?: number;
         preserveError?: boolean;
         selectName?: string;
         userNavigation?: boolean;
+        entered?: string;
       } = {},
     ) => {
       if (fsId === null) return;
@@ -304,7 +323,8 @@ export function createFileBrowserStore(
         const listing = await api.listFiles(fsId, path);
         if (mine !== request) return;
         const names = new Set(listing.entries.map((e) => e.name));
-        const samePath = listing.path === get().path;
+        const previous = get().path;
+        const samePath = listing.path === previous;
         const revealedName = selectName && names.has(selectName) ? selectName : null;
         const missingMatch = selectName !== undefined && revealedName === null;
         const selection = revealedName !== null
@@ -334,6 +354,9 @@ export function createFileBrowserStore(
           }),
           canGoBack: historyIndex > 0,
           canGoForward: historyIndex < history.length - 1,
+          ...(userNavigation && !samePath
+            ? { navigation: { from: previous, to: listing.path, ...(entered === undefined ? {} : { entered }) } }
+            : {}),
         });
         if (userNavigation && !samePath && !missingMatch) onNavigate?.(listing.path);
       } catch (e) {
@@ -444,6 +467,7 @@ export function createFileBrowserStore(
       edits: [],
       editQuestion: null,
       path: null,
+      navigation: null,
       entries: [],
       loading: false,
       error: null,
@@ -549,7 +573,7 @@ export function createFileBrowserStore(
         const dir = get().path;
         if (dir === null) return;
         const path = childPath(dir, entry.name);
-        if (isDirLike(entry)) await list(path, false, { userNavigation: true });
+        if (isDirLike(entry)) await list(path, false, { userNavigation: true, entered: entry.name });
         else if (local && isFileLike(entry)) {
           try {
             await local.openPath(path);
