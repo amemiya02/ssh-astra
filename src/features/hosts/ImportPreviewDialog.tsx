@@ -64,7 +64,9 @@ export function ImportPreviewDialogContent({ preview, source, onCommit, onCancel
   const someShownChecked = shownCheckable.some((host) => selected.has(host.index));
   const takenChecked = hosts.some((host) => host.status === "nameTaken" && selected.has(host.index));
   const checkedCount = hosts.filter((host) => selected.has(host.index) || needed.has(host.index)).length;
-  const proxyCommands = hosts.filter((host) => host.proxyCommand && (selected.has(host.index) || needed.has(host.index)));
+  const imports = (host: ImportCandidate) => needed.has(host.index) || selected.has(host.index) &&
+    (host.status === "new" || host.status === "nameTaken" && clash === "rename");
+  const proxyCommands = hosts.filter((host) => host.proxyCommand && imports(host));
   const dropped = preview.issues.filter((issue) => issue.dropped);
   const omitted = preview.issues.filter((issue) => !issue.dropped);
 
