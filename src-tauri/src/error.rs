@@ -203,6 +203,7 @@ impl From<ForwardError> for CommandError {
             Listen { .. } => "listenFailed",
             RemoteRefused(_) => "remoteRefused",
             ConnectionLost => "connectionLost",
+            OnDemandRemote => "onDemandRemote",
         };
         match err.endpoint() {
             Some(at) => {

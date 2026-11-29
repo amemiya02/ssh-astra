@@ -8,13 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sshastra_core::forward::{
-    ForwardError, ForwardEvent, ForwardId, ForwardKind, ForwardStatus, PortForward, PortForwarder,
+    Connector, ForwardError, ForwardEvent, ForwardId, ForwardKind, ForwardStatus, PortForward,
+    PortForwarder,
 };
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::ssh::{
-    BoxFuture, Connection, ConnectionManager, HostKeyDecision, HostKeyPrompt, PasswordPrompt,
-    Prompter, Secret,
+    BoxFuture, ConnectError, Connection, ConnectionManager, HostKeyDecision, HostKeyPrompt,
+    PasswordPrompt, Prompter, Secret,
 };
 use support::{Service, Sshd};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -1135,4 +1136,98 @@ async fn a_remote_forward_on_port_zero_reports_the_port_the_server_chose() {
     assert_ne!(port, 0);
     let entry = reach_server_port(&forwarder, &host, &connection, port).await;
     assert_eq!(round_trip(entry, b"server chose").await, b"server chose");
+}
+
+/// A connector that fails like a rejected password, counting its calls.
+fn failing_connector(calls: Arc<Mutex<usize>>) -> Connector {
+    Arc::new(move || {
+        *calls.lock().unwrap() += 1;
+        Box::pin(async { Err(ConnectError::AuthenticationFailed) })
+    })
+}
+
+fn on_demand(id: &str, kind: ForwardKind) -> PortForward {
+    PortForward {
+        id: ForwardId::from(id.to_owned()),
+        label: String::new(),
+        auto_start: false,
+        on_demand: true,
+        kind,
+    }
+}
+
+#[tokio::test]
+async fn an_on_demand_rule_listens_without_connecting_and_reports_a_failed_connect_while_waiting() {
+    let calls = Arc::new(Mutex::new(0));
+    let forwarder = PortForwarder::new();
+    let host = HostId::from("h".to_owned());
+    let rule = on_demand(
+        "lazy",
+        ForwardKind::Dynamic {
+            bind_address: "127.0.0.1".into(),
+            bind_port: 0,
+        },
+    );
+
+    forwarder
+        .start_on_demand(failing_connector(Arc::clone(&calls)), &host, &rule)
+        .await
+        .unwrap();
+    let ForwardStatus::Waiting {
+        port,
+        last_error: None,
+    } = forwarder.status(&rule.id)
+    else {
+        panic!("expected waiting, got {:?}", forwarder.status(&rule.id));
+    };
+    assert_ne!(port, 0, "an automatic port is chosen when it starts");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        0,
+        "nothing connects before a program"
+    );
+
+    // A program arrives: the connect fails, the program is closed, the rule keeps waiting.
+    let mut program = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), program.read_to_end(&mut rest))
+        .await
+        .expect("the program is closed")
+        .ok();
+    assert_eq!(*calls.lock().unwrap(), 1);
+    let status = forwarder.status(&rule.id);
+    assert!(
+        matches!(&status, ForwardStatus::Waiting { port: p, last_error: Some(_) } if *p == port),
+        "{status:?}"
+    );
+
+    forwarder.stop(&rule.id);
+    assert_eq!(forwarder.status(&rule.id), ForwardStatus::Stopped);
+    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+}
+
+#[tokio::test]
+async fn a_remote_rule_cannot_start_on_demand() {
+    let forwarder = PortForwarder::new();
+    let rule = on_demand(
+        "remote",
+        ForwardKind::Remote {
+            bind_address: "localhost".into(),
+            bind_port: 9000,
+            local_host: "127.0.0.1".into(),
+            local_port: 3000,
+        },
+    );
+    let result = forwarder
+        .start_on_demand(
+            failing_connector(Arc::default()),
+            &HostId::from("h".to_owned()),
+            &rule,
+        )
+        .await;
+    assert!(matches!(result, Err(ForwardError::OnDemandRemote)));
+    assert!(matches!(
+        forwarder.status(&rule.id),
+        ForwardStatus::Failed { .. }
+    ));
 }
