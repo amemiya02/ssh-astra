@@ -14,14 +14,14 @@ import {
   type RemoteEditKey,
 } from "./sharedRemoteEdits";
 import { failedPreview, maxPreviewSize, previewOf, previewTarget, type FilePreview } from "./filePreview";
-import { archiveFolderName, childPath, expandPathVariables, isDirLike, isFileLike, parentPath, pathVariables } from "./fileList";
+import { archiveFolderName, baseName, childPath, expandPathVariables, freeName, isDirLike, isFileLike, parentPath, pathVariables } from "./fileList";
 
 /** The SFTP, file operation and remote edit commands a File panel uses (`@/lib/ipc/files`, `@/lib/ipc/edit`); a fake in tests. */
 export type FilesApi = Pick<
   typeof ipc,
   "openFiles" | "listFiles" | "closeFiles" | "createDir" | "createEmptyFile" | "renameFile" | "countFiles" | "deleteFiles" | "chmodFile"
   | "folderSize" | "searchNames" | "compressFiles" | "extractArchive"
-> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile" | "openElevatedFiles" | "compareFolders" | "startAutoUpload" | "stopAutoUpload">> & EditCommands;
+> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile" | "copyEntry" | "createSymlink" | "openElevatedFiles" | "compareFolders" | "startAutoUpload" | "stopAutoUpload">> & EditCommands;
 
 /**
  * A file `open` did not open in the editor without asking: over the size limit (offer a download)
@@ -187,6 +187,8 @@ export interface FileBrowserState {
   createFile(name: string): Promise<CommandError | null>;
   /** Renames `name` to `newName` (never over an existing entry) and selects it. */
   rename(name: string, newName: string): Promise<CommandError | null>;
+  /** Creates the symlink `name` in the folder shown, pointing to `target` (stored as typed), and selects it. */
+  createSymlink(target: string, name: string): Promise<CommandError | null>;
   /** Packs selected entries into a new tar.gz in the directory where the dialog opened. */
   compress(directory: string, names: readonly string[], archive: string): Promise<CommandError | null>;
   /** Expands a single archive into a new sibling folder. */
@@ -201,6 +203,17 @@ export interface FileBrowserState {
   pasteCutEntries(): Promise<MoveFailure[]>;
   /** Moves dragged entries into a folder in their listing. Other drop targets are ignored. */
   dropIntoFolder(source: FileMove, folder: string): Promise<MoveFailure[]>;
+  /** The API copies on the Host, so a copy can be pasted into another folder of the same Host. */
+  canCopy: boolean;
+  copying: boolean;
+  /** Copies that failed in the last paste; the rest were made. */
+  copyFailures: MoveFailure[];
+  clearCopyFailures(): void;
+  /**
+   * Copies absolute paths of this Host into the folder shown (by the Host where it can), never
+   * over an entry: a copy into its own folder takes the first free `name (n)`. Selects the copies.
+   */
+  pasteCopies(paths: readonly string[]): Promise<MoveFailure[]>;
   /** A move (cut and paste, or a drop) in an elevated panel waiting for the user's yes. */
   moveQuestion: { names: readonly string[]; destination: string } | null;
   /** Runs the asked-about move (`true`) or drops it. */
@@ -275,6 +288,7 @@ const allCapabilities: FsCapabilities = {
   resume: true,
   packed: true,
   environment: true,
+  symlink: true,
 };
 const notOpen: CommandError = { kind: "notOpen", message: "the File panel is not open" };
 const unsupported = (operation: keyof FsCapabilities): CommandError =>
@@ -630,6 +644,9 @@ export function createFileBrowserStore(
       cut: null,
       moving: false,
       moveFailures: [],
+      canCopy: api.copyEntry !== undefined,
+      copying: false,
+      copyFailures: [],
       moveQuestion: null,
       folderSizes: new Map(),
       search: null,
@@ -844,6 +861,8 @@ export function createFileBrowserStore(
         invalidName(name) ?? operate((id, dir) => api.createEmptyFile(id, childPath(dir, name)), { select: name }),
       rename: async (name, newName) => !get().capabilities.rename ? unsupported("rename") :
         invalidName(newName) ?? operate((id, dir) => api.renameFile(id, childPath(dir, name), childPath(dir, newName)), { select: newName }),
+      createSymlink: async (target, name) => !get().capabilities.symlink || api.createSymlink === undefined ? unsupported("symlink") :
+        invalidName(name) ?? operate((id, dir) => api.createSymlink!(id, target, childPath(dir, name)), { select: name }),
       compress: async (directory, names, archive) => !get().capabilities.archive ? unsupported("archive") :
         operate((id, dir) => api.compressFiles(id, dir, names, archive), { directory, select: archive }),
       extractArchive: async (directory, archive) => !get().capabilities.archive ? unsupported("archive") :
@@ -858,6 +877,44 @@ export function createFileBrowserStore(
         }
       },
       clearCut: () => set({ cut: null }),
+      clearCopyFailures: () => set({ copyFailures: [] }),
+      async pasteCopies(paths) {
+        const id = fsId;
+        const { path, copying } = get();
+        const copyEntry = api.copyEntry;
+        if (id === null || path === null || copying || paths.length === 0 || !copyEntry) return [];
+        const generation = openGeneration;
+        set({ copying: true, copyFailures: [] });
+        const taken = new Set(get().entries.map(({ name }) => name));
+        const failures: MoveFailure[] = [];
+        const copied: string[] = [];
+        for (const from of paths) {
+          const name = baseName(from);
+          try {
+            if (generation !== openGeneration) throw notOpen;
+            if (path === from || path.startsWith(childPath(from, ""))) {
+              throw { kind: "copyIntoItself", message: "cannot copy a folder into itself" } satisfies CommandError;
+            }
+            const target = parentPath(from) === path ? freeName(name, taken) : name;
+            await copyEntry(id, from, childPath(path, target));
+            taken.add(target);
+            copied.push(target);
+          } catch (error) {
+            failures.push({ name, error: readCommandError(error) });
+          }
+        }
+        if (generation === openGeneration && get().path === path) {
+          await list(path, true);
+          const shownNames = new Set(get().entries.map(({ name }) => name));
+          const selected = copied.filter((name) => shownNames.has(name));
+          if (selected.length > 0) {
+            anchor = selected[selected.length - 1]!;
+            set({ selection: new Set(selected) });
+          }
+        }
+        set({ copying: false, copyFailures: failures });
+        return failures;
+      },
       async pasteCutEntries() {
         const { path, cut, moving } = get();
         if (fsId === null || path === null || cut === null || path === cut.directory || moving) return [];

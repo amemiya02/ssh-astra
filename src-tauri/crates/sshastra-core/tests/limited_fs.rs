@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use sshastra_core::files::{
     self, DiskFs, FileKind, FsCapabilities, FsError, HostFiles, KeptMetadata, OpenRemote,
-    PermissionChange, PermissionScope, RemoteFs, StagedRemoteWrite, Transfer, TransferQueue,
-    TransferState,
+    PermissionChange, PermissionScope, RemoteFs, StagedRemoteWrite, SymlinkOrder, Transfer,
+    TransferQueue, TransferState,
 };
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
@@ -161,6 +161,7 @@ async fn files_open_over_sftp_unless_the_server_has_none() {
             resume: false,
             packed: false,
             environment: true,
+            symlink: true,
             limited: true,
         }
     );
@@ -438,6 +439,219 @@ async fn creating_files_and_folders_never_replaces_anything() {
         let entries = b.fs.list_dir(&root).await.unwrap();
         assert_eq!(names(&entries), ["dangling", "new file", "new folder"]);
     }
+}
+
+/// A tree with a file, an executable, a private folder and a symlink, in
+/// `dir/tree`; what `describe` should print for it and any copy of it.
+fn make_tree(b: &Backend, dir: &str) -> String {
+    b.sshd.run_as_tester(&format!(
+        "cd '{dir}' && mkdir -p tree/private && printf 'hello' > tree/a.txt && \
+         printf '#!/bin/sh' > tree/run.sh && chmod 751 tree/run.sh && \
+         printf 'secret' > tree/private/key && chmod 600 tree/private/key && \
+         chmod 700 tree/private && ln -s a.txt tree/link && \
+         touch -d '2024-01-02 03:04:05' tree/a.txt"
+    ));
+    describe(b, &format!("{dir}/tree"))
+}
+
+/// Each entry under `path` with its kind, mode, time (files) and contents
+/// or link target.
+fn describe(b: &Backend, path: &str) -> String {
+    b.sshd.run_as_tester(&format!(
+        "cd '{path}' && find . | LC_ALL=C sort | while read -r p; do \
+           if [ -L \"$p\" ]; then echo \"$p link $(readlink \"$p\")\"; \
+           elif [ -d \"$p\" ]; then echo \"$p dir $(stat -c %a \"$p\")\"; \
+           else echo \"$p file $(stat -c '%a %Y' \"$p\") $(cat \"$p\")\"; fi; done"
+    ))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_host_copies_files_and_folders_keeping_contents_and_modes() {
+    let Some(backends) = backends().await else {
+        return;
+    };
+    for b in &backends {
+        let root = b.scratch().await;
+        let tree = make_tree(b, &root);
+        assert!(tree.contains("./link link a.txt\n") && tree.contains("./private/key file 600 "));
+        assert!(
+            tree.contains("./a.txt file 644 1704164645 hello\n"),
+            "{tree}"
+        );
+        let copy = files::join(&root, "copy");
+        assert_eq!(
+            files::copy_entry(b.fs.as_ref(), &files::join(&root, "tree"), &copy).await,
+            Ok(files::CopyRoute::Host),
+            "{}",
+            b.name
+        );
+        assert_eq!(describe(b, &copy), tree, "{}", b.name);
+
+        let file = files::join(&root, "a copy.txt");
+        let script = files::join(&root, "tree/run.sh");
+        let copied = files::copy_entry(b.fs.as_ref(), &script, &file).await;
+        assert_eq!(copied, Ok(files::CopyRoute::Host), "{}", b.name);
+        assert_eq!(
+            b.sshd
+                .run_as_tester(&format!("stat -c %a '{file}'; cat '{file}'")),
+            "751\n#!/bin/sh"
+        );
+        // No staging folder is left behind.
+        let entries = b.fs.list_dir(&root).await.unwrap();
+        assert_eq!(
+            names(&entries),
+            ["a copy.txt", "copy", "tree"],
+            "{}",
+            b.name
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_never_replaces_what_is_there_nor_goes_into_itself() {
+    let Some(backends) = backends().await else {
+        return;
+    };
+    for b in &backends {
+        let root = b.scratch().await;
+        make_tree(b, &root);
+        let tree = files::join(&root, "tree");
+        let taken = files::join(&root, "taken");
+        b.fs.write_file(&taken, b"keep me").await.unwrap();
+        for copy in [
+            files::copy_entry(b.fs.as_ref(), &tree, &taken),
+            files::copy_entry(b.fs.as_ref(), &files::join(&tree, "a.txt"), &taken),
+        ] {
+            assert_eq!(
+                copy.await,
+                Err(FsError::AlreadyExists(taken.clone())),
+                "{}",
+                b.name
+            );
+        }
+        assert_eq!(b.fs.read_file(&taken).await.unwrap(), b"keep me");
+        // The Host's own copy refuses as well, even without the check before it.
+        let a = files::join(&tree, "a.txt");
+        assert_eq!(
+            b.fs.copy_on_host(&a, &taken).await,
+            Err(FsError::AlreadyExists(taken.clone())),
+            "{}",
+            b.name
+        );
+        assert_eq!(
+            files::copy_through(b.fs.as_ref(), &a, &taken).await,
+            Err(FsError::AlreadyExists(taken.clone())),
+            "{}",
+            b.name
+        );
+        assert_eq!(b.fs.read_file(&taken).await.unwrap(), b"keep me");
+
+        let inside = files::join(&tree, "private/tree");
+        assert_eq!(
+            files::copy_entry(b.fs.as_ref(), &tree, &inside).await,
+            Err(FsError::CopyIntoItself(inside.clone()))
+        );
+        let missing = files::join(&root, "missing");
+        assert!(matches!(
+            files::copy_entry(b.fs.as_ref(), &missing, &files::join(&root, "x")).await,
+            Err(FsError::NotFound(_))
+        ));
+        let entries = b.fs.list_dir(&root).await.unwrap();
+        assert_eq!(names(&entries), ["taken", "tree"], "{}", b.name);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_commands_a_copy_goes_through_this_computer_alike() {
+    let Some(backends) = backends().await else {
+        return;
+    };
+    for b in &backends {
+        let root = b.scratch().await;
+        let tree = make_tree(b, &root);
+        let copy = files::join(&root, "copy");
+        files::copy_through(b.fs.as_ref(), &files::join(&root, "tree"), &copy)
+            .await
+            .unwrap();
+        assert_eq!(describe(b, &copy), tree, "{}", b.name);
+        let entries = b.fs.list_dir(&root).await.unwrap();
+        assert_eq!(names(&entries), ["copy", "tree"], "{}", b.name);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn symlinks_are_created_pointing_where_asked_never_over_anything() {
+    let Some(backends) = backends().await else {
+        return;
+    };
+    for b in &backends {
+        let root = b.scratch().await;
+        let target = files::join(&root, "target.txt");
+        b.fs.write_file(&target, b"pointed at").await.unwrap();
+        let absolute = files::join(&root, "absolute");
+        b.fs.create_symlink(&target, &absolute).await.unwrap();
+        let relative = files::join(&root, "relative");
+        b.fs.create_symlink("target.txt", &relative).await.unwrap();
+        let dangling = files::join(&root, "dangling");
+        b.fs.create_symlink("nowhere", &dangling).await.unwrap();
+        for (link, points_to) in [
+            (&absolute, target.as_str()),
+            (&relative, "target.txt"),
+            (&dangling, "nowhere"),
+        ] {
+            assert_eq!(
+                b.fs.read_link(link).await.as_deref(),
+                Ok(points_to),
+                "{}",
+                b.name
+            );
+            assert_eq!(b.fs.lstat(link).await.unwrap().kind, FileKind::Symlink);
+        }
+        assert_eq!(b.fs.read_file(&relative).await.unwrap(), b"pointed at");
+        assert_eq!(
+            b.fs.create_symlink("elsewhere", &target).await,
+            Err(FsError::AlreadyExists(target.clone())),
+            "{}",
+            b.name
+        );
+        assert_eq!(b.fs.read_file(&target).await.unwrap(), b"pointed at");
+        let entries = b.fs.list_dir(&root).await.unwrap();
+        assert_eq!(
+            names(&entries),
+            ["absolute", "dangling", "relative", "target.txt"],
+            "{}",
+            b.name
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_guess_of_the_servers_symlink_order_still_makes_the_right_link() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (_manager, _host, connection, _dir) = connect(&sshd).await;
+    let fs = connection.open_sftp().await.unwrap();
+    let root = format!("/home/tester/limited-{}", uuid::Uuid::new_v4());
+    fs.create_dir(&root).await.unwrap();
+    let target = files::join(&root, "target.txt");
+    fs.write_file(&target, b"x").await.unwrap();
+    // OpenSSH takes the target first; send the draft's order to it, as to a
+    // server announcing no OpenSSH extensions.
+    for (target, name) in [(target.as_str(), "existing"), ("not-there-yet", "dangling")] {
+        let link = files::join(&root, name);
+        fs.create_symlink_in_order(SymlinkOrder::LinkFirst, target, &link)
+            .await
+            .unwrap();
+        assert_eq!(fs.read_link(&link).await.as_deref(), Ok(target));
+    }
+    let entries = fs.list_dir(&root).await.unwrap();
+    assert_eq!(names(&entries), ["dangling", "existing", "target.txt"]);
+    let home = fs.list_dir("/home/tester").await.unwrap();
+    assert!(
+        !home.iter().any(|e| e.name == "not-there-yet"),
+        "no stray link at the target"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -227,6 +227,29 @@ async fn commands_run_as_the_login_user_so_an_elevated_session_offers_none() {
 }
 
 #[tokio::test]
+async fn an_elevated_panel_copies_through_this_computer_as_root() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, _prompter, _connection, _dir) = elevated(&sshd, NOPASSWD_USER, &[]).await;
+    let fs = fs.unwrap();
+    let dir = format!("/root/elevated-copy-{}", uuid::Uuid::new_v4().simple());
+    sshd.run_as_root(&format!(
+        "mkdir -p {dir}/tree/sub && printf root-data > {dir}/tree/sub/f && chmod 600 {dir}/tree/sub/f && chmod 710 {dir}/tree"
+    ));
+    let copied = files::copy_entry(&fs, &format!("{dir}/tree"), &format!("{dir}/copy"))
+        .await
+        .unwrap();
+    assert_eq!(copied, files::CopyRoute::ThroughThisComputer);
+    assert_eq!(
+        sshd.run_as_root(&format!(
+            "stat -c '%U %a' {dir}/copy {dir}/copy/sub/f; cat {dir}/copy/sub/f; ls -A {dir}; rm -rf {dir}"
+        )),
+        "root 710\nroot 600\nroot-datacopy\ntree\n"
+    );
+}
+
+#[tokio::test]
 async fn three_wrong_passwords_fail_clearly() {
     let Some(sshd) = support::sshd(Service::Ssh) else {
         return;

@@ -314,6 +314,33 @@ pub async fn files_rename(
     Ok(fs.rename(&from, &to).await?)
 }
 
+/// Copies `from` to `to` on the same Host, never replacing an existing `to`
+/// (`alreadyExists`): by the Host itself where it can, else through this
+/// computer. Says which.
+#[tauri::command]
+pub async fn files_copy(
+    registry: State<'_, FsRegistry>,
+    id: FsId,
+    from: String,
+    to: String,
+) -> CommandResult<files::CopyRoute> {
+    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
+    Ok(files::copy_entry(fs.as_ref(), &from, &to).await?)
+}
+
+/// Creates the symlink `link` pointing to `target` (stored as given), never
+/// replacing an existing `link` (`alreadyExists`).
+#[tauri::command]
+pub async fn files_create_symlink(
+    registry: State<'_, FsRegistry>,
+    id: FsId,
+    target: String,
+    link: String,
+) -> CommandResult<()> {
+    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
+    Ok(fs.create_symlink(&target, &link).await?)
+}
+
 /// Archives direct children of a remote directory into a new tar.gz file.
 #[tauri::command]
 pub async fn files_compress(

@@ -76,6 +76,8 @@ export function operationErrorText(t: TFunction, error: CommandError): string {
       return t("files.operationErrors.commandTimedOut");
     case "moveIntoSelf":
       return t("files.operationErrors.moveIntoSelf");
+    case "copyIntoItself":
+      return t("files.operationErrors.copyIntoItself");
     case "unsupported":
       return t("files.operationErrors.unsupported");
     case "notConnected":

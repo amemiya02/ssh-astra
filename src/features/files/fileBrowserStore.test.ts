@@ -123,7 +123,7 @@ describe("fileBrowserStore", () => {
 
     const full = await connected();
     expect(full.store.getState().capabilities).toEqual({
-      rename: true, permissions: true, search: true, archive: true, resume: true, packed: true, environment: true,
+      rename: true, permissions: true, search: true, archive: true, resume: true, packed: true, environment: true, symlink: true,
     });
   });
 
@@ -889,6 +889,100 @@ describe("file operations", () => {
     expect(api.listFiles).toHaveBeenCalledTimes(2);
   });
 
+});
+
+describe("copies on the same Host and symlinks", () => {
+  /** `copyEntry` on the fake's tree: a new entry named like the source, never over one. */
+  const copying = (dirs: Record<string, string[]> = structuredClone(tree)) => {
+    const copyEntry = vi.fn((_id: number, from: string, to: string) => {
+      const split = (path: string) => [path.slice(0, path.lastIndexOf("/")) || "/", path.slice(path.lastIndexOf("/") + 1)] as const;
+      const [fromDir, fromName] = split(from);
+      const [toDir, toName] = split(to);
+      const source = dirs[fromDir]?.find((n) => n.replace(/\/$/, "") === fromName);
+      if (source === undefined) return Promise.reject({ kind: "notFound", message: from, details: { path: from } });
+      if (dirs[toDir]?.some((n) => n.replace(/\/$/, "") === toName)) {
+        return Promise.reject({ kind: "alreadyExists", message: to, details: { path: to } });
+      }
+      dirs[toDir]!.push(source.endsWith("/") ? `${toName}/` : toName);
+      return Promise.resolve("host" as const);
+    });
+    return { dirs, copyEntry };
+  };
+
+  it("pastes copied paths into the folder shown and selects the copies", async () => {
+    const { dirs, copyEntry } = copying();
+    const api = fakeApi({ copyEntry }, dirs);
+    const store = createFileBrowserStore(api, "host-1");
+    await store.getState().connect();
+    await store.getState().navigate("/home/me/src");
+    expect(store.getState().canCopy).toBe(true);
+
+    const failures = await store.getState().pasteCopies(["/home/me/notes.txt", "/home/me/missing"]);
+
+    expect(copyEntry).toHaveBeenCalledWith(7, "/home/me/notes.txt", "/home/me/src/notes.txt");
+    expect(failures).toMatchObject([{ name: "missing", error: { kind: "notFound" } }]);
+    expect(store.getState().copyFailures).toEqual(failures);
+    expect(shown(store).names).toEqual(["main.rs", "lib.rs", "notes.txt"]);
+    expect([...store.getState().selection]).toEqual(["notes.txt"]);
+    expect(store.getState().copying).toBe(false);
+  });
+
+  it("names a copy into its own folder after the first free number, never replacing anything", async () => {
+    const { dirs, copyEntry } = copying();
+    dirs["/home/me"]!.push("notes (1).txt");
+    const store = createFileBrowserStore(fakeApi({ copyEntry }, dirs), "host-1");
+    await store.getState().connect();
+
+    expect(await store.getState().pasteCopies(["/home/me/notes.txt", "/home/me/src"])).toEqual([]);
+
+    expect(copyEntry.mock.calls.map(([, , to]) => to)).toEqual(["/home/me/notes (2).txt", "/home/me/src (1)"]);
+    expect([...store.getState().selection].sort()).toEqual(["notes (2).txt", "src (1)"]);
+  });
+
+  it("reports a copy that would replace an entry of another folder, and one into itself", async () => {
+    const { dirs, copyEntry } = copying();
+    dirs["/home/me/src"]!.push("notes.txt");
+    const store = createFileBrowserStore(fakeApi({ copyEntry }, dirs), "host-1");
+    await store.getState().connect();
+    await store.getState().navigate("/home/me/src");
+
+    const failures = await store.getState().pasteCopies(["/home/me/notes.txt", "/home/me/src", "/home"]);
+
+    expect(failures).toMatchObject([
+      { name: "notes.txt", error: { kind: "alreadyExists" } },
+      { name: "src", error: { kind: "copyIntoItself" } },
+      { name: "home", error: { kind: "copyIntoItself" } },
+    ]);
+    expect(copyEntry).toHaveBeenCalledTimes(1);
+    store.getState().clearCopyFailures();
+    expect(store.getState().copyFailures).toEqual([]);
+  });
+
+  it("offers no copying without the command", async () => {
+    const { store } = await connected();
+    expect(store.getState().canCopy).toBe(false);
+    expect(await store.getState().pasteCopies(["/home/me/notes.txt"])).toEqual([]);
+  });
+
+  it("creates a symlink in the folder shown and selects it", async () => {
+    const createSymlink = vi.fn(() => Promise.resolve());
+    const { api, store } = await connected({ createSymlink });
+
+    expect(await store.getState().createSymlink("/home/me/src", "src-link")).toBeNull();
+
+    expect(api.createSymlink).toHaveBeenCalledWith(7, "/home/me/src", "/home/me/src-link");
+  });
+
+  it("refuses a symlink where the file system has none", async () => {
+    const createSymlink = vi.fn(() => Promise.resolve());
+    const capabilities = {
+      rename: true, permissions: true, search: true, archive: true, resume: true, packed: true, environment: true, symlink: false,
+    };
+    const { store } = await connected({ createSymlink, fileCapabilities: vi.fn(() => Promise.resolve(capabilities)) });
+
+    expect(await store.getState().createSymlink("a", "b")).toMatchObject({ kind: "unsupported" });
+    expect(createSymlink).not.toHaveBeenCalled();
+  });
 });
 
 describe("followConnection", () => {

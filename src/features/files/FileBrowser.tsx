@@ -27,6 +27,7 @@ import {
   FolderOpen,
   History,
   KeyRound,
+  Link2,
   LoaderCircle,
   Pencil,
   ScanEye,
@@ -176,6 +177,7 @@ export function FileBrowser({
   const [operation, setOperation] = useState<FileOperation | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const moveFailures = useStore(store, (s) => s.moveFailures);
+  const copyFailures = useStore(store, (s) => s.copyFailures);
   const previewOpen = useStore(store, (s) => s.previewOpen);
   const elevated = useStore(store, (s) => s.elevatedFs !== null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -285,6 +287,9 @@ export function FileBrowser({
       )}
       {enableMove && moveFailures.length > 0 && (
         <MoveFailureDialog failures={moveFailures} onClose={store.getState().clearMoveFailures} />
+      )}
+      {copyFailures.length > 0 && (
+        <MoveFailureDialog failures={copyFailures} copy onClose={store.getState().clearCopyFailures} />
       )}
       <MoveQuestionDialog store={store} />
     </div>
@@ -546,6 +551,7 @@ function FileTable({
   const loading = useStore(store, (s) => s.loading);
   const cut = useStore(store, (s) => s.cut);
   const moving = useStore(store, (s) => s.moving);
+  const copying = useStore(store, (s) => s.copying);
   const folderSizes = useStore(store, (s) => s.folderSizes);
   const revealed = useStore(store, (s) =>
     s.revealedName !== null && s.selection.has(s.revealedName) ? s.revealedName : null);
@@ -852,7 +858,7 @@ function FileTable({
             aria-label={t("files.listLabel", { path })}
             aria-rowcount={rows.length + 1}
             aria-multiselectable
-            aria-busy={loading || moving}
+            aria-busy={loading || moving || copying}
             aria-activedescendant={focusIndex >= 0 ? rowId(focusIndex) : undefined}
             tabIndex={0}
             onKeyDown={onKeyDown}
@@ -944,6 +950,9 @@ function FileTable({
                               else if (kind === "newFolder" || kind === "newFile") onOperation({ kind });
                               else if (kind === "compress") onOperation({ kind, directory: path, names });
                               else if (kind === "extract") onOperation({ kind, directory: path, archive: entry.name });
+                              else if (kind === "symlink") {
+                                onOperation({ kind, target: childPath(path, entry.name), name: `${entry.name}-link` });
+                              }
                               else onOperation({ kind, names });
                             }}
                             onDownload={onDownload && (() => onDownload(names))}
@@ -989,6 +998,7 @@ function FileTable({
         {filteredSelected > 0 && <span>{t("files.filteredSelectedCount", { count: filteredSelected })}</span>}
         {hiddenSelected > 0 && <span>{t("files.hiddenSelectedCount", { count: hiddenSelected })}</span>}
         {moving && <span>{t("files.move.moving")}</span>}
+        {copying && <span>{t("files.copyOnHost.copying")}</span>}
       </div>
     </>
   );
@@ -1310,6 +1320,12 @@ function FileRow({
           <ContextMenuItem onSelect={() => onOperation("permissions")}>
             <KeyRound />
             {t("files.permissionsAction")}
+          </ContextMenuItem>
+        )}
+        {capabilities.symlink && (
+          <ContextMenuItem onSelect={() => onOperation("symlink")}>
+            <Link2 />
+            {t("files.symlink.action")}
           </ContextMenuItem>
         )}
         <ContextMenuItem onSelect={() => onOperation("newFile")}>

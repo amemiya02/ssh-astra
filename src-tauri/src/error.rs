@@ -291,6 +291,8 @@ impl From<FsError> for CommandError {
             SudoTimedOut(output) => {
                 Self::new("sudoTimedOut", &err).with_details(json!({ "output": output }))
             }
+            CopyUnavailable => Self::new("protocol", &err),
+            CopyIntoItself(p) => Self::new("copyIntoItself", &err).with_details(path(p)),
             Cancelled => Self::new("cancelled", &err),
             SudoersInvalid(output) => {
                 Self::new("sudoersInvalid", &err).with_details(json!({ "output": output }))

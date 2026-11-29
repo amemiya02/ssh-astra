@@ -282,9 +282,13 @@ function RemoteFilePanel({ pane, onOpenSftp, onCopy, embedded, extraActions, pee
     setNodeRef(node);
   }, [setNodeRef]);
   const crossHostOver = isOver && active?.data.current?.paneId !== pane.id;
+  const canCopy = useStore(store, (s) => s.canCopy && !s.copying);
+  // Another Host's entries transfer through this computer; this Host's are copied on the Host.
   const paste = clipboard && clipboard.host.id !== pane.host.id ? () => {
     const current = store.getState();
     if (current.phase === "open" && current.path !== null) onCopy(clipboard, pane, current.path);
+  } : clipboard && canCopy ? () => {
+    void store.getState().pasteCopies(clipboard.paths);
   } : undefined;
 
   const actions = (

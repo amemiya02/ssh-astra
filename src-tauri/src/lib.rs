@@ -490,6 +490,8 @@ pub fn run() {
             commands::files::files_create_dir,
             commands::files::files_create_empty,
             commands::files::files_rename,
+            commands::files::files_copy,
+            commands::files::files_create_symlink,
             commands::files::files_compress,
             commands::files::files_extract_archive,
             commands::files::files_count,
