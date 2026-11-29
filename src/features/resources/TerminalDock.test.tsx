@@ -173,3 +173,60 @@ it("keeps the Command outline unmounted until it is the shown tab, and opens it 
   }
   expect(paletteActions.list().find((action) => action.id === "terminal.commandOutline")).toBeUndefined();
 });
+
+it("retries a failed Resource panel, offers Retry past the last try, and starts over after a reconnect", () => {
+  vi.useFakeTimers();
+  const subscriptions: { id: number; emit(event: ResourceEvent): void; stop(): void }[] = [];
+  vi.mocked(watchResources).mockImplementation((id, _interval, emit) => {
+    const subscription = { id, emit, stop: vi.fn(), setInterval: vi.fn() };
+    subscriptions.push(subscription);
+    return subscription;
+  });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (terminalId: number | null, generation: number) => act(() => root.render(
+    <TooltipProvider>
+      <FilePanelDockContext value={{ dock: "right", collapsed: false, collapse() {}, expand() {} }}>
+        <TerminalDock paneId="pane" terminalId={terminalId} generation={generation} view="resources"
+          paused={false} onSelect={() => {}} histories={new Map()}>
+          <div>File listing</div>
+        </TerminalDock>
+      </FilePanelDockContext>
+    </TooltipProvider>,
+  ));
+  const retryButton = () => Array.from(container.querySelectorAll("button")).find((node) => node.textContent === "Retry");
+
+  try {
+    render(1, 0);
+    act(() => subscriptions[0]!.emit({ type: "unavailable" }));
+    expect(container.textContent).toContain("Could not read resources. Retrying (attempt 1 of 5)…");
+    expect(retryButton()).toBeUndefined();
+    act(() => vi.advanceTimersByTime(2000));
+    expect(subscriptions).toHaveLength(2);
+    for (const wait of [4000, 8000, 16000, 32000]) {
+      act(() => subscriptions.at(-1)!.emit({ type: "unavailable" }));
+      act(() => vi.advanceTimersByTime(wait));
+    }
+    expect(subscriptions).toHaveLength(6);
+    act(() => subscriptions[5]!.emit({ type: "unavailable" }));
+    expect(container.textContent).toContain("Could not read resources.");
+    expect(container.textContent).not.toContain("Retrying");
+    act(() => retryButton()!.click());
+    expect(subscriptions).toHaveLength(7);
+    expect(container.textContent).toContain("Reading resources…");
+
+    act(() => subscriptions[6]!.emit({ type: "unavailable" }));
+    render(null, 1);
+    expect(subscriptions[6]!.stop).toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(subscriptions).toHaveLength(7);
+    render(1, 1);
+    expect(subscriptions).toHaveLength(8);
+    expect(container.textContent).toContain("Reading resources…");
+  } finally {
+    act(() => root.unmount());
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
+});
