@@ -32,9 +32,14 @@ describe("parseHostForm", () => {
     expect(parseHostForm(input)).toEqual({ ok: false, errors: { name: "required" } });
   });
 
-  it("defaults an empty port to 22", () => {
+  it("leaves an empty port to the Host's Groups (else 22)", () => {
     const result = parseHostForm({ ...valid, port: " " });
-    expect(result.ok && result.draft.port).toBe(22);
+    expect(result.ok && "port" in result.draft).toBe(false);
+  });
+
+  it("needs no user when a Group gives one", () => {
+    const result = parseHostForm({ ...valid, user: " " }, "save", { user: true });
+    expect(result.ok && result.draft.user).toBe("");
   });
 
   it.each(["-1", "1.5", "4294967296"])("rejects invalid keepalive seconds %s", (keepaliveSeconds) => {
@@ -182,8 +187,24 @@ describe("hostFormFrom", () => {
     expect(hostFormFrom(host).terminalScheme).toBeUndefined();
   });
 
-  it("starts new Hosts on port 22", () => {
-    expect(emptyHostForm.port).toBe("22");
+  it("starts new Hosts without a port of their own", () => {
+    expect(emptyHostForm.port).toBe("");
+  });
+
+  it("leaves blank what a Host takes from its Groups, so saving keeps it inherited", () => {
+    const host = {
+      id: "1", name: "web", address: "web.local", port: 2200, user: "deploy", auth: { type: "password" as const },
+      jumpHost: "bastion", groupId: "prod", forwards: [], keepaliveSeconds: 15, terminalScheme: "ember",
+      tags: ["prod"], proxy: { mode: "direct" as const },
+      inherited: { user: "prod", port: "prod", jumpHost: "prod", keepaliveSeconds: "prod", terminalScheme: "prod", tags: "prod", proxy: "prod" },
+    };
+    const form = hostFormFrom(host);
+    expect(form).toMatchObject({ user: "", port: "", jumpHost: "", tags: [] });
+    expect(form.keepaliveSeconds).toBeUndefined();
+    expect(form.terminalScheme).toBeUndefined();
+    expect(form.proxy).toBeUndefined();
+    expect(hostFormFrom({ ...host, inherited: { port: null } }).port).toBe("");
+    expect(hostFormFrom({ ...host, inherited: undefined })).toMatchObject({ user: "deploy", port: "2200", jumpHost: "bastion", tags: ["prod"] });
   });
 
   it("starts new Hosts with automatic authentication and no identity file", () => {
@@ -217,7 +238,7 @@ it("edits a Host's ProxyCommand and requires a command when that mode is selecte
   const saved = parseHostForm({ ...valid, proxy: { ...base, command: ` ${config} ` } });
   expect(saved).toMatchObject({ ok: true, draft: { proxy: { mode: "proxyCommand", config } } });
   if (!saved.ok) throw new Error("Expected a saved Host draft");
-  const form = hostFormFrom({ ...saved.draft, id: "1", groupId: null, forwards: [] });
+  const form = hostFormFrom({ ...saved.draft, port: saved.draft.port ?? 22, id: "1", groupId: null, forwards: [] });
   expect(form.proxy).toMatchObject({ mode: "proxyCommand", command: config });
   expect(parseHostForm({ ...valid, proxy: { ...base, command: " " } })).toEqual({
     ok: false, errors: { proxyCommand: "proxyCommand" },

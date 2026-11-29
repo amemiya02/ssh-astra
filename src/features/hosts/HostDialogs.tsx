@@ -20,7 +20,7 @@ import { ProxyFields } from "@/features/connect/ProxyFields";
 import { inheritedProxyForm, type ProxyField } from "@/features/connect/proxy-form";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import type { testHostConnection } from "@/lib/ipc/connections";
-import { agentPermissions, hostIcons, inTerminalDownloadAnswers, isTemporaryHost, type DetectedOs, type DurableSupport, type Group, type Host, type HostDraft, type HostId, type TerminalBackspace, type TerminalCharset } from "@/lib/ipc/hosts";
+import { agentPermissions, hostIcons, inTerminalDownloadAnswers, isTemporaryHost, type DetectedOs, type DurableSupport, type Group, type GroupId, type Host, type HostDefaultField, type HostDraft, type HostId, type TerminalBackspace, type TerminalCharset } from "@/lib/ipc/hosts";
 import { cn } from "@/lib/utils";
 import { ansiHues } from "@/theme/monogram-ink";
 import { TerminalSchemeSelect } from "@/features/terminal/TerminalSchemeSelect";
@@ -29,6 +29,8 @@ import { isTerminalColorScheme } from "@/theme/terminal-themes";
 import { ClearCredentialsButton } from "./ClearCredentialsButton";
 import { HostMonogram } from "./HostMonogram";
 import { HostTagInput } from "./HostTagInput";
+import { InheritedNote } from "./InheritedNote";
+import { inheritedValue } from "./group-defaults";
 import { appendHostTag } from "./host-tags";
 import { emptyHostForm, hostFormFrom, parseHostForm, type HostFormField, type HostFormResult, type HostFormValues } from "./hostForm";
 
@@ -122,6 +124,8 @@ type ConnectionTestState =
 export function HostFormDialogContent({
   host,
   hosts,
+  groups = [],
+  groupId = null,
   groupName,
   save,
   testConnection,
@@ -133,6 +137,10 @@ export function HostFormDialogContent({
   host?: Host;
   /** Hosts that can be picked as the Jump host. */
   hosts: Host[];
+  /** Every Group, for the values the Host takes from its Groups. */
+  groups?: Group[];
+  /** The Group a new Host goes into (an edited Host keeps its own). */
+  groupId?: GroupId | null;
   /** The current Group or, when creating a Host, the selected Group. */
   groupName?: string;
   save: (draft: HostDraft, id?: HostId) => Promise<Host>;
@@ -176,6 +184,15 @@ export function HostFormDialogContent({
     return () => { current = false; };
   }, [durableSupport, hostId, temporary]);
   const durable = durableNote(t, support, host?.detectedOs);
+  const hostGroupId = host ? host.groupId : groupId;
+  const from = <F extends HostDefaultField>(field: F) => inheritedValue(groups, hostGroupId, field, host?.id);
+  const inheritedUser = from("user");
+  const inheritedPort = from("port");
+  const inheritedJump = from("jumpHost");
+  const inheritedTags = from("tags");
+  const inheritedProxy = from("proxy");
+  const inheritedKeepalive = from("keepaliveSeconds");
+  const inheritedScheme = from("terminalScheme");
 
   useLayoutEffect(() => {
     const field = saveError?.field ?? Object.keys(advancedFieldIds).find(
@@ -198,7 +215,7 @@ export function HostFormDialogContent({
       ...values,
       tags: appendHostTag(values.tags, tagInput),
       terminalScheme: isTerminalColorScheme(terminalScheme, importedSchemes) ? terminalScheme : undefined,
-    }, purpose);
+    }, purpose, { user: inheritedUser !== undefined });
     setErrors(result.ok ? {} : result.errors);
     if (result.ok) return result.draft;
     if (Object.keys(result.errors).some((field) => field in advancedFieldIds)) setAdvancedOpen(true);
@@ -231,7 +248,7 @@ export function HostFormDialogContent({
             resolve(answer);
           },
         });
-      }));
+      }), hostGroupId);
       if (!signal.aborted) setConnectionTest({ status: "succeeded", values });
     } catch (e: unknown) {
       if (!signal.aborted) setConnectionTest({ status: "failed", values, error: readCommandError(e) });
@@ -283,6 +300,9 @@ export function HostFormDialogContent({
           {fields.map(({ field, inputMode }) => {
             const id = `host-form-${field}`;
             const error = errors[field];
+            const inherited = field === "user" ? inheritedUser : field === "port" ? inheritedPort : undefined;
+            const inheritedId = `${id}-inherited`;
+            const describedBy = [error && `${id}-error`, inherited && inheritedId].filter(Boolean).join(" ") || undefined;
             return (
               <div key={field} className="grid gap-1.5">
                 <Label htmlFor={id} className="text-xs">
@@ -292,13 +312,14 @@ export function HostFormDialogContent({
                   id={id}
                   className={cn("h-8", field === "address" && "font-mono")}
                   value={values[field]}
+                  placeholder={inherited ? String(inherited.value) : field === "port" ? "22" : undefined}
                   inputMode={inputMode}
                   autoFocus={field === "name"}
                   autoCapitalize="off"
                   autoCorrect="off"
                   spellCheck={false}
                   aria-invalid={error ? true : undefined}
-                  aria-describedby={error ? `${id}-error` : undefined}
+                  aria-describedby={describedBy}
                   onChange={(event) => setValues((v) => ({ ...v, [field]: event.target.value }))}
                 />
                 {error && (
@@ -306,6 +327,13 @@ export function HostFormDialogContent({
                     {t(`hosts.errors.${error}`)}
                   </p>
                 )}
+                <InheritedNote
+                  id={inheritedId}
+                  from={inherited?.group}
+                  value={inherited && String(inherited.value)}
+                  own={(values[field] ?? "").trim() !== ""}
+                  onReset={() => setValues((v) => ({ ...v, [field]: "" }))}
+                />
               </div>
             );
           })}
@@ -365,6 +393,13 @@ export function HostFormDialogContent({
             value={tagInput}
             onInput={setTagInput}
             onChange={(tags) => setValues((current) => ({ ...current, tags }))}
+          />
+          <InheritedNote
+            id="host-form-tags-inherited"
+            from={inheritedTags?.group}
+            value={inheritedTags?.value.join(", ")}
+            own={values.tags.length > 0}
+            onReset={() => setValues((current) => ({ ...current, tags: [] }))}
           />
           <div className="grid gap-1.5">
             <Label htmlFor="host-form-icon" className="text-xs">{t("hosts.fields.icon")}</Label>
@@ -456,7 +491,14 @@ export function HostFormDialogContent({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NO_JUMP_HOST}>{t("hosts.noJumpHost")}</SelectItem>
+                <SelectItem value={NO_JUMP_HOST}>
+                  {inheritedJump
+                    ? t("hosts.inherited.fromValue", {
+                      group: inheritedJump.group.name,
+                      value: hosts.find((candidate) => candidate.id === inheritedJump.value)?.name ?? "",
+                    })
+                    : t("hosts.noJumpHost")}
+                </SelectItem>
                 {hosts.map((host) => (
                   <SelectItem key={host.id} value={host.id}>
                     {host.name}
@@ -464,6 +506,14 @@ export function HostFormDialogContent({
                 ))}
               </SelectContent>
             </Select>
+            {values.jumpHost && (
+              <InheritedNote
+                id="host-form-jumpHost-inherited"
+                from={inheritedJump?.group}
+                own
+                onReset={() => setValues((v) => ({ ...v, jumpHost: "" }))}
+              />
+            )}
           </div>
         </section>
         <div className="border-t pt-2">
@@ -620,6 +670,12 @@ export function HostFormDialogContent({
                   errors={errors}
                   onChange={(proxy) => setValues((v) => ({ ...v, proxy }))}
                 />
+                <InheritedNote
+                  id="host-form-proxy-inherited"
+                  from={inheritedProxy?.group}
+                  own={values.proxy !== undefined && values.proxy.mode !== "inherit"}
+                  onReset={() => setValues((v) => ({ ...v, proxy: undefined }))}
+                />
                 {values.jumpHost && <p className="text-muted-foreground text-xs">{t("proxy.jumpHint")}</p>}
               </div>
               <div className="grid gap-1.5">
@@ -630,6 +686,7 @@ export function HostFormDialogContent({
                   id={advancedFieldIds.keepaliveSeconds}
                   className="h-8"
                   value={values.keepaliveSeconds ?? ""}
+                  placeholder={inheritedKeepalive && String(inheritedKeepalive.value)}
                   inputMode="numeric"
                   aria-invalid={errors.keepaliveSeconds ? true : undefined}
                   aria-describedby={errors.keepaliveSeconds ? "host-form-keepalive-hint host-form-keepalive-error" : "host-form-keepalive-hint"}
@@ -638,6 +695,13 @@ export function HostFormDialogContent({
                 <p id="host-form-keepalive-hint" className="text-muted-foreground text-xs">
                   {t("hosts.keepaliveHint")}
                 </p>
+                <InheritedNote
+                  id="host-form-keepalive-inherited"
+                  from={inheritedKeepalive?.group}
+                  value={inheritedKeepalive && String(inheritedKeepalive.value)}
+                  own={(values.keepaliveSeconds ?? "").trim() !== ""}
+                  onReset={() => setValues((v) => ({ ...v, keepaliveSeconds: "" }))}
+                />
                 {errors.keepaliveSeconds && (
                   <p id="host-form-keepalive-error" className="text-destructive text-xs">
                     {t("hosts.errors.keepaliveSeconds")}
@@ -654,9 +718,19 @@ export function HostFormDialogContent({
                   aria-describedby={schemeError ? "host-form-terminal-scheme-hint host-form-save-error" : "host-form-terminal-scheme-hint"}
                   value={values.terminalScheme}
                   importedSchemes={importedSchemes}
-                  inheritLabel={t("hosts.terminalSchemeInherit")}
+                  inheritLabel={inheritedScheme
+                    ? t("hosts.inherited.from", { group: inheritedScheme.group.name })
+                    : t("hosts.terminalSchemeInherit")}
                   onValueChange={(terminalScheme) => setValues((v) => ({ ...v, terminalScheme }))}
                 />
+                {values.terminalScheme && (
+                  <InheritedNote
+                    id="host-form-terminal-scheme-inherited"
+                    from={inheritedScheme?.group}
+                    own
+                    onReset={() => setValues((v) => ({ ...v, terminalScheme: undefined }))}
+                  />
+                )}
                 <p id="host-form-terminal-scheme-hint" className="text-muted-foreground text-xs">
                   {t("hosts.terminalSchemeHint")}
                 </p>

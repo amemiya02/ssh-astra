@@ -54,7 +54,7 @@ pub const PORTABLE_HOST_FIELDS: &[&str] = &[
 ];
 
 /// Every Group field; Groups have no local fields.
-pub const PORTABLE_GROUP_FIELDS: &[&str] = &["id", "name", "parentId"];
+pub const PORTABLE_GROUP_FIELDS: &[&str] = &["id", "name", "parentId", "defaults"];
 
 /// The `order` item id of the top level.
 pub(crate) const ROOT: &str = "root";
@@ -425,7 +425,8 @@ mod tests {
     use crate::agent::AgentPermission;
     use crate::forward::{ForwardId, ForwardKind, PortForward};
     use crate::hosts::{
-        Bookmark, DetectedOs, GroupId, HostAuth, HostColor, HostIcon, HostId, InTerminalDownloads,
+        Bookmark, DetectedOs, GroupDefaults, GroupId, HostAuth, HostColor, HostIcon, HostId,
+        InTerminalDownloads,
     };
     use crate::proxy::HostProxy;
     use crate::terminal::{TerminalBackspace, TerminalCharset};
@@ -513,6 +514,10 @@ mod tests {
             id: GroupId::from("g".to_owned()),
             name: "Work".into(),
             parent_id: Some(GroupId::from("p".to_owned())),
+            defaults: GroupDefaults {
+                user: Some("deploy".into()),
+                ..GroupDefaults::default()
+            },
         };
         let expected: BTreeSet<String> = PORTABLE_GROUP_FIELDS
             .iter()

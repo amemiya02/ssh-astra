@@ -50,7 +50,9 @@ export type HostProxy =
 export interface HostDraft {
   name: string;
   address: string;
-  port: number;
+  /** Absent (or 0) leaves the port to the Host's Groups, else 22. */
+  port?: number;
+  /** Empty leaves the user to the Host's Groups. */
   user: string;
   auth: HostAuth;
   /** Organisational labels. An absent list is empty. */
@@ -101,9 +103,35 @@ export interface Bookmark {
   name?: string;
 }
 
-/** A saved Host (`sshastra_core::hosts::Host`). */
+/** The Host fields a Group can give its Hosts (`sshastra_core::hosts::HostDefault`). */
+export const hostDefaultFields = ["user", "port", "jumpHost", "proxy", "keepaliveSeconds", "terminalScheme", "tags"] as const;
+export type HostDefaultField = (typeof hostDefaultFields)[number];
+
+/**
+ * What a Group gives the Hosts inside it, at any depth, that leave a field unset
+ * (`sshastra_core::hosts::GroupDefaults`). The nearest Group setting a field wins.
+ */
+export interface GroupDefaults {
+  user?: string;
+  port?: number;
+  jumpHost?: HostId;
+  /** Absent or `inherit` leaves it to an outer Group or the global setting. */
+  proxy?: HostProxy;
+  keepaliveSeconds?: number;
+  terminalScheme?: string;
+  tags?: string[];
+}
+
+/**
+ * A saved Host as the app sees it (`sshastra_core::hosts::ResolvedHost`): the
+ * values it leaves unset are filled in from its Groups, and `inherited` names
+ * where each came from.
+ */
 export interface Host extends HostDraft {
   id: HostId;
+  port: number;
+  /** The fields taken from a Group (its id), or from the built-in default (`null`, the port only). */
+  inherited?: Partial<Record<HostDefaultField, GroupId | null>>;
   /** Absent until detection has finished for this Host. */
   detectedOs?: DetectedOs;
   /** The Group the Host sits in; null is the top level. Changed only by moving it. */
@@ -151,6 +179,8 @@ export interface Group {
   name: string;
   /** null is the top level. */
   parentId: GroupId | null;
+  /** Absent: the Group gives its Hosts nothing. */
+  defaults?: GroupDefaults;
 }
 
 /** Every Group and Host; siblings are in display order (`sshastra_core::hosts::HostTree`). */
@@ -200,9 +230,14 @@ export function redetectHostOs(id: HostId): Promise<void> {
   return invoke("host_redetect_os", { id });
 }
 
-/** Adds a Host (at the top level), or replaces the Host with `id`. */
-export function saveHost(draft: HostDraft, id?: HostId): Promise<Host> {
-  return invoke<Host>("host_save", { id: id ?? null, draft });
+/** Adds a Host as the last one in `groupId` (absent: the top level), or replaces the Host with `id`. */
+export function saveHost(draft: HostDraft, id?: HostId, groupId?: GroupId | null): Promise<Host> {
+  return invoke<Host>("host_save", { id: id ?? null, draft, groupId: groupId ?? null });
+}
+
+/** Replaces a Group's defaults for the Hosts inside it; returns the saved tree. */
+export function setGroupDefaults(id: GroupId, defaults: GroupDefaults): Promise<HostTree> {
+  return invoke<HostTree>("group_set_defaults", { id, defaults });
 }
 
 export function addBookmark(hostId: HostId, path: string): Promise<Bookmark> {

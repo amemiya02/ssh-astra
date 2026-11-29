@@ -53,6 +53,7 @@ impl HostStore {
             .rposition(|host| host.group_id == group)
             .map_or(library.hosts.len(), |last| last + 1);
         library.hosts.splice(index..index, moved);
+        library.check_routes()?;
         self.save(library)?;
         Ok(self.tree())
     }
@@ -77,6 +78,10 @@ impl HostStore {
         {
             match change {
                 HostTagChange::Add => {
+                    // A Host showing its Group's Tags keeps them beside the new one.
+                    if host.tags.is_empty() {
+                        host.tags = self.library.resolve(host).host.tags;
+                    }
                     if host.tags.iter().any(|tag| tag.to_lowercase() == key) {
                         continue;
                     }
@@ -111,6 +116,17 @@ impl HostStore {
         }) {
             return Err(HostStoreError::InUseAsJumpHost {
                 by: user.name.clone(),
+            });
+        }
+        if let Some(group) = self.groups().iter().find(|group| {
+            group
+                .defaults
+                .jump_host
+                .as_ref()
+                .is_some_and(|id| selected.contains(id))
+        }) {
+            return Err(HostStoreError::InUseAsJumpHost {
+                by: group.name.clone(),
             });
         }
         let mut library = self.library.clone();

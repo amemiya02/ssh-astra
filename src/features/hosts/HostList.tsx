@@ -11,7 +11,7 @@ import {
   type DragMoveEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { ChevronRight, Folder, FolderInput, FolderPlus, Pencil, Terminal, Trash2, Upload, X } from "lucide-react";
+import { ChevronRight, Folder, FolderInput, FolderPlus, Pencil, SlidersHorizontal, Terminal, Trash2, Upload, X } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
@@ -49,6 +49,8 @@ export interface HostListActions {
   remove(item: { kind: "host"; host: Host } | { kind: "group"; group: Group }): void;
   createGroup(parentId: GroupId | null): void;
   startRename(id: GroupId): void;
+  /** Opens what the Group gives the Hosts inside it. */
+  editGroupDefaults(group: Group): void;
   rename(id: GroupId, name: string): void;
   cancelRename(): void;
   move(op: MoveOp): void;
@@ -272,6 +274,12 @@ export function HostList({
           },
         },
         { type: "item", label: t("hosts.rename"), icon: <Pencil />, onSelect: () => actions.startRename(group.id) },
+        {
+          type: "item",
+          label: t("hosts.groupDefaults.action"),
+          icon: <SlidersHorizontal />,
+          onSelect: () => actions.editGroupDefaults(group),
+        },
         { type: "sub", label: t("hosts.moveTo"), icon: <FolderInput />, entries: moveEntries(item) },
         { type: "separator" },
         {

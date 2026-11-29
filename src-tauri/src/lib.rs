@@ -331,6 +331,7 @@ pub fn run() {
             commands::hosts::hosts_batch_delete,
             commands::hosts::group_create,
             commands::hosts::group_rename,
+            commands::hosts::group_set_defaults,
             commands::hosts::group_delete,
             commands::hosts::group_move,
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
