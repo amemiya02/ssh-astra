@@ -72,6 +72,11 @@ fn one_lease_follows_running_transfers_and_the_setting_until_shutdown() {
     check(Progress::Hidden, 4, 4);
     activity.transfer(id(4), &TransferState::Running, (0, 0));
     check(Progress::Indeterminate, 5, 4);
+    // A folder being walked and a stalled transfer are still under way.
+    activity.transfer(id(4), &TransferState::Calculating { files: 3 }, (0, 0));
+    check(Progress::Indeterminate, 5, 4);
+    activity.transfer(id(4), &TransferState::Stalled, (0, 0));
+    check(Progress::Indeterminate, 5, 4);
     activity.shutdown();
     activity.transfer(id(5), &TransferState::Running, (0, 0));
     check(Progress::Hidden, 5, 5);

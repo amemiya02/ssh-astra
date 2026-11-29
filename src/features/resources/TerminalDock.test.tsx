@@ -91,7 +91,7 @@ it("watches only the visible Resource panel for the active Terminal and discards
       uptimeSeconds: 3601,
     };
     act(() => subscriptions[1]!.emit({ type: "snapshot", snapshot }));
-    for (const value of ["12.5% · 4 cores", "0.15 / 0.25 / 0.5", "2 KB / 4 KB", "Swap", "/data files", "eth0", "RX 1 KB/s · TX 2 KB/s", "Uptime"]) {
+    for (const value of ["12.5% · 4 cores", "0.15 / 0.25 / 0.5", "2 KiB / 4 KiB", "Swap", "/data files", "eth0", "RX 1 KiB/s · TX 2 KiB/s", "Uptime"]) {
       expect(container.textContent).toContain(value);
     }
     expect(container.textContent).toContain("Last five minutes");

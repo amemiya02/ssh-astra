@@ -94,10 +94,13 @@ impl Inner {
         if !remote.capabilities().packed {
             return Ok(None);
         }
-        let available = interruptible(control, true, async {
-            Ok::<_, FsError>(remote.packed_available().await)
-        })
-        .await?;
+        let available = {
+            let _probing = self.quiet(id);
+            interruptible(control, true, async {
+                Ok::<_, FsError>(remote.packed_available().await)
+            })
+            .await?
+        };
         if !available {
             return Ok(None);
         }
@@ -107,7 +110,12 @@ impl Inner {
             .expect("a running transfer is listed")
             .packed_tried = true;
 
-        let (found, existing) = match interruptible(control, true, scan(target, items)).await {
+        let scanned = {
+            // Listing the destination's folders moves no bytes either.
+            let _scanning = self.quiet(id);
+            interruptible(control, true, scan(target, items)).await
+        };
+        let (found, existing) = match scanned {
             Ok(Some(found)) => found,
             Ok(None) => return Ok(None),
             Err(Stop::Failed(error)) => {
@@ -446,11 +454,15 @@ impl Inner {
         .await?;
         drop(archive);
 
-        // Moving into place is quick and is not interrupted halfway.
+        // Moving into place is not interrupted halfway. The Host may take a
+        // while to finish unpacking first, which is no stall.
         let PackedPublished {
             roots: placed,
             result,
-        } = published.await;
+        } = {
+            let _unpacking = self.quiet(id);
+            published.await
+        };
         let placed: HashSet<&str> = roots[..placed.min(roots.len())]
             .iter()
             .map(String::as_str)

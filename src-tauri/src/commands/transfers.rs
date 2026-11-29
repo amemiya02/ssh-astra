@@ -52,7 +52,7 @@ impl TransfersState {
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             observe.changed(transfer);
             sink.send(transfer.clone());
-            if let Some(summary) = finish.changed(transfer.id, &transfer.state) {
+            if let Some(summary) = finish.changed(transfer) {
                 notify_batch(&app, summary);
             }
         });
@@ -103,17 +103,19 @@ fn notify_batch(app: &AppHandle, summary: Summary) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let enabled = app
+        let (enabled, threshold) = app
             .state::<SettingsState>()
             .with(|store| {
-                Ok(store
-                    .sections()
-                    .get("notifications")
-                    .and_then(|value| value["transfers"].as_bool())
-                    .unwrap_or(true))
+                let notifications = store.sections().get("notifications");
+                Ok((
+                    notifications
+                        .and_then(|value| value["transfers"].as_bool())
+                        .unwrap_or(true),
+                    notifications.map_or(0, batches::threshold),
+                ))
             })
-            .unwrap_or(true);
-        if enabled {
+            .unwrap_or((true, 0));
+        if enabled && summary.worth_notifying(threshold) {
             let locale = NotificationLocale::current(&app);
             let (title, body) =
                 locale.transfer_batch(summary.completed, summary.failed, summary.cancelled);

@@ -1,3 +1,4 @@
+import i18n from "@/i18n";
 import type { FileEntry } from "@/lib/ipc/files";
 
 /** The File panel's sortable columns. */
@@ -148,18 +149,29 @@ export function octalMode(mode: number): string {
   return (mode & 0o7777).toString(8).padStart(3, "0");
 }
 
-const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
 
-/** `1.5 KB`: binary units, at most one decimal. */
-export function formatSize(bytes: number): string {
-  let value = bytes;
+/**
+ * `1.5 KiB`: counted in 1024s and named so (IEC units), at most one decimal, the number
+ * written as `locale` (the UI language by default) writes it.
+ */
+export function formatSize(bytes: number, locale: string | undefined = i18n.resolvedLanguage): string {
+  const digits = (unit: number) => (unit === 0 ? 0 : 1);
+  const shown = (value: number, unit: number) => Math.round(value * 10 ** digits(unit)) / 10 ** digits(unit);
+  let value = Math.max(0, bytes);
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
+  // `1023.96 KiB` would show as `1024 KiB`: that is `1 MiB`.
+  while (unit < units.length - 1 && shown(value, unit) >= 1024) {
     value /= 1024;
     unit += 1;
   }
-  const rounded = unit === 0 ? String(value) : String(Math.round(value * 10) / 10);
-  return `${rounded} ${units[unit]}`;
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: digits(unit) });
+  return `${number.format(value)} ${units[unit]}`;
+}
+
+/** `1.5 KiB/s`, in the units of {@link formatSize}. */
+export function formatSpeed(bytesPerSecond: number, locale: string | undefined = i18n.resolvedLanguage): string {
+  return `${formatSize(bytesPerSecond, locale)}/s`;
 }
 
 /** The rows `[start, end)` a fixed-row-height list renders: those in view plus `overscan` either side. */

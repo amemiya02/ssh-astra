@@ -61,7 +61,7 @@ describe("EditQuestionDialog", () => {
     const open = vi.fn<FilesApi["openRemoteEdit"]>();
     const { onDownload } = await render(open, 64 * 1024 * 1024);
 
-    expect(document.body.textContent).toContain("data.bin is larger than 10 MB");
+    expect(document.body.textContent).toContain("data.bin is larger than 10 MiB");
     expect(button("Open anyway")).toBeUndefined();
     await act(async () => button("Download")!.click());
 

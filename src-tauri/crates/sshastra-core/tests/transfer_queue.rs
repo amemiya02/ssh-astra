@@ -11,9 +11,10 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use sshastra_core::files::{
-    ConflictAnswer, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsError, FsResult,
-    KeptMetadata, LocalFs, OpenRemote, RemoteFs, RemoteTransfer, StagedRemoteWrite, Transfer,
-    TransferDirection, TransferHost, TransferQueue, TransferState,
+    ConflictAnswer, FileEntry, FileKind, FileReader, FileStat, FileWriter, FsCapabilities, FsError,
+    FsResult, KeptMetadata, LocalFs, OpenRemote, PackedKeep, PackedPublished, PackedWrite,
+    RemoteFs, RemoteTransfer, StagedRemoteWrite, Transfer, TransferDirection, TransferHost,
+    TransferQueue, TransferState, STALL_AFTER,
 };
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::BoxFuture;
@@ -113,6 +114,11 @@ struct MemoryFs {
     eof_reads: Arc<AtomicUsize>,
     /// Modification times by path; a file without one reports none.
     times: Mutex<HashMap<String, u64>>,
+    /// When set, every folder listing waits for a permit before it answers.
+    list_gate: Mutex<Option<Arc<Semaphore>>>,
+    /// When set, this Host takes packed uploads (into nothing) and moves
+    /// them into place once notified.
+    packed_publish: Mutex<Option<Arc<Notify>>>,
 }
 
 /// How a read stops partway through a file.
@@ -201,6 +207,14 @@ impl MemoryFs {
 
     fn calls(&self, call: &str) -> usize {
         self.calls.lock().unwrap().get(call).copied().unwrap_or(0)
+    }
+
+    async fn list_gated(&self, path: &str) -> FsResult<Vec<FileEntry>> {
+        let gate = self.list_gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.acquire().await.unwrap().forget();
+        }
+        self.list_path(path)
     }
 
     fn open_handle(&self) -> FsResult<Handle> {
@@ -580,7 +594,7 @@ impl LocalFs for MemoryFs {
         Box::pin(async move { Ok(path.to_path_buf()) })
     }
     fn list_dir<'a>(&'a self, path: &'a Path) -> BoxFuture<'a, FsResult<Vec<FileEntry>>> {
-        Box::pin(async move { self.list_path(&local_str(path)) })
+        Box::pin(async move { self.list_gated(&local_str(path)).await })
     }
     fn open_read_at<'a>(
         &'a self,
@@ -639,7 +653,38 @@ impl RemoteFs for MemoryFs {
         Box::pin(async move { Ok(path.to_owned()) })
     }
     fn list_dir<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<Vec<FileEntry>>> {
-        Box::pin(async move { self.list_path(path) })
+        Box::pin(async move { self.list_gated(path).await })
+    }
+    fn capabilities(&self) -> FsCapabilities {
+        FsCapabilities {
+            packed: self.packed_publish.lock().unwrap().is_some(),
+            ..FsCapabilities::default()
+        }
+    }
+    fn packed_available(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async { self.packed_publish.lock().unwrap().is_some() })
+    }
+    fn write_packed<'a>(
+        &'a self,
+        _base: &'a str,
+        roots: &'a [String],
+        _keep: PackedKeep,
+    ) -> BoxFuture<'a, FsResult<PackedWrite>> {
+        let placed = self.packed_publish.lock().unwrap().clone();
+        let roots = roots.len();
+        Box::pin(async move {
+            let placed = placed.ok_or(FsError::ArchiveUnavailable)?;
+            Ok(PackedWrite {
+                archive: Box::new(tokio::io::sink()),
+                published: Box::pin(async move {
+                    placed.notified().await;
+                    PackedPublished {
+                        roots,
+                        result: Ok(()),
+                    }
+                }),
+            })
+        })
     }
     fn stat<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<FileStat>> {
         self.count("stat");
@@ -757,6 +802,11 @@ impl Harness {
 
     /// Waits until `done` holds for the queue's transfers.
     async fn until(&self, what: &str, done: impl Fn(&[Transfer]) -> bool) {
+        self.until_for(what, Duration::from_secs(5), done).await;
+    }
+
+    /// [`Self::until`], giving up after `limit` (of a paused clock's time, too).
+    async fn until_for(&self, what: &str, limit: Duration, done: impl Fn(&[Transfer]) -> bool) {
         let wait = async {
             loop {
                 if done(&self.queue.list()) {
@@ -765,10 +815,7 @@ impl Harness {
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
         };
-        if tokio::time::timeout(Duration::from_secs(5), wait)
-            .await
-            .is_err()
-        {
+        if tokio::time::timeout(limit, wait).await.is_err() {
             panic!("timed out waiting for {what}: {:#?}", self.queue.list());
         }
     }
@@ -2592,4 +2639,188 @@ async fn finished_transfers_can_be_removed_but_running_ones_stay() {
     assert_eq!(left, [b]);
     gate.add_permits(1);
     h.until_settled().await;
+}
+
+// ---------------------------------------------------------------------------
+// Calculating and stalled.
+
+fn states_of(h: &Harness, id: sshastra_core::files::TransferId) -> Vec<TransferState> {
+    let mut states: Vec<TransferState> = Vec::new();
+    for t in h.events_for(id) {
+        if states.last() != Some(&t.state) {
+            states.push(t.state);
+        }
+    }
+    states
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_folder_is_calculating_with_the_files_found_until_its_walk_ends() {
+    let h = Harness::new();
+    h.local.dir("/up");
+    h.local.dir("/up/sub");
+    for name in ["a", "b", "c", "sub/d"] {
+        h.local.file(&format!("/up/{name}"), name);
+    }
+    let gate = Arc::new(Semaphore::new(0));
+    *h.local.list_gate.lock().unwrap() = Some(gate.clone());
+
+    let id = h.upload("/up", "/");
+    h.until_state(id, TransferState::Calculating { files: 0 })
+        .await;
+    gate.add_permits(1);
+    h.until_state(id, TransferState::Calculating { files: 3 })
+        .await;
+    gate.add_permits(100);
+    h.until_state(id, TransferState::Done).await;
+
+    assert_eq!(
+        states_of(&h, id),
+        [
+            TransferState::Queued,
+            TransferState::Running,
+            TransferState::Calculating { files: 0 },
+            // Later finds within the progress interval are not shown.
+            TransferState::Calculating { files: 3 },
+            TransferState::Running,
+            TransferState::Done,
+        ]
+    );
+    let done = h.transfer(id);
+    assert_eq!((done.files_done, done.files_total), (4, 4));
+    assert_eq!(h.remote.read("/up/sub/d"), Some(b"sub/d".to_vec()));
+}
+
+#[tokio::test]
+async fn a_single_file_is_never_calculating() {
+    let h = Harness::new();
+    h.local.file("/one", "one");
+    let id = h.upload("/one", "/");
+    h.until_state(id, TransferState::Done).await;
+    assert_eq!(
+        states_of(&h, id),
+        [
+            TransferState::Queued,
+            TransferState::Running,
+            TransferState::Done
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transfer_without_bytes_for_a_while_is_stalled_until_bytes_flow_again() {
+    let h = Harness::new();
+    let gate = Arc::new(Notify::new());
+    *h.local.pause_after_first.lock().unwrap() = Some(gate.clone());
+    let bytes: Vec<_> = (0..400_000).map(|i| (i % 251) as u8).collect();
+    h.local.file("/big", bytes.clone());
+
+    let id = h.upload("/big", "/");
+    h.until("the first bytes", |all| all[0].bytes_done > 0)
+        .await;
+    tokio::time::sleep(STALL_AFTER - Duration::from_secs(1)).await;
+    assert_eq!(h.transfer(id).state, TransferState::Running);
+    h.until_for("a stall", STALL_AFTER, |all| {
+        all[0].state == TransferState::Stalled
+    })
+    .await;
+
+    gate.notify_one();
+    h.until_state(id, TransferState::Done).await;
+    assert_eq!(
+        states_of(&h, id),
+        [
+            TransferState::Queued,
+            TransferState::Running,
+            TransferState::Stalled,
+            TransferState::Running,
+            TransferState::Done,
+        ]
+    );
+    assert_eq!(h.remote.read("/big"), Some(bytes));
+}
+
+#[tokio::test(start_paused = true)]
+async fn retrying_a_stalled_transfer_starts_it_again_from_its_staged_bytes() {
+    let h = Harness::new();
+    let bytes: Vec<_> = (0..400_000).map(|i| (i % 251) as u8).collect();
+    let offset = 128 * 1024;
+    h.local.file("/big", bytes.clone());
+    h.local.break_reads("/big", Break::StallAfter(offset));
+
+    let id = h.upload("/big", "/");
+    h.until_for("a stall", 2 * STALL_AFTER, |all| {
+        all[0].state == TransferState::Stalled
+    })
+    .await;
+    h.local.break_reads.lock().unwrap().clear();
+    let read_before = h.local.read_bytes.load(Ordering::SeqCst);
+    h.queue.retry(id);
+    h.until_state(id, TransferState::Done).await;
+
+    assert_eq!(h.remote.read("/big"), Some(bytes));
+    // Only what was not staged yet is read again.
+    let read_again = h.local.read_bytes.load(Ordering::SeqCst) - read_before;
+    assert!(
+        read_again <= 400_000 - offset as usize + 64 * 1024,
+        "{read_again}"
+    );
+    let states = states_of(&h, id);
+    assert_eq!(
+        states[states.len() - 4..],
+        [
+            TransferState::Stalled,
+            TransferState::Queued,
+            TransferState::Running,
+            TransferState::Done
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_for_an_answer_or_for_another_transfers_question_is_not_a_stall() {
+    let h = conflicting_upload();
+    h.local.dir("/other");
+    h.remote.dir("/other");
+    h.local.file("/other/x", "new");
+    h.remote.file("/other/x", "old");
+
+    let first = h.upload("/up", "/");
+    next_conflict(&h, first).await;
+    let second = h.upload("/other", "/");
+    tokio::time::sleep(3 * STALL_AFTER).await;
+    assert!(matches!(
+        h.transfer(first).state,
+        TransferState::Conflict { .. }
+    ));
+    assert_eq!(h.transfer(second).state, TransferState::Running);
+
+    h.queue.answer(first, ConflictAnswer::OverwriteAll);
+    h.until_settled().await;
+    for id in [first, second] {
+        assert!(!states_of(&h, id).contains(&TransferState::Stalled));
+        assert_eq!(h.transfer(id).state, TransferState::Done);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_packed_upload_waiting_for_the_host_to_unpack_is_not_a_stall() {
+    let h = Harness::new();
+    let placed = Arc::new(Notify::new());
+    *h.remote.packed_publish.lock().unwrap() = Some(placed.clone());
+    h.local.dir("/many");
+    for i in 0..40 {
+        h.local.file(&format!("/many/{i}"), "x");
+    }
+
+    let id = h.upload("/many", "/");
+    h.until("the archive to be sent", |all| all[0].bytes_done == 40)
+        .await;
+    tokio::time::sleep(3 * STALL_AFTER).await;
+    assert_eq!(h.transfer(id).state, TransferState::Running);
+
+    placed.notify_one();
+    h.until_state(id, TransferState::Done).await;
+    assert!(!states_of(&h, id).contains(&TransferState::Stalled));
+    assert_eq!(h.transfer(id).files_done, 40);
 }

@@ -1,7 +1,12 @@
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { SegmentedControl } from "@/components/SegmentedControl";
-import { isLongCommandThreshold, notificationCategories, notificationSetting } from "@/features/notifications/notification-settings";
+import {
+  isLongCommandThreshold,
+  isTransfersThreshold,
+  notificationCategories,
+  notificationSetting,
+} from "@/features/notifications/notification-settings";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
 import { useSetting } from "@/lib/storage";
 import { CommitField } from "./CommitField";
@@ -21,6 +26,7 @@ export function NotificationsSection() {
   const [settings, setSettings] = useSetting(notificationSetting);
   const { prefs } = useTerminalPrefs();
   const thresholdRow = settingRows.longCommandThreshold;
+  const transfersThresholdRow = settingRows.transfersThreshold;
   return notificationCategories.map((category) => (
     <Fragment key={category}>
       <SettingRow
@@ -39,6 +45,24 @@ export function NotificationsSection() {
           onChange={(value) => setSettings({ ...settings, [category]: value === "on" })}
         />
       </SettingRow>
+      {category === "transfers" && (
+        <SettingRow setting={transfersThresholdRow}>
+          <CommitField
+            id="settings-transfers-threshold"
+            label={t(transfersThresholdRow.title)}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            step={1}
+            value={String(settings.transfersThresholdMiB)}
+            onCommit={(raw) => {
+              const mib = raw.trim() === "" ? NaN : Number(raw);
+              if (isTransfersThreshold(mib)) setSettings({ ...settings, transfersThresholdMiB: mib });
+            }}
+            className="h-8 w-20 tabular-nums"
+          />
+        </SettingRow>
+      )}
       {category === "longCommand" && (
         <SettingRow setting={thresholdRow} descriptionValues={{ seconds: notificationSetting.defaults.longCommandThresholdSeconds }}>
           <CommitField

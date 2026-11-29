@@ -11,7 +11,11 @@ export type TransferId = number;
 /** Mirrors `sshastra_core::files::TransferState`. */
 export type TransferState =
   | { type: "queued" }
+  /** Walking a folder before its sizes are known; `files` found so far. */
+  | { type: "calculating"; files: number }
   | { type: "running" }
+  /** Running, but nothing has moved for a while (`STALL_AFTER`); `retryTransfer` starts it over. */
+  | { type: "stalled" }
   | { type: "paused" }
   /** Waiting until `answerConflict`: `path` already exists at the destination. */
   | { type: "conflict"; path: string }
@@ -44,7 +48,7 @@ export interface Transfer {
   /** A temporary source that requires a fresh paste after cancellation or failure. */
   privateSource?: boolean;
   unprotected: boolean;
-  /** Totals are 0 until a folder has been walked. */
+  /** Totals are 0 until a folder has been walked (while `calculating`). */
   bytesDone: number;
   bytesTotal: number;
   filesDone: number;
@@ -92,7 +96,7 @@ export function resumeTransfer(id: TransferId): Promise<void> {
   return invoke("transfer_resume", { id });
 }
 
-/** Queues a failed or cancelled transfer again; files it already copied are kept. */
+/** Queues a failed or cancelled transfer again (files it already copied are kept), or starts a stalled one over. */
 export function retryTransfer(id: TransferId): Promise<void> {
   return invoke("transfer_retry", { id });
 }

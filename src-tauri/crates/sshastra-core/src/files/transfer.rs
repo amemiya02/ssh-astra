@@ -33,6 +33,11 @@ mod packed;
 /// The most often a running transfer reports its byte progress.
 pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
+/// How long a running transfer may go without moving anything before it is
+/// [`TransferState::Stalled`]. Waiting for an answer, for another
+/// transfer's question or for the Host to unpack an archive does not count.
+pub const STALL_AFTER: Duration = Duration::from_secs(30);
+
 /// Bytes read and written per step of a copy.
 const CHUNK: usize = 256 * 1024;
 
@@ -102,7 +107,15 @@ pub enum TransferDirection {
 pub enum TransferState {
     /// Waiting for a free slot.
     Queued,
+    /// Walking a folder to find its files and their sizes, `files` found so far.
+    Calculating {
+        files: u64,
+    },
     Running,
+    /// Running, but nothing has moved for [`STALL_AFTER`]. Bytes moving again
+    /// make it [`Running`](Self::Running) again; [`TransferQueue::retry`]
+    /// starts it over from its staged bytes.
+    Stalled,
     /// Stopped at a resumable point and waiting for the user to continue it.
     Paused,
     /// Waiting until [`TransferQueue::answer`] says what to do with `path`,
@@ -120,6 +133,14 @@ pub enum TransferState {
 impl TransferState {
     fn is_finished(&self) -> bool {
         matches!(self, Self::Done | Self::Failed { .. } | Self::Cancelled)
+    }
+
+    /// An attempt is under way (it may be asking a question).
+    fn is_attempting(&self) -> bool {
+        matches!(
+            self,
+            Self::Calculating { .. } | Self::Running | Self::Stalled | Self::Conflict { .. }
+        )
     }
 }
 
@@ -242,6 +263,25 @@ struct Entry {
     /// An attempt tried to move this transfer as one archive; later
     /// attempts copy file by file.
     packed_tried: bool,
+    /// When the running attempt last moved anything.
+    activity: tokio::time::Instant,
+    /// Waits under way that move nothing and are no stall ([`Inner::quiet`]).
+    quiet: usize,
+    /// When the walk last reported the files it found.
+    last_found: Option<tokio::time::Instant>,
+}
+
+impl Entry {
+    /// Notes that the attempt moved; a stalled one runs again. Returns
+    /// whether that changed its state.
+    fn touch(&mut self) -> bool {
+        self.activity = tokio::time::Instant::now();
+        if self.info.state == TransferState::Stalled {
+            self.info.state = TransferState::Running;
+            return true;
+        }
+        false
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -576,7 +616,7 @@ impl TransferQueue {
                 self.inner.schedule_cleanup(partials);
                 self.inner.publish();
             }
-            TransferState::Running | TransferState::Conflict { .. } => {
+            ref state if state.is_attempting() => {
                 if let Some(control) = &entry.control {
                     control.send_replace(Control::Cancel);
                 }
@@ -601,7 +641,7 @@ impl TransferQueue {
                 drop(st);
                 self.inner.publish();
             }
-            TransferState::Running | TransferState::Conflict { .. } => {
+            ref state if state.is_attempting() => {
                 if let Some(control) = &entry.control {
                     control.send_if_modified(|request| {
                         if *request != Control::Run {
@@ -624,8 +664,27 @@ impl TransferQueue {
     }
 
     /// Queues a failed or cancelled transfer again. Files it already copied
-    /// are not copied again.
+    /// are not copied again. A stalled transfer stops as a pause stops it
+    /// and is queued again first in line, to continue from its staged bytes.
     pub fn retry(&self, id: TransferId) {
+        {
+            let st = self.inner.lock();
+            let Some(entry) = st.entries.get(&id) else {
+                return;
+            };
+            if entry.info.state == TransferState::Stalled {
+                if let (Some(control), false) = (&entry.control, entry.job.private) {
+                    control.send_if_modified(|request| {
+                        if *request != Control::Run {
+                            return false;
+                        }
+                        *request = Control::Restart;
+                        true
+                    });
+                }
+                return;
+            }
+        }
         self.requeue(id, |entry| {
             !entry.job.private
                 && matches!(
@@ -671,6 +730,7 @@ impl TransferQueue {
             };
             let _ = sender.send(answer);
             entry.info.state = TransferState::Running;
+            entry.touch();
             let snapshot = entry.info.clone();
             match answer {
                 ConflictAnswer::OverwriteAll => st.answer_all = Some(true),
@@ -768,6 +828,9 @@ impl TransferQueue {
                 completion,
                 answers: HashMap::new(),
                 packed_tried: false,
+                activity: tokio::time::Instant::now(),
+                quiet: 0,
+                last_found: None,
             },
         );
         st.pending.push_back(id);
@@ -783,6 +846,9 @@ impl TransferQueue {
 enum Control {
     Run,
     Pause,
+    /// Stop as a pause does, then queue again ([`TransferQueue::retry`] of
+    /// a stalled transfer).
+    Restart,
     Cancel,
 }
 
@@ -790,7 +856,7 @@ impl Control {
     fn check(self) -> Result<(), Stop> {
         match self {
             Self::Run => Ok(()),
-            Self::Pause => Err(Stop::Paused),
+            Self::Pause | Self::Restart => Err(Stop::Paused),
             Self::Cancel => Err(Stop::Cancelled),
         }
     }
@@ -799,6 +865,8 @@ impl Control {
 /// Why an attempt stopped early.
 enum Stop {
     Paused,
+    /// Paused to start again at once; only [`Inner::finish`] sees it.
+    Restart,
     Cancelled,
     Failed(FsError),
 }
@@ -864,6 +932,9 @@ impl Inner {
                 let (request, control) = watch::channel(Control::Run);
                 entry.control = Some(request);
                 entry.last_progress = None;
+                entry.last_found = None;
+                entry.quiet = 0;
+                entry.touch();
                 entry.info.state = TransferState::Running;
                 let (job, snapshot) = (entry.job.clone(), entry.info.clone());
                 st.events.push_back(snapshot);
@@ -913,7 +984,10 @@ impl Inner {
         .await;
         let (target, mut result) = match sides {
             Ok((source, target)) => {
-                let result = self.attempt(id, job, &source, &target, &mut control).await;
+                let result = tokio::select! {
+                    result = self.attempt(id, job, &source, &target, &mut control) => result,
+                    () = self.watch_stall(id) => unreachable!("the stall watch never ends"),
+                };
                 (Some(target), result)
             }
             Err(e) => (None, Err(e)),
@@ -988,6 +1062,7 @@ impl Inner {
             let State {
                 entries,
                 connections,
+                pending,
                 ..
             } = &mut *st;
             let entry = entries.get_mut(&id).expect("a running transfer is listed");
@@ -996,6 +1071,10 @@ impl Inner {
                 (Err(_), Some(control)) if *control.borrow() == Control::Cancel => {
                     late_cleanup = std::mem::take(&mut entry.partials);
                     Err(Stop::Cancelled)
+                }
+                (Err(_), Some(control)) if *control.borrow() == Control::Restart => {
+                    pending.push_front(id);
+                    Err(Stop::Restart)
                 }
                 (Err(Stop::Failed(FsError::NotConnected)), Some(control))
                     if *control.borrow() == Control::Pause =>
@@ -1015,6 +1094,7 @@ impl Inner {
             entry.info.state = match &result {
                 Ok(()) => TransferState::Done,
                 Err(Stop::Paused) => TransferState::Paused,
+                Err(Stop::Restart) => TransferState::Queued,
                 Err(Stop::Cancelled) => TransferState::Cancelled,
                 Err(Stop::Failed(e)) => TransferState::Failed {
                     message: e.to_string(),
@@ -1040,6 +1120,7 @@ impl Inner {
         match &result {
             Ok(()) => log::info!("transfer id={} state=done", id.0),
             Err(Stop::Paused) => log::info!("transfer id={} state=paused", id.0),
+            Err(Stop::Restart) => log::info!("transfer id={} state=restarting", id.0),
             Err(Stop::Cancelled) => log::info!("transfer id={} state=cancelled", id.0),
             Err(Stop::Failed(error)) => {
                 log::warn!(
@@ -1061,7 +1142,8 @@ impl Inner {
         target: &Side,
         control: &mut watch::Receiver<Control>,
     ) -> Result<(), Stop> {
-        let items = interruptible(control, true, walk(source, job.direction)).await?;
+        let found = |files| self.found(id, files);
+        let items = interruptible(control, true, walk(source, job.direction, &found)).await?;
         if job.private && (items.len() != 1 || items[0].stat.is_none()) {
             return Err(FsError::InvalidName.into());
         }
@@ -1070,7 +1152,11 @@ impl Inner {
             let files = items
                 .iter()
                 .filter_map(|i| Some((&i.rel, i.stat.as_ref()?.size)));
+            entry.touch();
             let info = &mut entry.info;
+            if matches!(info.state, TransferState::Calculating { .. }) {
+                info.state = TransferState::Running;
+            }
             info.files_total = files.clone().count() as u64;
             info.bytes_total = files.clone().map(|(_, size)| size).sum();
             let done = files.filter(|(rel, _)| entry.done.contains(*rel));
@@ -1121,6 +1207,7 @@ impl Inner {
                     interruptible(control, false, self.prepare_directory(&destination, files));
                 match alongside(&mut copies, &mut outcome, prepared).await {
                     Ok(directory) => {
+                        self.moved(id);
                         directories.insert(item.rel.as_str(), directory);
                     }
                     Err(stop) => merge(&mut outcome, Err(stop)),
@@ -1230,8 +1317,11 @@ impl Inner {
         let control = &mut control;
         let parked = file.sibling()?;
         let slot = self.stages.for_path(&parked);
-        let mut partial =
-            interruptible(control, true, async { Ok::<_, FsError>(slot.lock().await) }).await?;
+        let mut partial = {
+            // Another transfer may be writing the same destination.
+            let _waiting = self.quiet(id);
+            interruptible(control, true, async { Ok::<_, FsError>(slot.lock().await) }).await?
+        };
         let listing = listing.filter(|listing| self.lock().starts == listing.epoch);
         let listed = listing.as_ref().and_then(|listing| listing.existing(&file));
         let (original, copy) = interruptible(control, true, async {
@@ -1343,6 +1433,8 @@ impl Inner {
         if let Some(all) = self.lock().answer_all {
             return Ok(all);
         }
+        // Waiting for this question, or for another transfer's, is no stall.
+        let _waiting = self.quiet(id);
         let _turn = self.asking.lock().await;
         if let Some(all) = self.lock().answer_all {
             return Ok(all);
@@ -1483,7 +1575,8 @@ impl Inner {
                 .expect("a running transfer is listed");
             entry.active.insert(rel.to_owned(), offset);
             let bytes_done = entry.completed_bytes + entry.active.values().sum::<u64>();
-            if offset == 0 && entry.info.bytes_done == bytes_done {
+            let woke = entry.touch();
+            if !woke && offset == 0 && entry.info.bytes_done == bytes_done {
                 return;
             }
             entry.info.bytes_done = bytes_done;
@@ -1506,10 +1599,12 @@ impl Inner {
             if let Some(active) = entry.active.get_mut(rel) {
                 *active += bytes;
             }
+            let woke = entry.touch();
             let now = Instant::now();
-            if entry
-                .last_progress
-                .is_some_and(|last| now.duration_since(last) < PROGRESS_INTERVAL)
+            if !woke
+                && entry
+                    .last_progress
+                    .is_some_and(|last| now.duration_since(last) < PROGRESS_INTERVAL)
             {
                 return;
             }
@@ -1521,13 +1616,111 @@ impl Inner {
     }
 
     fn file_done(&self, id: TransferId, rel: &str, size: u64) {
-        let mut st = self.lock();
-        if let Some(entry) = st.entries.get_mut(&id) {
+        self.change(id, |entry| {
             entry.done.insert(rel.to_owned());
             entry.active.remove(rel);
             entry.completed_bytes += size;
             entry.info.files_done += 1;
+            entry.touch()
+        });
+    }
+
+    /// Notes that transfer `id` moved without moving bytes (a folder made).
+    fn moved(&self, id: TransferId) {
+        self.change(id, Entry::touch);
+    }
+
+    /// Changes transfer `id`, telling the listener only when `change` says so.
+    fn change(&self, id: TransferId, change: impl FnOnce(&mut Entry) -> bool) {
+        let changed = {
+            let mut st = self.lock();
+            let Some(entry) = st.entries.get_mut(&id) else {
+                return;
+            };
+            let changed = change(entry);
+            if changed {
+                let snapshot = entry.info.clone();
+                st.events.push_back(snapshot);
+            }
+            changed
+        };
+        if changed {
+            self.publish();
         }
+    }
+
+    /// Marks a wait that moves nothing and is no stall (another transfer's
+    /// question, the Host unpacking an archive) until the guard is dropped.
+    fn quiet(&self, id: TransferId) -> Quiet<'_> {
+        self.change(id, |entry| {
+            entry.quiet += 1;
+            entry.touch()
+        });
+        Quiet { inner: self, id }
+    }
+
+    /// Shows that transfer `id`'s walk has found `files` files so far: at
+    /// once when it starts and on its first find, then at most every
+    /// [`PROGRESS_INTERVAL`].
+    fn found(&self, id: TransferId, files: u64) {
+        self.change(id, |entry| {
+            let now = tokio::time::Instant::now();
+            match entry.info.state {
+                TransferState::Calculating { files: shown } if shown == files => return false,
+                TransferState::Calculating { .. }
+                    if entry
+                        .last_found
+                        .is_some_and(|last| now.duration_since(last) < PROGRESS_INTERVAL) =>
+                {
+                    return false;
+                }
+                TransferState::Calculating { .. } => entry.last_found = Some(now),
+                TransferState::Running | TransferState::Stalled => {}
+                _ => return false,
+            }
+            entry.touch();
+            entry.info.state = TransferState::Calculating { files };
+            true
+        });
+    }
+
+    /// Marks transfer `id` [`TransferState::Stalled`] whenever it runs for
+    /// [`STALL_AFTER`] without moving. Runs alongside an attempt; never ends.
+    async fn watch_stall(&self, id: TransferId) {
+        let mut wait = STALL_AFTER;
+        loop {
+            tokio::time::sleep(wait).await;
+            let now = tokio::time::Instant::now();
+            let mut stalled = false;
+            self.change(id, |entry| {
+                let due = entry.activity + STALL_AFTER;
+                wait = if due > now { due - now } else { STALL_AFTER };
+                stalled =
+                    entry.info.state == TransferState::Running && entry.quiet == 0 && due <= now;
+                if stalled {
+                    entry.info.state = TransferState::Stalled;
+                }
+                stalled
+            });
+            if stalled {
+                log::info!("transfer id={} state=stalled", id.0);
+            }
+        }
+    }
+}
+
+/// See [`Inner::quiet`].
+struct Quiet<'a> {
+    inner: &'a Inner,
+    id: TransferId,
+}
+
+impl Drop for Quiet<'_> {
+    fn drop(&mut self) {
+        self.inner.change(self.id, |entry| {
+            entry.quiet = entry.quiet.saturating_sub(1);
+            entry.touch()
+        });
     }
 }
 
@@ -1542,9 +1735,10 @@ where
     tokio::select! {
         biased;
         request = control.wait_for(|request| {
-            *request == Control::Cancel || (pausable && *request == Control::Pause)
+            *request == Control::Cancel
+                || (pausable && matches!(*request, Control::Pause | Control::Restart))
         }) => {
-            if request.is_ok_and(|request| *request == Control::Pause) {
+            if request.is_ok_and(|request| *request != Control::Cancel) {
                 Err(Stop::Paused)
             } else {
                 Err(Stop::Cancelled)
@@ -1685,8 +1879,13 @@ fn check_download_name(name: &str) -> FsResult<()> {
 
 /// The source's folders (each before its contents) and files. Symlinks to
 /// files are copied as files; symlinks to folders are not followed (they
-/// could loop), nor are sockets, devices and FIFOs.
-async fn walk(source: &Side, direction: TransferDirection) -> FsResult<Vec<Item>> {
+/// could loop), nor are sockets, devices and FIFOs. A folder's walk tells
+/// `found` how many files it has found: 0 first, then after each listing.
+async fn walk(
+    source: &Side,
+    direction: TransferDirection,
+    found: &(dyn Fn(u64) + Sync),
+) -> FsResult<Vec<Item>> {
     let root = source.stat().await?;
     match root.kind {
         FileKind::File => {
@@ -1703,7 +1902,9 @@ async fn walk(source: &Side, direction: TransferDirection) -> FsResult<Vec<Item>
             )))
         }
     }
+    found(0);
     let mut items = Vec::new();
+    let mut files = 0;
     let mut dirs = vec![String::new()];
     while let Some(dir) = dirs.pop() {
         let mut entries = source.at(&dir).list_dir().await?;
@@ -1724,7 +1925,10 @@ async fn walk(source: &Side, direction: TransferDirection) -> FsResult<Vec<Item>
                 format!("{dir}/{}", entry.name)
             };
             match (entry.kind, entry.link_target) {
-                (FileKind::Dir, _) => dirs.push(rel),
+                (FileKind::Dir, _) => {
+                    dirs.push(rel);
+                    continue;
+                }
                 (FileKind::File, _) => items.push(Item {
                     rel,
                     stat: Some(FileStat {
@@ -1741,9 +1945,11 @@ async fn walk(source: &Side, direction: TransferDirection) -> FsResult<Vec<Item>
                         stat: Some(stat),
                     });
                 }
-                _ => {}
+                _ => continue,
             }
+            files += 1;
         }
+        found(files);
     }
     Ok(items)
 }
