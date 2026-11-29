@@ -3,7 +3,7 @@
 
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -21,22 +21,29 @@ use crate::ssh::BoxFuture;
 /// over the new Connection.
 pub struct LiveHostFs {
     open: OpenRemote,
+    /// What the session handed out last supports: SFTP until one says
+    /// otherwise (Limited file access where the Host has no SFTP).
+    capabilities: Mutex<FsCapabilities>,
 }
 
 impl LiveHostFs {
     pub fn new(open: OpenRemote) -> Self {
-        Self { open }
+        Self {
+            open,
+            capabilities: Mutex::new(FsCapabilities::ALL),
+        }
     }
 
     async fn fs(&self) -> FsResult<Arc<dyn RemoteFs>> {
-        (self.open)().await
+        let fs = (self.open)().await?;
+        *self.capabilities.lock().unwrap_or_else(|p| p.into_inner()) = fs.capabilities();
+        Ok(fs)
     }
 }
 
 impl RemoteFs for LiveHostFs {
-    /// Every session `open` hands out is SFTP.
     fn capabilities(&self) -> FsCapabilities {
-        FsCapabilities::ALL
+        *self.capabilities.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     fn open_handle_limit(&self) -> BoxFuture<'_, Option<usize>> {
@@ -216,6 +223,31 @@ impl RemoteFs for LiveHostFs {
         Box::pin(async move {
             let fs = self.fs().await?;
             let file = fs.create_new(path, private).await?;
+            Ok(Box::new(WithSession { file, _fs: fs }) as FileWriter)
+        })
+    }
+
+    fn create_new_sized<'a>(
+        &'a self,
+        path: &'a str,
+        private: bool,
+        size: u64,
+    ) -> BoxFuture<'a, FsResult<FileWriter>> {
+        Box::pin(async move {
+            let fs = self.fs().await?;
+            let file = fs.create_new_sized(path, private, size).await?;
+            Ok(Box::new(WithSession { file, _fs: fs }) as FileWriter)
+        })
+    }
+
+    fn create_write_sized<'a>(
+        &'a self,
+        path: &'a str,
+        size: u64,
+    ) -> BoxFuture<'a, FsResult<FileWriter>> {
+        Box::pin(async move {
+            let fs = self.fs().await?;
+            let file = fs.create_write_sized(path, size).await?;
             Ok(Box::new(WithSession { file, _fs: fs }) as FileWriter)
         })
     }

@@ -1897,7 +1897,12 @@ impl Inner {
                 }
                 // Publishing the warning can itself let the user interrupt.
                 control.borrow().check()?;
-                (reader, stage.begin_in_place().await?, 0, true)
+                (
+                    reader,
+                    stage.begin_in_place(source_stat.size).await?,
+                    0,
+                    true,
+                )
             }
         };
         let mut copied = async {
@@ -1941,8 +1946,12 @@ impl Inner {
         drop(reader);
         if matches!(copied, Err(Stop::Paused)) {
             // Close the writer before exposing the partial or releasing the slot.
+            // A copy that will start over has no partial to keep, and a
+            // writer that announced its size cannot close early.
             if let Err(e) = writer.shutdown().await {
-                copied = Err(stage.target().io_error(e).into());
+                if stage.resumable(source) {
+                    copied = Err(stage.target().io_error(e).into());
+                }
             }
         } else if copied.is_err() && matches!(stage.target(), Side::Local(..)) {
             // A local write may still be running in Tokio's blocking pool.

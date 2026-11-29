@@ -2,12 +2,15 @@
 //! operations, transfers and remote editing act on.
 //!
 //! [`RemoteFs`] is the seam: [`SftpFs`] implements it over a Host's
-//! Connection (`Connection::open_sftp`), and tests may swap in an in-memory
-//! fake. Paths are POSIX strings as the server sees them.
+//! Connection (`Connection::open_sftp`), [`LimitedFs`] over shell commands
+//! and `scp` where the server has no SFTP (`Connection::open_files`), and
+//! tests may swap in an in-memory fake. Paths are POSIX strings as the
+//! server sees them.
 
 mod archive;
 mod compare;
 mod environment;
+mod limited;
 mod live;
 mod local;
 mod mux;
@@ -21,6 +24,7 @@ mod transfer;
 
 pub use compare::{compare, Comparison};
 pub use environment::is_variable_name;
+pub use limited::LimitedFs;
 pub use live::LiveHostFs;
 pub use local::{DiskBrowser, DiskFs, LocalFs};
 pub use mux::SftpMux;
@@ -174,6 +178,9 @@ pub struct FsCapabilities {
     pub packed: bool,
     /// [`RemoteFs::environment_variable`], for `$NAME` in the path bar.
     pub environment: bool,
+    /// Limited file access ([`LimitedFs`]): the server has no SFTP, so the
+    /// File panel says so. Not an operation; never part of [`Self::ALL`].
+    pub limited: bool,
 }
 
 impl FsCapabilities {
@@ -185,6 +192,7 @@ impl FsCapabilities {
         resume: true,
         packed: true,
         environment: true,
+        limited: false,
     };
 }
 
@@ -236,6 +244,16 @@ pub enum FsError {
     /// for another reason.
     #[error("SFTP error: {0}")]
     Protocol(String),
+    /// The server refused the SFTP subsystem: it has none. Opening files
+    /// then falls back to Limited file access; a timeout never means this.
+    #[error("the server has no SFTP subsystem")]
+    SftpUnavailable,
+    /// A program Limited file access runs is not on the Host.
+    #[error("{0} is not installed on the Host")]
+    ToolMissing(&'static str),
+    /// A command Limited file access ran on the Host failed; what it said.
+    #[error("{0}")]
+    HostCommand(String),
     /// A local file could not be read or written.
     #[error("{0}")]
     Io(String),
@@ -288,6 +306,9 @@ impl FsError {
             Self::CommandTimedOut => "commandTimedOut",
             Self::EnvironmentUnavailable(_) => "environmentUnavailable",
             Self::Protocol(_) => "protocol",
+            Self::SftpUnavailable => "sftpUnavailable",
+            Self::ToolMissing(_) => "toolMissing",
+            Self::HostCommand(_) => "hostCommand",
             Self::Io(_) => "io",
             Self::SudoUnavailable => "sudoUnavailable",
             Self::SftpServerNotFound => "sftpServerNotFound",
@@ -514,6 +535,29 @@ pub trait RemoteFs: Send + Sync {
         private: bool,
     ) -> BoxFuture<'a, FsResult<FileWriter>>;
 
+    /// [`Self::create_new`] for exactly `size` bytes: a backend that has to
+    /// announce a file's size before its contents (Limited file access)
+    /// streams it instead of holding it. Writing any other number of bytes
+    /// fails.
+    fn create_new_sized<'a>(
+        &'a self,
+        path: &'a str,
+        private: bool,
+        _size: u64,
+    ) -> BoxFuture<'a, FsResult<FileWriter>> {
+        self.create_new(path, private)
+    }
+
+    /// [`Self::create_write`] for exactly `size` bytes, as
+    /// [`Self::create_new_sized`].
+    fn create_write_sized<'a>(
+        &'a self,
+        path: &'a str,
+        _size: u64,
+    ) -> BoxFuture<'a, FsResult<FileWriter>> {
+        self.create_write(path)
+    }
+
     /// Publishes a staged transfer. This is separate from the non-replacing
     /// file browser rename operation.
     fn publish_transfer<'a>(
@@ -570,7 +614,7 @@ pub trait RemoteFs: Send + Sync {
     /// needed (an existing file keeps its permissions).
     fn write_file<'a>(&'a self, path: &'a str, data: &'a [u8]) -> BoxFuture<'a, FsResult<()>> {
         Box::pin(async move {
-            let mut writer = self.create_write(path).await?;
+            let mut writer = self.create_write_sized(path, data.len() as u64).await?;
             let io = |e: std::io::Error| FsError::Protocol(format!("{path}: {e}"));
             writer.write_all(data).await.map_err(io)?;
             writer.shutdown().await.map_err(io)
@@ -591,6 +635,26 @@ async fn publish_by_plain_rename(
         }
     }
     fs.rename(from, to).await
+}
+
+/// A Host's files as a File panel opens them ([`crate::ssh::Connection::open_files`]).
+pub enum HostFiles {
+    Sftp(Box<SftpFs>),
+    /// The server has no SFTP subsystem.
+    Limited(LimitedFs),
+}
+
+impl HostFiles {
+    /// The file system, and the SFTP session behind it if there is one.
+    pub fn into_shared(self) -> (Arc<dyn RemoteFs>, Option<Arc<SftpFs>>) {
+        match self {
+            Self::Sftp(fs) => {
+                let fs: Arc<SftpFs> = Arc::from(fs);
+                (fs.clone(), Some(fs))
+            }
+            Self::Limited(fs) => (Arc::new(fs), None),
+        }
+    }
 }
 
 /// The directory the user asked for, as the File panel shows it: `""` and

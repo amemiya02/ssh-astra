@@ -73,6 +73,8 @@ pub enum Service {
     Silent,
     /// Refuses `direct-streamlocal` channels (`AllowStreamLocalForwarding no`).
     NoStreamLocal,
+    /// Has no SFTP subsystem (Limited file access).
+    NoSftp,
 }
 
 impl Service {
@@ -90,6 +92,7 @@ impl Service {
             Service::Flaky => "flaky",
             Service::Silent => "silent",
             Service::NoStreamLocal => "nostreamlocal",
+            Service::NoSftp => "nosftp",
         }
     }
 }

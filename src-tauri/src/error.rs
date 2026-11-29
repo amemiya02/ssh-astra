@@ -265,6 +265,11 @@ impl From<FsError> for CommandError {
             CommandTimedOut => Self::new("commandTimedOut", &err),
             EnvironmentUnavailable(_) => Self::new("environmentUnavailable", &err),
             Protocol(_) | AtomicReplacementUnavailable => Self::new("protocol", &err),
+            SftpUnavailable => Self::new("sftpUnavailable", &err),
+            ToolMissing(tool) => {
+                Self::new("toolMissing", &err).with_details(json!({ "tool": tool }))
+            }
+            HostCommand(_) => Self::new("hostCommand", &err),
             Io(_) => Self::new("io", &err),
             SudoUnavailable => Self::new("sudoUnavailable", &err),
             SftpServerNotFound => Self::new("sftpServerNotFound", &err),

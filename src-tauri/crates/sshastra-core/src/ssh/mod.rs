@@ -61,7 +61,7 @@ use std::future::Future;
 use std::net::Ipv6Addr;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -73,7 +73,7 @@ use tokio::net::TcpStream;
 use tokio::sync::watch;
 
 use crate::credentials::{CredentialVault, NoVault};
-use crate::files::{FsError, SftpFs};
+use crate::files::{FsError, HostFiles, LimitedFs, RemoteFs, SftpFs};
 use crate::hosts::{Host, HostAuth, HostDraft, HostId, HostStoreError};
 use crate::known_hosts::{KnownHosts, KnownHostsError};
 use crate::proxy::{HostProxy, ProxyConfig};
@@ -886,6 +886,25 @@ impl ConnectionManager {
         self.sftp_for_connection(id, &connection).await
     }
 
+    /// [`Self::open_sftp`], or Limited file access where the server has no
+    /// SFTP ([`Connection::open_files`]).
+    pub async fn open_files(&self, id: &HostId) -> Result<HostFiles, FsError> {
+        let connection = self.live(id).await.ok_or(FsError::NotConnected)?;
+        connection.open_files().await
+    }
+
+    /// [`Self::live_sftp`], or Limited file access on the live Connection
+    /// where the server has no SFTP: what transfers, remote edits and path
+    /// lookups run on.
+    pub async fn live_files(&self, id: &HostId) -> Result<Arc<dyn RemoteFs>, FsError> {
+        let connection = self.live(id).await.ok_or(FsError::NotConnected)?;
+        match self.sftp_for_connection(id, &connection).await {
+            Ok(session) => Ok(session),
+            Err(FsError::SftpUnavailable) => Ok(Arc::new(LimitedFs::new(connection))),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Reuses the Host's shared SFTP session for this exact transport.
     pub async fn sftp_for_connection(
         &self,
@@ -1095,6 +1114,7 @@ impl ConnectionManager {
             authenticated_user: host.user.clone(),
             file_namespace,
             reconnect_failure_reported: Arc::default(),
+            sftp_refused: AtomicBool::new(false),
             durable: Default::default(),
             _proxy_command: None,
             _via: via,
@@ -1149,6 +1169,9 @@ pub struct Connection {
     routes: Routes,
     agent_forwarding: Option<Arc<AgentForwarding>>,
     reconnect_failure_reported: Arc<AtomicBool>,
+    /// The server refused the SFTP subsystem on this Connection. Its sshd
+    /// keeps the configuration it started with, so it is not asked again.
+    sftp_refused: AtomicBool,
     /// The Durable Terminal helper on this Host, once set up, and which
     /// channel reaches it.
     durable: durable::ConnectionDurable,
@@ -1280,12 +1303,38 @@ impl Connection {
 
     /// Opens an SFTP session on this Connection, for a File panel. It keeps
     /// the Connection alive while it is open.
+    /// Fails with [`FsError::SftpUnavailable`] once the server refused the
+    /// subsystem.
     pub async fn open_sftp(self: &Arc<Self>) -> Result<SftpFs, FsError> {
+        if self.sftp_refused.load(Ordering::Relaxed) {
+            return Err(FsError::SftpUnavailable);
+        }
         let channel = self
             .open_session_channel()
             .await
             .map_err(|e| self.sftp_channel_error(e))?;
-        SftpFs::start(Arc::clone(self), channel).await
+        let opened = SftpFs::start(Arc::clone(self), channel).await;
+        if matches!(opened, Err(FsError::SftpUnavailable)) {
+            log::info!(
+                "files hop={} step=sftp result=refused fallback=limited",
+                self.endpoint.id
+            );
+            self.sftp_refused.store(true, Ordering::Relaxed);
+        }
+        opened
+    }
+
+    /// The Host's files for a File panel: an SFTP session, or Limited file
+    /// access when the server refused the SFTP subsystem. Any other failure,
+    /// a timeout included, is returned as it is.
+    pub async fn open_files(self: &Arc<Self>) -> Result<HostFiles, FsError> {
+        match self.open_sftp().await {
+            Ok(fs) => Ok(HostFiles::Sftp(Box::new(fs))),
+            Err(FsError::SftpUnavailable) => {
+                Ok(HostFiles::Limited(LimitedFs::new(Arc::clone(self))))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub(crate) fn sftp_channel_error(&self, error: russh::Error) -> FsError {

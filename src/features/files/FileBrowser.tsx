@@ -184,6 +184,7 @@ export function FileBrowser({
   const nativeDrag = useNativeFileDrag();
   const focusPanel = () => panel.current?.focus({ preventScroll: true });
   const unavailable = remote ? limitedEntries.filter((entry) => !capabilities[entry]) : [];
+  const limited = remote && capabilities.limited === true;
   const toggleSearch = !remote || !capabilities.search ? undefined : () => {
     if (searchOpen) focusPanel();
     setSearchOpen(!searchOpen);
@@ -237,9 +238,10 @@ export function FileBrowser({
       {/* Sibling keys must differ: PathBar and FileTable sharing the path as key made React keep the old path bar. */}
       <PathBar key={`path:${path ?? ""}`} store={store} focusPanel={focusPanel} onOperation={setOperation}
         searchOpen={searchOpen} onToggleSearch={toggleSearch} bookmarkHostId={bookmarkHostId} />
-      {unavailable.length > 0 && (
+      {(unavailable.length > 0 || limited) && (
         <p role="note" className="text-muted-foreground px-3 pb-1.5 text-xs">
-          {t("files.capabilities.unavailable", {
+          {limited && `${t("files.capabilities.limited", { host: hostName })} `}
+          {unavailable.length > 0 && t("files.capabilities.unavailable", {
             operations: new Intl.ListFormat(i18n.language, { type: "conjunction" })
               .format(unavailable.map((entry) => t(`files.capabilities.${entry}`))),
           })}
