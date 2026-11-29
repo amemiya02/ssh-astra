@@ -2231,6 +2231,15 @@
         "label": "调整大小时显示尺寸",
         "description": "终端尺寸变化时短暂显示当前的列数和行数。"
       },
+      "timeColumn": {
+        "label": "时间列",
+        "description": "在 Terminal 左侧显示每行输出到达的时间：当时的时刻，或距上方命令开始过了多久。恢复、移动或重放的行不显示时间。",
+        "options": {
+          "off": "关",
+          "clock": "时刻",
+          "sinceCommand": "距命令开始"
+        }
+      },
       "localEcho": {
         "label": "本地回显",
         "description": "在远程 shell 提示符处输入时，先以淡色显示输入的字符，等主机回显后再转为正常。“自动”只在回显需要 50 毫秒或更久时这样做。",

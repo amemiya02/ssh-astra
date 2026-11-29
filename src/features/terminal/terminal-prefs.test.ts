@@ -104,6 +104,13 @@ describe("terminal preferences", () => {
     expect((await openSettings(memoryBackend({ terminal: { localEcho: true } }))).get(terminalSetting).localEcho).toBe("off");
   });
 
+  it("keeps the time column off until it is set to the time of day or the time since a command, and repairs a damaged value", async () => {
+    expect((await openSettings(memoryBackend())).get(terminalSetting).timeColumn).toBe("off");
+    expect((await openSettings(memoryBackend({ terminal: { timeColumn: "clock" } }))).get(terminalSetting).timeColumn).toBe("clock");
+    expect((await openSettings(memoryBackend({ terminal: { timeColumn: "sinceCommand" } }))).get(terminalSetting).timeColumn).toBe("sinceCommand");
+    expect((await openSettings(memoryBackend({ terminal: { timeColumn: true } }))).get(terminalSetting).timeColumn).toBe("off");
+  });
+
   it("looks for URLs, paths, IP addresses, hashes and UUIDs on the screen until told otherwise", async () => {
     const fresh = (await openSettings(memoryBackend())).get(terminalSetting);
     expect(fresh.screenSelectKinds).toEqual(["url", "path", "ip", "hash", "uuid"]);
@@ -176,6 +183,7 @@ describe("terminal preferences", () => {
       sizeOverlay: false,
       hidePointerWhileTyping: false,
       localEcho: "auto" as const,
+      timeColumn: "sinceCommand" as const,
     };
     (await openSettings(backend)).set(terminalSetting, changed);
     expect(backend.file.terminal).toEqual(changed);
