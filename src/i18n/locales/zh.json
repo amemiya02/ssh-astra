@@ -1305,12 +1305,15 @@
       "compressAction": "压缩…",
       "extractAction": "解压…",
       "compressTitle": "压缩所选项目",
-      "compressDescription": "将在当前文件夹内创建扩展名为 .tar.gz 的压缩包。",
+      "compressDescription": "将在当前文件夹内创建 .tar.gz 或 .zip 压缩包。",
       "name": "压缩包名称",
       "compress": "压缩",
       "extractTitle": "解压「{{name}}」",
       "extractDescription": "内容将解压到名为「{{folder}}」的新文件夹。",
-      "extract": "解压"
+      "extract": "解压",
+      "extractFileDescription": "将解压为名为「{{file}}」的新文件。",
+      "format": "压缩格式",
+      "needsTool": "服务器上缺少 {{tool}}"
     },
     "nameProblem": {
       "slash": "名称不能包含“/”。",

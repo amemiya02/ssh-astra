@@ -10,9 +10,9 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::oneshot;
 
 use super::{
-    DiskSpace, FileChecksum, FileEntry, FileReader, FileStat, FileWriter, FsCapabilities, FsResult,
-    KeptMetadata, NameSearchMode, NameSearchResult, OpenRemote, OwnerNames, PackedKeep, PackedRead,
-    PackedWrite, RemoteFs,
+    ArchiveTools, DiskSpace, FileChecksum, FileEntry, FileReader, FileStat, FileWriter,
+    FsCapabilities, FsResult, KeptMetadata, NameSearchMode, NameSearchResult, OpenRemote,
+    OwnerNames, PackedKeep, PackedRead, PackedWrite, RemoteFs,
 };
 use crate::ssh::BoxFuture;
 
@@ -152,6 +152,10 @@ impl RemoteFs for LiveHostFs {
         archive: &'a str,
     ) -> BoxFuture<'a, FsResult<()>> {
         Box::pin(async move { self.fs().await?.compress(directory, names, archive).await })
+    }
+
+    fn archive_tools(&self) -> BoxFuture<'_, FsResult<ArchiveTools>> {
+        Box::pin(async move { self.fs().await?.archive_tools().await })
     }
 
     fn extract_archive<'a>(
