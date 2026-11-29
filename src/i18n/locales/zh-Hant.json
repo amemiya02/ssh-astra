@@ -1522,7 +1522,7 @@
     "forwards": "連接埠轉送：{{list}}",
     "forwardsCount_one": "{{count}} 個連接埠轉送",
     "forwardsCount_other": "{{count}} 個連接埠轉送",
-    "forwardsWaitingCount_other": "{{count}} 個等待中",
+    "forwardsWaitingCount": "{{count}} 個等待中",
     "forwardsWaiting": "等待程式連線：{{list}}",
     "forwardsLocal": "{{from}} → {{to}}",
     "forwardsRemote": "Host 上 {{from}} → {{to}}",
