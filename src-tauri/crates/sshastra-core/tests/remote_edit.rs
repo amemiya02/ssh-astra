@@ -19,7 +19,7 @@ use sshastra_core::edit::{
 };
 use sshastra_core::files::{
     FileEntry, FileKind, FileReader, FileStat, FileWriter, FsError, FsResult, RemoteFs,
-    READ_FILE_LIMIT,
+    SudoersCheck, READ_FILE_LIMIT,
 };
 use sshastra_core::hosts::{Host, HostAuth, HostId};
 use sshastra_core::known_hosts::KnownHosts;
@@ -39,6 +39,8 @@ struct FakeFs {
     modified: Mutex<Option<u64>>,
     writes: Arc<Mutex<usize>>,
     failing: Mutex<bool>,
+    /// Every write fails as the server refusing the user.
+    denied: Mutex<bool>,
 }
 
 impl FakeFs {
@@ -57,6 +59,19 @@ impl FakeFs {
 
     fn writes(&self) -> usize {
         *self.writes.lock().unwrap()
+    }
+
+    /// Another view of the same files, as a second session would have.
+    fn sharing(&self) -> Arc<Self> {
+        Arc::new(Self {
+            files: Arc::clone(&self.files),
+            writes: Arc::clone(&self.writes),
+            ..Self::default()
+        })
+    }
+
+    fn deny_writes(&self) {
+        *self.denied.lock().unwrap() = true;
     }
 
     fn fail_writes(&self, failing: bool) {
@@ -132,6 +147,9 @@ impl RemoteFs for FakeFs {
         Box::pin(async move {
             if *self.failing.lock().unwrap() {
                 return Err(FsError::Protocol("connection lost".into()));
+            }
+            if *self.denied.lock().unwrap() {
+                return Err(FsError::PermissionDenied(path.into()));
             }
             Ok(Box::new(FakeWriter {
                 files: Arc::clone(&self.files),
@@ -623,7 +641,7 @@ async fn saving_does_not_recreate_a_file_that_vanished_on_the_host() {
 
     assert_eq!(next(&mut rx).await, EditEvent::Uploading);
     assert!(
-        matches!(next(&mut rx).await, EditEvent::UploadFailed { reason } if reason.contains("no such file"))
+        matches!(next(&mut rx).await, EditEvent::UploadFailed { reason, .. } if reason.contains("no such file"))
     );
     assert!(matches!(fs.stat(path).await, Err(FsError::NotFound(_))));
     assert_eq!(fs.writes(), 0);
@@ -672,7 +690,7 @@ async fn a_failed_upload_is_reported_and_can_be_retried() {
     assert_eq!(next(&mut rx).await, EditEvent::Uploading);
     assert!(matches!(
         next(&mut rx).await,
-        EditEvent::UploadFailed { reason } if reason.contains("connection lost")
+        EditEvent::UploadFailed { reason, .. } if reason.contains("connection lost")
     ));
     assert_eq!(fs.contents("/etc/app.conf"), "a\n");
 
@@ -682,6 +700,122 @@ async fn a_failed_upload_is_reported_and_can_be_retried() {
     assert_eq!(next(&mut rx).await, EditEvent::Uploading);
     assert_eq!(next(&mut rx).await, EditEvent::Uploaded);
     assert_eq!(fs.contents("/etc/app.conf"), "b\n");
+}
+
+/// Checks sudoers candidates by answering `verdict` (`None`: valid),
+/// counting the candidates it saw.
+struct FakeVisudo {
+    verdict: Option<&'static str>,
+    checked: Mutex<Vec<Vec<u8>>>,
+}
+
+impl FakeVisudo {
+    fn new(verdict: Option<&'static str>) -> Arc<Self> {
+        Arc::new(Self {
+            verdict,
+            checked: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl SudoersCheck for FakeVisudo {
+    fn check<'a>(&'a self, contents: &'a [u8]) -> BoxFuture<'a, FsResult<()>> {
+        self.checked.lock().unwrap().push(contents.to_vec());
+        Box::pin(async move {
+            match self.verdict {
+                None => Ok(()),
+                Some(output) => Err(FsError::SudoersInvalid(output.into())),
+            }
+        })
+    }
+}
+
+/// The user's own session is refused; a single save through an elevated
+/// one writes the latest local bytes, and the edit goes on as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_upload_can_be_saved_once_through_an_elevated_session() {
+    let s = setup();
+    let path = "/etc/app.conf";
+    let fs = FakeFs::with(path, "a\n");
+    let (on_event, mut rx) = events();
+    let id = s
+        .editor
+        .open(fs.clone(), &host(), path, on_event)
+        .await
+        .unwrap();
+    fs.deny_writes();
+
+    save(&s.editor.local_path(id).unwrap(), "b\n").await;
+    assert_eq!(next(&mut rx).await, EditEvent::Uploading);
+    match next(&mut rx).await {
+        EditEvent::UploadFailed { kind, .. } => assert_eq!(kind, "permissionDenied"),
+        other => panic!("expected uploadFailed, got {other:?}"),
+    }
+
+    let visudo = FakeVisudo::new(None);
+    s.editor
+        .save_elevated(id, fs.sharing(), visudo.clone())
+        .await
+        .unwrap();
+    assert_eq!(next(&mut rx).await, EditEvent::Uploading);
+    assert_eq!(next(&mut rx).await, EditEvent::Uploaded);
+    assert_eq!(fs.contents(path), "b\n");
+    assert!(
+        visudo.checked.lock().unwrap().is_empty(),
+        "not a sudoers file"
+    );
+
+    // The edit itself stays ordinary: the next save is refused again.
+    save(&s.editor.local_path(id).unwrap(), "c\n").await;
+    assert_eq!(next(&mut rx).await, EditEvent::Uploading);
+    assert!(matches!(
+        next(&mut rx).await,
+        EditEvent::UploadFailed { .. }
+    ));
+    assert_eq!(fs.contents(path), "b\n");
+}
+
+/// A sudoers file the check refuses is not written; the failure carries
+/// the check's output, and the edit can be saved again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sudoers_file_that_fails_its_check_is_not_replaced() {
+    let s = setup();
+    let path = "/etc/sudoers.d/app";
+    let fs = FakeFs::with(path, "app ALL=(ALL) ALL\n");
+    let (on_event, mut rx) = events();
+    let id = s
+        .editor
+        .open(fs.clone(), &host(), path, on_event)
+        .await
+        .unwrap();
+    fs.deny_writes();
+    std::fs::write(s.editor.local_path(id).unwrap(), "app ALL=(ALL\n").unwrap();
+
+    let visudo = FakeVisudo::new(Some("syntax error near line 1"));
+    let result = s
+        .editor
+        .save_elevated(id, fs.sharing(), visudo.clone())
+        .await;
+    assert_eq!(
+        result,
+        Err(EditError::Fs(FsError::SudoersInvalid(
+            "syntax error near line 1".into()
+        )))
+    );
+    assert_eq!(
+        *visudo.checked.lock().unwrap(),
+        [b"app ALL=(ALL\n".to_vec()]
+    );
+    assert_eq!(next(&mut rx).await, EditEvent::Uploading);
+    match next(&mut rx).await {
+        EditEvent::UploadFailed { kind, output, .. } => {
+            assert_eq!(kind, "sudoersInvalid");
+            assert_eq!(output.as_deref(), Some("syntax error near line 1"));
+        }
+        other => panic!("expected uploadFailed, got {other:?}"),
+    }
+    assert_eq!(fs.contents(path), "app ALL=(ALL) ALL\n");
+    assert_eq!(fs.writes(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

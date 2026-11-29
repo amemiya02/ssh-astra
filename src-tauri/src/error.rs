@@ -276,6 +276,9 @@ impl From<FsError> for CommandError {
                 Self::new("sudoTimedOut", &err).with_details(json!({ "output": output }))
             }
             Cancelled => Self::new("cancelled", &err),
+            SudoersInvalid(output) => {
+                Self::new("sudoersInvalid", &err).with_details(json!({ "output": output }))
+            }
         }
     }
 }
@@ -288,6 +291,7 @@ impl From<EditError> for CommandError {
             EditError::Open(_) => Self::new("openFailed", err),
             EditError::NotOpen => Self::new("notOpen", err),
             EditError::ConflictExpired => Self::new("editConflictExpired", err),
+            EditError::Conflicted => Self::new("editConflict", err),
             EditError::NotAFile => Self::new("notAFile", err),
             EditError::Binary => Self::new("binary", err),
         }

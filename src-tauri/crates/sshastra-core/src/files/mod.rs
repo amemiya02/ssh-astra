@@ -15,6 +15,7 @@ mod packed;
 mod registry;
 mod sftp;
 mod staged_write;
+mod sudo_save;
 mod tar;
 mod transfer;
 
@@ -27,6 +28,7 @@ pub use packed::{PackedKeep, PackedPublished, PackedRead, PackedWrite};
 pub use registry::{FsId, FsRegistry};
 pub use sftp::SftpFs;
 pub use staged_write::StagedRemoteWrite;
+pub use sudo_save::{is_sudoers, save_as_root, SudoersCheck};
 pub use transfer::{
     AfterQueue, ConflictAction, ConflictAnswer, ConflictDefault, ConflictSide, OpenRemote,
     QueueMove, RemoteTransfer, Transfer, TransferDirection, TransferHost, TransferId,
@@ -257,6 +259,10 @@ pub enum FsError {
     /// The user cancelled a question (the `sudo` password).
     #[error("cancelled")]
     Cancelled,
+    /// A sudoers file failed `visudo`'s check, so nothing was replaced;
+    /// what `visudo` said.
+    #[error("the sudoers check failed: {0}")]
+    SudoersInvalid(String),
 }
 
 impl FsError {
@@ -289,6 +295,7 @@ impl FsError {
             Self::SudoRefused(_) => "sudoRefused",
             Self::SudoTimedOut(_) => "sudoTimedOut",
             Self::Cancelled => "cancelled",
+            Self::SudoersInvalid(_) => "sudoersInvalid",
         }
     }
 }

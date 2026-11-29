@@ -492,6 +492,7 @@ pub fn run() {
             commands::edit::edit_open_conflict_copy,
             commands::edit::edit_overwrite,
             commands::edit::edit_retry,
+            commands::edit::edit_save_elevated,
             commands::edit::edit_close,
             commands::transfers::transfers_watch,
             commands::transfers::transfers_upload,

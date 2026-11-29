@@ -18,11 +18,13 @@ use std::time::Duration;
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::files::{FileKind, FileStat, FsError, RemoteFs, READ_FILE_LIMIT};
+use crate::files::{
+    save_as_root, FileKind, FileStat, FsError, RemoteFs, SudoersCheck, READ_FILE_LIMIT,
+};
 use crate::hosts::HostId;
 
 /// Opens a local file in the system default or user-selected application.
@@ -61,8 +63,15 @@ pub enum EditEvent {
     /// The remote file now holds what was saved.
     Uploaded,
     /// The upload failed; the edit stays open, and the next save or
-    /// [`RemoteEditor::retry`] uploads again.
-    UploadFailed { reason: String },
+    /// [`RemoteEditor::retry`] uploads again. `kind` names the failure as
+    /// the IPC error kinds do (`permissionDenied` offers "Save with sudo");
+    /// `output` is `visudo`'s for `sudoersInvalid`.
+    UploadFailed {
+        reason: String,
+        kind: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+    },
     /// The remote file changed. Uploads stay paused until explicitly overwritten.
     #[serde(rename_all = "camelCase")]
     Conflict {
@@ -87,6 +96,10 @@ pub enum EditError {
     NotOpen,
     #[error("the edit conflict has changed")]
     ConflictExpired,
+    /// The remote file changed since it was opened; the edit now waits in
+    /// [`EditEvent::Conflict`].
+    #[error("the remote file changed")]
+    Conflicted,
     /// Only regular files (or links to them) are edited.
     #[error("not a regular file")]
     NotAFile,
@@ -247,7 +260,21 @@ impl EditTarget {
     }
 }
 
+/// Where an upload goes: the edit's own session (a save, a retry, an
+/// overwrite of conflict `u64`) or, once, an elevated one.
+#[derive(Clone, Copy)]
+enum Via<'a> {
+    Save,
+    Retry,
+    Overwrite(u64),
+    Elevated(&'a dyn RemoteFs, &'a dyn SudoersCheck),
+}
+
 impl Revision {
+    async fn new_from(fs: &dyn RemoteFs, path: &str, writes: u64) -> Result<Self, EditError> {
+        Self::new(fs.stat(path).await?, writes)
+    }
+
     fn new(stat: FileStat, writes: u64) -> Result<Self, EditError> {
         if stat.kind != FileKind::File {
             return Err(EditError::NotAFile);
@@ -670,6 +697,50 @@ impl RemoteEditor {
         Self::request(owned_edit(&self.lock(), id, owner)?, UploadRequest::Retry)
     }
 
+    /// Uploads the temp file once through `fs`, an elevated session (ADR
+    /// 0005, "Save with sudo"), checking a sudoers target with `check`
+    /// first. The edit itself stays ordinary: later saves go through its own
+    /// session again. Reports through the edit's events, and resolves with
+    /// the outcome.
+    pub async fn save_elevated(
+        &self,
+        id: EditId,
+        fs: Arc<dyn RemoteFs>,
+        check: Arc<dyn SudoersCheck>,
+    ) -> Result<(), EditError> {
+        let done = {
+            let edits = self.lock();
+            Self::elevated_request(edits.get(&id).ok_or(EditError::NotOpen)?, fs, check)?
+        };
+        done.await.map_err(|_| EditError::NotOpen)?
+    }
+
+    pub async fn save_elevated_owned(
+        &self,
+        id: EditId,
+        owner: &EditOwner,
+        fs: Arc<dyn RemoteFs>,
+        check: Arc<dyn SudoersCheck>,
+    ) -> Result<(), EditError> {
+        let done = Self::elevated_request(owned_edit(&self.lock(), id, owner)?, fs, check)?;
+        done.await.map_err(|_| EditError::NotOpen)?
+    }
+
+    fn elevated_request(
+        edit: &Edit,
+        fs: Arc<dyn RemoteFs>,
+        check: Arc<dyn SudoersCheck>,
+    ) -> Result<oneshot::Receiver<Result<(), EditError>>, EditError> {
+        let (done, outcome) = oneshot::channel();
+        Self::request(edit, UploadRequest::Elevated { fs, check, done })?;
+        Ok(outcome)
+    }
+
+    /// The Host an edit this owner holds is on.
+    pub fn host_owned(&self, id: EditId, owner: &EditOwner) -> Result<HostId, EditError> {
+        Ok(owned_edit(&self.lock(), id, owner)?.target.host_id.clone())
+    }
+
     fn request(edit: &Edit, request: UploadRequest) -> Result<(), EditError> {
         edit.requests.send(request).map_err(|_| EditError::NotOpen)
     }
@@ -782,6 +853,12 @@ enum UploadRequest {
     Save,
     Retry,
     Overwrite(u64),
+    /// One upload through an elevated session, its outcome sent to `done`.
+    Elevated {
+        fs: Arc<dyn RemoteFs>,
+        check: Arc<dyn SudoersCheck>,
+        done: oneshot::Sender<Result<(), EditError>>,
+    },
 }
 
 impl Uploader {
@@ -818,59 +895,94 @@ impl Uploader {
     }
 
     async fn upload(&mut self, request: UploadRequest) {
+        match request {
+            UploadRequest::Elevated { fs, check, done } => {
+                let outcome = self.upload_through(Via::Elevated(&*fs, &*check)).await;
+                let _ = done.send(outcome);
+            }
+            UploadRequest::Overwrite(id) => {
+                let _ = self.upload_through(Via::Overwrite(id)).await;
+            }
+            UploadRequest::Retry => {
+                let _ = self.upload_through(Via::Retry).await;
+            }
+            UploadRequest::Save => {
+                let _ = self.upload_through(Via::Save).await;
+            }
+        }
+    }
+
+    /// One upload attempt; `Ok` also when there was nothing to do.
+    async fn upload_through(&mut self, via: Via<'_>) -> Result<(), EditError> {
         let pending = self.conflict_id.load(Ordering::Relaxed);
-        let overwrite = match request {
-            UploadRequest::Overwrite(id) if pending == id => true,
-            UploadRequest::Overwrite(_) => return,
-            _ if pending != 0 => return,
+        let overwrite = match via {
+            Via::Overwrite(id) if pending == id => true,
+            Via::Overwrite(_) => return Ok(()),
+            Via::Elevated(..) if pending != 0 => return Err(EditError::Conflicted),
+            _ if pending != 0 => return Ok(()),
             _ => false,
         };
-        let force = !matches!(request, UploadRequest::Save);
+        let force = !matches!(via, Via::Save);
         // Missing for a moment while an editor replaces the file; the
         // replacement is another change.
         let contents = match tokio::fs::read(&self.local_path).await {
             Ok(contents) => contents,
             Err(e) => {
+                let error = io(e);
                 if force {
-                    self.upload_failed(&io(e), overwrite);
+                    self.upload_failed(&error, overwrite);
                 }
-                return;
+                return Err(error);
             }
         };
         if !force && contents == self.uploaded {
-            return;
+            return Ok(());
         }
         let target = self.target.clone();
+        let fs: &dyn RemoteFs = match via {
+            Via::Elevated(fs, _) => fs,
+            _ => &*target.fs,
+        };
         let mut writes = target.writes.lock().await;
         self.send(EditEvent::Uploading);
-        let remote = match target.revision(*writes).await {
+        let remote = match Revision::new_from(fs, &target.remote_path, *writes).await {
             Ok(revision) => revision,
             Err(e) => {
                 self.upload_failed(&e, overwrite);
-                return;
+                return Err(e);
             }
         };
         if !overwrite && self.revision != Some(remote) {
             self.conflict(None);
-            return;
+            return Err(EditError::Conflicted);
         }
 
-        match target.fs.write_file(&target.remote_path, &contents).await {
+        let written = match via {
+            Via::Elevated(fs, check) => {
+                save_as_root(fs, check, &target.remote_path, &contents).await
+            }
+            _ => fs.write_file(&target.remote_path, &contents).await,
+        };
+        match written {
             Ok(()) => {
                 log::info!("Remote edit id={} upload result=success", self.id.0);
                 *writes += 1;
                 // A successful write can change mtime. If the new revision cannot be
                 // determined, the next save must ask before writing again.
-                self.revision = target
-                    .revision(*writes)
+                self.revision = Revision::new_from(fs, &target.remote_path, *writes)
                     .await
                     .ok()
                     .filter(|revision| revision.size == contents.len() as u64);
                 self.uploaded = contents;
                 self.conflict_id.store(0, Ordering::Relaxed);
                 self.send(EditEvent::Uploaded);
+                Ok(())
             }
-            Err(e) => self.upload_failed(&e.into(), overwrite),
+            Err(e) => {
+                let error = e.into();
+                self.upload_failed(&error, overwrite);
+                Err(error)
+            }
         }
     }
 
@@ -884,8 +996,14 @@ impl Uploader {
         if overwrite {
             self.conflict(Some(error.to_string()));
         } else {
+            let output = match error {
+                EditError::Fs(FsError::SudoersInvalid(output)) => Some(output.clone()),
+                _ => None,
+            };
             self.send(EditEvent::UploadFailed {
                 reason: error.to_string(),
+                kind,
+                output,
             });
         }
     }
