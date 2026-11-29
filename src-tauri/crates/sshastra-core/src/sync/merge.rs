@@ -48,6 +48,10 @@ impl Base {
     pub fn remove(&mut self, key: &ItemKey) {
         self.0.remove(key);
     }
+
+    pub fn entries(&self) -> impl Iterator<Item = (&ItemKey, &str)> {
+        self.0.iter().map(|(key, hash)| (key, hash.as_str()))
+    }
 }
 
 /// The SHA-256 (hex) of `value`'s canonical JSON: object keys sorted, no

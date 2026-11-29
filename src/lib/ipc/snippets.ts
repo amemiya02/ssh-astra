@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { HostId } from "./hosts";
 
 export type SnippetId = string;
@@ -46,6 +46,13 @@ export interface SnippetImportReport {
 
 export function listSnippets(): Promise<Snippet[]> {
   return invoke("snippets_list");
+}
+
+/** The saved list, then the whole list again after every change from any Window or a sync. */
+export function watchSnippets(onChange: (snippets: Snippet[]) => void): Promise<Snippet[]> {
+  const channel = new Channel<Snippet[]>();
+  channel.onmessage = onChange;
+  return invoke("snippets_watch", { onChange: channel });
 }
 
 export function saveSnippet(draft: SnippetDraft, id?: SnippetId): Promise<Snippet> {

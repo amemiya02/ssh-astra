@@ -30,6 +30,8 @@ import { CommandPalette, type PaletteTab } from "@/features/palette/CommandPalet
 import { openHostPanes } from "@/features/palette/open-hosts";
 import { usePaletteActions, type PaletteAction } from "@/features/palette/palette-actions";
 import { BackupDialogs, BackupPaletteActions } from "@/features/backup/BackupDialogs";
+import { SyncDialogs, SyncPaletteActions } from "@/features/sync/SyncDialogs";
+import { syncStore } from "@/features/sync/sync-store";
 import { DiagnosticsPaletteActions } from "@/features/settings/diagnostics-section";
 import { AppShell } from "@/features/shell/AppShell";
 import { toggleFocusMode } from "@/features/shell/use-shell-layout";
@@ -486,10 +488,11 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   const openSettings = useCallback(() => openTab({ kind: "settings" }), [openTab]);
   const openTransfers = useCallback(() => openTab({ kind: "transfers" }), [openTab]);
   const openForwards = useCallback((host: Host) => openTab({ kind: "port-forwards", host }), [openTab]);
-  // Port forward states and transfers are pushed by the backend for the app's lifetime.
+  // Port forward states, transfers and the sync status are pushed by the backend for the app's lifetime.
   useEffect(() => {
     void forwardsStore.getState().watch();
     void transfersStore.getState().watch();
+    if (isTauri()) void syncStore.getState().watch().catch(() => {});
   }, []);
   // A newer release is offered in the status bar; finding none (or failing) says nothing.
   useEffect(() => {
@@ -819,6 +822,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
       <DiagnosticsPaletteActions />
       <BackupPaletteActions />
       <BackupDialogs />
+      <SyncPaletteActions />
+      <SyncDialogs />
       {platform === "mac" && isTauri() && (
         <MacosMenu shortcuts={shortcuts} canClosePane={Boolean(focused) && !pendingClose} runWorkspaceCommand={runWorkspaceCommand} />
       )}

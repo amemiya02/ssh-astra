@@ -2,7 +2,7 @@
 //! target's file. Every Group, Host, Snippet, Trigger, sibling order and
 //! portable setting is one item with a stable id.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -336,6 +336,99 @@ impl SyncDocument {
         })
     }
 
+    /// The same document with its Group, Host and Snippet values in the
+    /// current store schemas, so that documents written by different app
+    /// versions merge value for value.
+    pub fn at_current_versions(self) -> Result<Self, DocumentError> {
+        let hosts_current = self.hosts_version == hosts::CURRENT_VERSION;
+        let snippets_current = self.snippets_version == snippets::CURRENT_VERSION;
+        if hosts_current && snippets_current {
+            return Ok(self);
+        }
+        let values = |kind: ItemKind| -> Vec<Value> {
+            self.items
+                .iter()
+                .filter(|item| item.kind == kind)
+                .map(|item| item.value.clone())
+                .collect()
+        };
+        let mut upgraded: HashMap<(ItemKind, String), Value> = HashMap::new();
+        if !hosts_current {
+            let (groups, hosts) = hosts::decode_synced(
+                self.hosts_version,
+                values(ItemKind::Group),
+                values(ItemKind::Host),
+            )?;
+            for group in groups {
+                upgraded.insert((ItemKind::Group, group.id.to_string()), to_value(&group));
+            }
+            for host in hosts {
+                upgraded.insert((ItemKind::Host, host.id.to_string()), host_value(&host));
+            }
+        }
+        if !snippets_current {
+            for snippet in
+                snippets::decode_synced(self.snippets_version, values(ItemKind::Snippet))?
+            {
+                upgraded.insert(
+                    (ItemKind::Snippet, snippet.id.to_string()),
+                    to_value(&snippet),
+                );
+            }
+        }
+        let mut document = self;
+        for item in &mut document.items {
+            if let Some(value) = upgraded.remove(&(item.kind, item.id.clone())) {
+                item.value = value;
+            }
+        }
+        document.hosts_version = hosts::CURRENT_VERSION;
+        document.snippets_version = snippets::CURRENT_VERSION;
+        Ok(document)
+    }
+
+    /// Whether both hold the same items with the same values, whoever
+    /// stamped them.
+    pub fn same_items(&self, other: &Self) -> bool {
+        self.differing_items(other).is_empty()
+    }
+
+    /// Whether both hold the same tombstones.
+    pub fn same_tombstones(&self, other: &Self) -> bool {
+        let keys = |document: &Self| -> HashSet<(ItemKind, String)> {
+            document
+                .tombstones
+                .iter()
+                .map(|t| (t.kind, t.id.clone()))
+                .collect()
+        };
+        keys(self) == keys(other)
+    }
+
+    /// The stores whose data differs between the two documents.
+    pub fn changed_stores(&self, other: &Self) -> BTreeSet<Store> {
+        self.differing_items(other)
+            .iter()
+            .filter_map(Store::of)
+            .collect()
+    }
+
+    fn differing_items(&self, other: &Self) -> Vec<ItemKey> {
+        let values = |document: &Self| -> HashMap<ItemKey, Value> {
+            document
+                .items
+                .iter()
+                .map(|item| (item.key(), item.value.clone()))
+                .collect()
+        };
+        let (mine, theirs) = (values(self), values(other));
+        let keys: BTreeSet<&ItemKey> = mine.keys().chain(theirs.keys()).collect();
+        keys.into_iter()
+            .filter(|key| mine.get(*key) != theirs.get(*key))
+            .cloned()
+            .collect()
+    }
+
     /// Each record's position among its siblings, from the `order` items.
     fn positions(&self) -> HashMap<(ItemKind, &str), usize> {
         let mut positions = HashMap::new();
@@ -376,6 +469,30 @@ fn tree_order(groups: Vec<Group>, position: impl Fn(&Group) -> usize) -> Vec<Gro
     visit(None, &mut remaining, &mut sorted);
     sorted.extend(remaining);
     sorted
+}
+
+/// The store on this computer that keeps an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Store {
+    /// Groups and Hosts (the HostStore).
+    Hosts,
+    Snippets,
+    /// Triggers and portable settings (the SettingsStore).
+    Settings,
+}
+
+impl Store {
+    fn of(key: &ItemKey) -> Option<Self> {
+        let kind = match key.kind {
+            ItemKind::Order => order_kind(&key.id)?,
+            kind => kind,
+        };
+        Some(match kind {
+            ItemKind::Group | ItemKind::Host => Self::Hosts,
+            ItemKind::Snippet => Self::Snippets,
+            ItemKind::Trigger | ItemKind::Setting | ItemKind::Order => Self::Settings,
+        })
+    }
 }
 
 pub(crate) const SNIPPET_ORDER: &str = "snippets";
@@ -524,6 +641,39 @@ mod tests {
             .map(|f| (*f).to_owned())
             .collect();
         assert_eq!(keys(serde_json::to_value(group).unwrap()), expected);
+    }
+
+    #[test]
+    fn an_older_document_is_read_into_the_current_schema() {
+        let mut host = populated_host();
+        host.jump_host = None;
+        host.group_id = None;
+        let stamp = Stamp {
+            at: 1,
+            by: "Laptop".into(),
+        };
+        let mut document = SyncDocument::build(
+            Snapshot {
+                groups: &[],
+                hosts: &[host],
+                snippets: &[],
+                settings: &Map::new(),
+            },
+            &stamp,
+        );
+        // Version 9 had no command after login: a value there was never set
+        // up to run.
+        document.hosts_version = 9;
+        let upgraded = document.at_current_versions().unwrap();
+        assert_eq!(upgraded.hosts_version, hosts::CURRENT_VERSION);
+        let value = &upgraded
+            .items
+            .iter()
+            .find(|item| item.kind == ItemKind::Host)
+            .unwrap()
+            .value;
+        assert_eq!(value["postLoginCommand"], Value::Null);
+        assert_eq!(value["name"], json!("web"));
     }
 
     #[test]

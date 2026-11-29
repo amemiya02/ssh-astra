@@ -833,6 +833,7 @@ pub struct HostStore {
     path: PathBuf,
     library: Library,
     detecting_os: HashSet<HostId>,
+    generation: u64,
 }
 
 impl HostStore {
@@ -852,7 +853,14 @@ impl HostStore {
             path,
             library,
             detecting_os: HashSet::new(),
+            generation: 0,
         })
+    }
+
+    /// Counts the saves since the store was opened, so that a sync round can
+    /// tell whether the Hosts changed while it ran.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn list(&self) -> &[Host] {
@@ -1345,6 +1353,7 @@ impl HostStore {
             })
             .inspect_err(|error| error.log_file_error("write"))?;
         self.library = library;
+        self.generation += 1;
         Ok(())
     }
 }

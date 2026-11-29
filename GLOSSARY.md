@@ -203,7 +203,7 @@ A passphrase-encrypted file (`.sshastra-backup`) holding the Hosts, Groups, Tags
 _Avoid_: Export (that is the unencrypted Host list export)
 
 **Sync target**:
-A location the user owns where several computers share one Backup: a folder, a WebDAV address or a git repository.
+A location the user owns where several computers share one Backup: a folder, a WebDAV address or a git repository. Each computer merges its changes into it item by item, against what it last merged; an item changed on two computers waits for the user to choose.
 _Avoid_: Cloud, account
 
 **Portable setting**:

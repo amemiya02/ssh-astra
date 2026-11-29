@@ -22,6 +22,7 @@ use super::connections::ConnectionsState;
 use super::forwards::ForwardsState;
 use super::session_folder::{read_session_folder, SkipReason};
 use super::ssh_config_export::OpenSshSync;
+use super::sync::SyncTouch;
 use super::watch::Watcher;
 use crate::commands::credentials::Vault;
 use crate::error::{CommandError, CommandResult};
@@ -34,6 +35,7 @@ pub struct HostsState {
     changes: Arc<Watcher<HostTreeChange>>,
     open_ssh: Arc<OpenSshSync>,
     approvals: Arc<Mutex<HashMap<HostId, watch::Sender<()>>>>,
+    sync: SyncTouch,
 }
 
 #[derive(Clone, Serialize)]
@@ -55,7 +57,14 @@ impl HostsState {
             changes: Arc::default(),
             open_ssh: Arc::new(open_ssh),
             approvals: Arc::default(),
+            sync: SyncTouch::default(),
         }
+    }
+
+    /// Saved changes tell sync through `sync`.
+    pub fn with_sync(mut self, sync: SyncTouch) -> Self {
+        self.sync = sync;
+        self
     }
 
     pub(super) fn open_ssh(&self) -> &OpenSshSync {
@@ -83,7 +92,11 @@ impl HostsState {
         f: impl FnOnce(&mut HostStore) -> CommandResult<T>,
     ) -> CommandResult<T> {
         self.with(|store| {
+            let generation = store.generation();
             let result = f(store)?;
+            if store.generation() != generation {
+                self.sync.touch();
+            }
             self.approvals
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())

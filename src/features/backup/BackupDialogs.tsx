@@ -9,7 +9,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { usePaletteActions } from "@/features/palette/palette-actions";
-import { refreshSnippetLibraries } from "@/features/snippets/snippet-library";
 import { showToast } from "@/features/toasts/toastStore";
 import type { RestoreEntry, RestorePreview } from "@/lib/ipc/backup";
 import { backupFlow, passphraseProblem, type BackupFlow, type BackupStep } from "./backup-flow";
@@ -130,7 +129,6 @@ function PreviewDialog({ step, flow }: { step: Extract<BackupStep, { type: "prev
       event.preventDefault();
       void flow.restore().then((done) => {
         if (!done) return;
-        refreshSnippetLibraries();
         showToast((tr) => tr("backup.restore.done"));
       });
     }}>

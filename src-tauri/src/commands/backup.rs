@@ -8,12 +8,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
-use serde_json::{Map, Value};
 use sshastra_core::hosts::HostId;
 use sshastra_core::sync::backup::{self, BackupError};
 use sshastra_core::sync::container::ContainerError;
 use sshastra_core::sync::restore::{self, RestoreChoices, RestoreMode, RestorePreview};
-use sshastra_core::sync::{DocumentError, Portability, Snapshot, Stamp, SyncDocument};
+use sshastra_core::sync::{DocumentError, Portability, Stamp, SyncDocument};
 use sshastra_core::terminal::CommandHistory;
 use tauri::State;
 
@@ -23,6 +22,7 @@ use super::forwards::ForwardsState;
 use super::hosts::{forget_deleted_hosts, HostsState};
 use super::settings::{apply_saved_section, SettingsState};
 use super::snippets::SnippetsState;
+use super::sync::local_snapshot;
 use super::transfers::TransfersState;
 use crate::error::{CommandError, CommandResult};
 
@@ -57,19 +57,7 @@ fn local_document(
     snippets: &SnippetsState,
     settings: &SettingsState,
 ) -> CommandResult<SyncDocument> {
-    let (groups, host_list) =
-        hosts.with(|store| Ok((store.groups().to_vec(), store.list().to_vec())))?;
-    let snippet_list = snippets.with(|store| Ok(store.list().to_vec()))?;
-    let sections: Map<String, Value> = settings.with(|store| Ok(store.sections().clone()))?;
-    Ok(SyncDocument::build(
-        Snapshot {
-            groups: &groups,
-            hosts: &host_list,
-            snippets: &snippet_list,
-            settings: &sections,
-        },
-        &stamp(),
-    ))
+    Ok(local_snapshot(hosts, snippets, settings, &stamp())?.0)
 }
 
 /// Writes every Host, Group, Snippet, Trigger and portable setting to `path`,
@@ -158,7 +146,7 @@ pub fn backup_restore(
         Ok(removed)
     })?;
     forget_deleted_hosts(&forwards, &connections, &vault, &history, removed);
-    snippets.with(|store| Ok(store.replace_synced(data.snippets)?))?;
+    snippets.edit(|store| Ok(store.replace_synced(data.snippets)?))?;
     let changes = settings.changes();
     settings.with(|store| {
         let sections = Portability::table().sections_to_write(
@@ -169,6 +157,7 @@ pub fn backup_restore(
         for (section, value) in sections {
             store.set(&section, value.clone())?;
             apply_saved_section(&section, store, &transfers, &hosts);
+            settings.touch_sync(&section);
             changes.publish(section, value, None);
         }
         Ok(())

@@ -519,6 +519,10 @@ pub(crate) fn destroyed(app: &AppHandle, label: &str) {
     }
     app.state::<SettingsState>().unwatch(label);
     app.state::<HostsState>().unwatch(label);
+    app.state::<crate::commands::snippets::SnippetsState>()
+        .unwatch(label);
+    app.state::<std::sync::Arc<crate::commands::sync::SyncService>>()
+        .unwatch(label);
     app.state::<ConnectionsState>().unwatch(label);
     app.state::<ForwardsState>().unwatch(label);
     app.state::<TransfersState>().unwatch(label);

@@ -15,6 +15,7 @@ use tauri::{ipc::Channel, State, WebviewWindow};
 
 use super::hosts::HostsState;
 use super::ssh_config_export::{OpenSshSettings, OpenSshStatus};
+use super::sync::{is_sync_section, touch_for_section, SyncTouch};
 use super::transfers::TransfersState;
 use super::watch::Watcher;
 
@@ -29,6 +30,7 @@ use crate::{global_hotkey, login_launch};
 pub struct SettingsState {
     store: Mutex<Result<SettingsStore, CommandError>>,
     changes: Arc<SettingsChanges>,
+    sync: SyncTouch,
 }
 
 #[derive(Default)]
@@ -61,11 +63,17 @@ pub struct SettingsChange {
 }
 
 impl SettingsState {
-    pub fn new(store: Result<SettingsStore, CommandError>) -> Self {
+    pub fn new(store: Result<SettingsStore, CommandError>, sync: SyncTouch) -> Self {
         Self {
             store: Mutex::new(store),
             changes: Arc::default(),
+            sync,
         }
+    }
+
+    /// Tells sync that the portable `section` was saved.
+    pub(super) fn touch_sync(&self, section: &str) {
+        touch_for_section(&self.sync, section);
     }
 
     pub fn with<T>(
@@ -210,11 +218,15 @@ pub fn settings_set(
             value = json!({"enabled": enabled});
             agent.apply(enabled, || Ok(store.set(&section, value.clone())?))?;
         } else {
-            if section == SESSION || section == OpenSshSettings::SECTION {
+            if section == SESSION
+                || section == OpenSshSettings::SECTION
+                || is_sync_section(&section)
+            {
                 return Err(sshastra_core::settings::SettingsError::ReservedSection.into());
             }
             store.set(&section, value.clone())?;
             apply_saved_section(&section, store, &transfers, &hosts);
+            settings.touch_sync(&section);
         }
         Ok(settings
             .changes
