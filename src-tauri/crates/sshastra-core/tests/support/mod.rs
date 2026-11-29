@@ -29,6 +29,15 @@ pub const USER: &str = "tester";
 pub const PASSWORD: &str = "testpass";
 /// A user whose login shell is zsh (same password), for ShellIntegration tests.
 pub const ZSH_USER: &str = "zester";
+/// May run anything through `sudo` after typing its password
+/// ([`SUDO_PASSWORD`]), for Elevated file access.
+pub const SUDO_USER: &str = "sudoer";
+/// [`SUDO_USER`]'s login and `sudo` password: a marker that secret
+/// exclusion tests look for in files, logs and vaults.
+pub const SUDO_PASSWORD: &str = "test-sudo-password-marker";
+/// May run only the Host's `sftp-server` through `sudo`, without a password;
+/// login shell zsh.
+pub const NOPASSWD_USER: &str = "nopasswd";
 
 /// The TCP echo server (`echo` in `tests/sshd/docker-compose.yml`) as the
 /// sshd servers on the public network see it: every byte sent comes back.
@@ -215,6 +224,15 @@ impl Sshd {
             script,
         ])
         .unwrap_or_else(|e| panic!("script failed on {}: {e}", self.service.name()))
+    }
+}
+
+impl Sshd {
+    /// Runs a `bash` script inside the server's container as root (to check
+    /// or clean up root-owned files) and returns its stdout.
+    pub fn run_as_root(&self, script: &str) -> String {
+        compose(&["exec", "-T", self.service.name(), "bash", "-c", script])
+            .unwrap_or_else(|e| panic!("script failed on {}: {e}", self.service.name()))
     }
 }
 

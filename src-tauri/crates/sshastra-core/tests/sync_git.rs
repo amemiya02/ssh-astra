@@ -249,6 +249,7 @@ fn draft(name: &str) -> HostDraft {
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
+        elevated_files: false,
     }
 }
 

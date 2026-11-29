@@ -113,6 +113,7 @@ impl Fixture {
             durable_terminal: false,
             in_terminal_downloads: Default::default(),
             notes: String::new(),
+            elevated_files: false,
         };
         Self {
             manager: Arc::new(ConnectionManager::new(KnownHosts::new(

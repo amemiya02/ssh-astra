@@ -1,0 +1,309 @@
+//! Elevated file access (ADR 0005): the Host's `sftp-server` under `sudo`,
+//! against the Docker OpenSSH image's sudo users. Skipped without Docker.
+
+mod support;
+
+use std::sync::{Arc, Mutex};
+
+use sshastra_core::files::{self, FsError, RemoteFs, SftpFs};
+use sshastra_core::hosts::{Host, HostAuth, HostId};
+use sshastra_core::known_hosts::KnownHosts;
+use sshastra_core::ssh::{
+    BoxFuture, Connection, ConnectionManager, HostKeyDecision, HostKeyPrompt, PasswordPrompt,
+    Prompter, Secret, SudoPasswordPrompt,
+};
+use support::{Service, Sshd, NOPASSWD_USER, PASSWORD, SUDO_PASSWORD, SUDO_USER, USER};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// Logs in with the fixture password and answers each `sudo` question
+/// with the next of `sudo` (`None`: cancel), recording the questions.
+struct Answers {
+    login: &'static str,
+    sudo: Mutex<Vec<Option<&'static str>>>,
+    asked: Mutex<Vec<SudoPasswordPrompt>>,
+}
+
+impl Answers {
+    fn new(login: &'static str, sudo: &[Option<&'static str>]) -> Arc<Self> {
+        Arc::new(Self {
+            login,
+            sudo: Mutex::new(sudo.iter().rev().copied().collect()),
+            asked: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn asked(&self) -> Vec<SudoPasswordPrompt> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Prompter for Answers {
+    fn confirm_host_key(&self, _: HostKeyPrompt) -> BoxFuture<'_, HostKeyDecision> {
+        Box::pin(async { HostKeyDecision::TrustForRun })
+    }
+
+    fn password(&self, _: PasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
+        Box::pin(async { Some(Secret::new(self.login)) })
+    }
+
+    fn sudo_password(&self, prompt: SudoPasswordPrompt) -> BoxFuture<'_, Option<Secret>> {
+        self.asked.lock().unwrap().push(prompt);
+        let answer = self
+            .sudo
+            .lock()
+            .unwrap()
+            .pop()
+            .expect("asked more often than expected");
+        // Asking to save changes nothing: the password is never kept.
+        Box::pin(async move { answer.map(Secret::saved) })
+    }
+}
+
+fn host(sshd: &Sshd, user: &str) -> Host {
+    Host {
+        id: HostId::from(format!("elevated-{user}")),
+        name: "elevated".into(),
+        tags: Vec::new(),
+        icon: None,
+        detected_os: None,
+        color: None,
+        address: sshd.host.clone(),
+        port: sshd.port,
+        user: user.into(),
+        auth: HostAuth::Password,
+        jump_host: None,
+        group_id: None,
+        terminal_scheme: None,
+        identities_only: false,
+        forward_agent: false,
+        allow_legacy_algorithms: false,
+        open_on_startup: false,
+        agent_access: Default::default(),
+        proxy: Default::default(),
+        keepalive_seconds: None,
+        post_login_command: None,
+        terminal_charset: None,
+        terminal_backspace: None,
+        default_directory: None,
+        forwards: Vec::new(),
+        bookmarks: Vec::new(),
+        open_ssh_source: None,
+        durable_terminal: false,
+        in_terminal_downloads: Default::default(),
+        notes: String::new(),
+        elevated_files: false,
+    }
+}
+
+async fn connect(
+    sshd: &Sshd,
+    user: &str,
+    prompter: Arc<Answers>,
+) -> (Arc<Connection>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = ConnectionManager::new(KnownHosts::new(dir.path().join("known_hosts")));
+    let connection = manager.connect(&host(sshd, user), prompter).await.unwrap();
+    (connection, dir)
+}
+
+async fn elevated(
+    sshd: &Sshd,
+    user: &str,
+    answers: &[Option<&'static str>],
+) -> (
+    Result<SftpFs, FsError>,
+    Arc<Answers>,
+    Arc<Connection>,
+    tempfile::TempDir,
+) {
+    let login = if user == SUDO_USER {
+        SUDO_PASSWORD
+    } else {
+        PASSWORD
+    };
+    let prompter = Answers::new(login, answers);
+    let (connection, dir) = connect(sshd, user, Arc::clone(&prompter)).await;
+    let fs = connection
+        .open_elevated_sftp("elevated", prompter.as_ref())
+        .await;
+    (fs, prompter, connection, dir)
+}
+
+async fn read(fs: &dyn RemoteFs, path: &str) -> String {
+    let mut text = String::new();
+    fs.open_read(path)
+        .await
+        .unwrap()
+        .read_to_string(&mut text)
+        .await
+        .unwrap();
+    text
+}
+
+#[tokio::test]
+async fn without_a_password_reads_and_writes_roots_files() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, prompter, _connection, _dir) = elevated(&sshd, NOPASSWD_USER, &[]).await;
+    let fs = fs.unwrap();
+    assert!(prompter.asked().is_empty(), "sudo -n needs no password");
+    assert!(fs.is_elevated());
+    assert_eq!(read(&fs, "/root/secret.txt").await, "root only\n");
+
+    let path = "/root/elevated-nopasswd.txt";
+    let mut file = fs.create_write(path).await.unwrap();
+    file.write_all(b"written by root\n").await.unwrap();
+    file.shutdown().await.unwrap();
+    assert_eq!(
+        sshd.run_as_root(&format!("stat -c '%U %a' {path}; cat {path}; rm {path}")),
+        "root 644\nwritten by root\n"
+    );
+}
+
+#[tokio::test]
+async fn with_the_password_reads_root_only_folders_over_several_sessions() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, prompter, _connection, _dir) =
+        elevated(&sshd, SUDO_USER, &[Some(SUDO_PASSWORD)]).await;
+    let fs = fs.unwrap();
+    let asked = prompter.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        (
+            asked[0].user.as_str(),
+            asked[0].asked_for.as_str(),
+            asked[0].retry
+        ),
+        (SUDO_USER, SUDO_USER, false)
+    );
+
+    let listing = files::browse(&fs, "/root").await.unwrap();
+    assert!(listing.entries.iter().any(|e| e.name == "secret.txt"));
+    // A scan and an atomic replacement each take a stream of their own
+    // from the one sudo'd server: no second password question.
+    let (_cancel, cancelled) = tokio::sync::oneshot::channel();
+    assert!(fs.folder_size("/root", cancelled).await.unwrap().is_some());
+    let dir = "/root/elevated-sudoer";
+    fs.create_dir(dir).await.unwrap();
+    for (name, text) in [("a", "first"), ("b", "second")] {
+        let mut file = fs.create_write(&format!("{dir}/{name}")).await.unwrap();
+        file.write_all(text.as_bytes()).await.unwrap();
+        file.shutdown().await.unwrap();
+    }
+    fs.publish_transfer(&format!("{dir}/b"), &format!("{dir}/a"), true)
+        .await
+        .unwrap();
+    assert_eq!(read(&fs, &format!("{dir}/a")).await, "second");
+    files::remove_tree(&fs, dir).await.unwrap();
+    assert_eq!(prompter.asked().len(), 1);
+    assert_eq!(
+        sshd.run_as_root(&format!("test -e {dir} || echo gone")),
+        "gone\n"
+    );
+}
+
+#[tokio::test]
+async fn commands_run_as_the_login_user_so_an_elevated_session_offers_none() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, _prompter, _connection, _dir) = elevated(&sshd, NOPASSWD_USER, &[]).await;
+    let fs = fs.unwrap();
+    let capabilities = fs.capabilities();
+    assert!(!capabilities.archive && !capabilities.packed);
+    assert!(capabilities.rename && capabilities.permissions && capabilities.search);
+    assert!(!fs.packed_available().await);
+    assert_eq!(
+        fs.compress("/root", &["secret.txt".into()], "/root/x.tar.gz")
+            .await,
+        Err(FsError::ArchiveUnavailable)
+    );
+}
+
+#[tokio::test]
+async fn three_wrong_passwords_fail_clearly() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let wrong = Some("not-the-password");
+    let (fs, prompter, _connection, _dir) =
+        elevated(&sshd, SUDO_USER, &[wrong, wrong, wrong]).await;
+    assert_eq!(fs.err(), Some(FsError::SudoPasswordIncorrect));
+    let retries: Vec<bool> = prompter.asked().iter().map(|p| p.retry).collect();
+    assert_eq!(retries, [false, true, true]);
+}
+
+#[tokio::test]
+async fn a_wrong_password_can_be_corrected() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, prompter, _connection, _dir) =
+        elevated(&sshd, SUDO_USER, &[Some("wrong"), Some(SUDO_PASSWORD)]).await;
+    assert_eq!(read(&fs.unwrap(), "/root/secret.txt").await, "root only\n");
+    assert_eq!(prompter.asked().len(), 2);
+}
+
+#[tokio::test]
+async fn a_user_sudo_refuses_gets_sudos_reason() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, _prompter, _connection, _dir) = elevated(&sshd, USER, &[Some(PASSWORD)]).await;
+    match fs.err() {
+        Some(FsError::SudoRefused(output)) => {
+            assert!(output.contains("sudoers"), "{output:?}");
+            assert!(!output.contains("SSHASTRA-SUDO-"), "{output:?}");
+        }
+        other => panic!("expected sudoRefused, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn cancelling_the_question_cancels_elevation() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, _prompter, connection, _dir) = elevated(&sshd, SUDO_USER, &[None]).await;
+    assert_eq!(fs.err(), Some(FsError::Cancelled));
+    // The Connection is untouched: an ordinary session still runs as the user.
+    let plain = connection.open_sftp().await.unwrap();
+    assert!(!plain.is_elevated());
+    assert!(matches!(
+        plain.open_read("/root/secret.txt").await.err(),
+        Some(FsError::PermissionDenied(_))
+    ));
+}
+
+/// Agent access opens its own subsystem sessions from the Connection, so an
+/// elevated File panel on the same Host lends it nothing.
+#[tokio::test]
+async fn agent_access_never_uses_an_open_elevated_session() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (fs, _prompter, connection, _dir) = elevated(&sshd, NOPASSWD_USER, &[]).await;
+    let elevated = fs.unwrap();
+    assert_eq!(read(&elevated, "/root/secret.txt").await, "root only\n");
+
+    let (_keep, cancelled) = tokio::sync::oneshot::channel();
+    assert!(matches!(
+        SftpFs::agent_read(&connection, "/root/secret.txt", cancelled).await,
+        Err(FsError::PermissionDenied(_))
+    ));
+    let (_keep, cancelled) = tokio::sync::oneshot::channel();
+    assert!(matches!(
+        SftpFs::agent_list(&connection, "/root", cancelled).await,
+        Err(FsError::PermissionDenied(_))
+    ));
+    // Approved writes go through `Connection::open_sftp`, as the user.
+    let writes = connection.open_sftp().await.unwrap();
+    assert!(writes.create_write("/root/agent.txt").await.is_err());
+    assert_eq!(
+        sshd.run_as_root("test -e /root/agent.txt || echo absent"),
+        "absent\n"
+    );
+}

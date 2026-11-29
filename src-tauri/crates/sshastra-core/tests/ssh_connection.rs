@@ -233,6 +233,7 @@ fn host_at(address: &str, port: u16, user: &str) -> Host {
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
+        elevated_files: false,
         group_id: None,
     }
 }
@@ -723,6 +724,7 @@ async fn an_unreachable_address_is_reported() {
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
+        elevated_files: false,
         group_id: None,
     };
     let prompter = ScriptedPrompter::new(HostKeyDecision::SaveAndTrust, &[]);
@@ -1299,6 +1301,7 @@ fn behind(name: &str, jump: &Host) -> Host {
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
+        elevated_files: false,
         group_id: None,
     }
 }

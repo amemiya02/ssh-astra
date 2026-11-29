@@ -99,6 +99,7 @@ async fn connect(port: &str, scratch: &Path) -> Arc<dyn RemoteFs> {
         durable_terminal: false,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
+        elevated_files: false,
     };
     let connection = manager
         .connect(&host, Arc::new(FixtureLogin(key.fingerprint())))
