@@ -20,5 +20,6 @@ pub mod ssh_config;
 pub mod ssh_config_export;
 pub mod sync;
 pub mod terminal;
+pub mod text_diff;
 pub mod text_file;
 mod wildcard;

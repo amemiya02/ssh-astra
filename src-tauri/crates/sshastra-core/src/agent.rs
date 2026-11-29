@@ -2,10 +2,12 @@
 //! local transport and supplies the current Terminal and Host state.
 
 mod activity;
+mod backups;
 mod sensitive;
+mod write_preview;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use regex::Regex;
@@ -22,7 +24,11 @@ use crate::terminal::TerminalId;
 
 pub use activity::{ActivityCall, ActivityCursor, ActivityPage, AgentActivityLog};
 use activity::{Outcome, Tool};
+pub use backups::{
+    restore_backup, BackedUpWrite, BackupId, BACKUPS_KEPT, BACKUP_BYTE_LIMIT, BACKUP_DAYS,
+};
 pub use sensitive::is_sensitive;
+pub use write_preview::{CurrentFile, FileSummary, PreviewBody, WritePreview, PREVIEW_BYTE_LIMIT};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -203,13 +209,14 @@ pub trait AgentBackend: Send + Sync {
     ) -> BoxFuture<'a, ReviewOutcome> {
         Box::pin(async { ReviewOutcome::Unavailable })
     }
-    /// The renderer receives only the path and size. Approval binds one write
-    /// to this exact Terminal and Connection before the bytes are handed over.
+    /// The renderer receives the path and the preview (a diff of the current
+    /// and proposed contents, or their sizes and hashes). Approval binds one
+    /// write to this exact Terminal and Connection before the bytes are handed over.
     fn request_file_write_approval<'a>(
         &'a self,
         _target: &'a ReadTarget,
         _path: String,
-        _byte_length: usize,
+        _preview: &'a WritePreview,
         _enabled: &'a (dyn Fn() -> bool + Sync),
         _deadline: Instant,
     ) -> BoxFuture<'a, Result<ApprovedFileWrite<'a>, ReviewOutcome>> {
@@ -228,6 +235,15 @@ pub trait AgentBackend: Send + Sync {
         target: &'a ReadTarget,
         path: &'a str,
     ) -> BoxFuture<'a, Result<Option<String>, ReadError>>;
+    /// The whole regular file at a resolved path, for a write's review and
+    /// backup; a file over `PREVIEW_BYTE_LIMIT` is reported by size, unread.
+    fn read_current_file<'a>(
+        &'a self,
+        _target: &'a ReadTarget,
+        _path: &'a str,
+    ) -> BoxFuture<'a, Result<CurrentFile, ReadError>> {
+        Box::pin(async { Err(ReadError::PathUnavailable) })
+    }
     fn list_directory<'a>(
         &'a self,
         target: &'a ReadTarget,
@@ -245,13 +261,33 @@ pub type ApprovedFileWrite<'a> = Box<
     dyn FnOnce(Vec<u8>, Instant, FileWritePublication) -> BoxFuture<'a, ReviewOutcome> + Send + 'a,
 >;
 
-/// Tracks when a rename can have reached the server even if its reply is lost.
+/// Tracks when a rename can have reached the server even if its reply is
+/// lost, and the backup of the file it replaces.
 #[derive(Clone, Default)]
-pub struct FileWritePublication(Arc<AtomicBool>);
+pub struct FileWritePublication {
+    started: Arc<AtomicBool>,
+    backup: Arc<Mutex<Option<BackupId>>>,
+}
 
 impl FileWritePublication {
     pub fn start(&self) {
-        self.0.store(true, Ordering::Release);
+        self.started.store(true, Ordering::Release);
+    }
+
+    /// Notes the backup made of the file this write replaces.
+    pub fn backed_up(&self, backup: BackupId) {
+        *self.backup.lock().unwrap_or_else(|p| p.into_inner()) = Some(backup);
+    }
+
+    /// The backup, once the write may have replaced the file.
+    fn published_backup(&self) -> Option<BackupId> {
+        if !self.has_started() {
+            return None;
+        }
+        self.backup
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     pub fn interrupted(&self, before_publication: ReviewOutcome) -> ReviewOutcome {
@@ -263,7 +299,7 @@ impl FileWritePublication {
     }
 
     fn has_started(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.started.load(Ordering::Acquire)
     }
 }
 
@@ -668,19 +704,16 @@ async fn write_file(
         return Ok(review_result(ReviewOutcome::Unavailable));
     };
     activity.set_target(&authorized, Some(&path));
-    if let Err(refused) = sensitive::writable_path(backend, &authorized, &path).await {
-        return Ok(write_refusal(refused));
-    }
     let deadline = Instant::now() + REVIEW_TIMEOUT;
+    let preview =
+        match timeout_at(deadline, write_preview(backend, &authorized, &path, &bytes)).await {
+            Ok(Ok(preview)) => preview,
+            Ok(Err(refused)) => return Ok(write_refusal(refused)),
+            Err(_) => return Ok(review_result(ReviewOutcome::TimedOut)),
+        };
     let approved = timeout_at(
         deadline,
-        backend.request_file_write_approval(
-            &authorized,
-            path.clone(),
-            bytes.len(),
-            enabled,
-            deadline,
-        ),
+        backend.request_file_write_approval(&authorized, path.clone(), &preview, enabled, deadline),
     )
     .await
     .unwrap_or(Err(ReviewOutcome::TimedOut));
@@ -704,6 +737,22 @@ async fn write_file(
         }
     };
     Ok(review_result(outcome))
+}
+
+/// The review of a write: the destination is checked by the sensitive path
+/// rules, and an existing file is read at the path it resolves to, so the
+/// diff shows the file the write would replace.
+async fn write_preview(
+    backend: &dyn AgentBackend,
+    target: &ReadTarget,
+    path: &str,
+    bytes: &[u8],
+) -> Result<WritePreview, ReadError> {
+    let current = match sensitive::writable_path(backend, target, path).await? {
+        Some(real) => Some(backend.read_current_file(target, &real).await?),
+        None => None,
+    };
+    Ok(WritePreview::new(current.as_ref(), bytes))
 }
 
 /// A protected destination is its own error; the others keep the write outcomes.

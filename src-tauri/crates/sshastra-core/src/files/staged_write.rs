@@ -360,6 +360,16 @@ impl StagedRemoteWrite {
         Ok(stage)
     }
 
+    /// Whether the write replaces an existing file.
+    pub fn replaces(&self) -> bool {
+        self.original.is_some()
+    }
+
+    /// Removes the staged file now rather than when dropped.
+    pub async fn abandon(mut self) {
+        self.discard().await;
+    }
+
     /// Returns false if approval was invalidated before publication.
     pub async fn publish(mut self, authorized: &(dyn Fn() -> bool + Sync)) -> FsResult<bool> {
         let result = self.publish_checked(authorized).await;

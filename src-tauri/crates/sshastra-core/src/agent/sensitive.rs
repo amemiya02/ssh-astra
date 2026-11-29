@@ -179,15 +179,21 @@ pub(super) async fn readable_path(
 }
 
 /// Checks a write's destination as written and as resolved; a file that does
-/// not exist yet is checked as its resolved folder plus its name.
+/// not exist yet is checked as its resolved folder plus its name. Returns the
+/// resolved path of an existing destination, the one to read its contents
+/// from, or `None` when the write creates the file.
 pub(super) async fn writable_path(
     backend: &dyn AgentBackend,
     target: &ReadTarget,
     path: &str,
-) -> Result<(), ReadError> {
+) -> Result<Option<String>, ReadError> {
     refuse(&lexical(path).ok_or(ReadError::PathUnavailable)?)?;
-    let real = match backend.resolve_path(target, path).await? {
-        Some(real) => real,
+    match backend.resolve_path(target, path).await? {
+        Some(real) => {
+            let real = lexical(&real).ok_or(ReadError::PathUnavailable)?;
+            refuse(&real)?;
+            Ok(Some(real))
+        }
         None => {
             let (folder, name) = path.rsplit_once('/').ok_or(ReadError::PathUnavailable)?;
             let folder = if folder.is_empty() { "/" } else { folder };
@@ -195,10 +201,10 @@ pub(super) async fn writable_path(
                 .resolve_path(target, folder)
                 .await?
                 .ok_or(ReadError::PathUnavailable)?;
-            format!("{folder}/{name}")
+            refuse(&lexical(&format!("{folder}/{name}")).ok_or(ReadError::PathUnavailable)?)?;
+            Ok(None)
         }
-    };
-    refuse(&lexical(&real).ok_or(ReadError::PathUnavailable)?)
+    }
 }
 
 #[cfg(test)]

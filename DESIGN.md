@@ -522,7 +522,7 @@ When Agent access is enabled, a status bar segment shows its name and a cable ic
 
 A command proposal opens a modal in the Window that owns the selected Terminal. It names the saved Host and Terminal ID, renders the complete command as selectable monospaced text with whitespace preserved, and offers Reject and Copy command. The clipboard action leaves submission to the user. Background alerts omit proposal text.
 
-Settings → Agent access lists recent tool calls newest first. Each row shows the MCP tool, result, local time, and any permitted Host or path. Load older activity retrieves earlier calls. Refresh and Clear activity are available while Agent access is off.
+Settings → Agent access lists recent tool calls newest first. Each row shows the MCP tool, result, local time, and any permitted Host or path. Load older activity retrieves earlier calls. Refresh and Clear activity are available while Agent access is off. A write that replaced a file has Restore…, which asks first: the path in a muted mono box, Cancel (focused) and a destructive Restore that puts back the copy saved on the Host before the write. Restoring needs the Host connected; failures stay in the dialog in `destructive`.
 
 ### Toasts
 

@@ -34,7 +34,18 @@
       "notification": "打开 SSH Astra 审核远程文件写入请求。",
       "written": "已写入远程文件。",
       "writeFailed": "无法确认远程文件已写入。",
-      "writeUnconfirmed": "服务器可能已更改文件。SSH Astra 无法确认本次写入。"
+      "writeUnconfirmed": "服务器可能已更改文件。SSH Astra 无法确认本次写入。",
+      "current": "当前文件",
+      "proposed": "写入后的文件",
+      "newFile": "新文件",
+      "changes": "拟写入的改动",
+      "identical": "拟写入的内容与当前文件相同。",
+      "binary": "不显示二进制内容。请比较大小和 SHA-256 哈希。",
+      "tooLarge": "当前文件大于 {{size}}，没有读取。请比较大小。",
+      "sha256": "SHA-256：{{hash}}",
+      "notRead": "未读取",
+      "currentNoFinalNewline": "当前文件末尾没有换行符。",
+      "proposedNoFinalNewline": "写入后的文件末尾没有换行符。"
     },
     "enabled": "代理访问已开启",
     "turnOff": "关闭代理访问",
@@ -59,6 +70,17 @@
         "failed": "失败",
         "unconfirmed": "未确认",
         "protected": "受保护的路径"
+      },
+      "restore": {
+        "open": "恢复…",
+        "title": "恢复之前的文件？",
+        "description": "本次写入前保存在 {{host}} 上的副本（{{time}}）将替换该路径上现在的文件。",
+        "confirm": "恢复",
+        "cancel": "取消",
+        "done": "已恢复 {{path}}。",
+        "notConnected": "请先连接 {{host}}，然后重试。",
+        "notFound": "这份备份已不在 Host 上。",
+        "failed": "无法恢复该文件。"
       }
     }
   },
@@ -967,6 +989,8 @@
       "approximate": "两个文件差异太多，无法找出最接近的比较结果；部分改动显示为整块删除和整块增加。",
       "gap_one": "显示 {{count, number}} 行未改动的内容",
       "gap_other": "显示 {{count, number}} 行未改动的内容",
+      "folded_one": "{{count, number}} 行未改动",
+      "folded_other": "{{count, number}} 行未改动",
       "swap": "交换两侧",
       "close": "关闭",
       "lines": "差异"

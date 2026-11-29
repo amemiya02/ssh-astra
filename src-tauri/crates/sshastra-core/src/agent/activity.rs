@@ -13,10 +13,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    bound_metadata, FileWritePublication, ReadTarget, COMMAND_REVIEW_TOOL, HOST_NAME_BYTE_LIMIT,
-    PATH_BYTE_LIMIT, WRITE_FILE_TOOL,
+    bound_metadata, BackupId, FileWritePublication, ReadTarget, COMMAND_REVIEW_TOOL,
+    HOST_NAME_BYTE_LIMIT, PATH_BYTE_LIMIT, WRITE_FILE_TOOL,
 };
 use crate::fs_util::write_atomically_private;
+use crate::hosts::HostId;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const RETENTION_MS: u64 = 30 * DAY_MS;
@@ -72,11 +73,22 @@ struct ActivityDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
     outcome: Outcome,
+    /// The backup of the file a write replaced, which the user can restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backup: Option<WriteBackup>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WriteBackup {
+    host_id: HostId,
+    id: BackupId,
 }
 
 /// The call's allowlisted metadata, as established by dispatch.
 pub struct ActivityCall {
     details: ActivityDetails,
+    host_id: Option<HostId>,
     publication: Option<FileWritePublication>,
 }
 
@@ -89,7 +101,9 @@ impl ActivityCall {
                 path: None,
                 // The service can revoke access and cancel a call before it finishes.
                 outcome: Outcome::Denied,
+                backup: None,
             },
+            host_id: None,
             publication: None,
         }
     }
@@ -100,11 +114,23 @@ impl ActivityCall {
             HOST_NAME_BYTE_LIMIT,
         ));
         self.details.path = path.map(str::to_owned);
+        self.host_id = Some(target.host.clone());
     }
 
     pub(super) fn finish(&mut self, outcome: Outcome) {
         self.details.outcome = outcome;
+        self.note_backup();
         self.publication = None;
+    }
+
+    fn note_backup(&mut self) {
+        let backup = self
+            .publication
+            .as_ref()
+            .and_then(FileWritePublication::published_backup);
+        if let (Some(id), Some(host_id)) = (backup, self.host_id.clone()) {
+            self.details.backup = Some(WriteBackup { host_id, id });
+        }
     }
 
     pub(super) fn track_publication(&mut self, publication: FileWritePublication) {
@@ -112,6 +138,7 @@ impl ActivityCall {
     }
 
     fn into_details(mut self) -> ActivityDetails {
+        self.note_backup();
         if self
             .publication
             .is_some_and(|publication| publication.has_started())

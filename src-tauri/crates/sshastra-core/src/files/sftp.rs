@@ -20,7 +20,7 @@ use super::{
     FileStat, FileWriter, FsCapabilities, FsError, FsResult, KeptMetadata, NameMatch,
     NameSearchMode, NameSearchResult, PackedKeep, PackedRead, PackedWrite, RemoteFs, SftpMux,
 };
-use crate::agent::{DirectoryRead, FILE_BYTE_LIMIT};
+use crate::agent::{CurrentFile, DirectoryRead, FILE_BYTE_LIMIT, PREVIEW_BYTE_LIMIT};
 use crate::ssh::{BoxFuture, Connection};
 
 /// Seconds to wait for each SFTP reply; slow links list big directories.
@@ -239,12 +239,45 @@ impl SftpFs {
     ) -> FsResult<Option<Vec<u8>>> {
         Self::scan(connection, cancelled, |stream| async move {
             let session = raw_session(connection, path, stream).await?;
-            Self::read_bounded(&session, path).await
+            Ok(Self::read_bounded(&session, path, FILE_BYTE_LIMIT, false)
+                .await?
+                .0
+                .unwrap_or_default())
         })
         .await
     }
 
-    async fn read_bounded(session: &RawSftpSession, path: &str) -> FsResult<Vec<u8>> {
+    /// The whole regular file at a write's destination, for its review; one
+    /// over `PREVIEW_BYTE_LIMIT` is reported by size and not read.
+    pub async fn agent_read_current(
+        connection: &Connection,
+        path: &str,
+        cancelled: oneshot::Receiver<()>,
+    ) -> FsResult<Option<CurrentFile>> {
+        let limit = PREVIEW_BYTE_LIMIT as usize;
+        Self::scan(connection, cancelled, |stream| async move {
+            let session = raw_session(connection, path, stream).await?;
+            Ok(
+                match Self::read_bounded(&session, path, limit, true).await? {
+                    (Some(bytes), _) if bytes.len() <= limit => CurrentFile::Content(bytes),
+                    (bytes, size) => CurrentFile::TooLarge {
+                        size: size.max(bytes.map_or(0, |bytes| bytes.len() as u64)),
+                    },
+                },
+            )
+        })
+        .await
+    }
+
+    /// At most `limit + 1` bytes (one more shows the file is longer) and the
+    /// size the server reports. With `skip_larger`, a file whose reported size
+    /// is over `limit` is not read (`None`).
+    async fn read_bounded(
+        session: &RawSftpSession,
+        path: &str,
+        limit: usize,
+        skip_larger: bool,
+    ) -> FsResult<(Option<Vec<u8>>, u64)> {
         let attributes = session.stat(path).await.map_err(|e| error(path, e))?;
         if kind(&attributes.attrs) != FileKind::File {
             return Err(FsError::Protocol("Expected a regular file".into()));
@@ -258,9 +291,14 @@ impl SftpFs {
         if kind(&attributes.attrs) != FileKind::File {
             return Err(FsError::Protocol("Expected a regular file".into()));
         }
+        let size = attributes.attrs.size.unwrap_or(0);
         let mut result = Vec::new();
-        while result.len() <= FILE_BYTE_LIMIT {
-            let bytes = (FILE_BYTE_LIMIT + 1 - result.len()).min(SFTP_READ_CHUNK);
+        if skip_larger && size > limit as u64 {
+            session.close(handle).await.map_err(|e| error(path, e))?;
+            return Ok((None, size));
+        }
+        while result.len() <= limit {
+            let bytes = (limit + 1 - result.len()).min(SFTP_READ_CHUNK);
             match session
                 .read(&handle, result.len() as u64, bytes as u32)
                 .await
@@ -274,7 +312,7 @@ impl SftpFs {
             }
         }
         session.close(handle).await.map_err(|e| error(path, e))?;
-        Ok(result)
+        Ok((Some(result), size))
     }
 
     async fn scan<T, F>(

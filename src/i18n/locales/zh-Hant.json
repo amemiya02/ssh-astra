@@ -34,7 +34,18 @@
       "notification": "開啟 SSH Astra 審核遠端檔案寫入要求。",
       "written": "已寫入遠端檔案。",
       "writeFailed": "無法確認遠端檔案已寫入。",
-      "writeUnconfirmed": "伺服器可能已變更檔案。SSH Astra 無法確認這次寫入。"
+      "writeUnconfirmed": "伺服器可能已變更檔案。SSH Astra 無法確認這次寫入。",
+      "current": "目前檔案",
+      "proposed": "寫入後的檔案",
+      "newFile": "新檔案",
+      "changes": "擬寫入的變更",
+      "identical": "擬寫入的內容與目前檔案相同。",
+      "binary": "不顯示二進位內容。請比較大小和 SHA-256 雜湊。",
+      "tooLarge": "目前檔案大於 {{size}}，沒有讀取。請比較大小。",
+      "sha256": "SHA-256：{{hash}}",
+      "notRead": "未讀取",
+      "currentNoFinalNewline": "目前檔案結尾沒有換行字元。",
+      "proposedNoFinalNewline": "寫入後的檔案結尾沒有換行字元。"
     },
     "enabled": "代理存取已開啟",
     "turnOff": "關閉代理存取",
@@ -59,6 +70,17 @@
         "failed": "失敗",
         "unconfirmed": "未確認",
         "protected": "受保護的路徑"
+      },
+      "restore": {
+        "open": "還原…",
+        "title": "還原之前的檔案？",
+        "description": "本次寫入前儲存在 {{host}} 上的副本（{{time}}）將取代該路徑上現在的檔案。",
+        "confirm": "還原",
+        "cancel": "取消",
+        "done": "已還原 {{path}}。",
+        "notConnected": "請先連線 {{host}}，然後重試。",
+        "notFound": "這份備份已不在 Host 上。",
+        "failed": "無法還原該檔案。"
       }
     }
   },
@@ -967,6 +989,8 @@
       "approximate": "兩個檔案差異太多，無法找出最接近的比較結果；部分改動顯示為整塊刪除和整塊增加。",
       "gap_one": "顯示 {{count, number}} 行未改動的內容",
       "gap_other": "顯示 {{count, number}} 行未改動的內容",
+      "folded_one": "{{count, number}} 行未改動",
+      "folded_other": "{{count, number}} 行未改動",
       "swap": "交換兩側",
       "close": "關閉",
       "lines": "差異"

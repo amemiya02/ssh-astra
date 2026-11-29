@@ -34,7 +34,18 @@
       "notification": "Open SSH Astra to review a remote file write.",
       "written": "Remote file written.",
       "writeFailed": "Could not confirm the remote file write.",
-      "writeUnconfirmed": "The server may have changed the file. SSH Astra could not confirm the write."
+      "writeUnconfirmed": "The server may have changed the file. SSH Astra could not confirm the write.",
+      "current": "Current file",
+      "proposed": "Proposed file",
+      "newFile": "New file",
+      "changes": "Proposed changes",
+      "identical": "The proposed content is the same as the current file.",
+      "binary": "Binary content is not shown. Compare the sizes and SHA-256 hashes.",
+      "tooLarge": "The current file is larger than {{size}}, so it was not read. Compare the sizes.",
+      "sha256": "SHA-256: {{hash}}",
+      "notRead": "not read",
+      "currentNoFinalNewline": "The current file has no line break at the end.",
+      "proposedNoFinalNewline": "The proposed file has no line break at the end."
     },
     "enabled": "Agent access on",
     "turnOff": "Turn off Agent access",
@@ -59,6 +70,17 @@
         "failed": "Failed",
         "unconfirmed": "Unconfirmed",
         "protected": "Protected path"
+      },
+      "restore": {
+        "open": "Restore…",
+        "title": "Restore the earlier file?",
+        "description": "The copy saved on {{host}} before this write ({{time}}) replaces the file now at this path.",
+        "confirm": "Restore",
+        "cancel": "Cancel",
+        "done": "Restored {{path}}.",
+        "notConnected": "Connect to {{host}}, then try again.",
+        "notFound": "This backup is no longer on the Host.",
+        "failed": "Could not restore the file."
       }
     }
   },
@@ -967,6 +989,8 @@
       "approximate": "The files differ in too many places for the closest comparison; some changes show as a whole block removed and a whole block added.",
       "gap_one": "Show {{count, number}} unchanged line",
       "gap_other": "Show {{count, number}} unchanged lines",
+      "folded_one": "{{count, number}} unchanged line",
+      "folded_other": "{{count, number}} unchanged lines",
       "swap": "Swap sides",
       "close": "Close",
       "lines": "Differences"
