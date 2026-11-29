@@ -1285,7 +1285,9 @@
     "fields": {
       "label": "Name",
       "type": "Kind",
-      "autoStart": "Start when connected"
+      "autoStart": "Start when connected",
+      "onDemand": "Connect on demand",
+      "autoStartOnDemand": "Start when SSH Astra opens"
     },
     "labelPlaceholder": "Optional",
     "automaticPort": "auto",
@@ -1310,6 +1312,7 @@
       "stopped": "Stopped",
       "starting": "Starting",
       "running": "Running",
+      "waiting": "Waiting",
       "failed": "Failed"
     },
     "restartHint": "Changes apply the next time it starts.",
@@ -1394,6 +1397,10 @@
     },
     "autoStartHint": "Runs whenever this Host connects: opening a Terminal, starting another Port forward, or Connect only.",
     "autoStartBadge": "Auto",
+    "onDemandHint": "Listens all the time, but connects to the Host only when a program connects here, and disconnects once no program has used it for a minute.",
+    "autoStartOnDemandHint": "Starts listening when SSH Astra opens; the Host is connected only when a program needs it.",
+    "onDemandBadge": "On demand",
+    "waitingError": "Could not connect for the last program: {{reason}}",
     "listening": {
       "title": "Listening ports",
       "lead": "TCP ports {{host}} listens on, checked every few seconds while this tab is shown.",
@@ -1515,6 +1522,9 @@
     "forwards": "Port forwards: {{list}}",
     "forwardsCount_one": "{{count}} Port forward",
     "forwardsCount_other": "{{count}} Port forwards",
+    "forwardsWaitingCount_one": "{{count}} waiting",
+    "forwardsWaitingCount_other": "{{count}} waiting",
+    "forwardsWaiting": "Waiting for a program: {{list}}",
     "forwardsLocal": "{{from}} → {{to}}",
     "forwardsRemote": "on the Host {{from}} → {{to}}",
     "forwardsDynamic": "SOCKS {{from}}",

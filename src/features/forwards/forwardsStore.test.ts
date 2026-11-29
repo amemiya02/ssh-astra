@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ForwardEvent } from "@/lib/ipc/forwards";
-import { createForwardsStore, runningForwards, statusOf, type ForwardsApi } from "./forwardsStore";
+import { createForwardsStore, runningForwards, statusOf, waitingForwards, type ForwardsApi } from "./forwardsStore";
 
 const running = (forwardId: string, hostId = "h1"): ForwardEvent => ({
   hostId,
@@ -64,6 +64,20 @@ describe("forwards store", () => {
     push({ hostId: "h1", forwardId: "d", status: { state: "failed", reason: "x" } });
 
     expect(runningForwards(store.getState()).map((e) => e.forwardId)).toEqual(["a", "c"]);
+  });
+
+  it("keeps on-demand rules waiting for a program apart from running ones", async () => {
+    const { api, push } = fakeApi();
+    const store = createForwardsStore(api);
+    await store.getState().watch();
+    push({ hostId: "h1", forwardId: "w", status: { state: "waiting", port: 15432 } });
+
+    expect(runningForwards(store.getState()).map((e) => e.forwardId)).toEqual(["a"]);
+    expect(waitingForwards(store.getState()).map((e) => e.forwardId)).toEqual(["w"]);
+
+    push({ hostId: "h1", forwardId: "w", status: { state: "running", port: 15432 } });
+    expect(runningForwards(store.getState()).map((e) => e.forwardId)).toEqual(["a", "w"]);
+    expect(waitingForwards(store.getState())).toEqual([]);
   });
 
   it("shows a failed connect as the rule's error, and stop clears it", async () => {

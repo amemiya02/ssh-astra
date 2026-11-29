@@ -19,6 +19,8 @@ export interface ForwardFormValues {
   targetHost: string;
   targetPort: string;
   autoStart: boolean;
+  /** Connect only when a program arrives (saved only for kinds listening here). */
+  onDemand: boolean;
 }
 
 export type ForwardFormField = "bindPort" | "targetHost" | "targetPort";
@@ -35,7 +37,7 @@ export function defaultBindAddress(type: ForwardType): string {
 }
 
 export function emptyForwardForm(type: ForwardType): ForwardFormValues {
-  return { type, label: "", bindAddress: "", bindPort: "", autoPort: false, targetHost: "", targetPort: "", autoStart: false };
+  return { type, label: "", bindAddress: "", bindPort: "", autoPort: false, targetHost: "", targetPort: "", autoStart: false, onDemand: false };
 }
 
 export function forwardFormFrom(rule: PortForward): ForwardFormValues {
@@ -49,8 +51,12 @@ export function forwardFormFrom(rule: PortForward): ForwardFormValues {
     targetHost: target?.host ?? "",
     targetPort: target ? String(target.port) : "",
     autoStart: rule.autoStart,
+    onDemand: rule.onDemand === true,
   };
 }
+
+/** Whether a kind can be on demand: it listens on this computer, where a program can arrive. */
+export const canBeOnDemand = (type: ForwardType) => forwardKind(type).listensOn === "local";
 
 export function parsePort(text: string): number | null {
   const trimmed = text.trim();
@@ -80,6 +86,7 @@ export function parseForwardForm(values: ForwardFormValues): ForwardFormResult {
     bindAddress: values.bindAddress.trim() || kind.defaultBindAddress,
     bindPort,
     ...kind.fields(target),
+    ...(values.onDemand && canBeOnDemand(values.type) ? { onDemand: true } : {}),
   };
   return { ok: true, draft };
 }

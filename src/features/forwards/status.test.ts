@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { startI18n } from "@/i18n";
 import type { ForwardEvent, PortForward } from "@/lib/ipc/forwards";
 import type { Host } from "@/lib/ipc/hosts";
-import { activeConnections, forwardStatusText, runningRules } from "./status";
+import { activeConnections, forwardsSegment, forwardStatusText, runningRules } from "./status";
 
 const rule = (id: string, bindPort: number): PortForward => ({
   id,
@@ -108,5 +108,29 @@ describe("runningRules", () => {
     expect(runningRules([running("db", "d2", 15433), running("db", "missing")], [db])).toEqual([
       { host: db, rule: db.forwards[1], port: 15433 },
     ]);
+  });
+});
+
+describe("forwardsSegment", () => {
+  beforeAll(() => startI18n());
+
+  it("counts running and waiting Port forwards apart, and lists both in its title", () => {
+    const t = i18n.t.bind(i18n);
+    expect(forwardsSegment(["a → b"], [], t)).toEqual({ text: "1 Port forward", title: "Port forwards: a → b" });
+    expect(forwardsSegment(["a → b", "c → d"], ["e → f"], t)).toEqual({
+      text: "2 Port forwards · 1 waiting",
+      title: "Port forwards: a → b, c → d\nWaiting for a program: e → f",
+    });
+    expect(forwardsSegment([], ["e → f"], t)).toEqual({
+      text: "1 waiting",
+      title: "Waiting for a program: e → f",
+    });
+    expect(forwardsSegment([], [], t)).toBeNull();
+  });
+
+  it("words a waiting rule on the port it listens on", () => {
+    const db = host("db", [rule("d1", 0)]);
+    const waiting: ForwardEvent = { hostId: "db", forwardId: "d1", status: { state: "waiting", port: 50123 } };
+    expect(runningRules([waiting], [db]).map(({ port }) => port)).toEqual([50123]);
   });
 });

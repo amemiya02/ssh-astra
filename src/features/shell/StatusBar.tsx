@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
 import { agentAccessSetting, setAgentAccess } from "@/features/agent/agent-access";
 import { formatSize } from "@/features/files/fileList";
+import { forwardsSegment } from "@/features/forwards/status";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import type { BroadcastScope } from "@/features/workspace/broadcast";
 import { privacyModeSetting, privateTarget, togglePrivacyMode, workspaceHostName } from "@/features/workspace/privacy-mode";
@@ -24,6 +25,8 @@ export interface StatusInfo {
   reconnecting: ({ host: Host } & ReconnectProgress)[];
   /** Running Port forwards, worded (`localhost:15432 → db:5432`). */
   forwards: string[];
+  /** On-demand Port forwards listening with no Connection yet, worded the same way. */
+  waitingForwards?: string[];
   transfers: { count: number; bytesPerSecond: number };
   updateNotice?: ReactNode;
   /** The Host of the focused remote Terminal. */
@@ -81,7 +84,8 @@ export function StatusBar({
   const settingsShortcut = shortcutLabel("settings", useResolvedShortcuts());
   const [privacyMode] = useSetting(privacyModeSetting);
   const [{ showLatency }] = useSetting(terminalSetting);
-  const { connected, reconnecting, forwards, transfers, activeRemote, activeTerminal, terminalSize, saveTemporaryHost, broadcast, browse, shortcutSequence, updateNotice } = info;
+  const { connected, reconnecting, forwards, waitingForwards = [], transfers, activeRemote, activeTerminal, terminalSize, saveTemporaryHost, broadcast, browse, shortcutSequence, updateNotice } = info;
+  const forwardsShown = forwardsSegment(forwards, waitingForwards, t);
   const transferStatus = transfers.bytesPerSecond > 0
     ? t("status.transfersSpeed", { count: transfers.count, speed: formatSize(Math.round(transfers.bytesPerSecond)) })
     : transfers.count > 0 ? t("status.transfers", { count: transfers.count }) : undefined;
@@ -108,14 +112,10 @@ export function StatusBar({
             })}</span>
           </Segment>
         ))}
-        {forwards.length > 0 && (
-          <Segment
-            as="button"
-            title={t("status.forwards", { list: forwards.join(", ") })}
-            onClick={onShowForwards}
-          >
+        {forwardsShown && (
+          <Segment as="button" title={forwardsShown.title} onClick={onShowForwards}>
             <Waypoints className="size-3" aria-hidden />
-            <span className="tabular-nums">{t("status.forwardsCount", { count: forwards.length })}</span>
+            <span className="tabular-nums">{forwardsShown.text}</span>
           </Segment>
         )}
       </div>
