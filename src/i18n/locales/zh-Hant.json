@@ -2384,6 +2384,22 @@
         "reset": "使用預設位置",
         "failed": "無法選擇終端機輸出資料夾。{{message}}"
       },
+      "logNameTemplate": {
+        "label": "記錄檔名",
+        "description": "新記錄檔名的範本：{host}、{address}、{date}、{time} 和 {seq}（名稱被佔用時遞增的序號）。檔名不能包含的字元會換成連字號。"
+      },
+      "logTimestamps": {
+        "label": "記錄時間戳記",
+        "description": "新記錄的每一行以該行輸出到達的時間開頭。"
+      },
+      "logRetentionDays": {
+        "label": "終端機記錄保留天數",
+        "description": "天數，最多 {{max}}。最後寫入早於此的記錄在啟動時和每次記錄關閉時刪除。0 表示一直保留。"
+      },
+      "logRetentionMiB": {
+        "label": "終端機記錄大小上限",
+        "description": "總共的 MiB，最多 {{max}}。所有記錄加起來超過時，從最舊的開始刪除。0 表示不限。只刪除 SSH Astra 寫的記錄。"
+      },
       "linkOpen": {
         "label": "開啟連結的方式",
         "description": "選擇點按即可開啟 Terminal 中的連結，還是必須按住 {{modifier}} 再點按，這樣誤點不會開啟任何東西。按住 {{modifier}} 時再加 Shift，執行路徑的另一個動作。",

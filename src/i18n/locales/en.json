@@ -2384,6 +2384,22 @@
         "reset": "Use default",
         "failed": "Could not choose a Terminal output folder. {{message}}"
       },
+      "logNameTemplate": {
+        "label": "Log file name",
+        "description": "A template for new log files: {host}, {address}, {date}, {time} and {seq} (a number that counts up while a name is taken). Characters a file name cannot hold become dashes."
+      },
+      "logTimestamps": {
+        "label": "Timestamps in logs",
+        "description": "Start every line of a new log with the time its output arrived."
+      },
+      "logRetentionDays": {
+        "label": "Keep Terminal logs for",
+        "description": "Days, up to {{max}}. Logs last written longer ago are deleted at startup and whenever a log closes. 0 keeps them."
+      },
+      "logRetentionMiB": {
+        "label": "Terminal logs size limit",
+        "description": "MiB in all, up to {{max}}. The oldest logs are deleted while all together are larger. 0 means no limit. Only logs SSH Astra wrote are deleted."
+      },
       "linkOpen": {
         "label": "Open links with",
         "description": "Choose whether a click opens a link in a Terminal, or only a click with {{modifier}} held, so a stray click opens nothing. With {{modifier}} held, Shift picks a path's other action.",

@@ -2384,6 +2384,22 @@
         "reset": "使用默认位置",
         "failed": "无法选择终端输出文件夹。{{message}}"
       },
+      "logNameTemplate": {
+        "label": "日志文件名",
+        "description": "新日志文件名的模板：{host}、{address}、{date}、{time} 和 {seq}（名称被占用时递增的序号）。文件名不能包含的字符会换成短横线。"
+      },
+      "logTimestamps": {
+        "label": "日志时间戳",
+        "description": "新日志的每一行以该行输出到达的时间开头。"
+      },
+      "logRetentionDays": {
+        "label": "终端日志保留天数",
+        "description": "天数，最多 {{max}}。最后写入早于此的日志在启动时和每次日志关闭时删除。0 表示一直保留。"
+      },
+      "logRetentionMiB": {
+        "label": "终端日志大小上限",
+        "description": "总共的 MiB，最多 {{max}}。所有日志加起来超过时，从最旧的开始删除。0 表示不限。只删除 SSH Astra 写的日志。"
+      },
       "linkOpen": {
         "label": "打开链接的方式",
         "description": "选择单击即可打开 Terminal 里的链接，还是必须按住 {{modifier}} 再点击，这样误点不会打开任何东西。按住 {{modifier}} 时再加 Shift，执行路径的另一个动作。",
