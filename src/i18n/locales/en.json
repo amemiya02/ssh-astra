@@ -2840,7 +2840,8 @@
     "notice": "Sync failed: {{reason}}",
     "target": {
       "folder": "Folder: {{path}}",
-      "webdav": "WebDAV: {{url}}"
+      "webdav": "WebDAV: {{url}}",
+      "git": "Git: {{url}} ({{branch}})"
     },
     "status": {
       "off": "Sync is off.",
@@ -2872,7 +2873,10 @@
       "folder": "Folder…",
       "folderHint": "A folder a file sync service shares between your computers.",
       "webdav": "WebDAV…",
-      "webdavHint": "A folder on a WebDAV server, such as Nextcloud or a NAS."
+      "webdavHint": "A folder on a WebDAV server, such as Nextcloud or a NAS.",
+      "git": "Git Repository…",
+      "gitHint": "A branch of a git repository, signed in with this computer’s own git setup (SSH keys, credential helpers).",
+      "gitMissing": "Needs git, which isn’t installed on this computer. Install git, then set up sync again."
     },
     "unlock": {
       "action": "Enter Passphrase…",
@@ -2887,6 +2891,12 @@
       "password": "Password",
       "insecure": "With http:// the password travels unencrypted. Use https:// if the server offers it.",
       "hint": "The password is kept in this computer’s keychain."
+    },
+    "git": {
+      "description": "The repository’s URL and the branch to keep the encrypted sync file on. Other files on the branch stay as they are.",
+      "url": "Repository URL",
+      "branch": "Branch",
+      "hint": "SSH Astra runs this computer’s git and keeps no password for it. git must be able to push to the repository without asking, for example with an SSH key or a credential helper."
     },
     "password": {
       "action": "Enter Password…",
@@ -2919,6 +2929,14 @@
       "local": "The synced data couldn’t be saved on this computer.",
       "busy": "The data kept changing during the sync. It will be tried again.",
       "invalidUrl": "Type an address that starts with https:// or http://, without a user name or password in it.",
+      "invalidGitUrl": "Type the repository’s URL or path, for example git@example.com:me/sync.git.",
+      "invalidBranch": "Type a branch name without spaces or characters such as ~ ^ : ? * [.",
+      "git": {
+        "unauthorized": "The repository refused access. Check that git on this computer can push to it without asking, for example with an SSH key or a credential helper.",
+        "notFound": "The repository doesn’t exist, or this computer’s git has no access to it.",
+        "unavailable": "git isn’t installed on this computer, or can’t be run.",
+        "certificate": "The repository’s host key or certificate isn’t trusted. Connect to it once with git or ssh on this computer to check and trust it."
+      },
       "unknown": "Something went wrong."
     }
   }

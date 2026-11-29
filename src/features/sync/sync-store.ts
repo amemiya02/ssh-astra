@@ -18,11 +18,13 @@ export interface SyncApi {
   enableSync(target: SyncTargetConfig, passphrase: string, password: string | null): Promise<void>;
   unlockSync(passphrase: string): Promise<void>;
   setSyncPassword(password: string): Promise<void>;
+  /** Whether this computer has `git`. */
+  gitAvailable(): Promise<boolean>;
 }
 
 /**
- * Where turning sync on stands. `choose`: a folder or a WebDAV address; `webdav`: its URL, user name and
- * password; `join`: the target holds a sync file, so its passphrase is typed once; `create`: it holds
+ * Where turning sync on stands. `choose`: a folder, a WebDAV address or a git repository; `webdav`: its
+ * URL, user name and password; `git`: the repository's URL and branch; `join`: the target holds a sync file, so its passphrase is typed once; `create`: it holds
  * none, so a new passphrase is typed twice; `confirm`: what joining adds and which items differ, before
  * anything changes. `password` is a WebDAV target's, kept until sync turns on. `error` is a command error
  * kind or a passphrase or address problem.
@@ -31,6 +33,7 @@ export type SyncSetup =
   | { type: "idle" }
   | { type: "choose" }
   | { type: "webdav"; busy: boolean; error: string | null }
+  | { type: "git"; busy: boolean; error: string | null }
   | { type: "join"; target: SyncTargetConfig; password: string | null; busy: boolean; error: string | null }
   | { type: "create"; target: SyncTargetConfig; password: string | null; busy: boolean; error: string | null }
   | {
@@ -46,6 +49,8 @@ export interface SyncState {
   /** `null` until the first status arrives. */
   status: SyncStatus | null;
   setup: SyncSetup;
+  /** Whether this computer has `git` (asked when setup starts); `null` until known. */
+  git: boolean | null;
   /** Loads the status and follows the backend's changes. Call once. */
   watch(): Promise<void>;
   /** Asks what kind of target to use. */
@@ -55,6 +60,10 @@ export interface SyncState {
   chooseWebDav(): void;
   /** Checks the WebDAV address and sign-in, then asks for the passphrase. */
   openWebDav(url: string, username: string, password: string): Promise<void>;
+  /** Only once `git` is known to be there. */
+  chooseGit(): void;
+  /** Checks the repository (a blank branch is `main`), then asks for the passphrase. */
+  openGit(url: string, branch: string): Promise<void>;
   join(passphrase: string): Promise<void>;
   /** True once sync is on. */
   create(passphrase: string, confirmation: string): Promise<boolean>;
@@ -96,7 +105,7 @@ export function createSyncStore(api: SyncApi, notify: (kind: string) => void): S
         set({ setup: { type: existing ? "join" : "create", target, password, busy: false, error: null } });
       } catch (error) {
         const kind = readCommandError(error).kind;
-        if (from.type === "webdav") update(from)({ busy: false, error: kind });
+        if (from.type === "webdav" || from.type === "git") update(from)({ busy: false, error: kind });
         else set({ setup: { type: "create", target, password, busy: false, error: kind } });
       }
     };
@@ -113,11 +122,14 @@ export function createSyncStore(api: SyncApi, notify: (kind: string) => void): S
     return {
       status: null,
       setup: idle,
+      git: null,
 
       watch: createSnapshotWatch(api.watchSync, adopt, adopt),
 
       startSetup() {
-        if (get().setup.type === "idle") set({ setup: { type: "choose" } });
+        if (get().setup.type !== "idle") return;
+        set({ setup: { type: "choose" } });
+        void api.gitAvailable().catch(() => false).then((git) => set({ git }));
       },
 
       async chooseFolder() {
@@ -144,6 +156,24 @@ export function createSyncStore(api: SyncApi, notify: (kind: string) => void): S
         set({ setup: busy });
         const target: SyncTargetConfig = { kind: "webdav", url: url.trim(), username: username.trim() };
         await open(target, password || null, busy);
+      },
+
+      chooseGit() {
+        if (get().setup.type === "choose" && get().git) set({ setup: { type: "git", busy: false, error: null } });
+      },
+
+      async openGit(url, branch) {
+        const step = get().setup;
+        if (step.type !== "git" || step.busy) return;
+        const name = branch.trim() || defaultGitBranch;
+        const problem = gitUrlProblem(url) ?? (isBranchName(name) ? null : "invalidBranch");
+        if (problem) {
+          set({ setup: { ...step, error: problem } });
+          return;
+        }
+        const busy = { ...step, busy: true, error: null };
+        set({ setup: busy });
+        await open({ kind: "git", url: url.trim(), branch: name }, null, busy);
       },
 
       async join(passphrase) {
@@ -249,27 +279,59 @@ export function webDavUrlProblem(url: string): "invalidUrl" | null {
   return plain ? null : "invalidUrl";
 }
 
+/** The branch a git target uses when none is typed (`DEFAULT_BRANCH` in the core). */
+export const defaultGitBranch = "main";
+
+/**
+ * Why `url` cannot be a git repository (`invalidGitUrl`), or `null`. Anything `git` itself takes (an SSH,
+ * HTTPS or file URL, `user@host:path`, a local path) is accepted; `git` checks the rest. One that would
+ * read as an option, or holds control characters, is refused.
+ */
+export function gitUrlProblem(url: string): "invalidGitUrl" | null {
+  const trimmed = url.trim();
+  // eslint-disable-next-line no-control-regex
+  return trimmed === "" || trimmed.startsWith("-") || /[\u0000-\u001f\u007f]/.test(trimmed) ? "invalidGitUrl" : null;
+}
+
+/** Whether `name` is a branch name the core takes (`is_branch_name` in `sync/target/git.rs`). */
+function isBranchName(name: string): boolean {
+  return name !== "" && name !== "@" && !/^[-/.]/.test(name) && !/[/.]$/.test(name) && !name.endsWith(".lock")
+    && !/\.\.|\/\/|@\{|\/\./.test(name)
+    // eslint-disable-next-line no-control-regex
+    && !/[\u0000-\u0020\u007f~^:?*[\\]/.test(name);
+}
+
 /** Whether a WebDAV password would travel unencrypted to `url`. */
 export function sendsPasswordInClear(url: string): boolean {
   return url.trim().toLowerCase().startsWith("http://");
 }
 
-/** What the user sees of a target: its folder or its address. */
+/** What the user sees of a target: its folder, its address, or a repository with its branch. */
 export function targetLabel(target: SyncTargetConfig): string {
-  return target.kind === "folder" ? target.path : target.url;
+  switch (target.kind) {
+    case "folder": return target.path;
+    case "webdav": return target.url;
+    case "git": return `${target.url} (${target.branch})`;
+  }
 }
 
 /** One toast, in the Window the user is looking at. */
 function notifyFailure(kind: string) {
   if (!document.hasFocus()) return;
-  showToast((t) => t("sync.notice", { reason: t(syncFailureKey(kind)) }));
+  const target = syncStore.getState().status?.target?.kind;
+  showToast((t) => t("sync.notice", { reason: t(syncFailureKey(kind, target)) }));
 }
 
-/** The copy of a failure kind. */
-export function syncFailureKey(kind: string) {
+/** Failure kinds a git target words its own way (it signs in with the user's own git setup). */
+const gitFailures = ["unauthorized", "notFound", "unavailable", "certificate"];
+
+/** The copy of a failure kind, for a target of `targetKind` when known. */
+export function syncFailureKey(kind: string, targetKind?: SyncTargetConfig["kind"]) {
+  if (targetKind === "git" && gitFailures.includes(kind)) return `sync.errors.git.${kind}` as "sync.errors.git.unauthorized";
   const known = [
     "conflict", "unauthorized", "certificate", "notFound", "unavailable", "unreachable", "io",
     "wrongPassphrase", "damaged", "passphraseTooShort", "local", "busy", "tooShort", "mismatch", "invalidUrl",
+    "invalidGitUrl", "invalidBranch",
   ];
   return `sync.errors.${known.includes(kind) ? kind : "unknown"}` as "sync.errors.unknown";
 }
@@ -282,6 +344,7 @@ export const syncStore = createSyncStore({
   enableSync: ipc.enableSync,
   unlockSync: ipc.unlockSync,
   setSyncPassword: ipc.setSyncPassword,
+  gitAvailable: ipc.gitAvailable,
 }, notifyFailure);
 
 export function useSync<T>(selector: (state: SyncState) => T): T {
