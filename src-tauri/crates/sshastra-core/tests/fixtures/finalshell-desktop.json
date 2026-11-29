@@ -1,0 +1,10 @@
+{
+  "id": "fs00000000desktop",
+  "name": "Office desktop",
+  "host": "desktop.example.test",
+  "port": 3389,
+  "user_name": "ops",
+  "password": "FINALSHELL_TEST_SECRET_desktop",
+  "conection_type": 101,
+  "parent_id": "root"
+}
