@@ -2115,6 +2115,8 @@
       "title": "Disconnected",
       "reconnecting": "Reconnecting… try {{attempt}} of {{attempts}}",
       "failed": "Could not reconnect.",
+      "serverClosed": "The server ended the Connection, so it was not reconnected automatically.",
+      "serverClosedWith": "The server ended the Connection, so it was not reconnected automatically: {{message}}",
       "reconnect": "Reconnect",
       "newShell": "Reconnecting starts a new shell; programs running before are gone."
     },

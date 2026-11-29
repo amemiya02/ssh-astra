@@ -31,6 +31,7 @@ mod health;
 mod held;
 mod host_keys;
 pub mod host_run;
+mod link;
 mod os_detection;
 mod outbound_proxy;
 mod progress;
@@ -88,8 +89,15 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long the SSH handshake and authentication may wait on the server, not
 /// counting time the user spends answering prompts.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
-/// Unanswered keepalives in a row that drop a Connection.
+/// Unanswered keepalive intervals in a row that make a Connection suspected
+/// lost; it is dropped after a further grace period (`ssh::health`).
 const KEEPALIVE_MAX: usize = 3;
+
+/// The silence that makes a Connection with keepalives every `interval`
+/// suspected lost.
+fn loss_limit(interval: Duration) -> Duration {
+    interval * KEEPALIVE_MAX as u32
+}
 const DEFAULT_KEEPALIVE_SECONDS: u32 = 30;
 
 /// The `connection` section of the settings file, as the core reads it.
@@ -97,7 +105,7 @@ const DEFAULT_KEEPALIVE_SECONDS: u32 = 30;
 #[serde(default, rename_all = "camelCase")]
 pub struct ConnectionSettings {
     /// Seconds between keepalives on an idle Connection; 0 sends none. Three
-    /// unanswered ones in a row drop the Connection.
+    /// silent intervals and a grace period drop the Connection (`ssh::health`).
     pub keepalive_seconds: u32,
     /// Unix socket or Windows named pipe; blank uses the system agent.
     pub agent_path: String,
@@ -539,7 +547,8 @@ impl ConnectionManager {
     }
 
     /// The default interval for new Connections whose Hosts inherit it
-    /// (`None`: never). Three unanswered keepalives in a row drop the Connection.
+    /// (`None`: never). Three silent intervals and a grace period drop the
+    /// Connection (`ssh::health`).
     pub fn set_keepalive_interval(&self, interval: Option<Duration>) {
         *self
             .keepalive_interval
@@ -589,11 +598,16 @@ impl ConnectionManager {
         Arc::new(client::Config {
             preferred,
             keepalive_interval,
-            keepalive_max: KEEPALIVE_MAX,
-            // A backstop behind the keepalives (which a live server answers):
-            // nothing at all received for this long drops the Connection.
-            // Off with keepalives off, so an idle Connection stays.
-            inactivity_timeout: keepalive_interval.map(|k| k * (KEEPALIVE_MAX as u32 + 2)),
+            // The health monitor drops a silent Connection itself, after
+            // its grace period (`ssh::health`), so russh keeps sending
+            // keepalives through it.
+            keepalive_max: 0,
+            // A backstop behind that (it also bounds a write the server
+            // stopped reading): nothing at all received for this long drops
+            // the Connection. Off with keepalives off, so an idle Connection
+            // stays.
+            inactivity_timeout: keepalive_interval
+                .map(|k| k * (KEEPALIVE_MAX as u32 + 2) + health::RECOVERY_GRACE),
             nodelay: true,
             ..Default::default()
         })
@@ -823,7 +837,7 @@ impl ConnectionManager {
             ConnectionPurpose::Shared | ConnectionPurpose::Temporary(_) => {
                 self.shared(progress, open).await
             }
-            ConnectionPurpose::Test => open().await.map(Arc::new),
+            ConnectionPurpose::Test => open().await.map(Arc::new).inspect(Connection::watch_over),
         };
         log_hop(&host.id, "connect", &result);
         result
@@ -967,6 +981,7 @@ impl ConnectionManager {
             return Ok(live);
         }
         let connection = Arc::new(establish().await?);
+        connection.watch_over();
         slot.publish(&connection);
         drop(connecting);
         if let Some(listener) = &self.connection_listener {
@@ -1048,8 +1063,11 @@ impl ConnectionManager {
             .keepalive_interval
             .map(|_| watch::channel(None))
             .unzip();
-        let (health, health_stop) =
-            health::HealthMonitor::start(config.keepalive_interval.is_some());
+        let cut = Arc::new(link::LinkCut::default());
+        let (health, health_stop) = health::HealthMonitor::start(
+            config.keepalive_interval.map(loss_limit),
+            Arc::clone(&cut),
+        );
         let agent = self.agent.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let agent_forwarding = (matches!(purpose, ConnectionPurpose::Shared)
             && host.forward_agent
@@ -1061,7 +1079,9 @@ impl ConnectionManager {
             port: host.port,
             via: via.as_ref().map(|jump| Arc::clone(&jump.endpoint)),
         });
+        let (parted, parting) = watch::channel(None);
         let handler = ClientHandler {
+            parted,
             routes: routes.clone(),
             keepalive_samples,
             health: Arc::clone(&health),
@@ -1081,6 +1101,7 @@ impl ConnectionManager {
             failure: failure.clone(),
         };
         log::info!("connection hop={} step=handshake result=starting", host.id);
+        let stream = link::Severable::new(stream, Arc::clone(&cut));
         let handshake = client::connect_stream(config, stream, handler)
             .await
             .map_err(|error| {
@@ -1124,6 +1145,8 @@ impl ConnectionManager {
             keepalive_rtt,
             health,
             _health_stop: health_stop,
+            cut,
+            parting,
             endpoint,
             routes,
             agent_forwarding,
@@ -1174,6 +1197,34 @@ async fn open_tcp(host: &Host) -> Result<TcpStream, ConnectError> {
     Ok(stream)
 }
 
+/// The server ended a Connection with an SSH disconnect message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ServerParting {
+    /// The SSH disconnect reason code (RFC 4253 §11.1).
+    pub(crate) code: u32,
+    /// What the server said, as it said it.
+    pub(crate) message: String,
+}
+
+impl ServerParting {
+    /// The server ended it on purpose (an administrator, a policy, too many
+    /// sessions), so connecting again on our own would only be refused or
+    /// go against it; trouble on the link it reports is worth a retry.
+    pub(crate) fn on_purpose(&self) -> bool {
+        use russh::Disconnect as D;
+        ![
+            D::ConnectionLost,
+            D::ProtocolError,
+            D::KeyExchangeFailed,
+            D::Reserved,
+            D::MACError,
+            D::CompressionError,
+        ]
+        .into_iter()
+        .any(|code| code as u32 == self.code)
+    }
+}
+
 /// One live, authenticated SSH transport to a Host.
 pub struct Connection {
     handle: Handle<ClientHandler>,
@@ -1181,6 +1232,10 @@ pub struct Connection {
     health: Arc<health::HealthMonitor>,
     /// Ends the health monitor's timer with the Connection.
     _health_stop: tokio::sync::oneshot::Sender<()>,
+    /// Cuts the transport (`ssh::link`).
+    cut: Arc<link::LinkCut>,
+    /// Set once the server ends the Connection with a disconnect message.
+    parting: watch::Receiver<Option<ServerParting>>,
     endpoint: Arc<Endpoint>,
     authenticated_user: String,
     file_namespace: String,
@@ -1239,13 +1294,32 @@ impl Connection {
             return;
         }
         let connection = Arc::clone(self);
-        tokio::spawn(async move {
-            // Answered in order with the keepalives, or never: the reply
-            // channel goes with the session, so this ends with it.
-            if connection.handle.send_ping().await.is_ok() && !connection.is_closed() {
-                connection.health.answered();
-            }
-        });
+        tokio::spawn(async move { connection.ping().await });
+    }
+
+    /// Sends a request that wants a reply, already counted as sent, and
+    /// counts its answer. Answered in order with the keepalives, or never:
+    /// the reply channel goes with the session, so this ends with it.
+    async fn ping(&self) {
+        if self.handle.send_ping().await.is_ok() && !self.is_closed() {
+            self.health.answered();
+        }
+    }
+
+    /// Why the server ended this Connection, once it has: waits up to
+    /// `within` after the transport ends for its disconnect message to be
+    /// read. `None` when it simply went away (or is still up).
+    pub(crate) async fn server_parting(&self, within: Duration) -> Option<ServerParting> {
+        let mut parting = self.parting.clone();
+        let _ = tokio::time::timeout(within, parting.wait_for(Option::is_some)).await;
+        let parted = parting.borrow().clone();
+        parted
+    }
+
+    /// Probes this Connection while it is suspected lost (`ssh::health`).
+    /// Called once it is shared.
+    fn watch_over(self: &Arc<Self>) {
+        self.health.watch_over(Arc::downgrade(self));
     }
 
     /// Ends this Connection now, for everything on it, instead of waiting
@@ -1258,6 +1332,8 @@ impl Connection {
                 .disconnect(russh::Disconnect::ByApplication, "", "en"),
         )
         .await;
+        // A silent server never takes the goodbye: end it here either way.
+        self.cut.cut();
     }
 
     pub(crate) fn file_namespace(&self) -> &str {
@@ -1410,6 +1486,8 @@ impl Connection {
 }
 
 struct ClientHandler {
+    /// What the server said when it ended the Connection.
+    parted: watch::Sender<Option<ServerParting>>,
     routes: Routes,
     keepalive_samples: Option<watch::Sender<Option<Duration>>>,
     health: Arc<health::HealthMonitor>,
@@ -1433,6 +1511,27 @@ impl client::Handler for ClientHandler {
 
     fn keepalive_sent(&mut self) {
         self.health.sent();
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: client::DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        match reason {
+            client::DisconnectReason::ReceivedDisconnect(info) => {
+                log::info!(
+                    "connection hop={} ended by the server code={:?}",
+                    self.endpoint.id,
+                    info.reason_code
+                );
+                self.parted.send_replace(Some(ServerParting {
+                    code: info.reason_code as u32,
+                    message: info.message,
+                }));
+                Ok(())
+            }
+            client::DisconnectReason::Error(e) => Err(e),
+        }
     }
 
     async fn check_server_key(
@@ -1499,5 +1598,50 @@ impl client::Handler for ClientHandler {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use russh::Disconnect;
+
+    fn parting(code: Disconnect) -> ServerParting {
+        ServerParting {
+            code: code as u32,
+            message: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_server_ending_the_connection_on_purpose_is_not_retried() {
+        for code in [
+            Disconnect::ByApplication,
+            Disconnect::HostNotAllowedToConnect,
+            Disconnect::ServiceNotAvailable,
+            Disconnect::TooManyConnections,
+            Disconnect::AuthCancelledByUser,
+            Disconnect::NoMoreAuthMethodsAvailable,
+            Disconnect::IllegalUserName,
+            Disconnect::HostKeyNotVerifiable,
+            Disconnect::ProtocolVersionNotSupported,
+        ] {
+            let name = format!("{code:?}");
+            assert!(parting(code).on_purpose(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_server_reporting_trouble_on_the_link_is_retried() {
+        for code in [
+            Disconnect::ConnectionLost,
+            Disconnect::ProtocolError,
+            Disconnect::KeyExchangeFailed,
+            Disconnect::MACError,
+            Disconnect::CompressionError,
+        ] {
+            let name = format!("{code:?}");
+            assert!(!parting(code).on_purpose(), "{name}");
+        }
     }
 }
