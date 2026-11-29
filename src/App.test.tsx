@@ -901,8 +901,8 @@ it("counts live Connections, unfinished transfers, and running Port forwards bef
   await hostsStore.getState().load();
   initialHeld = [host.id, heldOnly.id];
   initialForwards = [
-    { hostId: host.id, forwardId: "one", status: { state: "running" } },
-    { hostId: forwardOnly.id, forwardId: "two", status: { state: "running" } },
+    { hostId: host.id, forwardId: "one", status: { state: "running", port: 8080 } },
+    { hostId: forwardOnly.id, forwardId: "two", status: { state: "running", port: 8080 } },
     { hostId: forwardOnly.id, forwardId: "failed", status: { state: "failed", reason: "Unavailable" } },
   ];
 

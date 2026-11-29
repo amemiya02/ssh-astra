@@ -97,19 +97,35 @@ describe("parseForwardForm", () => {
   it("names each missing or invalid field", () => {
     expect(parseForwardForm(emptyForwardForm("local"))).toEqual({
       ok: false,
-      errors: { bindPort: "port", targetHost: "required", targetPort: "port" },
+      errors: { bindPort: "listenPort", targetHost: "required", targetPort: "port" },
     });
     expect(
-      parseForwardForm({ ...emptyForwardForm("remote"), bindPort: "0", targetHost: "web", targetPort: "70000" }),
-    ).toEqual({ ok: false, errors: { bindPort: "port", targetPort: "port" } });
+      parseForwardForm({ ...emptyForwardForm("remote"), bindPort: "70000", targetHost: "web", targetPort: "0" }),
+    ).toEqual({ ok: false, errors: { bindPort: "listenPort", targetPort: "port" } });
     expect(parseForwardForm({ ...emptyForwardForm("dynamic"), bindPort: "80a" })).toEqual({
       ok: false,
-      errors: { bindPort: "port" },
+      errors: { bindPort: "listenPort" },
     });
   });
 
+  it("saves an automatic listening port as port 0, chosen or typed", () => {
+    const chosen = parseForwardForm({ ...emptyForwardForm("http"), bindPort: "8080", autoPort: true });
+    expect(chosen).toEqual({
+      ok: true,
+      draft: { label: "", autoStart: false, type: "http", bindAddress: "127.0.0.1", bindPort: 0 },
+    });
+    const typed = parseForwardForm({ ...emptyForwardForm("remote"), bindPort: "0", targetHost: "127.0.0.1", targetPort: "3000" });
+    expect(typed.ok && typed.draft.bindPort).toBe(0);
+  });
+
+  it("opens a rule on port 0 with Automatic chosen", () => {
+    const automatic = { ...local, bindPort: 0 };
+    expect(forwardFormFrom(automatic)).toMatchObject({ bindPort: "", autoPort: true });
+    expect(forwardFormFrom(local)).toMatchObject({ bindPort: "15432", autoPort: false });
+  });
+
   it("round-trips saved rules of every kind through the form", () => {
-    for (const rule of [local, remote, dynamic]) {
+    for (const rule of [local, remote, dynamic, { ...dynamic, bindPort: 0 }]) {
       const draft: Partial<PortForward> = { ...rule };
       delete draft.id;
       expect(parseForwardForm(forwardFormFrom(rule))).toEqual({ ok: true, draft });
@@ -130,5 +146,10 @@ describe("describeForward", () => {
 
   it("shows only where a dynamic forward listens", () => {
     expect(describeForward(dynamic)).toEqual({ from: "localhost:1080", to: null });
+  });
+
+  it("shows the port it is given in place of the rule's own", () => {
+    expect(describeForward({ ...local, bindPort: 0 }, false, "auto").from).toBe("localhost:auto");
+    expect(describeForward({ ...local, bindPort: 0 }, false, 50123).from).toBe("localhost:50123");
   });
 });

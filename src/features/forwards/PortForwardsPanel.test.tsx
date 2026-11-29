@@ -46,7 +46,7 @@ it("lists an HTTP CONNECT rule and offers only its listening end in the editor",
 
     const form = container.querySelector("form");
     const labels = [...form!.querySelectorAll("label")].map((label) => label.textContent);
-    expect(labels).toEqual(["Name", "Local port", "Listen address", "Start when connected"]);
+    expect(labels).toEqual(["Name", "Local port", "Automatic", "Listen address", "Start when connected"]);
     expect(form?.textContent).toContain("HTTP CONNECT");
   } finally {
     act(() => root.unmount());
@@ -139,6 +139,85 @@ it("describes the rule in the editor as the user types", () => {
 
     expect(description()).toBe(
       "Connections to 0.0.0.0:15432 on this computer go through the Host to db:5432. Any device that can reach this computer can connect.",
+    );
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows an automatic port as auto until it runs, then the port it got, ready to copy", () => {
+  startI18n();
+  const host: Host = {
+    id: "auto",
+    name: "Auto",
+    address: "auto.example.test",
+    port: 22,
+    user: "dev",
+    auth: { type: "password" },
+    jumpHost: null,
+    groupId: null,
+    forwards: [{
+      id: "socks", type: "dynamic", label: "", autoStart: false, bindAddress: "127.0.0.1", bindPort: 0,
+    }],
+  };
+  hostsStore.setState({ tree: { hosts: [host], groups: [] }, status: "ready" });
+  forwardsStore.setState({ states: {} });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+
+  try {
+    act(() => root.render(<TooltipProvider><PortForwardsPanel host={host} /></TooltipProvider>));
+    const row = () => container.querySelector("li")!;
+    expect(row().textContent).toContain("localhost:auto");
+    expect(row().querySelector('button[aria-label^="Copy"]')).toBeNull();
+
+    act(() => forwardsStore.setState({
+      states: { socks: { hostId: "auto", forwardId: "socks", status: { state: "running", port: 50123 } } },
+    }));
+    expect(row().textContent).toContain("localhost:50123");
+    expect(row().querySelector('button[aria-label="Copy localhost:50123"]')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    forwardsStore.setState({ states: {} });
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers Automatic for the listening port in the editor", () => {
+  startI18n();
+  const host: Host = {
+    id: "app2",
+    name: "App",
+    address: "app.example.test",
+    port: 22,
+    user: "dev",
+    auth: { type: "password" },
+    jumpHost: null,
+    groupId: null,
+    forwards: [],
+  };
+  hostsStore.setState({ tree: { hosts: [host], groups: [] }, status: "ready" });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+
+  try {
+    act(() => root.render(<TooltipProvider><PortForwardsPanel host={host} /></TooltipProvider>));
+    const add = [...container.querySelectorAll("button")].find((button) => button.textContent === "Add Port forward");
+    act(() => add!.click());
+    const automatic = container.querySelector<HTMLButtonElement>("#forward-form-autoPort")!;
+    expect(automatic).not.toBeNull();
+    act(() => automatic.click());
+
+    expect(container.querySelector<HTMLInputElement>("#forward-form-bindPort")!.disabled).toBe(true);
+    expect(container.querySelector("[data-forward-description]")?.textContent).toMatch(
+      /^Connections to localhost:auto on this computer .* This computer chooses the port each time it starts\./,
     );
   } finally {
     act(() => root.unmount());

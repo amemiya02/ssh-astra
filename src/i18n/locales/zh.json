@@ -1288,10 +1288,13 @@
       "autoStart": "连接时自动启动"
     },
     "labelPlaceholder": "可选",
+    "automaticPort": "自动",
+    "autoPort": "自动",
     "forwardAgentHint": "连接期间，远端主机可以通过你的本机 SSH agent 使用你的 SSH 密钥。 更改后需重新连接。",
     "errors": {
       "required": "必填",
-      "port": "请输入 1 到 65535 之间的端口"
+      "port": "请输入 1 到 65535 之间的端口",
+      "listenPort": "请输入 1 到 65535 之间的端口，或选择自动"
     },
     "save": "保存",
     "cancel": "取消",
@@ -1301,6 +1304,7 @@
     "stop": "停止",
     "dismiss": "清除错误",
     "moreActions": "{{name}} 的更多操作",
+    "copyAddress": "复制 {{address}}",
     "listLabel": "{{host}} 上的端口转发",
     "status": {
       "stopped": "已停止",
@@ -1366,10 +1370,15 @@
     },
     "description": {
       "sentences": "{{main}}{{reach}}",
+      "sentencesAutomatic": "{{main}}{{automatic}}{{reach}}",
       "local": "连接本机 {{from}} 的程序会经由 Host 连到 {{to}}。",
       "remote": "连接 Host 上 {{from}} 的程序会经由这个连接连回本机的 {{to}}。",
       "dynamic": "设置为使用本机 SOCKS5 代理 {{from}} 的程序可以经由 Host 访问任意地址。",
       "http": "设置为使用本机 HTTP 代理 {{from}} 的程序可以经由 Host 访问任意地址。",
+      "automatic": {
+        "local": "端口由本机在每次启动时选定。",
+        "host": "端口由 Host 在每次启动时选定。"
+      },
       "audience": {
         "local": {
           "loopback": "只有本机上的程序能连接。",
@@ -2681,7 +2690,8 @@
           "jumpUnavailable": "依赖的跳板主机别名无法导出。",
           "httpForward": "有一项 HTTP CONNECT 端口转发已跳过。",
           "manualForward": "有一项手动启动的端口转发已跳过。",
-          "invalidForward": "有一项端口转发的端点无法写入 OpenSSH。"
+          "invalidForward": "有一项端口转发的端点无法写入 OpenSSH。",
+          "automaticPortForward": "有一项本地或 SOCKS 端口转发使用自动端口，OpenSSH 无法写入，已跳过。"
         },
         "written_one": "OpenSSH 中有 {{count}} 个可用别名"
       },

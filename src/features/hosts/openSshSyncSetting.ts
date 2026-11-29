@@ -2,7 +2,7 @@ import type { ImportIssue } from "@/lib/ipc/hosts";
 import { defineSection } from "@/lib/storage";
 
 type ExportReason = "userAlias" | "duplicateAlias" | "invalidField" | "unsupportedProxy" | "jumpUnavailable"
-  | "httpForward" | "manualForward" | "invalidForward";
+  | "httpForward" | "manualForward" | "invalidForward" | "automaticPortForward";
 
 export const openSshProblems = ["configChanged", "missingInclude", "includeConflict", "fragmentExists", "homeUnavailable", "hostsUnavailable", "io"] as const;
 

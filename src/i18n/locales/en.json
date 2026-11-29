@@ -1288,10 +1288,13 @@
       "autoStart": "Start when connected"
     },
     "labelPlaceholder": "Optional",
+    "automaticPort": "auto",
+    "autoPort": "Automatic",
     "forwardAgentHint": "While connected, the remote host can use your SSH keys through your local agent. Reconnect to apply changes.",
     "errors": {
       "required": "Required",
-      "port": "Enter a port from 1 to 65535"
+      "port": "Enter a port from 1 to 65535",
+      "listenPort": "Enter a port from 1 to 65535, or choose Automatic"
     },
     "save": "Save",
     "cancel": "Cancel",
@@ -1301,6 +1304,7 @@
     "stop": "Stop",
     "dismiss": "Clear error",
     "moreActions": "More actions for {{name}}",
+    "copyAddress": "Copy {{address}}",
     "listLabel": "Port forwards on {{host}}",
     "status": {
       "stopped": "Stopped",
@@ -1366,10 +1370,15 @@
     },
     "description": {
       "sentences": "{{main}} {{reach}}",
+      "sentencesAutomatic": "{{main}} {{automatic}} {{reach}}",
       "local": "Connections to {{from}} on this computer go through the Host to {{to}}.",
       "remote": "Connections to {{from}} on the Host come back through the Connection to {{to}} on this computer.",
       "dynamic": "Programs set to use the SOCKS5 proxy {{from}} on this computer reach any address through the Host.",
       "http": "Programs set to use the HTTP proxy {{from}} on this computer reach any address through the Host.",
+      "automatic": {
+        "local": "This computer chooses the port each time it starts.",
+        "host": "The Host chooses the port each time it starts."
+      },
       "audience": {
         "local": {
           "loopback": "Only programs on this computer can connect.",
@@ -2682,7 +2691,8 @@
           "jumpUnavailable": "depends on a Jump host whose alias could not be exported.",
           "httpForward": "has an HTTP CONNECT Port forward that was skipped.",
           "manualForward": "has a manually started Port forward that was skipped.",
-          "invalidForward": "has a Port forward with an endpoint that cannot be written to OpenSSH."
+          "invalidForward": "has a Port forward with an endpoint that cannot be written to OpenSSH.",
+          "automaticPortForward": "has a local or SOCKS Port forward on an automatic port, which OpenSSH cannot write; it was skipped."
         }
       },
       "osDetection": {
