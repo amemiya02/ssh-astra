@@ -174,6 +174,7 @@ fn host(name: &str, address: &str, port: u16) -> Host {
         bookmarks: Vec::new(),
         open_ssh_source: None,
         durable_terminal: false,
+        elevated_files: false,
         in_terminal_downloads: Default::default(),
         notes: String::new(),
         group_id: None,
