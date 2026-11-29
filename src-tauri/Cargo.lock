@@ -132,6 +132,7 @@ dependencies = [
  "blake2",
  "cpufeatures 0.3.1",
  "password-hash",
+ "zeroize",
 ]
 
 [[package]]
@@ -5647,12 +5648,15 @@ dependencies = [
 name = "sshastra-core"
 version = "0.4.0"
 dependencies = [
+ "aes-gcm",
+ "argon2",
  "base64 0.22.1",
  "chrono",
  "dunce",
  "encoding_rs",
  "flate2",
  "futures-util",
+ "getrandom 0.3.4",
  "glob",
  "hmac",
  "httparse",
@@ -5677,6 +5681,7 @@ dependencies = [
  "uuid",
  "vt100",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
