@@ -2586,7 +2586,7 @@
     "sync": {
       "target": {
         "label": "Sync target",
-        "description": "A folder this computer and your other computers share, for example through a file sync service. Hosts, Groups, Snippets, Triggers and portable settings stay the same on each of them. Passwords and key passphrases never leave this computer."
+        "description": "A folder or WebDAV address this computer and your other computers share. Hosts, Groups, Snippets, Triggers and portable settings stay the same on each of them. Passwords and key passphrases never leave this computer."
       },
       "now": {
         "label": "Sync status"
@@ -2780,7 +2780,8 @@
     "never": "Not synced yet.",
     "notice": "Sync failed: {{reason}}",
     "target": {
-      "folder": "Folder: {{path}}"
+      "folder": "Folder: {{path}}",
+      "webdav": "WebDAV: {{url}}"
     },
     "status": {
       "off": "Sync is off.",
@@ -2796,8 +2797,8 @@
       "action": "Set Up Sync…",
       "title": "Set Up Sync",
       "pickFolder": "Choose the Sync target folder",
-      "joinDescription": "This folder already holds synced data. Type the passphrase it was set up with.",
-      "createDescription": "This folder holds no synced data yet. Create a passphrase; your other computers need it to join.",
+      "joinDescription": "The Sync target already holds synced data. Type the passphrase it was set up with.",
+      "createDescription": "The Sync target holds no synced data yet. Create a passphrase; your other computers need it to join.",
       "confirmDescription": "Joining merges the synced data with this computer’s. Nothing is deleted.",
       "passphrase": "Sync passphrase",
       "confirm": "Type the passphrase again",
@@ -2807,13 +2808,31 @@
       "added": "New on this computer: {{count}}",
       "conflicts": "Different on both sides, to choose for: {{count}}",
       "settings": "Portable settings that change: {{count}}",
-      "joinHint": "Where a setting differs, the synced one is used. Local paths, Agent access and settings that belong to this computer stay as they are."
+      "joinHint": "Where a setting differs, the synced one is used. Local paths, Agent access and settings that belong to this computer stay as they are.",
+      "chooseDescription": "Choose where the encrypted sync file is kept. Each of your computers uses the same place.",
+      "folder": "Folder…",
+      "folderHint": "A folder a file sync service shares between your computers.",
+      "webdav": "WebDAV…",
+      "webdavHint": "A folder on a WebDAV server, such as Nextcloud or a NAS."
     },
     "unlock": {
       "action": "Enter Passphrase…",
       "title": "Sync Passphrase",
       "description": "Type the passphrase of the Sync target. It may have changed on another computer.",
       "submit": "Sync"
+    },
+    "webdav": {
+      "description": "The address of a WebDAV folder. The sync file is kept in it, encrypted.",
+      "url": "Address",
+      "username": "User name",
+      "password": "Password",
+      "insecure": "With http:// the password travels unencrypted. Use https:// if the server offers it.",
+      "hint": "The password is kept in this computer’s keychain."
+    },
+    "password": {
+      "action": "Enter Password…",
+      "title": "WebDAV Password",
+      "description": "Type the password of the WebDAV Sync target. It may have changed on the server."
     },
     "conflict": {
       "title": "Changed on both sides",
@@ -2827,8 +2846,8 @@
     },
     "errors": {
       "conflict": "Another computer wrote at the same time. Try again.",
-      "unauthorized": "The Sync target refused the sign-in.",
-      "certificate": "The Sync target’s certificate isn’t trusted.",
+      "unauthorized": "The Sync target refused the sign-in. Check the user name and password.",
+      "certificate": "The Sync target’s certificate isn’t trusted. Check the address, or trust the certificate on this computer.",
       "notFound": "The Sync target folder doesn’t exist or can’t be reached.",
       "unavailable": "This Sync target can’t be used on this computer.",
       "unreachable": "The Sync target can’t be reached.",
@@ -2840,6 +2859,7 @@
       "mismatch": "The two passphrases don’t match.",
       "local": "The synced data couldn’t be saved on this computer.",
       "busy": "The data kept changing during the sync. It will be tried again.",
+      "invalidUrl": "Type an address that starts with https:// or http://, without a user name or password in it.",
       "unknown": "Something went wrong."
     }
   }

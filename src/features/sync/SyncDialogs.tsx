@@ -1,4 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
+import { TriangleAlert } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { usePaletteActions } from "@/features/palette/palette-actions";
 import { syncNow } from "@/lib/ipc/sync";
-import { syncFailureKey, useSync, type SyncSetup, type SyncState } from "./sync-store";
+import {
+  sendsPasswordInClear, syncFailureKey, targetLabel, useSync, type SyncSetup, type SyncState,
+} from "./sync-store";
 
 function ErrorText({ kind }: { kind: string | null }) {
   const { t } = useTranslation();
@@ -15,20 +18,99 @@ function ErrorText({ kind }: { kind: string | null }) {
   return <p role="alert" className="text-destructive text-xs">{t(syncFailureKey(kind))}</p>;
 }
 
-function PassphraseField({ id, label, value, onChange, autoFocus, autoComplete }: {
+function PassphraseField({ id, label, value, onChange, autoFocus, autoComplete, type = "password" }: {
   id: string;
   label: string;
   value: string;
   onChange: (value: string) => void;
   autoFocus?: boolean;
   autoComplete: string;
+  type?: "password" | "text" | "url";
 }) {
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Input id={id} type="password" autoComplete={autoComplete} autoFocus={autoFocus} value={value}
+      <Input id={id} type={type} autoComplete={autoComplete} autoFocus={autoFocus} value={value}
+        spellCheck={type === "password" ? undefined : false}
         onChange={(event) => onChange(event.target.value)} />
     </div>
+  );
+}
+
+/** Where the sync file goes: a folder (picked next) or a WebDAV address. */
+function ChooseTarget({ sync }: { sync: SyncState }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2">
+        <Button variant="outline" className="justify-start" autoFocus onClick={() => void sync.chooseFolder()}>
+          {t("sync.setup.folder")}
+        </Button>
+        <p className="text-muted-foreground text-xs">{t("sync.setup.folderHint")}</p>
+        <Button variant="outline" className="justify-start" onClick={() => sync.chooseWebDav()}>
+          {t("sync.setup.webdav")}
+        </Button>
+        <p className="text-muted-foreground text-xs">{t("sync.setup.webdavHint")}</p>
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
+/** A WebDAV collection's address and sign-in; the password goes to the keychain once sync turns on. */
+function WebDavTarget({ step, sync }: { step: Extract<SyncSetup, { type: "webdav" }>; sync: SyncState }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [url, setUrl] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  return (
+    <form className="flex flex-col gap-3" onSubmit={(event) => {
+      event.preventDefault();
+      void sync.openWebDav(url, username, password);
+    }}>
+      <PassphraseField id={`${id}-url`} type="url" label={t("sync.webdav.url")} value={url} onChange={setUrl}
+        autoFocus autoComplete="url" />
+      {sendsPasswordInClear(url) && (
+        <p className="text-muted-foreground flex items-start gap-1.5 text-xs">
+          <TriangleAlert className="text-warning mt-px size-3.5 shrink-0" aria-hidden />
+          {t("sync.webdav.insecure")}
+        </p>
+      )}
+      <PassphraseField id={`${id}-user`} type="text" label={t("sync.webdav.username")} value={username}
+        onChange={setUsername} autoComplete="username" />
+      <PassphraseField id={`${id}-password`} label={t("sync.webdav.password")} value={password}
+        onChange={setPassword} autoComplete="current-password" />
+      <p className="text-muted-foreground text-xs">{t("sync.webdav.hint")}</p>
+      <ErrorText kind={step.error} />
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
+        <Button type="submit" disabled={step.busy || !url.trim()}>{t("sync.setup.open")}</Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/** The WebDAV target's password, after the target refused the saved one. */
+function TargetPassword({ step, sync }: { step: Extract<SyncSetup, { type: "password" }>; sync: SyncState }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [password, setPassword] = useState("");
+  return (
+    <form className="flex flex-col gap-3" onSubmit={(event) => {
+      event.preventDefault();
+      if (password) void sync.setPassword(password);
+    }}>
+      <PassphraseField id={id} label={t("sync.webdav.password")} value={password} onChange={setPassword}
+        autoFocus autoComplete="current-password" />
+      <ErrorText kind={step.error} />
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
+        <Button type="submit" disabled={step.busy || !password}>{t("sync.unlock.submit")}</Button>
+      </DialogFooter>
+    </form>
   );
 }
 
@@ -49,7 +131,9 @@ function OnePassphrase({ step, sync, submit, action }: {
     }}>
       <PassphraseField id={id} label={t("sync.setup.passphrase")} value={passphrase} onChange={setPassphrase}
         autoFocus autoComplete="off" />
-      {step.type === "join" && <p className="text-muted-foreground truncate text-xs" title={step.target.path}>{step.target.path}</p>}
+      {step.type === "join" && (
+        <p className="text-muted-foreground truncate text-xs" title={targetLabel(step.target)}>{targetLabel(step.target)}</p>
+      )}
       <ErrorText kind={step.error} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
@@ -75,7 +159,7 @@ function CreatePassphrase({ step, sync }: { step: Extract<SyncSetup, { type: "cr
       <PassphraseField id={`${id}-confirm`} label={t("sync.setup.confirm")} value={confirmation}
         onChange={setConfirmation} autoComplete="new-password" />
       <p className="text-muted-foreground text-xs">{t("sync.setup.hint")}</p>
-      <p className="text-muted-foreground truncate text-xs" title={step.target.path}>{step.target.path}</p>
+      <p className="text-muted-foreground truncate text-xs" title={targetLabel(step.target)}>{targetLabel(step.target)}</p>
       <ErrorText kind={step.error} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={() => sync.cancel()}>{t("sync.cancel")}</Button>
@@ -124,9 +208,14 @@ export function SyncDialogs() {
   const { t } = useTranslation();
   const sync = useSync((state) => state);
   const { setup } = sync;
-  const title = setup.type === "unlock" ? t("sync.unlock.title") : t("sync.setup.title");
+  const title = setup.type === "unlock" ? t("sync.unlock.title")
+    : setup.type === "password" ? t("sync.password.title")
+      : t("sync.setup.title");
   const description = {
     idle: null,
+    choose: t("sync.setup.chooseDescription"),
+    webdav: t("sync.webdav.description"),
+    password: t("sync.password.description"),
     join: t("sync.setup.joinDescription"),
     create: t("sync.setup.createDescription"),
     confirm: t("sync.setup.confirmDescription"),
@@ -145,6 +234,9 @@ export function SyncDialogs() {
         {setup.type === "unlock" && (
           <OnePassphrase step={setup} sync={sync} action={t("sync.unlock.submit")} submit={(p) => void sync.unlock(p)} />
         )}
+        {setup.type === "choose" && <ChooseTarget sync={sync} />}
+        {setup.type === "webdav" && <WebDavTarget step={setup} sync={sync} />}
+        {setup.type === "password" && <TargetPassword step={setup} sync={sync} />}
         {setup.type === "create" && <CreatePassphrase step={setup} sync={sync} />}
         {setup.type === "confirm" && <ConfirmJoin step={setup} sync={sync} />}
       </DialogContent>
