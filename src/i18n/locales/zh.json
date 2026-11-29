@@ -728,7 +728,11 @@
       "loading": "正在加载预览…",
       "tooLarge": "超过 {{size}} 的文件不预览。请下载后打开。",
       "binary": "此文件看起来是二进制文件，不作为文本显示。",
-      "imageFailed": "无法显示此图片。"
+      "imageFailed": "无法显示此图片。",
+      "pdfFailed": "无法显示此 PDF。",
+      "page": "第 {{page}} 页，共 {{pages}} 页",
+      "previousPage": "上一页",
+      "nextPage": "下一页"
     },
     "title": "文件",
     "empty": "在某个 Host 上打开终端后，可以在这里浏览它的文件。",

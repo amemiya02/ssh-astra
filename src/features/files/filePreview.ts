@@ -22,21 +22,33 @@ const imageTypes: Record<string, string> = {
   webp: "image/webp",
 };
 
+/** Markdown files, by extension: rendered rather than shown as text. */
+const markdownExtensions = new Set(["markdown", "md", "mdown", "mkd", "mkdn"]);
+
 /** What the preview shows for the selected file. */
 export type FilePreview =
   | { state: "loading"; path: string; name: string }
   | { state: "text"; path: string; name: string; text: string }
   | { state: "image"; path: string; name: string; type: string; bytes: Uint8Array }
+  /** Rendered with nothing from outside the text: no HTML, scripts, images or remote loads. */
+  | { state: "markdown"; path: string; name: string; text: string }
+  /** Drawn page by page from these bytes; whether they are a PDF is found out then. */
+  | { state: "pdf"; path: string; name: string; bytes: Uint8Array }
   /** Over `maxPreviewSize`: never read. */
   | { state: "tooLarge"; path: string; name: string }
   /** Not an image, and a NUL byte near the start: not shown as text. */
   | { state: "binary"; path: string; name: string }
   | { state: "failed"; path: string; name: string; error: CommandError };
 
+/** A file name's extension in lower case, or `""` without one (a leading dot is no extension). */
+function extension(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
 /** The image type a file's name says it holds, or `null` for anything else. */
 export function imageType(name: string): string | null {
-  const dot = name.lastIndexOf(".");
-  return dot > 0 ? imageTypes[name.slice(dot + 1).toLowerCase()] ?? null : null;
+  return imageTypes[extension(name)] ?? null;
 }
 
 /** A NUL byte in the first 8 KiB: the file is not text. */
@@ -58,8 +70,11 @@ export function previewTarget(
 export function previewOf(path: string, name: string, bytes: Uint8Array): FilePreview {
   const type = imageType(name);
   if (type) return { state: "image", path, name, type, bytes };
+  const ext = extension(name);
+  if (ext === "pdf") return { state: "pdf", path, name, bytes };
   if (looksBinary(bytes)) return { state: "binary", path, name };
-  return { state: "text", path, name, text: new TextDecoder().decode(bytes) };
+  const text = new TextDecoder().decode(bytes);
+  return markdownExtensions.has(ext) ? { state: "markdown", path, name, text } : { state: "text", path, name, text };
 }
 
 /** What a failed read shows: `tooLarge` (a link's target over the limit) has its own state. */

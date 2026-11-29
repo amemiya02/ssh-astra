@@ -728,7 +728,11 @@
       "loading": "Loading preview…",
       "tooLarge": "Files over {{size}} are not previewed. Download it to open it.",
       "binary": "This file looks binary, so it is not shown as text.",
-      "imageFailed": "This image cannot be shown."
+      "imageFailed": "This image cannot be shown.",
+      "pdfFailed": "This PDF cannot be shown.",
+      "page": "Page {{page}} of {{pages}}",
+      "previousPage": "Previous page",
+      "nextPage": "Next page"
     },
     "title": "Files",
     "empty": "Open a Terminal on a Host to browse its files here.",
