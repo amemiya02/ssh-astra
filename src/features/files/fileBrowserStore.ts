@@ -3,7 +3,7 @@ import type { ConnectionStatus } from "@/features/workspace/tabs";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import { maxEditSize } from "@/lib/ipc/edit";
 import * as ipc from "@/lib/ipc/files";
-import type { FileEntry, FilePromise, FsCapabilities, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
+import type { FileEntry, FilePromise, FolderComparison, FsCapabilities, FsId, NameMatch, NameSearchMode, NameSearchResult, PermissionChange } from "@/lib/ipc/files";
 import type { HostId } from "@/lib/ipc/hosts";
 import {
   createSharedRemoteEdits,
@@ -20,7 +20,7 @@ export type FilesApi = Pick<
   typeof ipc,
   "openFiles" | "listFiles" | "closeFiles" | "createDir" | "createEmptyFile" | "renameFile" | "countFiles" | "deleteFiles" | "chmodFile"
   | "folderSize" | "searchNames" | "compressFiles" | "extractArchive"
-> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile" | "openElevatedFiles">> & EditCommands;
+> & Partial<Pick<typeof ipc, "fileCapabilities" | "environmentVariable" | "readFile" | "openElevatedFiles" | "compareFolders">> & EditCommands;
 
 /**
  * A file `open` did not open in the editor without asking: over the size limit (offer a download)
@@ -229,6 +229,12 @@ export interface FileBrowserState {
    * with `notOpen` while none is open or the API cannot read files (`canPreview` is false).
    */
   read(path: string): Promise<Uint8Array>;
+  /**
+   * Compares the local folder `localPath` with this panel's folder `path` (absolute) through the
+   * open session; `null` once `signal` aborts. Rejects with `notOpen` while none is open or the
+   * API cannot compare folders.
+   */
+  compareFolders(localPath: string, path: string, signal: AbortSignal, onProgress: (compared: number) => void): Promise<FolderComparison | null>;
   /** Closes the SFTP session (the Connection dropped, or the pane closed); keeps the path for `connect`. Edits stay open. */
   disconnect(): void;
   /** The pane closed: disconnects and closes every edit. */
@@ -559,6 +565,12 @@ export function createFileBrowserStore(
 
       read(path) {
         return api.readFile && fsId !== null ? api.readFile(fsId, path) : Promise.reject(notOpen);
+      },
+
+      compareFolders(localPath, path, signal, onProgress) {
+        return api.compareFolders && fsId !== null
+          ? api.compareFolders(fsId, localPath, path, signal, onProgress)
+          : Promise.reject(notOpen);
       },
 
       filePromise(directory, names) {

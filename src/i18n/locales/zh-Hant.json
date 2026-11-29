@@ -995,6 +995,41 @@
       "close": "關閉",
       "lines": "差異"
     },
+    "folderCompare": {
+      "open": "比較資料夾",
+      "title": "比較資料夾",
+      "description": "依大小和修改時間比較檔案。傳輸設定中的排除規則同樣適用。",
+      "running": "正在比較… 已比較 {{compared, number}} 項",
+      "cancel": "取消",
+      "again": "重新比較",
+      "cancelled": "比較已取消。",
+      "failed": "無法比較這兩個資料夾：{{error}}",
+      "empty": "兩個資料夾都是空的。",
+      "emptyExcluded": "沒有可比較的內容：排除規則略過了 {{excluded, number}} 項。",
+      "filter": "顯示",
+      "excluded": "排除規則略過了 {{excluded, number}} 項",
+      "noneShown": "所顯示的類別中沒有項目。",
+      "folder": "資料夾",
+      "list": "差異",
+      "categories": {
+        "localOnly": "僅在本機",
+        "remoteOnly": "僅在 {{host}}",
+        "different": "不同",
+        "same": "相同"
+      },
+      "differences": {
+        "localOnly": "僅在本機",
+        "remoteOnly": "僅在 {{host}}",
+        "size": "大小不同",
+        "modified": "時間不同",
+        "kind": "檔案與資料夾",
+        "same": "相同"
+      },
+      "columns": {
+        "difference": "差異",
+        "path": "路徑"
+      }
+    },
     "preview": {
       "toggle": "預覽",
       "region": "檔案預覽",

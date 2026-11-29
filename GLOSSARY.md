@@ -204,6 +204,10 @@ _Avoid_: Root mode, sudo SFTP
 How the File panel, transfers and Remote edit reach a Host whose server has no SFTP: folders are listed with `ls`, files are copied with `scp`, and file operations are shell commands. It is used only when the server refuses SFTP, never after a timeout. A stopped transfer starts over, and there is no name search, compression or packed folder transfer. The File panel says when it is in use.
 _Avoid_: SCP mode, fallback mode
 
+**Folder comparison**:
+A list of how a folder on this computer and a folder on a Host differ, entry by entry: only on one side, a different size or modification time, a file on one side and a folder on the other, or the same. Contents are not read. Entries the transfer exclude patterns match are left out.
+_Avoid_: Diff, folder sync
+
 **Port forward**:
 A saved rule on a Host that tunnels traffic through its Connection. The available kinds are local, remote, SOCKS5, and HTTP CONNECT. A rule marked "start when connected" (auto-start) runs whenever its Host connects. Its listening port may be an automatic port (saved as 0): this computer, or the server for a remote rule, chooses one each time it starts. An on-demand rule (not remote) listens with no Connection ("waiting") and connects when a program arrives, letting the Connection go once idle; its auto-start means it starts when the app opens.
 _Avoid_: Tunnel, port mapping

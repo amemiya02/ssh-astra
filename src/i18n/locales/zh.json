@@ -995,6 +995,41 @@
       "close": "关闭",
       "lines": "差异"
     },
+    "folderCompare": {
+      "open": "比较文件夹",
+      "title": "比较文件夹",
+      "description": "按大小和修改时间比较文件。传输设置中的排除规则同样适用。",
+      "running": "正在比较… 已比较 {{compared, number}} 项",
+      "cancel": "取消",
+      "again": "重新比较",
+      "cancelled": "比较已取消。",
+      "failed": "无法比较这两个文件夹：{{error}}",
+      "empty": "两个文件夹都是空的。",
+      "emptyExcluded": "没有可比较的内容：排除规则略过了 {{excluded, number}} 项。",
+      "filter": "显示",
+      "excluded": "排除规则略过了 {{excluded, number}} 项",
+      "noneShown": "所显示的类别中没有条目。",
+      "folder": "文件夹",
+      "list": "差异",
+      "categories": {
+        "localOnly": "仅在本机",
+        "remoteOnly": "仅在 {{host}}",
+        "different": "不同",
+        "same": "相同"
+      },
+      "differences": {
+        "localOnly": "仅在本机",
+        "remoteOnly": "仅在 {{host}}",
+        "size": "大小不同",
+        "modified": "时间不同",
+        "kind": "文件与文件夹",
+        "same": "相同"
+      },
+      "columns": {
+        "difference": "差异",
+        "path": "路径"
+      }
+    },
     "preview": {
       "toggle": "预览",
       "region": "文件预览",
