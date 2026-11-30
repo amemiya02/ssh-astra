@@ -235,8 +235,16 @@ impl Shell {
     }
 
     /// Takes in output until `done` holds for the screen text.
-    async fn wait_for(&mut self, mut done: impl FnMut(&str) -> bool) {
-        let deadline = Instant::now() + WAIT;
+    async fn wait_for(&mut self, done: impl FnMut(&str) -> bool) {
+        if !self.wait_within(WAIT, done).await {
+            panic!("timed out; screen:\n{}", self.text());
+        }
+    }
+
+    /// Like [`wait_for`](Self::wait_for), but gives up after `within` and
+    /// says whether `done` came to hold.
+    async fn wait_within(&mut self, within: Duration, mut done: impl FnMut(&str) -> bool) -> bool {
+        let deadline = Instant::now() + within;
         while !done(&self.text()) {
             let left = deadline.saturating_duration_since(Instant::now());
             match tokio::time::timeout(left, self.rx.recv()).await {
@@ -254,9 +262,10 @@ impl Shell {
                     panic!("the Terminal ended; screen:\n{}", self.text())
                 }
                 Ok(Some(_)) => {}
-                Err(_) => panic!("timed out; screen:\n{}", self.text()),
+                Err(_) => return false,
             }
         }
+        true
     }
 
     /// Takes in the events already sent; the prompt Shell integration
@@ -788,8 +797,25 @@ async fn transfers_work_inside_tmux() {
     shell
         .wait_for(|text| text.contains(&format!("[{session}")) && text.starts_with("tester@ssh:~$"))
         .await;
-    // The pane's shell takes keys once tmux is done asking the terminal.
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // The pane's shell takes keys once tmux is done asking the terminal,
+    // which can take a while on a slow machine: ask until it answers.
+    let mut answered = false;
+    for attempt in 0..10 {
+        shell.type_line(&format!("echo ready-$((40+{attempt}))"));
+        let answer = format!("ready-{}", 40 + attempt);
+        if shell
+            .wait_within(Duration::from_secs(3), |text| text.contains(&answer))
+            .await
+        {
+            answered = true;
+            break;
+        }
+    }
+    assert!(
+        answered,
+        "the shell in tmux never answered:\n{}",
+        shell.text()
+    );
     shell.type_line(&format!("cd {dir} && tsz numbers.txt"));
     shell
         .wait_for(|text| prompt_after(text, "Saved 1 file"))

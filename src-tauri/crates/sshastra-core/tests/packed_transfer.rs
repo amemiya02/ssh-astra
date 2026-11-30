@@ -1,6 +1,9 @@
 //! Packed folder transfers through TransferQueue, against a Host faked over
 //! a local folder that answers `read_packed` with an archive: either a real
 //! one of the members asked for, or a hostile one.
+//! Unix only: the fake Host serves the local disk, and its paths must look
+//! like a Host's (on Windows they are `\\?\C:\...`).
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
