@@ -50,8 +50,14 @@ export const e2eHooks: E2eHooks | null =
           [...terminals.keys()].map((xterm) => {
             const buffer = xterm.buffer.active;
             const lines: string[] = [];
-            for (let y = 0; y < buffer.length; y++) lines.push(buffer.getLine(y)?.translateToString(true) ?? "");
-            return lines.join("\n");
+            // Rows a long line merely wrapped onto join it again, as the shell wrote it.
+            for (let y = 0; y < buffer.length; y++) {
+              const line = buffer.getLine(y);
+              const text = line?.translateToString(false) ?? "";
+              if (line?.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
+              else lines.push(text);
+            }
+            return lines.map((text) => text.trimEnd()).join("\n");
           }),
         terminalMetrics: (tailLines = 0) =>
           [...terminals].map(([xterm, counters]) => {
