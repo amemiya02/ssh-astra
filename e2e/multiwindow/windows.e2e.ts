@@ -77,7 +77,7 @@ async function dragTabTo(tabId: string, to: { x: number; y: number }): Promise<v
     const bounds = tab.getBoundingClientRect();
     const start = { x: bounds.x + 20, y: bounds.y + bounds.height / 2 };
     const pointer = (target: EventTarget, type: string, at: { x: number; y: number }) => target.dispatchEvent(new PointerEvent(type, {
-      bubbles: true, cancelable: true, button: 0, isPrimary: true, pointerId: 1, clientX: at.x, clientY: at.y,
+      bubbles: true, cancelable: true, button: 0, isPrimary: true, pointerId: 1, pointerType: "mouse", clientX: at.x, clientY: at.y,
     }));
     const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
     pointer(tab, "pointerdown", start);
@@ -88,6 +88,29 @@ async function dragTabTo(tabId: string, to: { x: number; y: number }): Promise<v
     await settle();
     pointer(document, "pointerup", { x: clientX, y: clientY });
   }, tabId, to.x - x, to.y - y);
+}
+
+/**
+ * Places the selected Window and waits until it reports that place: with no
+ * window manager under xvfb, a move can land after the call returns.
+ */
+async function placeWindow(x: number, y: number, width: number, height: number): Promise<void> {
+  await browser.waitUntil(async () => {
+    await browser.setWindowRect(x, y, width, height);
+    const rect = await browser.getWindowRect();
+    return rect.x === x && rect.y === y;
+  }, { timeout: 10_000, interval: 250, timeoutMsg: `The Window never moved to ${x},${y}.` });
+}
+
+/** What the app says lies under desktop point `to`, asked from the selected Window. */
+async function dropTargetAt(to: { x: number; y: number }): Promise<unknown> {
+  const { x, y } = await browser.getWindowRect();
+  return browser.execute((clientX, clientY) => {
+    const tauri = (window as unknown as {
+      __TAURI_INTERNALS__: { invoke(command: string, args: object): Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    return tauri.invoke("window_tab_drop_target", { x: clientX, y: clientY });
+  }, to.x - x, to.y - y);
 }
 
 async function requestAppQuit(label: string): Promise<void> {
@@ -218,11 +241,11 @@ describe("SSH Astra Windows", function () {
 
     // Drag the split back into the second Window, then out of it onto the empty desktop.
     // Every Window's place is fixed so the drop points land where intended (1440x900 screen).
-    await browser.setWindowRect(720, 0, 700, 450);
+    await placeWindow(720, 0, 700, 450);
     await selectWindow(main);
-    await browser.setWindowRect(0, 0, 700, 450);
+    await placeWindow(0, 0, 700, 450);
     await selectWindow(destination);
-    await browser.setWindowRect(0, 460, 700, 430);
+    await placeWindow(0, 460, 700, 430);
     const showsMovedSplit = async (label: string, mark: string) => {
       await selectWindow(label);
       await browser.waitUntil(async () => await activeTab().getAttribute("id") === movedTab);
@@ -240,6 +263,10 @@ describe("SSH Astra Windows", function () {
       await browser.waitUntil(async () =>
         (await terminalText()).every((text, pane) => text.split("\n").includes(`${mark}-${shells[pane]}`)));
     };
+    await browser.waitUntil(async () => {
+      const target = await dropTargetAt({ x: 1000, y: 200 }) as { type?: string; label?: string };
+      return target.type === "window" && target.label === second;
+    }, { timeout: 10_000, timeoutMsg: "The app never saw the second Window under the drop point." });
     await dragTabTo(movedTab, { x: 1000, y: 200 });
     await showsMovedSplit(second, "dropped");
     expect(await browser.getWindowHandles()).toHaveLength(3);
