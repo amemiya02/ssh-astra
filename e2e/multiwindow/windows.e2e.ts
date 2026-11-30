@@ -268,6 +268,10 @@ describe("SSH Astra Windows", function () {
       return target.type === "window" && target.label === second;
     }, { timeout: 10_000, timeoutMsg: "The app never saw the second Window under the drop point." });
     await dragTabTo(movedTab, { x: 1000, y: 200 });
+    // A synthetic drag is sometimes lost under xvfb: drag once more if the tab stayed.
+    const left = await browser.waitUntil(async () => !(await tabIds()).includes(movedTab), { timeout: 10_000 })
+      .catch(() => false);
+    if (!left) await dragTabTo(movedTab, { x: 1000, y: 200 });
     await showsMovedSplit(second, "dropped");
     expect(await browser.getWindowHandles()).toHaveLength(3);
     await selectWindow(destination);

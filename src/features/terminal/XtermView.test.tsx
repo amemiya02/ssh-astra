@@ -496,7 +496,9 @@ it("copies the selection on right-click and clears it, or pastes when nothing is
 
 it("does nothing on right-click when set to, and still shows the menu of a link", async () => {
   const original = getSetting(terminalSetting);
-  setSetting(terminalSetting, { ...original, rightClick: "none" });
+  // Copy on select would copy the selection 150 ms later, on a slow machine
+  // during the checks below.
+  setSetting(terminalSetting, { ...original, rightClick: "none", copyOnSelect: false });
   const mounted = mountTerminal();
   const { write, hover, rightClick } = linkScreen(mounted);
   vi.mocked(writeText).mockResolvedValue(undefined);

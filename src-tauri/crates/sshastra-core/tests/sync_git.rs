@@ -203,6 +203,9 @@ async fn a_missing_repository_is_not_found() {
     ));
 }
 
+// Windows also finds programs in its system folders, so an empty PATH does
+// not hide git there.
+#[cfg(unix)]
 #[tokio::test]
 async fn without_git_the_target_is_unavailable() {
     let Some(sandbox) = Sandbox::new() else {
