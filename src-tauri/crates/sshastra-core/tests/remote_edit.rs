@@ -811,7 +811,10 @@ async fn a_sudoers_file_that_fails_its_check_is_not_replaced() {
     let (kind, output) = loop {
         match next(&mut rx).await {
             EditEvent::Uploading => {}
-            EditEvent::UploadFailed { kind, .. } if kind == "permissionDenied" => {}
+            EditEvent::UploadFailed {
+                kind: "permissionDenied",
+                ..
+            } => {}
             EditEvent::UploadFailed { kind, output, .. } => break (kind, output),
             other => panic!("expected uploadFailed, got {other:?}"),
         }
