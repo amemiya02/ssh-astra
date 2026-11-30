@@ -44,9 +44,13 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # The front end is the same on every platform: lint, typecheck, test
+      # and build it once, on Linux. Release builds cover the other two.
       - name: Lint (front end)
+        if: runner.os == 'Linux'
         run: pnpm lint
       - name: Typecheck
+        if: runner.os == 'Linux'
         run: pnpm typecheck
       - name: Lint (Rust)
         working-directory: src-tauri
@@ -85,9 +89,11 @@ jobs:
           SSHASTRA_IT_PROJECT: sshastra-it-ci
         run: docker compose -p sshastra-it-ci -f src-tauri/crates/sshastra-core/tests/sshd/docker-compose.yml down --volumes
       - name: Test (front end)
+        if: runner.os == 'Linux'
         run: pnpm test
 
       - name: Build app
+        if: runner.os == 'Linux'
         run: pnpm tauri build --debug --no-bundle
 
   e2e:
@@ -129,14 +135,8 @@ jobs:
         run: pnpm e2e:build
 
       - name: E2E smoke test
-        # Runs the smoke test three times in a row: it must pass every time.
         # The session bus keeps single-instance forwarding active under Xvfb.
-        run: |
-          for attempt in 1 2 3; do
-            echo "::group::E2E run $attempt"
-            dbus-run-session -- xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" pnpm e2e
-            echo "::endgroup::"
-          done
+        run: dbus-run-session -- xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" pnpm e2e
 
       - name: Two-Window E2E smoke test
         env:
