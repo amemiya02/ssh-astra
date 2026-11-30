@@ -144,7 +144,13 @@ impl ClientFrame {
                 out.extend_from_slice(&hello.from.to_le_bytes());
                 put_size(out, hello.size);
             }),
-            Self::Input(bytes) => frame(out, 2, bytes.len(), |out| out.extend_from_slice(bytes)),
+            // Input over MAX_PAYLOAD goes as several frames.
+            Self::Input(bytes) if bytes.is_empty() => frame(out, 2, 0, |_| {}),
+            Self::Input(bytes) => {
+                for chunk in bytes.chunks(MAX_PAYLOAD) {
+                    frame(out, 2, chunk.len(), |out| out.extend_from_slice(chunk));
+                }
+            }
             Self::Resize(size) => frame(out, 3, 4, |out| put_size(out, *size)),
             Self::Ack(offset) => frame(out, 4, 8, |out| {
                 out.extend_from_slice(&offset.to_le_bytes())
