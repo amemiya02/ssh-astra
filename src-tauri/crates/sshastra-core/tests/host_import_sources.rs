@@ -49,9 +49,7 @@ fn securecrt_source_reads_ini_sessions_and_ignores_reserved_files() {
             .unwrap();
     }
 
-    let parsed = ImportFormat::Securecrt
-        .read(&root.path(), "tester")
-        .unwrap();
+    let parsed = ImportFormat::Securecrt.read(root.path(), "tester").unwrap();
     assert_eq!(parsed.hosts.len(), 1);
     assert_eq!(parsed.hosts[0].name, "Build");
     assert_eq!(parsed.hosts[0].group_path, ["Work"]);
@@ -76,9 +74,7 @@ fn xshell_source_reports_oversized_files_without_losing_other_sessions() {
     let oversized = fs::File::create(root.path().join("Oversized.xsh")).unwrap();
     oversized.set_len(1024 * 1024).unwrap();
 
-    let parsed = ImportFormat::Xshell
-        .read(&root.path().to_owned(), "tester")
-        .unwrap();
+    let parsed = ImportFormat::Xshell.read(root.path(), "tester").unwrap();
     assert_eq!(parsed.hosts[0].name, "Build");
     assert_eq!(parsed.hosts.len(), 1);
     assert!(parsed
