@@ -366,7 +366,9 @@ async fn tsz_downloads_files_byte_for_byte_and_shows_only_progress() {
     let mut shell = Shell::open(&sshd, end.clone()).await;
 
     shell.type_line(&format!("cd {dir} && tsz numbers.txt bytes.bin empty"));
-    shell.wait_for(|text| text.contains("Saved 3 files")).await;
+    shell
+        .wait_for(|text| prompt_after(text, "Saved 3 files"))
+        .await;
     shell.type_line("echo after-$((40+2))");
     shell.wait_for(|text| text.contains("after-42")).await;
 
@@ -566,7 +568,9 @@ async fn trz_uploads_the_picked_files_byte_for_byte() {
     let mut shell = Shell::open(&sshd, end.clone()).await;
 
     shell.type_line(&format!("cd {dir} && trz"));
-    shell.wait_for(|text| text.contains("Saved 3 files")).await;
+    shell
+        .wait_for(|text| prompt_after(text, "Saved 3 files"))
+        .await;
     shell.type_line("echo after-$((40+2))");
     shell.wait_for(|text| text.contains("after-42")).await;
 
@@ -613,7 +617,9 @@ async fn trz_d_uploads_folders_and_files_byte_for_byte() {
     let mut shell = Shell::open(&sshd, end.clone()).await;
 
     shell.type_line(&format!("cd {dir} && trz -d"));
-    shell.wait_for(|text| text.contains("Saved 2 files")).await;
+    shell
+        .wait_for(|text| prompt_after(text, "Saved 2 files"))
+        .await;
 
     assert_eq!(*end.upload_questions.lock().unwrap(), [true]);
     let (sums, paths) = remote_tree(&sshd, &dir);
@@ -681,7 +687,9 @@ async fn dropped_paths_upload_into_the_shells_folder_without_asking() {
             ],
         )
         .unwrap();
-    shell.wait_for(|text| text.contains("Saved 2 files")).await;
+    shell
+        .wait_for(|text| prompt_after(text, "Saved 2 files"))
+        .await;
 
     assert!(end.upload_questions.lock().unwrap().is_empty());
     let (sums, _) = remote_tree(&sshd, &dir);
@@ -726,7 +734,9 @@ async fn no_transfer_starts_while_broadcast_types_into_the_terminal() {
 
     shell.registry.set_broadcasting(shell.id, false).unwrap();
     shell.type_line(&format!("tsz {dir}/numbers.txt"));
-    shell.wait_for(|text| text.contains("Saved 1 file")).await;
+    shell
+        .wait_for(|text| prompt_after(text, "Saved 1 file"))
+        .await;
     assert_eq!(names(folder.path()), ["numbers.txt"]);
     assert_no_protocol("the screen", &shell.text());
     sshd.run_as_tester(&format!("rm -rf {dir}"));
