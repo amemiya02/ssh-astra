@@ -85,8 +85,11 @@ impl FolderTarget {
             .dir
             .join(format!(".{PREFIX}-{}.tmp", uuid::Uuid::new_v4().simple()));
         let result = (|| {
-            fs::write(&tmp, bytes)?;
-            fs::File::open(&tmp)?.sync_all()?;
+            // One writable handle: Windows refuses to flush a read-only one.
+            let mut file = fs::File::create(&tmp)?;
+            io::Write::write_all(&mut file, bytes)?;
+            file.sync_all()?;
+            drop(file);
             let current = read_if_present(&self.file())?.map(|bytes| revision_of(&bytes));
             if current.as_ref() != expected {
                 return Err(SyncTargetError::Conflict);
