@@ -21,7 +21,7 @@ use sshastra_core::ssh::BoxFuture;
 use sshastra_core::sync::round::{self, Generations, Keys, LocalData};
 use sshastra_core::sync::state::SyncState;
 use sshastra_core::sync::target::{
-    git_available, GitTarget, Revision, SyncTarget, SyncTargetError, Versioned, SYNC_FILE_NAME,
+    GitTarget, Revision, SyncTarget, SyncTargetError, Versioned, SYNC_FILE_NAME,
 };
 use sshastra_core::sync::{Portability, Snapshot, Stamp, SyncDocument, SyncError};
 use tempfile::TempDir;
@@ -211,7 +211,7 @@ async fn without_git_the_target_is_unavailable() {
     let Some(sandbox) = Sandbox::new() else {
         return;
     };
-    assert!(git_available().await);
+    assert!(sshastra_core::sync::target::git_available().await);
     let repository = sandbox.bare_repository("target.git");
     let empty = sandbox.dir.path().join("no-programs");
     std::fs::create_dir(&empty).unwrap();
