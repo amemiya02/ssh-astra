@@ -25,6 +25,9 @@ use tokio::sync::Notify;
 /// each other's files.
 async fn collection(base: &str) -> String {
     let url = format!("{base}/{}", uuid::Uuid::new_v4().simple());
+    // This client is built before any WebDavTarget, which installs the
+    // crypto provider the app's TLS stack leaves to its user.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let status = reqwest::Client::new()
         .request(
             reqwest::Method::from_bytes(b"MKCOL").unwrap(),

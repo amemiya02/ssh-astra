@@ -1205,7 +1205,14 @@ async fn an_on_demand_rule_listens_without_connecting_and_reports_a_failed_conne
 
     forwarder.stop(&rule.id);
     assert_eq!(forwarder.status(&rule.id), ForwardStatus::Stopped);
-    assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    // The listener closes as its task ends, which on Windows can lag a moment.
+    let closed = tokio::time::timeout(Duration::from_secs(5), async {
+        while TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the port still accepts after stopping");
 }
 
 #[tokio::test]
