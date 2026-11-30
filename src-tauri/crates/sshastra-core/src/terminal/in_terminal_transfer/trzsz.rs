@@ -118,6 +118,9 @@ pub(super) struct Session {
     /// The longest a chunk took, which bounds the output still on its way
     /// after a stop.
     slowest_chunk: Duration,
+    /// The last line sent, without its line end: until the program turns
+    /// the terminal's echo off, the terminal may echo it back.
+    last_sent: Vec<u8>,
 }
 
 /// A file being received, staged beside its destination.
@@ -148,6 +151,7 @@ impl Session {
             quiet: false,
             line_open: false,
             slowest_chunk: Duration::ZERO,
+            last_sent: Vec::new(),
         }
     }
 
@@ -518,6 +522,11 @@ impl Session {
     /// The payload of the next line, which must be of type `expect`.
     async fn recv_payload(&mut self, expect: &str, may_have_junk: bool) -> Outcome<Vec<u8>> {
         let mut line = self.recv_line().await?;
+        // The terminal's echo of the line just sent, before the program
+        // turned echo off; the program never sends that line itself.
+        while !self.last_sent.is_empty() && line == self.last_sent {
+            line = self.recv_line().await?;
+        }
         if may_have_junk || self.junk {
             let start = find_last(&line, format!("#{expect}:").as_bytes())
                 .or_else(|| line.iter().rposition(|&b| b == b'#'));
@@ -567,7 +576,8 @@ impl Session {
         Ok(data)
     }
 
-    fn send(&self, bytes: Vec<u8>) -> Outcome<()> {
+    fn send(&mut self, bytes: Vec<u8>) -> Outcome<()> {
+        self.last_sent = bytes.strip_suffix(b"\n").unwrap_or(&bytes).to_vec();
         self.actions
             .send(Action::Shell(bytes))
             .map_err(|_| Failure::Closed)
@@ -985,6 +995,27 @@ mod tests {
         assert_eq!(clean_name("nul.txt"), "_nul.txt");
         assert_eq!(clean_name("name. "), "name");
         assert_eq!(clean_name(&"é".repeat(150)).len(), 200);
+    }
+
+    #[tokio::test]
+    async fn the_terminals_echo_of_the_line_sent_is_not_taken_for_a_reply() {
+        let (inputs, received) = mpsc::unbounded_channel();
+        let (actions, _sent) = mpsc::unbounded_channel();
+        let backlog = Arc::new(Backlog::default());
+        let mut session = Session::new(
+            received,
+            actions,
+            backlog.clone(),
+            Arc::default(),
+            Arc::new(English),
+        );
+        let act = action_line(true, true);
+        session.send(act.clone()).unwrap();
+        let mut output = act.strip_suffix(b"\n").unwrap().to_vec();
+        output.extend_from_slice(b"\r\n#CFG:e30=\n");
+        backlog.add(output.len());
+        inputs.send(Input::Output(output)).unwrap();
+        assert_eq!(session.recv_payload("CFG", true).await.unwrap(), b"e30=");
     }
 
     struct English;
