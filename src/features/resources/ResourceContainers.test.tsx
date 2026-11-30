@@ -142,8 +142,11 @@ it("shows each GPU's use, memory and temperature while expanded", () => {
     expect(text).toContain("64 °C");
     // What the card does not report is a dash.
     expect(text).toContain("GeForce GTX 1080");
+    // No driver or no GPU: the section goes, as on a Host without nvidia-smi.
     panel.snapshot({ gpus: { state: "unavailable" } });
-    expect(panel.container.textContent).toContain("nvidia-smi could not read");
+    expect(panel.container.textContent).not.toContain("GPUs");
+    panel.snapshot({ gpus: { state: "listed", gpus: [] } });
+    expect(panel.container.textContent).not.toContain("GPUs");
   } finally {
     panel.unmount();
   }
