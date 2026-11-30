@@ -69,6 +69,11 @@ struct Conn {
     /// Set once the connection is to close: when its queue is empty or at
     /// this deadline, whichever comes first.
     closing: Option<Instant>,
+    /// The queue went out and the write side is shut: waiting for the client
+    /// to close, reading and dropping what it still sends (an acknowledgement
+    /// left unread would make closing reset the connection, which can lose
+    /// the last frames on the client's side).
+    shut: bool,
 }
 
 struct Daemon {
@@ -172,7 +177,7 @@ impl Daemon {
             for conn in &self.conns {
                 polled.push(conn.id);
                 let mut events = 0;
-                if conn.closing.is_none() && self.input.len() < MAX_PENDING_INPUT {
+                if conn.shut || (conn.closing.is_none() && self.input.len() < MAX_PENDING_INPUT) {
                     events |= libc::POLLIN;
                 }
                 if !conn.out.is_empty() {
@@ -350,6 +355,7 @@ impl Daemon {
                 accepted: Instant::now(),
                 helloed: false,
                 closing: None,
+                shut: false,
             });
             self.next_conn += 1;
         }
@@ -402,10 +408,19 @@ impl Daemon {
         let Some(conn) = self.conns.iter_mut().find(|c| c.id == id) else {
             return;
         };
+        let mut buf = [0u8; 64 * 1024];
         if conn.closing.is_some() {
+            if conn.shut {
+                match conn.stream.read(&mut buf) {
+                    Ok(0) => self.drop_conn(id),
+                    Ok(_) => {}
+                    Err(e)
+                        if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                    Err(_) => self.drop_conn(id),
+                }
+            }
             return;
         }
-        let mut buf = [0u8; 64 * 1024];
         match conn.stream.read(&mut buf) {
             Ok(0) => return self.drop_conn(id),
             Ok(n) => conn.decoder.push(&buf[..n]),
@@ -462,7 +477,8 @@ impl Daemon {
     }
 
     /// Writes what the socket takes; a closing connection whose queue is
-    /// empty is closed.
+    /// empty shuts its write side and waits for the client to close (or its
+    /// deadline).
     fn flush(&mut self, id: ConnId) {
         let Some(conn) = self.conns.iter_mut().find(|c| c.id == id) else {
             return;
@@ -478,8 +494,9 @@ impl Daemon {
                 Err(_) => return self.drop_conn(id),
             }
         }
-        if conn.closing.is_some() {
-            self.drop_conn(id);
+        if conn.closing.is_some() && !conn.shut {
+            let _ = conn.stream.shutdown(std::net::Shutdown::Write);
+            conn.shut = true;
         }
     }
 
