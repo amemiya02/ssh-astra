@@ -271,7 +271,12 @@ describe("SSH Astra Windows", function () {
     // A synthetic drag is sometimes lost under xvfb: drag once more if the tab stayed.
     const left = await browser.waitUntil(async () => !(await tabIds()).includes(movedTab), { timeout: 10_000 })
       .catch(() => false);
-    if (!left) await dragTabTo(movedTab, { x: 1000, y: 200 });
+    // The first drag may still be landing: drag again only while the tab is here.
+    if (!left && (await tabIds()).includes(movedTab)) {
+      await dragTabTo(movedTab, { x: 1000, y: 200 }).catch(async (error: unknown) => {
+        if ((await tabIds()).includes(movedTab)) throw error;
+      });
+    }
     await showsMovedSplit(second, "dropped");
     expect(await browser.getWindowHandles()).toHaveLength(3);
     await selectWindow(destination);
