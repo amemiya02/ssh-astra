@@ -39,7 +39,7 @@ vi.hoisted(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 });
 
-vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ readText: vi.fn(), writeText: vi.fn() }));
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ readText: vi.fn(), writeText: vi.fn(async () => {}) }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => {}) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("@tauri-apps/api/core", { spy: true });
@@ -183,7 +183,7 @@ it("selects all Terminal output and copies the xterm selection from the right-cl
     await vi.waitFor(() => expect(document.activeElement).toBe(terminal.textarea));
   } finally {
     cleanup();
-    vi.mocked(writeText).mockReset();
+    vi.mocked(writeText).mockClear();
     setSetting(terminalSetting, original);
   }
 });

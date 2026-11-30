@@ -6,7 +6,7 @@ mod agent_transport;
 mod commands;
 mod diagnostics;
 mod error;
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 mod file_drag;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod global_hotkey;
