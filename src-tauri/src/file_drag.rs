@@ -1,4 +1,7 @@
 //! Native promises carry listing metadata until the target asks for a dropped file.
+//! Linux has no file promise (it drags staged local copies only), so the promise
+//! half of this module is unused there.
+#![cfg_attr(target_os = "linux", allow(dead_code, unused_imports))]
 
 use std::sync::Arc;
 #[cfg(any(windows, target_os = "macos", target_os = "linux", test))]

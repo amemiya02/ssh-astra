@@ -2,6 +2,8 @@
 //! moved as one `tar` stream ends up exactly as the file-by-file copy of
 //! the same folder, in both directions, with the source's times and
 //! permissions kept or not. Skipped when Docker is unavailable.
+//! Unix only: both tests compare Unix permissions.
+#![cfg(unix)]
 
 mod support;
 
