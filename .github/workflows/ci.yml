@@ -52,7 +52,7 @@ jobs:
         working-directory: src-tauri
         run: |
           cargo fmt --all --check
-          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --keep-going -- -D warnings
 
       - name: sshastra-core must not depend on Tauri
         if: runner.os == 'Linux'

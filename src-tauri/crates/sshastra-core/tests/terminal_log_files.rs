@@ -106,9 +106,11 @@ mod writing {
     use std::sync::{Arc, Mutex};
 
     use chrono::{DateTime, Duration, FixedOffset};
+    #[cfg(unix)]
+    use sshastra_core::terminal::{OutputKind, OutputStatus};
     use sshastra_core::terminal::{
-        LogOptions, OutputKind, OutputStatus, Result, Terminal, TerminalEvent, TerminalOutput,
-        TerminalRegistry, TerminalSize,
+        LogOptions, Result, Terminal, TerminalEvent, TerminalOutput, TerminalRegistry,
+        TerminalSize,
     };
 
     use super::at;

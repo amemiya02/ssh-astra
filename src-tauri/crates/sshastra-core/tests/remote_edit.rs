@@ -806,14 +806,18 @@ async fn a_sudoers_file_that_fails_its_check_is_not_replaced() {
         *visudo.checked.lock().unwrap(),
         [b"app ALL=(ALL\n".to_vec()]
     );
-    assert_eq!(next(&mut rx).await, EditEvent::Uploading);
-    match next(&mut rx).await {
-        EditEvent::UploadFailed { kind, output, .. } => {
-            assert_eq!(kind, "sudoersInvalid");
-            assert_eq!(output.as_deref(), Some("syntax error near line 1"));
+    // The edited file also triggers the ordinary upload, which the denied
+    // writes refuse; its events may come before or after the sudo save's.
+    let (kind, output) = loop {
+        match next(&mut rx).await {
+            EditEvent::Uploading => {}
+            EditEvent::UploadFailed { kind, .. } if kind == "permissionDenied" => {}
+            EditEvent::UploadFailed { kind, output, .. } => break (kind, output),
+            other => panic!("expected uploadFailed, got {other:?}"),
         }
-        other => panic!("expected uploadFailed, got {other:?}"),
-    }
+    };
+    assert_eq!(kind, "sudoersInvalid");
+    assert_eq!(output.as_deref(), Some("syntax error near line 1"));
     assert_eq!(fs.contents(path), "app ALL=(ALL) ALL\n");
     assert_eq!(fs.writes(), 0);
 }
