@@ -27,6 +27,7 @@
       "title": "核准寫入遠端檔案",
       "description": "將要求中的內容寫入這個路徑。如果檔案已存在，將取代原檔案。要求將在兩分鐘後逾時。",
       "path": "遠端路徑",
+      "writesTo": "該路徑是連結，寫入會取代",
       "size": "檔案大小",
       "bytes_one": "{{bytes}} 位元組",
       "bytes_other": "{{bytes}} 位元組",
@@ -35,15 +36,14 @@
       "written": "已寫入遠端檔案。",
       "writeFailed": "無法確認遠端檔案已寫入。",
       "writeUnconfirmed": "伺服器可能已變更檔案。SSH Astra 無法確認這次寫入。",
+      "fileChanged": "遠端檔案在審核後發生了變化，沒有寫入任何內容。",
       "current": "目前檔案",
       "proposed": "寫入後的檔案",
       "newFile": "新檔案",
       "changes": "擬寫入的變更",
       "identical": "擬寫入的內容與目前檔案相同。",
-      "binary": "不顯示二進位內容。請比較大小和 SHA-256 雜湊。",
-      "tooLarge": "目前檔案大於 {{size}}，沒有讀取。請比較大小。",
+      "binary": "二進位內容或非 UTF-8 文字不顯示。請比較大小和 SHA-256 雜湊。",
       "sha256": "SHA-256：{{hash}}",
-      "notRead": "未讀取",
       "currentNoFinalNewline": "目前檔案結尾沒有換行字元。",
       "proposedNoFinalNewline": "寫入後的檔案結尾沒有換行字元。"
     },
@@ -112,9 +112,10 @@
       "title": "變數",
       "text": "執行時詢問一個值，可以帶預設值。",
       "choice": "執行時從這些選項中選一個，預設選取第一個。",
-      "secret": "執行時詢問一個密文，輸入時不回顯。應用程式內任何地方都不顯示它，命令以空格開頭，因此不會進入命令歷史。",
+      "asTyped": "同一個變數，依輸入原樣插入、不加引號，由 shell 拆分和展開（多個選項、萬用字元）。只用於你自己輸入的值。",
+      "secret": "執行時詢問一個密文。應用程式會遮住它，並讓命令以空格開頭，使它不進入命令歷史；但它像一般文字一樣被輸入：除非讀取它的程式隱藏輸入，否則螢幕會顯示它，記錄和錄製也會保存它。",
       "context": "這些值從 Terminal 自動填入。可以像 {{fallback}} 這樣寫預設值，供沒有值時使用；兩者都沒有時會詢問。",
-      "escaping": "每個值都按 Terminal 的 shell 規則加上引號，原樣送達。{{escape}} 保留原文。"
+      "escaping": "其他值都按 Terminal 的 shell 規則加上引號，原樣送達。{{escape}} 保留原文。"
     },
     "context": {
       "address": "Host 位址",
@@ -189,8 +190,8 @@
       },
       "answers": {
         "none": "繼續或停止",
-        "text": "輸入回答，再按 Enter",
-        "secret": "不回顯地輸入密文回答，再按 Enter"
+        "text": "輸入回答，再按 Enter（像變數一樣依 shell 加引號）",
+        "secret": "輸入密文回答，再按 Enter（原樣輸入，用於密碼提示）"
       },
       "fields": {
         "type": "第 {{step}} 步的類型",
@@ -2343,6 +2344,7 @@
       "failed": "無法重新連線。",
       "serverClosed": "伺服器主動中斷了連線，因此沒有自動重新連線。",
       "serverClosedWith": "伺服器主動中斷了連線，因此沒有自動重新連線：{{message}}",
+      "userDisconnected": "你中斷了這個 Host，所以不會自動重新連線。",
       "reconnect": "重新連線",
       "newShell": "重新連線會啟動新的 shell，先前執行的程式無法復原。"
     },
@@ -2390,6 +2392,18 @@
       "unresponsive": "無回應",
       "unresponsiveBody": "Host 已經 3 秒沒有回應，按鍵會等它恢復後再送達。",
       "disconnect": "中斷連線"
+    },
+    "disconnect": {
+      "title": "中斷 {{host}}？",
+      "description": "這個連線是共用的。中斷還會斷掉：",
+      "terminals_one": "另外 {{count}} 個終端機",
+      "terminals_other": "另外 {{count}} 個終端機",
+      "forwards_one": "{{count}} 個正在執行的連接埠轉送",
+      "forwards_other": "{{count}} 個正在執行的連接埠轉送",
+      "held": "僅連線",
+      "files": "這個 Host 上的檔案面板和傳輸",
+      "cancel": "取消",
+      "confirm": "中斷"
     },
     "algorithms": {
       "kex": "金鑰交換",

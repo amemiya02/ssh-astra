@@ -633,10 +633,13 @@ impl SftpFs {
     }
 
     /// Creates the symlink `link` to `target` sending the paths in `order`
-    /// first. When the server read them the other way round (nothing at
-    /// `link` afterwards: it made a link at `target`, which is deleted, or
-    /// refused because `target` exists), the request goes again in the other
-    /// order, so a wrong guess about the server never leaves a wrong link.
+    /// first. When the server read them the other way round, the request
+    /// goes again in the other order, so a wrong guess about the server never
+    /// leaves a wrong link. The other order is tried only when it cannot make
+    /// anything at `target` on a server that reads them as guessed: after a
+    /// request that succeeded but left nothing at `link` (it made `target` a
+    /// link, which is deleted), or after a refusal while `target` exists (the
+    /// server would refuse that path too). Success means a link at `link`.
     pub async fn create_symlink_in_order(
         &self,
         order: SymlinkOrder,
@@ -651,28 +654,47 @@ impl SftpFs {
         if made.is_ok() && self.session.symlink_metadata(link).await.is_ok() {
             return Ok(());
         }
-        if made.is_ok() {
-            // Read the other way round, the request made `target` a link to
-            // `link`; relative paths are the session's, so from home.
-            let wrong = if target.starts_with('/') {
-                target.to_owned()
-            } else {
-                join(&self.canonicalize(".").await?, target)
-            };
-            if self.session.read_link(&wrong).await.ok().as_deref() == Some(link) {
-                self.session
-                    .remove_file(&wrong)
-                    .await
-                    .map_err(|e| self.error(&wrong, e))?;
+        // Read the other way round, a request makes `target` a link to
+        // `link`; relative paths are the session's, so from home.
+        let wrong = if target.starts_with('/') {
+            target.to_owned()
+        } else {
+            join(&self.canonicalize(".").await?, target)
+        };
+        match made {
+            Ok(()) => self.remove_wrong_link(&wrong, link).await?,
+            Err(e) => {
+                if self.session.symlink_metadata(link).await.is_ok() {
+                    return Err(FsError::AlreadyExists(link.to_owned()));
+                }
+                if self.session.symlink_metadata(&wrong).await.is_err() {
+                    return Err(self.unless_taken(link, self.error(link, e)).await);
+                }
             }
-        } else if self.session.symlink_metadata(link).await.is_ok() {
-            return Err(FsError::AlreadyExists(link.to_owned()));
         }
         let (first, second) = order.swapped().arguments(target, link);
-        match self.session.symlink(first, second).await {
-            Ok(()) => Ok(()),
-            Err(e) => Err(self.unless_taken(link, self.error(link, e)).await),
+        if let Err(e) = self.session.symlink(first, second).await {
+            return Err(self.unless_taken(link, self.error(link, e)).await);
         }
+        if self.session.symlink_metadata(link).await.is_ok() {
+            return Ok(());
+        }
+        self.remove_wrong_link(&wrong, link).await?;
+        Err(FsError::Protocol(format!(
+            "the server made no symlink at {link}"
+        )))
+    }
+
+    /// Deletes `wrong` if it is a link to `link`, as a request read the
+    /// wrong way round makes.
+    async fn remove_wrong_link(&self, wrong: &str, link: &str) -> FsResult<()> {
+        if self.session.read_link(wrong).await.ok().as_deref() == Some(link) {
+            self.session
+                .remove_file(wrong)
+                .await
+                .map_err(|e| self.error(wrong, e))?;
+        }
+        Ok(())
     }
 
     async fn posix_rename(&self, session: &RawSftpSession, from: &str, to: &str) -> FsResult<()> {

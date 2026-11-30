@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { formatSize } from "@/features/files/fileList";
-import type { ResourceSnapshot, ResourceUsage } from "@/lib/ipc/resources";
+import type { GpuReport, ResourceSnapshot, ResourceUsage } from "@/lib/ipc/resources";
 import type { TerminalId } from "@/lib/ipc/terminal";
 import { getSetting, useSetting, watchSetting } from "@/lib/storage";
 import { resourceIntervals, resourceSetting, withSection } from "./resource-settings";
@@ -98,7 +98,7 @@ export function ResourcePanel({ terminalId, generation, histories }: {
             <ResourceContainers report={event.snapshot.containers} expanded={expanded.includes("containers")}
               onExpandedChange={(shown) => setSettings({ ...settings, expanded: withSection(expanded, "containers", shown) })} />
           )}
-          {event.snapshot.gpus && (
+          {event.snapshot.gpus && hasGpus(event.snapshot.gpus) && (
             <ResourceGpus report={event.snapshot.gpus} expanded={expanded.includes("gpus")}
               onExpandedChange={(shown) => setSettings({ ...settings, expanded: withSection(expanded, "gpus", shown) })} />
           )}
@@ -179,3 +179,12 @@ function ResourceRow({ label, value, path }: { label: string; value: string; pat
     </div>
   );
 }
+
+/**
+ * Whether the Host may have a GPU to show: `nvidia-smi` that has not answered yet, or listed
+ * some. One that fails (no driver, no GPU) or lists none hides the section.
+ */
+function hasGpus(report: GpuReport): boolean {
+  return report.state === "notSampled" || (report.state === "listed" && report.gpus.length > 0);
+}
+

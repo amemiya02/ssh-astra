@@ -33,6 +33,20 @@ it("reports unfilled required variables in order while accepting an empty defaul
     .toEqual({ text: "x  ' y ' x", secrets: [] });
 });
 
+it("inserts a ${=name} value as typed, unquoted, sharing the variable with its quoted uses", () => {
+  const template = parseSnippet("ls ${=flags:-la} ${dir} && echo ${=dir} ${=pick|a b|c}");
+  expect(template.variables).toEqual([
+    { name: "flags", kind: "text", defaultValue: "-la" },
+    { name: "dir", kind: "text" },
+    { name: "pick", kind: "choice", options: ["a b", "c"] },
+  ]);
+  expect(template.expand(new Map([["flags", "-l -a"], ["dir", "my dir"]]), posix()))
+    .toEqual({ text: "ls -l -a 'my dir' && echo my dir a b", secrets: [] });
+  // A control character is refused as for a quoted value; `\${=x}` stays literal.
+  expect(expand("echo ${=x}", [["x", "a\x1bb"]])).toEqual({ unsafe: ["x"] });
+  expect(expand("echo \\${=x}")).toEqual({ text: "echo ${=x}", secrets: [] });
+});
+
 describe("variable types", () => {
   it("offers a choice of options, the first chosen by default", () => {
     const template = parseSnippet("deploy ${env|staging|prod|it\\|s} --to ${env}");

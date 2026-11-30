@@ -1,4 +1,6 @@
+import { notificationSetting } from "@/features/notifications/notification-settings";
 import { showToast } from "@/features/toasts/toastStore";
+import { getSetting } from "@/lib/storage";
 import { createSnapshotWatch } from "@/lib/ipc/watchSnapshot";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
@@ -277,8 +279,19 @@ export function transferSummary(
   return { count: underWay.length, bytesPerSecond };
 }
 
+/**
+ * Whether a finished transfer earns its in-app notice: a failure always does, a finished one once
+ * it moved at least `thresholdMiB` (the setting the desktop notification follows too).
+ */
+export function finishNoticeWorthy(transfer: Transfer, thresholdMiB: number): boolean {
+  if (transfer.state.type === "failed") return true;
+  return transfer.state.type === "done" && transfer.bytesDone >= thresholdMiB * 1024 * 1024;
+}
+
 /** The app's transfers store, backed by the Tauri TransferQueue commands. */
-export const transfersStore = createTransfersStore(ipc, undefined, ({ name, state }) => {
+export const transfersStore = createTransfersStore(ipc, undefined, (transfer) => {
+  if (!finishNoticeWorthy(transfer, getSetting(notificationSetting).transfersThresholdMiB)) return;
+  const { name, state } = transfer;
   if (state.type === "done") showToast((t) => t("toast.transferDone", { name }));
   if (state.type === "failed") showToast((t) => t("toast.transferFailed", { name, reason: state.message }), "error");
 });

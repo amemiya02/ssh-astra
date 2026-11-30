@@ -27,6 +27,7 @@
       "title": "批准写入远程文件",
       "description": "将请求中的内容写入此路径。如果文件已存在，将替换原文件。请求将在两分钟后过期。",
       "path": "远程路径",
+      "writesTo": "该路径是链接，写入会替换",
       "size": "文件大小",
       "bytes_one": "{{bytes}} 字节",
       "bytes_other": "{{bytes}} 字节",
@@ -35,15 +36,14 @@
       "written": "已写入远程文件。",
       "writeFailed": "无法确认远程文件已写入。",
       "writeUnconfirmed": "服务器可能已更改文件。SSH Astra 无法确认本次写入。",
+      "fileChanged": "远端文件在审核后发生了变化，没有写入任何内容。",
       "current": "当前文件",
       "proposed": "写入后的文件",
       "newFile": "新文件",
       "changes": "拟写入的改动",
       "identical": "拟写入的内容与当前文件相同。",
-      "binary": "不显示二进制内容。请比较大小和 SHA-256 哈希。",
-      "tooLarge": "当前文件大于 {{size}}，没有读取。请比较大小。",
+      "binary": "二进制内容或非 UTF-8 文本不显示。请比较大小和 SHA-256 哈希。",
       "sha256": "SHA-256：{{hash}}",
-      "notRead": "未读取",
       "currentNoFinalNewline": "当前文件末尾没有换行符。",
       "proposedNoFinalNewline": "写入后的文件末尾没有换行符。"
     },
@@ -112,9 +112,10 @@
       "title": "变量",
       "text": "运行时询问一个值，可以带默认值。",
       "choice": "运行时从这些选项中选一个，默认选中第一个。",
-      "secret": "运行时询问一个密文，输入时不回显。应用内任何地方都不显示它，命令以空格开头，因此不会进入命令历史。",
+      "asTyped": "同一个变量，按输入原样插入、不加引号，由 shell 拆分和展开（多个选项、通配符）。只用于你自己输入的值。",
+      "secret": "运行时询问一个密文。应用会遮住它，并让命令以空格开头，使它不进入命令历史；但它像普通文本一样被输入：除非读取它的程序隐藏输入，否则屏幕会显示它，日志和录制也会保存它。",
       "context": "这些值从 Terminal 自动填入。可以像 {{fallback}} 这样写默认值，供没有值时使用；两者都没有时会询问。",
-      "escaping": "每个值都按 Terminal 的 shell 规则加引号，原样到达。{{escape}} 保留原文。"
+      "escaping": "其他值都按 Terminal 的 shell 规则加引号，原样到达。{{escape}} 保留原文。"
     },
     "context": {
       "address": "Host 地址",
@@ -189,8 +190,8 @@
       },
       "answers": {
         "none": "继续或停止",
-        "text": "输入回答，再按 Enter",
-        "secret": "不回显地输入密文回答，再按 Enter"
+        "text": "输入回答，再按 Enter（像变量一样按 shell 加引号）",
+        "secret": "输入密文回答，再按 Enter（原样输入，用于密码提示）"
       },
       "fields": {
         "type": "第 {{step}} 步的类型",
@@ -2343,6 +2344,7 @@
       "failed": "无法重新连接。",
       "serverClosed": "服务器主动断开了连接，因此没有自动重新连接。",
       "serverClosedWith": "服务器主动断开了连接，因此没有自动重新连接：{{message}}",
+      "userDisconnected": "你断开了这个 Host，所以不会自动重连。",
       "reconnect": "重新连接",
       "newShell": "重新连接会启动新的 shell，之前运行的程序已无法恢复。"
     },
@@ -2390,6 +2392,18 @@
       "unresponsive": "无响应",
       "unresponsiveBody": "Host 已经 3 秒没有应答，按键会等它恢复后再送达。",
       "disconnect": "断开"
+    },
+    "disconnect": {
+      "title": "断开 {{host}}？",
+      "description": "这个连接是共用的。断开还会断掉：",
+      "terminals_one": "另外 {{count}} 个终端",
+      "terminals_other": "另外 {{count}} 个终端",
+      "forwards_one": "{{count}} 个正在运行的端口转发",
+      "forwards_other": "{{count}} 个正在运行的端口转发",
+      "held": "仅连接",
+      "files": "这个 Host 上的文件面板和传输",
+      "cancel": "取消",
+      "confirm": "断开"
     },
     "algorithms": {
       "kex": "密钥交换",

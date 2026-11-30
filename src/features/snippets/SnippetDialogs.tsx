@@ -233,6 +233,7 @@ function StepFields({ step, label, syntaxId, onChange }: {
 const variableKinds = [
   ["text", "${name}  ${name:default}"],
   ["choice", "${name|first|second}"],
+  ["asTyped", "${=name}"],
   ["secret", "${*name}"],
 ] as const;
 

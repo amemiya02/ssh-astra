@@ -12,9 +12,9 @@ use std::time::SystemTime;
 use serde::Serialize;
 use sshastra_core::agent::{
     restore_backup, ActivityCursor, ActivityPage, AgentActivityLog, AgentBackend,
-    ApprovedFileWrite, BackedUpWrite, BackupId, CurrentFile, DirectoryRead, FileWritePublication,
-    OpenTerminal, ReadError, ReadTarget, ReviewOutcome, TerminalScreen, WritePreview,
-    SCREEN_BYTE_LIMIT,
+    ApprovedFileWrite, ApprovedWrite, BackedUpWrite, BackupId, CurrentFile, DirectoryRead,
+    FileWritePublication, OpenTerminal, PrepareError, ReadError, ReadTarget, ReviewOutcome,
+    TerminalScreen, WritePreview, SCREEN_BYTE_LIMIT,
 };
 use sshastra_core::files::{FsError, FsResult, RemoteFs, SftpFs};
 use sshastra_core::hosts::HostId;
@@ -114,8 +114,7 @@ impl DesktopAgent {
     async fn write_approved_file(
         &self,
         connection: Arc<Connection>,
-        path: String,
-        bytes: Vec<u8>,
+        write: ApprovedWrite,
         authorized: &(dyn Fn() -> bool + Sync),
         publication: &FileWritePublication,
     ) -> ReviewOutcome {
@@ -130,19 +129,27 @@ impl DesktopAgent {
         // caller disconnects mid-open. This task can only stage, back up the
         // file being replaced, and clean up.
         let task = tauri::async_runtime::spawn(async move {
-            let fs: Arc<dyn RemoteFs> = Arc::new(connection.open_sftp().await?);
+            let ApprovedWrite {
+                path,
+                bytes,
+                replaces,
+            } = write;
+            let fs: Arc<dyn RemoteFs> =
+                Arc::new(connection.open_sftp().await.map_err(PrepareError::Failed)?);
             tokio::select! {
                 biased;
                 _ = &mut cancelled => Ok(None),
-                stage = BackedUpWrite::prepare(fs, &path, &bytes, SystemTime::now()) => {
+                stage = BackedUpWrite::prepare(fs, &path, &bytes, replaces.as_deref(), SystemTime::now()) => {
                     stage.map(|stage| Some((stage, permit)))
                 }
             }
         });
         let prepared = task.await;
         drop(keep_staging);
-        let Ok(Ok(Some((stage, _permit)))) = prepared else {
-            return ReviewOutcome::WriteFailed;
+        let (stage, _permit) = match prepared {
+            Ok(Ok(Some(prepared))) => prepared,
+            Ok(Err(error)) => return error.outcome(),
+            _ => return ReviewOutcome::WriteFailed,
         };
         // Publication stays with the original MCP call.
         stage.publish(authorized, publication).await
@@ -312,7 +319,7 @@ impl AgentBackend for DesktopAgent {
                 let _ = answer.completed.send(outcome);
                 return Err(outcome);
             }
-            let write: ApprovedFileWrite<'a> = Box::new(move |bytes, deadline, publication| {
+            let write: ApprovedFileWrite<'a> = Box::new(move |approved, deadline, publication| {
                 Box::pin(async move {
                     let _review = review;
                     let mut host_changes = permission.clone();
@@ -328,7 +335,7 @@ impl AgentBackend for DesktopAgent {
                         _ = tokio::time::sleep_until(deadline) => publication.interrupted(ReviewOutcome::TimedOut),
                         _ = host_changes.changed() => publication.interrupted(unavailable),
                         _ = terminal_changes.changed() => publication.interrupted(unavailable),
-                        outcome = self.write_approved_file(connection, path, bytes, &authorized, &publication) => outcome,
+                        outcome = self.write_approved_file(connection, approved, &authorized, &publication) => outcome,
                     };
                     let _ = answer.completed.send(outcome);
                     outcome

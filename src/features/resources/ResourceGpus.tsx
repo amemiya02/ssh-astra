@@ -5,7 +5,7 @@ import { ResourceDisclosure, ResourceNote } from "./ResourceDisclosure";
 
 /**
  * The Resource panel's NVIDIA GPUs, shown only on a Host with the
- * `nvidia-smi` command (`report` is null otherwise).
+ * `nvidia-smi` command (`report` is null otherwise) that finds a GPU (`hasGpus`).
  */
 export function ResourceGpus({ report, expanded, onExpandedChange }: {
   report: GpuReport;

@@ -26,10 +26,14 @@ const DONE: &str = "sshastra-copied";
 /// absolute or `./`-prefixed, so none reads as an option. The copy is made
 /// in a private folder beside the destination, then moved into place:
 /// a regular file with `link`, which never replaces anything, anything
-/// else with `mv` after checking that the name is free.
+/// else with `mv` after checking that the name is free. `mv` would put it
+/// inside a folder (or a link to one) made at the name in between, so the
+/// moved entry's inode is checked at the name afterwards; a copy that
+/// went inside is moved back out and reported as taken.
 const SCRIPT: &str = r#"
 unset CDPATH
-for tool in cp mktemp mv rm; do
+set -f
+for tool in cp ls mktemp mv rm; do
     command -v $tool >/dev/null 2>&1 || exit 81
 done
 source=$1
@@ -52,7 +56,13 @@ if [ -f "$stage/copy" ] && ! [ -L "$stage/copy" ] && command -v link >/dev/null 
     fi
 else
     occupied "$name" && exit 80
+    set -- $(command ls -di "$stage/copy") && staged=$1
     command mv "$stage/copy" "$name" || exit 1
+    set -- $(command ls -di "$name") && placed=$1
+    if [ "$staged" != "$placed" ]; then
+        command mv "$name/copy" "$stage/copy" 2>/dev/null
+        exit 80
+    fi
 fi
 echo sshastra-copied
 "#;
@@ -75,6 +85,7 @@ pub enum CopyRoute {
 pub async fn copy_entry(fs: &dyn RemoteFs, from: &str, to: &str) -> FsResult<CopyRoute> {
     check_paths(from, to)?;
     fs.lstat(from).await?;
+    check_resolved(fs, from, to).await?;
     if fs.lstat(to).await.is_ok() {
         return Err(FsError::AlreadyExists(to.to_owned()));
     }
@@ -94,13 +105,12 @@ pub async fn copy_entry(fs: &dyn RemoteFs, from: &str, to: &str) -> FsResult<Cop
 /// and devices are left out. A failure deletes the partial copy.
 pub async fn copy_through(fs: &dyn RemoteFs, from: &str, to: &str) -> FsResult<()> {
     check_paths(from, to)?;
+    check_resolved(fs, from, to).await?;
     let (parent, _) = split(to)?;
-    let stage = join(
-        parent,
-        &format!(".sshastra-copy-{}", uuid::Uuid::new_v4().simple()),
-    );
+    let stage_name = format!(".sshastra-copy-{}", uuid::Uuid::new_v4().simple());
+    let stage = join(parent, &stage_name);
     let result = async {
-        copy_tree(fs, from, &stage).await?;
+        copy_tree(fs, from, &stage, &stage_name).await?;
         fs.rename(&stage, to).await
     }
     .await;
@@ -112,7 +122,13 @@ pub async fn copy_through(fs: &dyn RemoteFs, from: &str, to: &str) -> FsResult<(
     result
 }
 
-fn copy_tree<'a>(fs: &'a dyn RemoteFs, from: &'a str, to: &'a str) -> BoxFuture<'a, FsResult<()>> {
+/// `skip` is the stage's own name: never copied, should the walk reach it.
+fn copy_tree<'a>(
+    fs: &'a dyn RemoteFs,
+    from: &'a str,
+    to: &'a str,
+    skip: &'a str,
+) -> BoxFuture<'a, FsResult<()>> {
     Box::pin(async move {
         let stat = fs.lstat(from).await?;
         let kept = KeptMetadata {
@@ -127,7 +143,10 @@ fn copy_tree<'a>(fs: &'a dyn RemoteFs, from: &'a str, to: &'a str) -> BoxFuture<
             FileKind::Dir => {
                 fs.create_dir(to).await?;
                 for entry in fs.list_dir_no_follow(from).await? {
-                    copy_tree(fs, &join(from, &entry.name), &join(to, &entry.name)).await?;
+                    if entry.name == skip {
+                        continue;
+                    }
+                    copy_tree(fs, &join(from, &entry.name), &join(to, &entry.name), skip).await?;
                 }
                 // Last, so a folder without write permission is filled first.
                 keep(fs, to, kept).await
@@ -209,6 +228,25 @@ fn check_paths(from: &str, to: &str) -> FsResult<()> {
         return Err(FsError::CopyIntoItself(to.to_owned()));
     }
     Ok(())
+}
+
+/// [`check_paths`] on the paths as the Host resolves them (`..` and links in
+/// their folders), so a link to `from` does not hide a copy into itself. The
+/// entries themselves are not followed: a link is copied as a link.
+async fn check_resolved(fs: &dyn RemoteFs, from: &str, to: &str) -> FsResult<()> {
+    let resolve = |path: &str| {
+        let path = path.to_owned();
+        async move {
+            let (parent, name) = split(&path)?;
+            Ok::<_, FsError>(join(&fs.canonicalize(parent).await?, name))
+        }
+    };
+    let from = resolve(from).await?;
+    let to = resolve(to).await?;
+    check_paths(&from, &to).map_err(|error| match error {
+        FsError::CopyIntoItself(_) => FsError::CopyIntoItself(to.clone()),
+        error => error,
+    })
 }
 
 /// The folder and the name of an absolute path.

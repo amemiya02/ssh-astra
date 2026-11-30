@@ -197,9 +197,10 @@ async fn a_new_folder_fails_readably_when_the_name_is_taken_or_not_allowed() {
         fs.create_dir(&taken).await,
         Err(FsError::AlreadyExists(taken))
     );
+    let refused = files::join(&sshd.locked_folder(&root), "new");
     assert_eq!(
-        fs.create_dir("/srv/files/new").await,
-        Err(FsError::PermissionDenied("/srv/files/new".into()))
+        fs.create_dir(&refused).await,
+        Err(FsError::PermissionDenied(refused.clone()))
     );
 }
 
@@ -222,11 +223,13 @@ async fn renaming_moves_an_entry_to_its_new_name_but_never_over_another() {
         fs.rename(&new, &other).await,
         Err(FsError::AlreadyExists(other.clone()))
     );
+    let locked = sshd.locked_folder(&root);
+    let hello = files::join(&locked, "hello.txt");
     assert_eq!(
-        fs.rename("/srv/files/hello.txt", "/srv/files/bye.txt")
-            .await,
-        Err(FsError::PermissionDenied("/srv/files/hello.txt".into()))
+        fs.rename(&hello, &files::join(&locked, "bye.txt")).await,
+        Err(FsError::PermissionDenied(hello.clone()))
     );
+    sshd.run_as_root(&format!("rm -r '{locked}'"));
     assert_eq!(names(&fs.list_dir(&root).await.unwrap()), ["new", "other"]);
 }
 
@@ -291,21 +294,24 @@ async fn deleting_what_the_user_may_not_delete_says_so() {
     let Some(sshd) = support::sshd(Service::Ssh) else {
         return;
     };
-    let (fs, _root, _dir) = scratch(&sshd).await;
+    let (fs, root, _dir) = scratch(&sshd).await;
+    let locked = sshd.locked_folder(&root);
+    let hello = files::join(&locked, "hello.txt");
+    let docs = files::join(&locked, "docs");
 
     assert_eq!(
-        files::remove_tree(&fs, "/srv/files/hello.txt").await,
-        Err(FsError::PermissionDenied("/srv/files/hello.txt".into()))
+        files::remove_tree(&fs, &hello).await,
+        Err(FsError::PermissionDenied(hello.clone()))
     );
     assert!(matches!(
-        files::remove_tree(&fs, "/srv/files/docs").await,
-        Err(FsError::PermissionDenied(path)) if path.starts_with("/srv/files/docs/")
+        files::remove_tree(&fs, &docs).await,
+        Err(FsError::PermissionDenied(path)) if path.starts_with(&format!("{docs}/"))
     ));
     assert_eq!(
         files::remove_tree(&fs, "/srv/files/nope").await,
         Err(FsError::NotFound("/srv/files/nope".into()))
     );
-    assert!(fs.stat("/srv/files/hello.txt").await.is_ok());
+    assert!(fs.stat(&hello).await.is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -326,14 +332,12 @@ async fn changing_permissions_sets_exactly_the_bits_asked_for() {
     assert_eq!(fs.stat(&script).await.unwrap().permissions, Some(0o750));
     assert_eq!(fs.stat(&dir).await.unwrap().permissions, Some(0o1777));
     assert_eq!(fs.stat(&script).await.unwrap().kind, FileKind::File);
+    let hello = files::join(&sshd.locked_folder(&root), "hello.txt");
     assert_eq!(
-        fs.set_permissions("/srv/files/hello.txt", 0o777).await,
-        Err(FsError::PermissionDenied("/srv/files/hello.txt".into()))
+        fs.set_permissions(&hello, 0o777).await,
+        Err(FsError::PermissionDenied(hello.clone()))
     );
-    assert_eq!(
-        fs.stat("/srv/files/hello.txt").await.unwrap().permissions,
-        Some(0o640)
-    );
+    assert_eq!(fs.stat(&hello).await.unwrap().permissions, Some(0o640));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -305,7 +305,10 @@ fn assert_no_protocol(what: &str, text: &str) {
         "#DATA:",
         "#MD5:",
     ] {
-        assert!(!text.contains(marker), "{what} shows {marker:?}:\n{text}");
+        assert!(
+            !text.contains(marker),
+            "{what} shows {marker:?}:\n{text}\n{text:?}"
+        );
     }
 }
 
@@ -860,13 +863,16 @@ async fn transfers_work_through_ssh_typed_on_a_jump_host() {
 /// What ZMODEM puts on the wire; none of it may reach the screen.
 fn assert_no_zmodem(what: &str, text: &str) {
     for marker in ["\u{18}", "**B0", "B00000", "B0100"] {
-        assert!(!text.contains(marker), "{what} shows {marker:?}:\n{text}");
+        assert!(
+            !text.contains(marker),
+            "{what} shows {marker:?}:\n{text}\n{text:?}"
+        );
     }
     // What `sz` prints before its first header (a typed `rz` is `rz\r\n`).
     let sz_line = text
         .match_indices("rz\r")
         .any(|(at, _)| !text[at + 3..].starts_with('\n'));
-    assert!(!sz_line, "{what} shows sz's rz line:\n{text}");
+    assert!(!sz_line, "{what} shows sz's rz line:\n{text}\n{text:?}");
 }
 
 /// The ZMODEM test files: every byte value, line breaks before `~` (an
@@ -1109,8 +1115,14 @@ async fn a_declined_sz_is_cancelled_and_the_shell_goes_on() {
     shell.type_line("echo after-$((40+2))");
     shell.wait_for(|text| text.contains("after-42")).await;
 
-    assert!(shell.text().contains("Cancelled"), "{}", shell.text());
-    assert_eq!(end.offered.load(Ordering::SeqCst), 1);
+    // The raw output too, escaped, so a failure shows the bytes that came.
+    let raw = format!("{:?}", String::from_utf8_lossy(&shell.output));
+    assert!(
+        shell.text().contains("Cancelled"),
+        "{}\n{raw}",
+        shell.text()
+    );
+    assert_eq!(end.offered.load(Ordering::SeqCst), 1, "{raw}");
     assert_eq!(end.asked.load(Ordering::SeqCst), 0);
     assert!(names(folder.path()).is_empty());
     assert_no_zmodem("the screen", &shell.text());

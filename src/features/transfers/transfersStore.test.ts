@@ -4,6 +4,7 @@ import {
   activeTransfers,
   createTransfersStore,
   doneTransfers,
+  finishNoticeWorthy,
   firstConflict,
   formatDuration,
   timeLeft,
@@ -291,5 +292,17 @@ describe("transfer views", () => {
   it("summarises unfinished transfers and their total speed for the status bar", () => {
     const summary = transferSummary([...all, transfer(6), transfer(7)], { 6: 1000, 7: 500 });
     expect(summary).toEqual({ count: 5, bytesPerSecond: 1500 });
+  });
+});
+
+describe("finishNoticeWorthy", () => {
+  const mib = 1024 * 1024;
+  it("tells of a finished transfer only once it moved the threshold, and of every failure", () => {
+    const done = (bytesDone: number) => transfer(1, { state: { type: "done" }, bytesDone });
+    expect(finishNoticeWorthy(done(10), 0)).toBe(true);
+    expect(finishNoticeWorthy(done(4 * mib), 5)).toBe(false);
+    expect(finishNoticeWorthy(done(5 * mib), 5)).toBe(true);
+    expect(finishNoticeWorthy(transfer(2, { state: { type: "failed", message: "x" } as TransferState }), 5)).toBe(true);
+    expect(finishNoticeWorthy(transfer(3, { state: { type: "cancelled" } }), 0)).toBe(false);
   });
 });

@@ -243,7 +243,7 @@ mod tests {
             }),
             prompts: None,
         };
-        let preview = WritePreview::new(None, b"new\n");
+        let preview = WritePreview::new(None, b"new\n", None);
         let mut review = broker
             .request(
                 delivery,

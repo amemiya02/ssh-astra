@@ -30,8 +30,8 @@ pub use encoding::{TerminalBackspace, TerminalCharset, TerminalDelete};
 pub use flow::OutputFlow;
 pub use idle_keepalive::{IdleKeepalive, KeepaliveHold};
 pub use in_terminal_transfer::{
-    DownloadAnswer, InTerminalTransfer, InTerminalTransferSettings, LocalEnd, TransferFailure,
-    TransferText,
+    upload_available as in_terminal_upload_available, DownloadAnswer, InTerminalTransfer,
+    InTerminalTransferSettings, LocalEnd, TransferFailure, TransferText,
 };
 pub(crate) use in_terminal_transfer::{Step as TransferStep, TransferFilter};
 pub use local_pty::{LocalPty, ShellCommand};

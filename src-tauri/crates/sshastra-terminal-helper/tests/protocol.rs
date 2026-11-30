@@ -162,3 +162,21 @@ fn a_hello_for_another_protocol_version_names_that_version() {
         Err(FrameError::UnsupportedVersion(2))
     );
 }
+
+#[test]
+fn input_longer_than_a_frame_is_sent_as_several() {
+    let input: Vec<u8> = (0..MAX_PAYLOAD * 2 + 5).map(|i| i as u8).collect();
+    let mut out = Vec::new();
+    ClientFrame::Input(input.clone()).encode(&mut out);
+    let mut decoder = Decoder::new();
+    decoder.push(&out);
+    let mut received = Vec::new();
+    while let Some(frame) = decoder.next_client().unwrap() {
+        let ClientFrame::Input(bytes) = frame else {
+            panic!("{frame:?}");
+        };
+        assert!(bytes.len() <= MAX_PAYLOAD);
+        received.extend(bytes);
+    }
+    assert_eq!(received, input);
+}

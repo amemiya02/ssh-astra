@@ -386,9 +386,10 @@ async fn a_whole_file_is_written_and_read_back() {
             "{}",
             b.name
         );
+        let locked = files::join(&b.sshd.locked_folder(&root), "hello.txt");
         assert_eq!(
-            b.fs.write_file("/srv/files/hello.txt", b"x").await,
-            Err(FsError::PermissionDenied("/srv/files/hello.txt".into())),
+            b.fs.write_file(&locked, b"x").await,
+            Err(FsError::PermissionDenied(locked.clone())),
             "{}",
             b.name
         );
@@ -430,12 +431,15 @@ async fn creating_files_and_folders_never_replaces_anything() {
             b.fs.create_dir(&folder).await,
             Err(FsError::AlreadyExists(folder.clone()))
         );
+        let locked = b.sshd.locked_folder(&root);
+        let refused = files::join(&locked, "new");
         assert_eq!(
-            b.fs.create_dir("/srv/files/new").await,
-            Err(FsError::PermissionDenied("/srv/files/new".into())),
+            b.fs.create_dir(&refused).await,
+            Err(FsError::PermissionDenied(refused.clone())),
             "{}",
             b.name
         );
+        b.sshd.run_as_root(&format!("rm -r '{locked}'"));
         let entries = b.fs.list_dir(&root).await.unwrap();
         assert_eq!(names(&entries), ["dangling", "new file", "new folder"]);
     }
@@ -551,6 +555,31 @@ async fn a_copy_never_replaces_what_is_there_nor_goes_into_itself() {
             files::copy_entry(b.fs.as_ref(), &tree, &inside).await,
             Err(FsError::CopyIntoItself(inside.clone()))
         );
+        // Through a link to the folder, or `..`, it is still inside.
+        let linked = files::join(&root, "tree-link");
+        b.fs.create_symlink(&tree, &linked).await.unwrap();
+        for into in [
+            files::join(&linked, "private/copy"),
+            files::join(&root, "tree/private/../copy"),
+        ] {
+            assert!(
+                matches!(
+                    files::copy_entry(b.fs.as_ref(), &tree, &into).await,
+                    Err(FsError::CopyIntoItself(_))
+                ),
+                "{} {into}",
+                b.name
+            );
+            assert!(
+                matches!(
+                    files::copy_through(b.fs.as_ref(), &tree, &into).await,
+                    Err(FsError::CopyIntoItself(_))
+                ),
+                "{} {into}",
+                b.name
+            );
+        }
+        b.fs.remove_file(&linked).await.unwrap();
         let missing = files::join(&root, "missing");
         assert!(matches!(
             files::copy_entry(b.fs.as_ref(), &missing, &files::join(&root, "x")).await,
@@ -655,6 +684,38 @@ async fn a_wrong_guess_of_the_servers_symlink_order_still_makes_the_right_link()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_refused_symlink_never_leaves_a_link_at_the_target() {
+    let Some(sshd) = support::sshd(Service::Ssh) else {
+        return;
+    };
+    let (_manager, _host, connection, _dir) = connect(&sshd).await;
+    let fs = connection.open_sftp().await.unwrap();
+    let root = format!("/home/tester/limited-{}", uuid::Uuid::new_v4());
+    fs.create_dir(&root).await.unwrap();
+    let existing = files::join(&root, "target.txt");
+    fs.write_file(&existing, b"x").await.unwrap();
+    let missing = files::join(&root, "job");
+    // The link's folder is missing, so the server refuses either order.
+    let link = files::join(&root, "nodir/x");
+    for order in [SymlinkOrder::TargetFirst, SymlinkOrder::LinkFirst] {
+        for target in [missing.as_str(), existing.as_str()] {
+            assert!(
+                fs.create_symlink_in_order(order, target, &link)
+                    .await
+                    .is_err(),
+                "{order:?} {target}"
+            );
+        }
+    }
+    assert_eq!(
+        names(&fs.list_dir(&root).await.unwrap()),
+        ["target.txt"],
+        "nothing made at either target"
+    );
+    assert_eq!(fs.read_file(&existing).await.unwrap(), b"x");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn renaming_moves_an_entry_but_never_over_another() {
     let Some(backends) = backends().await else {
         return;
@@ -679,13 +740,15 @@ async fn renaming_moves_an_entry_but_never_over_another() {
             "{}",
             b.name
         );
+        let locked = b.sshd.locked_folder(&root);
+        let hello = files::join(&locked, "hello.txt");
         assert_eq!(
-            b.fs.rename("/srv/files/hello.txt", "/srv/files/bye.txt")
-                .await,
-            Err(FsError::PermissionDenied("/srv/files/hello.txt".into())),
+            b.fs.rename(&hello, &files::join(&locked, "bye.txt")).await,
+            Err(FsError::PermissionDenied(hello.clone())),
             "{}",
             b.name
         );
+        b.sshd.run_as_root(&format!("rm -r '{locked}'"));
         assert_eq!(
             names(&b.fs.list_dir(&root).await.unwrap()),
             ["new", "other"]
@@ -717,9 +780,10 @@ async fn deleting_removes_a_tree_but_never_what_its_links_point_to() {
             names(&fs.list_dir(&files::join(&root, "keep")).await.unwrap()),
             ["kept.txt"]
         );
+        let hello = files::join(&b.sshd.locked_folder(&root), "hello.txt");
         assert_eq!(
-            files::remove_tree(fs, "/srv/files/hello.txt").await,
-            Err(FsError::PermissionDenied("/srv/files/hello.txt".into())),
+            files::remove_tree(fs, &hello).await,
+            Err(FsError::PermissionDenied(hello.clone())),
             "{}",
             b.name
         );
@@ -749,9 +813,10 @@ async fn permissions_and_ownership_change_exactly_as_asked() {
         fs.set_permissions(&dir, 0o1777).await.unwrap();
         assert_eq!(fs.stat(&script).await.unwrap().permissions, Some(0o750));
         assert_eq!(fs.stat(&dir).await.unwrap().permissions, Some(0o1777));
+        let hello = files::join(&b.sshd.locked_folder(&root), "hello.txt");
         assert_eq!(
-            fs.set_permissions("/srv/files/hello.txt", 0o777).await,
-            Err(FsError::PermissionDenied("/srv/files/hello.txt".into())),
+            fs.set_permissions(&hello, 0o777).await,
+            Err(FsError::PermissionDenied(hello.clone())),
             "{}",
             b.name
         );

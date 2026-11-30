@@ -11,7 +11,7 @@ use std::time::Duration;
 use russh::client::Msg;
 use russh::{Channel, ChannelMsg};
 use sshastra_terminal_helper::protocol::{
-    ClientFrame, Decoder, Hello, HelperFrame, Mode, Size, Welcome, MAX_PAYLOAD, VERSION,
+    ClientFrame, Decoder, Hello, HelperFrame, Mode, Size, Welcome, VERSION,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -433,11 +433,7 @@ fn run(
             };
             let mut frame = Vec::new();
             match command {
-                Command::Data(bytes) => {
-                    for chunk in bytes.chunks(MAX_PAYLOAD) {
-                        ClientFrame::Input(chunk.to_vec()).encode(&mut frame);
-                    }
-                }
+                Command::Data(bytes) => ClientFrame::Input(bytes).encode(&mut frame),
                 Command::Resize(size) => ClientFrame::Resize(Size {
                     cols: size.cols,
                     rows: size.rows,

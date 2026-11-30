@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
-use super::{is_sensitive, FileWritePublication, ReviewOutcome};
+use super::{is_sensitive, sha256_hex, FileWritePublication, ReviewOutcome};
 use crate::files::{FileKind, FsError, FsResult, RemoteFs, StagedRemoteWrite, READ_FILE_LIMIT};
 
 /// Under the Host user's home directory.
@@ -99,27 +99,56 @@ pub struct BackedUpWrite {
     backup: Option<BackupId>,
 }
 
+/// Why an approved write was not staged.
+#[derive(Debug)]
+pub enum PrepareError {
+    /// The file at the path is not the one reviewed (`replaces`).
+    Changed,
+    Failed(FsError),
+}
+
+impl PrepareError {
+    pub fn outcome(&self) -> ReviewOutcome {
+        match self {
+            Self::Changed => ReviewOutcome::FileChanged,
+            Self::Failed(_) => ReviewOutcome::WriteFailed,
+        }
+    }
+}
+
+impl From<FsError> for PrepareError {
+    fn from(error: FsError) -> Self {
+        Self::Failed(error)
+    }
+}
+
 impl BackedUpWrite {
     /// Stages `bytes` for `path`, then backs up the file there (none when the
-    /// write creates the file). Publishing checks that the file did not change
-    /// meanwhile, so the backup holds what the write replaces.
+    /// write creates the file). `replaces` is the SHA-256 of the file the
+    /// review showed (`None`: none was there); anything else there refuses
+    /// the write. Publishing checks that the file did not change meanwhile,
+    /// so the backup holds what the write replaces.
     pub async fn prepare(
         fs: Arc<dyn RemoteFs>,
         path: &str,
         bytes: &[u8],
+        replaces: Option<&str>,
         now: SystemTime,
-    ) -> FsResult<Self> {
+    ) -> Result<Self, PrepareError> {
         let stage = StagedRemoteWrite::prepare(fs.clone(), path, bytes).await?;
-        let backup = if stage.replaces() {
-            match back_up(fs.as_ref(), path, now).await {
+        let backup = match (stage.replaces(), replaces) {
+            (false, None) => None,
+            (true, Some(reviewed)) => match back_up(fs.as_ref(), path, reviewed, now).await {
                 Ok(id) => Some(id),
                 Err(error) => {
                     stage.abandon().await;
                     return Err(error);
                 }
+            },
+            _ => {
+                stage.abandon().await;
+                return Err(PrepareError::Changed);
             }
-        } else {
-            None
         };
         Ok(Self { stage, backup })
     }
@@ -191,8 +220,14 @@ async fn backup_folder(fs: &dyn RemoteFs) -> FsResult<String> {
 }
 
 /// Copies the regular file at `path` into the backup folder, then removes
-/// backups past the kept count and age.
-async fn back_up(fs: &dyn RemoteFs, path: &str, now: SystemTime) -> FsResult<BackupId> {
+/// backups past the kept count and age. A file whose SHA-256 is not
+/// `reviewed` is not backed up ([`PrepareError::Changed`]).
+async fn back_up(
+    fs: &dyn RemoteFs,
+    path: &str,
+    reviewed: &str,
+    now: SystemTime,
+) -> Result<BackupId, PrepareError> {
     let home = fs.home().await?;
     let app = format!("{}/{APP_FOLDER}", home.trim_end_matches('/'));
     private_folder(fs, &app).await?;
@@ -202,9 +237,13 @@ async fn back_up(fs: &dyn RemoteFs, path: &str, now: SystemTime) -> FsResult<Bac
         return Err(FsError::TooLarge {
             path: path.to_owned(),
             limit: BACKUP_BYTE_LIMIT,
-        });
+        }
+        .into());
     }
     let bytes = fs.read_file(path).await?;
+    if sha256_hex(&bytes) != reviewed {
+        return Err(PrepareError::Changed);
+    }
     let id = BackupId::new(now);
     let record = serde_json::to_vec(&BackupRecord {
         path: path.to_owned(),
@@ -223,7 +262,7 @@ async fn back_up(fs: &dyn RemoteFs, path: &str, now: SystemTime) -> FsResult<Bac
             .remove_file(&format!("{folder}/{}", id.record_name()))
             .await;
         let _ = fs.remove_file(&data).await;
-        return Err(error);
+        return Err(error.into());
     }
     // Retention is tidying; a failure here leaves it to the next backup.
     let _ = prune(fs, &folder, now).await;

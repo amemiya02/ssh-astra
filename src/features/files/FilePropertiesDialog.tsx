@@ -45,6 +45,13 @@ export function FilePropertiesDialog({
   const [checksum, setChecksum] = useState<Checksum>({ state: "idle" });
   const scan = useRef<AbortController | null>(null);
   const folderSize = useStore(store, (s) => s.folderSizes.get(entry.name));
+  // Folder sizes are of the folder shown: the dialog closes once the panel shows another, so
+  // nothing it shows (or works out) can be of a same-named entry elsewhere.
+  const shown = useStore(store, (s) => s.path);
+  const left = shown !== directory;
+  useEffect(() => {
+    if (left) onClose();
+  }, [left, onClose]);
   const canChecksum = useStore(store, (s) => s.canChecksum);
   const dateFormat = useMemo(
     () => new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "medium" }),
@@ -53,21 +60,21 @@ export function FilePropertiesDialog({
 
   useEffect(() => {
     let live = true;
-    void store.getState().properties(entry.name, entry.uid ?? null, entry.gid ?? null).then((found) => {
+    void store.getState().properties(directory, entry.name, entry.uid ?? null, entry.gid ?? null).then((found) => {
       if (live) setDetails(found);
     });
     return () => {
       live = false;
       scan.current?.abort();
     };
-  }, [store, entry]);
+  }, [store, entry, directory]);
 
   const calculateChecksum = async () => {
     const controller = new AbortController();
     scan.current = controller;
     setChecksum({ state: "calculating" });
     try {
-      const result = await store.getState().checksum(entry.name, controller.signal);
+      const result = await store.getState().checksum(directory, entry.name, controller.signal);
       if (controller.signal.aborted) return;
       setChecksum(result === null ? { state: "idle" } : { state: "complete", checksum: result });
     } catch (error) {

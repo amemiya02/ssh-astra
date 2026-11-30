@@ -22,7 +22,6 @@ pub mod notifications;
 pub mod privacy;
 pub mod resources;
 pub mod screens;
-mod session_folder;
 pub mod settings;
 pub mod snippets;
 pub mod ssh_config_export;

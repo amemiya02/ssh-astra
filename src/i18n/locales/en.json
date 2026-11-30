@@ -27,6 +27,7 @@
       "title": "Approve a remote file write",
       "description": "Write the supplied bytes to this path, replacing the file if it exists. This request expires after two minutes.",
       "path": "Remote path",
+      "writesTo": "The path is a link; the write replaces",
       "size": "File size",
       "bytes_one": "{{bytes}} byte",
       "bytes_other": "{{bytes}} bytes",
@@ -35,15 +36,14 @@
       "written": "Remote file written.",
       "writeFailed": "Could not confirm the remote file write.",
       "writeUnconfirmed": "The server may have changed the file. SSH Astra could not confirm the write.",
+      "fileChanged": "The remote file changed after the review. Nothing was written.",
       "current": "Current file",
       "proposed": "Proposed file",
       "newFile": "New file",
       "changes": "Proposed changes",
       "identical": "The proposed content is the same as the current file.",
-      "binary": "Binary content is not shown. Compare the sizes and SHA-256 hashes.",
-      "tooLarge": "The current file is larger than {{size}}, so it was not read. Compare the sizes.",
+      "binary": "Binary content, or text that is not UTF-8, is not shown. Compare the sizes and SHA-256 hashes.",
       "sha256": "SHA-256: {{hash}}",
-      "notRead": "not read",
       "currentNoFinalNewline": "The current file has no line break at the end.",
       "proposedNoFinalNewline": "The proposed file has no line break at the end."
     },
@@ -112,9 +112,10 @@
       "title": "Variables",
       "text": "Asks for a value when the Snippet runs, with an optional default.",
       "choice": "Asks to pick one of the options; the first is chosen by default.",
-      "secret": "Asks for a secret, typed without echo. It is never shown in the app, and the command starts with a space so it stays out of Command history.",
+      "asTyped": "The same variable inserted as typed, not quoted, so the shell splits and expands it (several options, a wildcard). Use it only for values you type yourself.",
+      "secret": "Asks for a secret. The app masks it and starts the command with a space so it stays out of Command history, but it is typed like any text: the screen shows it unless the program reading it hides input, and logs and Recordings keep it.",
       "context": "These are filled in from the Terminal. Add a default, as in {{fallback}}, for when there is none; with neither, the Snippet asks.",
-      "escaping": "Every value is quoted for the Terminal's shell, so it arrives as typed. {{escape}} stays literal."
+      "escaping": "Every other value is quoted for the Terminal's shell, so it arrives as typed. {{escape}} stays literal."
     },
     "context": {
       "address": "Host address",
@@ -189,8 +190,8 @@
       },
       "answers": {
         "none": "Continue or stop",
-        "text": "Type an answer, then Enter",
-        "secret": "Type a secret answer without echo, then Enter"
+        "text": "Type an answer, then Enter (quoted for the shell, like a variable)",
+        "secret": "Type a secret answer, then Enter (typed as it is, for a password prompt)"
       },
       "fields": {
         "type": "Step {{step}} type",
@@ -2343,6 +2344,7 @@
       "failed": "Could not reconnect.",
       "serverClosed": "The server ended the Connection, so it was not reconnected automatically.",
       "serverClosedWith": "The server ended the Connection, so it was not reconnected automatically: {{message}}",
+      "userDisconnected": "You disconnected this Host, so it is not reconnected automatically.",
       "reconnect": "Reconnect",
       "newShell": "Reconnecting starts a new shell; programs running before are gone."
     },
@@ -2390,6 +2392,18 @@
       "unresponsive": "Not responding",
       "unresponsiveBody": "The Host has not answered for 3 seconds. Keystrokes wait until it does.",
       "disconnect": "Disconnect"
+    },
+    "disconnect": {
+      "title": "Disconnect {{host}}?",
+      "description": "The Connection is shared. Disconnecting also drops:",
+      "terminals_one": "{{count}} other Terminal",
+      "terminals_other": "{{count}} other Terminals",
+      "forwards_one": "{{count}} running Port forward",
+      "forwards_other": "{{count}} running Port forwards",
+      "held": "Connect only",
+      "files": "Any File panel and transfer on this Host",
+      "cancel": "Cancel",
+      "confirm": "Disconnect"
     },
     "algorithms": {
       "kex": "key exchange",

@@ -1340,9 +1340,10 @@ impl Runner {
             log::warn!("remote Terminal Connection lost");
             let reported = shell.reconnect_failure_reported();
             drop(shell);
+            let by_user = connection.as_ref().is_some_and(|c| c.ended_by_user());
             let parting = match connection {
-                Some(connection) => connection.server_parting(PARTING_WAIT).await,
-                None => None,
+                Some(connection) if !by_user => connection.server_parting(PARTING_WAIT).await,
+                _ => None,
             };
             // A Durable Terminal's shell is still the same one, and its
             // output continues where it stopped.
@@ -1350,7 +1351,7 @@ impl Runner {
             if fresh {
                 parsers = None;
             }
-            shell = match self.recover(&reported, parting).await {
+            shell = match self.recover(&reported, parting, by_user).await {
                 Ok(shell) => {
                     if !fresh {
                         if let Some(transfer) = &mut self.transfer {
@@ -2160,11 +2161,13 @@ impl Runner {
 
     /// A new shell on a new Connection: automatic tries with growing,
     /// jittered delays, then single tries on request. A Connection the
-    /// server ended on purpose (`parting`) gets only the tries on request.
+    /// server ended on purpose (`parting`) or the user ended (`by_user`)
+    /// gets only the tries on request.
     async fn recover(
         &mut self,
         reported: &AtomicBool,
         parting: Option<ServerParting>,
+        by_user: bool,
     ) -> std::result::Result<Shell, Stop> {
         // A try the user asked for (or a focus or wake) goes at once.
         let on_request = ReconnectPolicy {
@@ -2183,6 +2186,15 @@ impl Runner {
             self.report(ConnectionState::Disconnected {
                 reason: parting.message,
                 kind: Some("serverClosed"),
+                report_reconnect_failure: false,
+            });
+            self.wait_for_reconnect(false).await?;
+            policy = on_request;
+        } else if by_user {
+            log::info!("remote Terminal not reconnecting: the user disconnected");
+            self.report(ConnectionState::Disconnected {
+                reason: String::new(),
+                kind: Some("userDisconnected"),
                 report_reconnect_failure: false,
             });
             self.wait_for_reconnect(false).await?;

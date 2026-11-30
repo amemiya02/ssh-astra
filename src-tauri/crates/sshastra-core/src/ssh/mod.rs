@@ -1204,6 +1204,7 @@ impl ConnectionManager {
             _health_stop: health_stop,
             cut,
             parting,
+            ended_by_user: AtomicBool::new(false),
             endpoint,
             routes,
             agent_forwarding,
@@ -1321,6 +1322,8 @@ pub struct Connection {
     cut: Arc<link::LinkCut>,
     /// Set once the server ends the Connection with a disconnect message.
     parting: watch::Receiver<Option<ServerParting>>,
+    /// Set when the user ended it ([`Self::disconnect_now`]).
+    ended_by_user: AtomicBool,
     endpoint: Arc<Endpoint>,
     authenticated_user: String,
     file_namespace: String,
@@ -1405,6 +1408,11 @@ impl Connection {
     /// Why the server ended this Connection, once it has: waits up to
     /// `within` after the transport ends for its disconnect message to be
     /// read. `None` when it simply went away (or is still up).
+    /// The user ended it with [`Self::disconnect_now`].
+    pub(crate) fn ended_by_user(&self) -> bool {
+        self.ended_by_user.load(Ordering::SeqCst)
+    }
+
     pub(crate) async fn server_parting(&self, within: Duration) -> Option<ServerParting> {
         let mut parting = self.parting.clone();
         let _ = tokio::time::timeout(within, parting.wait_for(Option::is_some)).await;
@@ -1420,8 +1428,10 @@ impl Connection {
 
     /// Ends this Connection now, for everything on it, instead of waiting
     /// for the keepalive limit (the user gave up on an unresponsive one).
-    /// Its Terminals see it drop as any other drop.
+    /// Its Terminals see it drop but do not reconnect by themselves: they
+    /// wait for the user's Reconnect.
     pub async fn disconnect_now(&self) {
+        self.ended_by_user.store(true, Ordering::SeqCst);
         let _ = tokio::time::timeout(
             Duration::from_secs(2),
             self.handle

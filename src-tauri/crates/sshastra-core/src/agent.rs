@@ -25,10 +25,13 @@ use crate::terminal::TerminalId;
 pub use activity::{ActivityCall, ActivityCursor, ActivityPage, AgentActivityLog};
 use activity::{Outcome, Tool};
 pub use backups::{
-    restore_backup, BackedUpWrite, BackupId, BACKUPS_KEPT, BACKUP_BYTE_LIMIT, BACKUP_DAYS,
+    restore_backup, BackedUpWrite, BackupId, PrepareError, BACKUPS_KEPT, BACKUP_BYTE_LIMIT,
+    BACKUP_DAYS,
 };
 pub use sensitive::is_sensitive;
-pub use write_preview::{CurrentFile, FileSummary, PreviewBody, WritePreview, PREVIEW_BYTE_LIMIT};
+pub use write_preview::{
+    sha256_hex, CurrentFile, FileSummary, PreviewBody, WritePreview, PREVIEW_BYTE_LIMIT,
+};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,6 +80,8 @@ pub enum ReviewOutcome {
     ClipboardUnavailable,
     WriteFailed,
     WriteUnconfirmed,
+    /// The destination changed after its review; nothing was written.
+    FileChanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -182,6 +187,8 @@ pub enum ReadError {
     RemoteReadBusy,
     /// A sensitive path; no Host setting or request can open it.
     Protected,
+    /// A write over a file too large to back up, refused before review.
+    TooLargeToBackUp,
 }
 
 impl ReadError {
@@ -193,6 +200,9 @@ impl ReadError {
             Self::PathUnavailable => "The remote path could not be read",
             Self::RemoteReadBusy => "Remote reads are busy",
             Self::Protected => "The path is protected from Agent access",
+            Self::TooLargeToBackUp => {
+                "The file there is over 10 MiB, too large to back up, so it cannot be replaced"
+            }
         }
     }
 }
@@ -257,8 +267,20 @@ pub trait AgentBackend: Send + Sync {
     ) -> BoxFuture<'a, Result<Vec<u8>, ReadError>>;
 }
 
+/// What an approved write writes: the reviewed bytes at the path the review
+/// read (a link's target), over the file the review showed.
+pub struct ApprovedWrite {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    /// SHA-256 of the file the review showed; `None` when the write creates
+    /// the file. The write refuses to replace anything else.
+    pub replaces: Option<String>,
+}
+
 pub type ApprovedFileWrite<'a> = Box<
-    dyn FnOnce(Vec<u8>, Instant, FileWritePublication) -> BoxFuture<'a, ReviewOutcome> + Send + 'a,
+    dyn FnOnce(ApprovedWrite, Instant, FileWritePublication) -> BoxFuture<'a, ReviewOutcome>
+        + Send
+        + 'a,
 >;
 
 /// Tracks when a rename can have reached the server even if its reply is
@@ -705,7 +727,7 @@ async fn write_file(
     };
     activity.set_target(&authorized, Some(&path));
     let deadline = Instant::now() + REVIEW_TIMEOUT;
-    let preview =
+    let (preview, reviewed_path) =
         match timeout_at(deadline, write_preview(backend, &authorized, &path, &bytes)).await {
             Ok(Ok(preview)) => preview,
             Ok(Err(refused)) => return Ok(write_refusal(refused)),
@@ -725,15 +747,26 @@ async fn write_file(
         }
         Ok(write) => {
             // A link made while the user decided must not redirect the write.
-            if let Err(refused) = sensitive::writable_path(backend, &authorized, &path).await {
-                return Ok(write_refusal(refused));
+            match sensitive::writable_path(backend, &authorized, &path).await {
+                Err(refused) => return Ok(write_refusal(refused)),
+                Ok(now) if now != reviewed_path => ReviewOutcome::FileChanged,
+                Ok(_) => {
+                    let approved = ApprovedWrite {
+                        path: reviewed_path.unwrap_or(path),
+                        bytes,
+                        replaces: preview
+                            .current
+                            .as_ref()
+                            .map(|current| current.sha256.clone()),
+                    };
+                    let deadline = Instant::now() + FILE_WRITE_TIMEOUT;
+                    let publication = FileWritePublication::default();
+                    activity.track_publication(publication.clone());
+                    timeout_at(deadline, write(approved, deadline, publication.clone()))
+                        .await
+                        .unwrap_or_else(|_| publication.interrupted(ReviewOutcome::TimedOut))
+                }
             }
-            let deadline = Instant::now() + FILE_WRITE_TIMEOUT;
-            let publication = FileWritePublication::default();
-            activity.track_publication(publication.clone());
-            timeout_at(deadline, write(bytes, deadline, publication.clone()))
-                .await
-                .unwrap_or_else(|_| publication.interrupted(ReviewOutcome::TimedOut))
         }
     };
     Ok(review_result(outcome))
@@ -741,24 +774,34 @@ async fn write_file(
 
 /// The review of a write: the destination is checked by the sensitive path
 /// rules, and an existing file is read at the path it resolves to, so the
-/// diff shows the file the write would replace.
+/// diff shows the file the write would replace; the approved write goes to
+/// that path. Returns the preview and that path (`None` for a new file).
 async fn write_preview(
     backend: &dyn AgentBackend,
     target: &ReadTarget,
     path: &str,
     bytes: &[u8],
-) -> Result<WritePreview, ReadError> {
-    let current = match sensitive::writable_path(backend, target, path).await? {
-        Some(real) => Some(backend.read_current_file(target, &real).await?),
+) -> Result<(WritePreview, Option<String>), ReadError> {
+    let real = sensitive::writable_path(backend, target, path).await?;
+    let current = match &real {
+        Some(real) => match backend.read_current_file(target, real).await? {
+            CurrentFile::Content(current) => Some(current),
+            CurrentFile::TooLarge { .. } => return Err(ReadError::TooLargeToBackUp),
+        },
         None => None,
     };
-    Ok(WritePreview::new(current.as_ref(), bytes))
+    let writes_to = real.clone().filter(|real| real != path);
+    Ok((
+        WritePreview::new(current.as_deref(), bytes, writes_to),
+        real,
+    ))
 }
 
 /// A protected destination is its own error; the others keep the write outcomes.
 fn write_refusal(error: ReadError) -> (Value, Outcome) {
     match error {
         ReadError::Protected => (tool_error(error), Outcome::Protected),
+        ReadError::TooLargeToBackUp => (tool_error(error), Outcome::Failed),
         ReadError::ConnectionUnavailable | ReadError::Denied => {
             review_result(ReviewOutcome::Unavailable)
         }
@@ -771,7 +814,9 @@ fn review_result(outcome: ReviewOutcome) -> (Value, Outcome) {
         ReviewOutcome::Copied | ReviewOutcome::Written => Outcome::Allowed,
         ReviewOutcome::Rejected | ReviewOutcome::Unavailable => Outcome::Denied,
         ReviewOutcome::TimedOut => Outcome::TimedOut,
-        ReviewOutcome::ClipboardUnavailable | ReviewOutcome::WriteFailed => Outcome::Failed,
+        ReviewOutcome::ClipboardUnavailable
+        | ReviewOutcome::WriteFailed
+        | ReviewOutcome::FileChanged => Outcome::Failed,
         ReviewOutcome::WriteUnconfirmed => Outcome::Unconfirmed,
     };
     (tool_data(json!({"outcome":outcome})), activity)

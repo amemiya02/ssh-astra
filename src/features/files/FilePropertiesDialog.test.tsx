@@ -48,7 +48,7 @@ afterEach(() => {
   container.remove();
 });
 
-async function render(api: FilesApi, shown: FileEntry) {
+async function render(api: FilesApi, shown: FileEntry, onClose = () => {}) {
   const store = createFileBrowserStore(api, "host");
   await store.getState().connect();
   container = document.createElement("div");
@@ -56,7 +56,7 @@ async function render(api: FilesApi, shown: FileEntry) {
   root = createRoot(container);
   await act(async () => root!.render(
     <TooltipProvider>
-      <FilePropertiesDialog store={store} entry={shown} directory="/srv" onClose={() => {}} />
+      <FilePropertiesDialog store={store} entry={shown} directory="/srv" onClose={onClose} />
     </TooltipProvider>,
   ));
   const dialog = () => document.querySelector('[role="dialog"]')!;
@@ -105,6 +105,26 @@ describe("FilePropertiesDialog", () => {
     await act(async () => button("Calculate").click());
     expect(value("SHA-256")).toContain("Calculate");
     expect(document.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull();
+  });
+
+  it("closes once the panel shows another folder, stopping a checksum it started", async () => {
+    let signal: AbortSignal | undefined;
+    const fileChecksum = vi.fn((_id: number, _path: string, abort: AbortSignal) => {
+      signal = abort;
+      return new Promise<never>(() => {});
+    });
+    const listFiles = vi.fn((_id: number, path: string) => Promise.resolve({
+      path: path === "/tmp" ? "/tmp" : "/srv", entries: [entry("data.bin", "file")],
+    }));
+    const onClose = vi.fn();
+    const { store, button } = await render(fakeApi({ fileChecksum, listFiles }), entry("data.bin", "file"), onClose);
+    await act(async () => button("Calculate").click());
+    expect(fileChecksum).toHaveBeenCalledWith(1, "/srv/data.bin", expect.any(AbortSignal));
+    await act(async () => store.getState().navigate("/tmp"));
+    expect(onClose).toHaveBeenCalled();
+    act(() => root?.unmount());
+    root = null;
+    expect(signal?.aborted).toBe(true);
   });
 
   it("works out a folder's size on request, and offers no checksum for it", async () => {

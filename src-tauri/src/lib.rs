@@ -40,7 +40,7 @@ use sshastra_core::edit::RemoteEditor;
 use sshastra_core::files::{DragStaging, FsRegistry, TransferSettings};
 use sshastra_core::hosts::HostStore;
 use sshastra_core::known_hosts::KnownHosts;
-use sshastra_core::run_folder::RunFolder;
+use sshastra_core::run_folder::{private_temp_dir, RunFolder};
 use sshastra_core::settings::SettingsStore;
 use sshastra_core::snippets::SnippetStore;
 use sshastra_core::ssh::{Agent, ConnectionManager, ConnectionSettings};
@@ -449,6 +449,7 @@ pub fn run() {
             commands::terminal::terminal_latency_start,
             commands::terminal::terminal_latency_stop,
             commands::terminal::terminal_disconnect,
+            commands::terminal::terminal_disconnect_impact,
             commands::resources::terminal_resources_start,
             commands::resources::terminal_resources_set_interval,
             commands::resources::terminal_resources_stop,
@@ -571,7 +572,7 @@ fn drag_staging() -> DragStaging {
     let base = std::env::temp_dir().join("sshastra-drag");
     DragStaging::new(RunFolder::start(&base).unwrap_or_else(|e| {
         eprintln!("drag out temp folder {}: {e}", base.display());
-        RunFolder::unlocked(base.join(format!("{}-unlocked", std::process::id())))
+        RunFolder::unlocked(private_temp_dir("sshastra-drag"))
     }))
 }
 
@@ -579,9 +580,6 @@ fn remote_editor() -> RemoteEditor {
     let base = std::env::temp_dir().join("sshastra-edit");
     RemoteEditor::start(&base, Arc::new(SystemOpener)).unwrap_or_else(|e| {
         eprintln!("remote edit temp folder {}: {e}", base.display());
-        RemoteEditor::new(
-            base.join(format!("{}-unlocked", std::process::id())),
-            Arc::new(SystemOpener),
-        )
+        RemoteEditor::new(private_temp_dir("sshastra-edit"), Arc::new(SystemOpener))
     })
 }

@@ -13,8 +13,8 @@ use sshastra_core::agent::{
     TerminalStatus, WritePreview,
 };
 use sshastra_core::agent::{
-    dispatch_recording, restore_backup, AgentActivityLog, BackedUpWrite, BackupId, BACKUPS_KEPT,
-    BACKUP_DAYS,
+    dispatch_recording, restore_backup, sha256_hex, AgentActivityLog, BackedUpWrite, BackupId,
+    BACKUPS_KEPT, BACKUP_DAYS,
 };
 use sshastra_core::files::{
     FileEntry, FileKind, FileReader, FileStat, FileWriter, FsError, FsResult, RemoteFs,
@@ -43,6 +43,8 @@ struct TestBackend<F> {
     reviewed: Mutex<Option<(String, Value)>>,
     /// Approved writes go to this Host's files, backed up as the app does.
     host: Option<Arc<MemoryHost>>,
+    /// A file on `host` replaced while the user decides.
+    change_during_approval: Option<(String, Vec<u8>)>,
 }
 
 impl<F> TestBackend<F> {
@@ -63,6 +65,7 @@ impl<F> TestBackend<F> {
             current_files: Mutex::new(Vec::new()),
             reviewed: Mutex::new(None),
             host: None,
+            change_during_approval: None,
         }
     }
 }
@@ -145,24 +148,33 @@ impl<F: Fn() -> Vec<OpenTerminal> + Send + Sync> AgentBackend for TestBackend<F>
                     if self.reconnect_during_approval {
                         self.generation.fetch_add(1, Ordering::Relaxed);
                     }
-                    let write: ApprovedFileWrite<'_> = Box::new(move |bytes, _, publication| {
+                    if let (Some(host), Some((file, bytes))) =
+                        (&self.host, &self.change_during_approval)
+                    {
+                        host.files
+                            .lock()
+                            .unwrap()
+                            .insert(file.clone(), (bytes.clone(), 0o640));
+                    }
+                    let write: ApprovedFileWrite<'_> = Box::new(move |approved, _, publication| {
                         Box::pin(async move {
                             if let Some(host) = &self.host {
                                 let fs: Arc<dyn RemoteFs> = host.clone();
                                 return match BackedUpWrite::prepare(
                                     fs,
-                                    &path,
-                                    &bytes,
+                                    &approved.path,
+                                    &approved.bytes,
+                                    approved.replaces.as_deref(),
                                     SystemTime::now(),
                                 )
                                 .await
                                 {
                                     Ok(stage) => stage.publish(&|| true, &publication).await,
-                                    Err(_) => ReviewOutcome::WriteFailed,
+                                    Err(error) => error.outcome(),
                                 };
                             }
                             publication.start();
-                            *self.written.lock().unwrap() = Some(bytes);
+                            *self.written.lock().unwrap() = Some(approved.bytes);
                             if self.lose_publication_reply {
                                 return std::future::pending().await;
                             }
@@ -218,6 +230,12 @@ impl<F: Fn() -> Vec<OpenTerminal> + Send + Sync> AgentBackend for TestBackend<F>
     ) -> BoxFuture<'a, Result<CurrentFile, ReadError>> {
         assert_eq!(target.host.to_string(), "build");
         Box::pin(async move {
+            if let Some(host) = &self.host {
+                return host
+                    .file(path)
+                    .map(|(bytes, _)| CurrentFile::Content(bytes))
+                    .ok_or(ReadError::PathUnavailable);
+            }
             let files = self.current_files.lock().unwrap();
             match files.iter().find(|(file, _)| file == path) {
                 Some((_, Ok(CurrentFile::Content(bytes)))) => {
@@ -1162,20 +1180,97 @@ async fn binary_and_oversized_files_are_reviewed_by_size_and_sha256() {
     .await;
     assert_eq!(reviewed.unwrap().1["body"], json!({"kind":"binary"}));
 
-    // A file over the limit is never read: its size only.
-    let large = Ok(CurrentFile::TooLarge {
-        size: 20 * 1024 * 1024,
-    });
+    // Text in another encoding is not compared as lossy UTF-8: `caf\xE9`
+    // and `caf\xE8` would both read as `caf\u{FFFD}`, "identical".
+    let latin1 = Ok(CurrentFile::Content(b"caf\xE9\n".to_vec()));
     let (_, reviewed) = reviewed_write(
-        Some(("/sample/notes.txt", large)),
+        Some(("/sample/notes.txt", latin1)),
         "/sample/notes.txt",
-        "b25lCg==",
+        "Y2Fm6Ao=",
     )
     .await;
     let (_, preview) = reviewed.unwrap();
-    assert_eq!(preview["current"], json!({"size":20_971_520,"sha256":null}));
-    assert_eq!(preview["proposed"]["size"], 4);
-    assert_eq!(preview["body"], json!({"kind":"tooLarge"}));
+    assert_eq!(preview["body"], json!({"kind":"binary"}));
+    assert_ne!(preview["current"]["sha256"], preview["proposed"]["sha256"]);
+}
+
+#[tokio::test]
+async fn a_file_too_large_to_back_up_is_refused_before_review() {
+    let mut backend = TestBackend::new(Vec::new);
+    backend.permission = AgentPermission::Approval;
+    backend.file_approval = Some(ReviewOutcome::Written);
+    backend.current_files.lock().unwrap().push((
+        "/sample/notes.txt".into(),
+        Ok(CurrentFile::TooLarge {
+            size: 20 * 1024 * 1024,
+        }),
+    ));
+    let reply = call(
+        &backend,
+        "write_file",
+        json!({"terminalId":4,"path":"/sample/notes.txt","data":"b25lCg=="}),
+    )
+    .await;
+    assert!(backend.reviewed.lock().unwrap().is_none());
+    assert_eq!(
+        tool_error_text(&reply),
+        Some("The file there is over 10 MiB, too large to back up, so it cannot be replaced")
+    );
+    assert_eq!(*backend.written.lock().unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_write_through_a_link_goes_to_the_file_reviewed() {
+    let host = MemoryHost::new(&[("/sample/notes.txt", b"original\n")]);
+    let mut backend = TestBackend::new(Vec::new);
+    backend.permission = AgentPermission::Approval;
+    backend.file_approval = Some(ReviewOutcome::Written);
+    backend.host = Some(host.clone());
+    backend.links = Mutex::new(vec![(
+        "/sample/link.txt".into(),
+        "/sample/notes.txt".into(),
+    )]);
+    let reply = call(
+        &backend,
+        "write_file",
+        json!({"terminalId":4,"path":"/sample/link.txt","data":"bmV3Cg=="}),
+    )
+    .await;
+    assert_eq!(response_data(&reply), json!({"outcome":"written"}));
+    let (path, preview) = backend.reviewed.lock().unwrap().take().unwrap();
+    assert_eq!(path, "/sample/link.txt");
+    assert_eq!(preview["writesTo"], "/sample/notes.txt");
+    assert_eq!(host.file("/sample/notes.txt").unwrap().0, b"new\n");
+    assert!(!host.exists("/sample/link.txt"));
+}
+
+#[tokio::test]
+async fn a_file_changed_after_its_review_is_never_replaced() {
+    for (file, changed) in [
+        ("/sample/notes.txt", Some(b"edited meanwhile\n".to_vec())),
+        // Created meanwhile where the review showed a new file.
+        ("/sample/notes.new", Some(b"made meanwhile\n".to_vec())),
+    ] {
+        let host = MemoryHost::new(&[("/sample/notes.txt", b"original\n")]);
+        let mut backend = TestBackend::new(Vec::new);
+        backend.permission = AgentPermission::Approval;
+        backend.file_approval = Some(ReviewOutcome::Written);
+        backend.host = Some(host.clone());
+        backend.change_during_approval = changed.clone().map(|bytes| (file.to_owned(), bytes));
+        let reply = call(
+            &backend,
+            "write_file",
+            json!({"terminalId":4,"path":file,"data":"bmV3Cg=="}),
+        )
+        .await;
+        assert_eq!(
+            response_data(&reply),
+            json!({"outcome":"fileChanged"}),
+            "{file}"
+        );
+        assert_eq!(host.file(file).unwrap().0, changed.unwrap(), "{file}");
+        assert_eq!(host.backups(), 0);
+    }
 }
 
 #[tokio::test]
@@ -1602,6 +1697,7 @@ async fn backups_past_the_kept_count_or_age_are_removed() {
             fs,
             "/sample/notes.txt",
             format!("version {version}").as_bytes(),
+            Some(&sha256_hex(format!("version {}", version - 1).as_bytes())),
             now,
         )
         .await
@@ -1626,9 +1722,15 @@ async fn backups_past_the_kept_count_or_age_are_removed() {
     // A write after the kept days leaves only its own backup.
     let later = start + Duration::from_secs(BACKUP_DAYS * 24 * 60 * 60 + 3600);
     let fs: Arc<dyn RemoteFs> = host.clone();
-    let stage = BackedUpWrite::prepare(fs, "/sample/notes.txt", b"latest", later)
-        .await
-        .unwrap();
+    let stage = BackedUpWrite::prepare(
+        fs,
+        "/sample/notes.txt",
+        b"latest",
+        Some(&sha256_hex(b"version 2")),
+        later,
+    )
+    .await
+    .unwrap();
     let publication = Default::default();
     assert_eq!(
         stage.publish(&|| true, &publication).await,

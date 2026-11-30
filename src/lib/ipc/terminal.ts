@@ -294,9 +294,23 @@ export function resolveWslPaths(distribution: string, paths: string[]): Promise<
   return invoke("local_terminal_wsl_paths", { distribution, paths });
 }
 
-/** Ends the Connection under remote Terminal `id` now; everything on it sees it drop. */
+/** Ends the Connection under remote Terminal `id` now; everything on it drops and waits for Reconnect. */
 export function disconnectTerminal(id: TerminalId): Promise<void> {
   return invoke("terminal_disconnect", { id });
+}
+
+/** What else drops with the Connection under remote Terminal `id`. */
+export interface DisconnectImpact {
+  /** Other Terminals on that Connection, in every Window. */
+  otherTerminals: number;
+  /** The Host's running Port forwards. */
+  forwards: number;
+  /** "Connect only" holds the Host connected. */
+  held: boolean;
+}
+
+export function disconnectImpact(id: TerminalId): Promise<DisconnectImpact> {
+  return invoke("terminal_disconnect_impact", { id });
 }
 
 const pendingWrites = new Map<TerminalId, Set<Promise<void>>>();

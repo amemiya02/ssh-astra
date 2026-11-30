@@ -372,6 +372,52 @@ async fn after_the_retries_fail_only_a_manual_reconnect_brings_it_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_connection_the_user_disconnects_waits_for_a_reconnect_request() {
+    let Some(sshd) = support::sshd(Service::Flaky) else {
+        return;
+    };
+    let _turn = SERVER.lock().await;
+    let fx = Fixture::new(sshd);
+    let (mut terminal, mut events) = fx.open().await;
+    events.shell_pid(&mut terminal).await;
+    // The Terminal's shared Connection.
+    let connection = fx
+        .manager
+        .connect(&fx.host, fx.prompts.clone())
+        .await
+        .unwrap();
+    connection.disconnect_now().await;
+    drop(connection);
+
+    let ConnectionState::Disconnected {
+        kind,
+        report_reconnect_failure,
+        ..
+    } = events.state(EVENT_WAIT).await
+    else {
+        panic!("expected Disconnected without a retry");
+    };
+    assert_eq!(kind, Some("userDisconnected"));
+    assert!(!report_reconnect_failure);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(fx.connects.load(Ordering::SeqCst), 1, "no automatic try");
+    terminal.reconnect_disconnected();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(fx.connects.load(Ordering::SeqCst), 1, "no try on focus");
+
+    terminal.reconnect().unwrap();
+    assert_eq!(
+        events.state(EVENT_WAIT).await,
+        ConnectionState::Reconnecting {
+            attempt: 1,
+            attempts: 1
+        }
+    );
+    assert_eq!(events.state(EVENT_WAIT).await, ConnectionState::Connected);
+    events.shell_pid(&mut terminal).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_focus_or_wake_event_retries_an_eligible_terminal_once() {
     let Some(sshd) = support::sshd(Service::Flaky) else {
         return;

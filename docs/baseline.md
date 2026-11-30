@@ -26,6 +26,17 @@ From the first release built by the `helpers` job, every installer carries the D
 
 So each executable grows by about 0.84 MiB (the universal macOS executable by about 1.69 MiB, both slices), and each installer by roughly 0.4 to 0.45 MiB (the `.dmg` about twice that).
 
+### PDF preview (pdf.js) in the front end
+
+The File panel's PDF preview (#263) loads `pdfjs-dist` lazily, so it adds nothing to the first paint, but the front end bundled into every executable grows by two files. Measured on 2026-11-30 from `pnpm build` (Vite production build) on the Apple M2:
+
+| File | Size | `gzip -9` |
+| --- | --- | --- |
+| `pdf.worker.min-*.mjs` (the pdf.js worker, an app file) | 1.27 MiB (1,327,591 B) | 385.1 KiB |
+| `pdf-document-*.js` (the lazily loaded chunk) | 523.3 KiB (535,825 B) | 157.6 KiB |
+
+So each executable grows by about 1.79 MiB, and each installer by roughly 0.53 MiB. Vite warns that the chunk is over its 500 kB limit; it is loaded only when a PDF is previewed.
+
 ## macOS performance benchmark
 
 From the repository root, run `pnpm performance` with the usual [build prerequisites](../README.md#build-from-source), Docker Compose v2, and an unlocked macOS desktop. Keep the SSH Astra window visible and let other WebKit apps and build jobs finish before sampling. The command installs the locked dependencies, builds the normal release and debug E2E executables, starts a dedicated Compose project on dynamic loopback ports, and prints machine metadata and samples as JSON lines. To keep a copy, redirect stdout to a new file outside the checkout. Build and progress messages go to stderr. The sequential 100 ms transfers can take tens of minutes.

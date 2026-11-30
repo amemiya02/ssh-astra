@@ -13,10 +13,10 @@ export type AgentReviewRequest = ReviewTarget & (
   | { kind: "fileWrite"; path: string; preview: WritePreview }
 );
 
-/** One side of a file write: its size and lowercase hex SHA-256 (`null`: too large to read). */
+/** One side of a file write: its size and lowercase hex SHA-256. */
 export interface FileSummary {
   size: number;
-  sha256: string | null;
+  sha256: string;
 }
 
 /**
@@ -38,14 +38,16 @@ export interface WritePreview {
       lineEndings: { left: LineEndings; right: LineEndings };
       finalNewline: { left: boolean; right: boolean };
     }
-    | { kind: "binary" }
-    | { kind: "tooLarge" };
+    /** Either side is not UTF-8 text. */
+    | { kind: "binary" };
+  /** The path the write goes to when the requested one is a link to it. */
+  writesTo?: string;
 }
 
 export type AgentReviewChoice = "copy" | "approve" | "reject" | "unavailable";
 export type AgentReviewOutcome =
   | "copied" | "written" | "rejected" | "unavailable" | "timedOut"
-  | "clipboardUnavailable" | "writeFailed" | "writeUnconfirmed";
+  | "clipboardUnavailable" | "writeFailed" | "writeUnconfirmed" | "fileChanged";
 
 export function answerAgentReview(id: number, choice: AgentReviewChoice): Promise<AgentReviewOutcome> {
   return invoke("terminal_agent_review_answer", { id, choice });

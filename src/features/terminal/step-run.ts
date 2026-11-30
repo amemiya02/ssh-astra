@@ -3,6 +3,7 @@
  * output or for the command typed to finish, or a question to the user. It knows no xterm; the
  * Terminal is a `StepTerminal`.
  */
+import { insertValue, type SnippetShell } from "@/features/snippets/snippet-escape";
 import type { SnippetKey, SnippetStep } from "@/lib/ipc/snippets";
 import type { CommandMark } from "./command-marks";
 import { terminalPasteInput } from "./terminal-input";
@@ -11,6 +12,8 @@ export interface StepTerminal {
   /** False for good once the Terminal closed, its shell went (a reconnect is a new one) or it takes no input. */
   live(): boolean;
   bracketedPaste(): boolean;
+  /** The shell it runs, which a text answer is quoted for; `unknown` when missing. */
+  shell?: SnippetShell;
   /** Types `data` as it is. A rejection ends the run. */
   write(data: string): Promise<void>;
   /** Hears its output from now on, as text with escape sequences; missing when it cannot. */
@@ -165,7 +168,10 @@ export function startStepRun({ steps, terminal, ask, onStep }: {
     if (outcome !== "go") return outcome;
     if (answer === null || answer === undefined) return "cancelled";
     if (step.answer === "none") return "go";
-    return await type(terminalPasteInput(answer, terminal.bracketedPaste(), true)) ? "go" : "closed";
+    // A text answer is quoted like a `${name}` value; a secret goes to a password prompt as it is.
+    const typed = step.answer === "text" ? insertValue(answer, terminal.shell ?? "unknown", "bare") : answer;
+    if (typed === null) return "cancelled";
+    return await type(terminalPasteInput(typed, terminal.bracketedPaste(), true)) ? "go" : "closed";
   };
 
   const runStep = async (step: SnippetStep, index: number): Promise<Outcome> => {
