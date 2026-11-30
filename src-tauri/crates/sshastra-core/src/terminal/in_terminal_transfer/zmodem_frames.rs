@@ -17,6 +17,7 @@ use tokio::time::Instant;
 pub(super) const ZDLE: u8 = 0x18;
 const ZPAD: u8 = b'*';
 const XON: u8 = 0x11;
+const BS: u8 = 0x08;
 /// What `sz` prints before its first header, for the screen to skip.
 const SZ_PREFIX: &[u8] = b"rz\r";
 /// The bytes after the first ZPAD up to the end of the hex digits.
@@ -70,6 +71,9 @@ pub(crate) struct ZmodemDetector {
     /// Until then headers are dropped, not acted on: what the program sent
     /// again before it read the end of the transfer just over.
     quiet_until: Option<Instant>,
+    /// In that time, the last byte dropped was part of the program's answer
+    /// to a cancel (CANs, then backspaces), which may go on in the next chunk.
+    in_cancel: bool,
 }
 
 /// How long after a transfer ends the program's resent headers are dropped.
@@ -89,6 +93,9 @@ impl ZmodemDetector {
         }
         if !replaying {
             self.skipping = false;
+            if self.quiet_until.is_some_and(|until| Instant::now() < until) {
+                buf = self.without_cancel_answer(buf);
+            }
         }
         let mut shown = Vec::new();
         let mut rest = buf;
@@ -188,6 +195,37 @@ impl ZmodemDetector {
     /// read the end are dropped.
     pub(crate) fn ended(&mut self) {
         self.quiet_until = Some(Instant::now() + QUIET_AFTER_END);
+    }
+
+    /// Drops what lrzsz prints when it is cancelled (ten CANs, then ten
+    /// backspaces) from output that comes just after a transfer ended, so a
+    /// late answer to the cancel never reaches the screen.
+    /// A single CAN is a header's ZDLE and stays; a run of them is the answer.
+    fn without_cancel_answer(&mut self, bytes: Vec<u8>) -> Vec<u8> {
+        let mut kept = Vec::with_capacity(bytes.len());
+        let mut at = 0;
+        while at < bytes.len() {
+            let byte = bytes[at];
+            if byte == ZDLE {
+                let run = bytes[at..].iter().take_while(|&&b| b == ZDLE).count();
+                if run >= 2 {
+                    self.in_cancel = true;
+                } else {
+                    self.in_cancel = false;
+                    kept.push(byte);
+                }
+                at += run;
+                continue;
+            }
+            if byte == BS && self.in_cancel {
+                at += 1;
+                continue;
+            }
+            self.in_cancel = false;
+            kept.push(byte);
+            at += 1;
+        }
+        kept
     }
 
     fn pass(&mut self, shown: &[u8]) {
@@ -625,6 +663,33 @@ mod tests {
         assert_eq!(
             detector.feed(chunk, false, true),
             RawDetected::Plain(b"$ ".to_vec())
+        );
+    }
+
+    #[test]
+    fn the_programs_answer_to_a_cancel_is_dropped_after_a_transfer_ended() {
+        let mut detector = ZmodemDetector::default();
+        detector.ended();
+        let chunk = [b"x".as_slice(), &[ZDLE; 10], &[BS; 4]].concat();
+        assert_eq!(
+            detector.feed(chunk, false, true),
+            RawDetected::Plain(b"x".to_vec())
+        );
+        // The rest of the backspaces come in the next chunk.
+        let next = [[BS; 6].as_slice(), b"shown-42\r\n\x08"].concat();
+        assert_eq!(
+            detector.feed(next, false, true),
+            RawDetected::Plain(b"shown-42\r\n\x08".to_vec())
+        );
+    }
+
+    #[test]
+    fn cancel_bytes_pass_when_no_transfer_just_ended() {
+        let mut detector = ZmodemDetector::default();
+        let chunk = [b"a".as_slice(), &[ZDLE; 10], &[BS]].concat();
+        assert_eq!(
+            detector.feed(chunk.clone(), false, true),
+            RawDetected::Plain(chunk)
         );
     }
 

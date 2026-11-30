@@ -104,9 +104,7 @@ impl Session {
         let fs = end.fs();
         let mut staged = None;
         let outcome = match (direction, plan) {
-            (_, Plan::Decline(text)) => {
-                self.declined(text.unwrap_or(TransferText::Cancelled)).await
-            }
+            (_, Plan::Decline(text)) => Ok(self.declined(text.unwrap_or(TransferText::Cancelled))),
             (Direction::Download, _) => self.download(fs.as_ref(), &mut staged).await,
             (Direction::Upload, plan) => {
                 let picked = match plan {
@@ -162,11 +160,11 @@ impl Session {
         let end = Arc::clone(&self.end);
         match self.while_waiting(end.accept_download()).await? {
             DownloadAnswer::Accept => {}
-            DownloadAnswer::Decline => return self.declined(TransferText::Cancelled).await,
-            DownloadAnswer::Refuse => return self.declined(TransferText::DownloadsDeclined).await,
+            DownloadAnswer::Decline => return Ok(self.declined(TransferText::Cancelled)),
+            DownloadAnswer::Refuse => return Ok(self.declined(TransferText::DownloadsDeclined)),
         }
         let Some(folder) = self.while_waiting(end.download_directory()).await? else {
-            return self.declined(TransferText::Cancelled).await;
+            return Ok(self.declined(TransferText::Cancelled));
         };
         let folder = check_folder(fs, folder).await?;
         let mut receiver = zmodem2::Receiver::with_flow_control(0, true).map_err(protocol)?;
@@ -264,7 +262,7 @@ impl Session {
     /// Sends the picked files to `rz`.
     async fn upload(&mut self, fs: &dyn LocalFs, picked: Vec<PathBuf>) -> Outcome<Done> {
         if picked.is_empty() {
-            return self.declined(TransferText::Cancelled).await;
+            return Ok(self.declined(TransferText::Cancelled));
         }
         let sources = sources(fs, &picked, false).await?;
         if let Some(big) = sources.iter().find(|source| source.size >= MAX_SIZE) {
@@ -386,19 +384,13 @@ impl Session {
         })
     }
 
-    /// A transfer turned down before it began: the program is cancelled, and
-    /// its answer to the cancel (lrzsz sends CANs and backspaces of its own)
-    /// is dropped with the rest of the protocol before the screen gets the
-    /// output back.
-    async fn declined(&mut self, text: TransferText) -> Outcome<Done> {
-        // What is pending is the start header, protocol only.
-        self.pending.clear();
-        let rest = self.stop(true).await?;
-        Ok(Done {
+    /// A transfer turned down before it began: the program is cancelled.
+    fn declined(&self, text: TransferText) -> Done {
+        Done {
             message: Some(self.end.text(&text)),
-            input: None,
-            rest,
-        })
+            input: Some(ABORT.to_vec()),
+            rest: Vec::new(),
+        }
     }
 
     /// Drops `taken` bytes of the pending output, which the protocol took.
