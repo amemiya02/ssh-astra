@@ -254,7 +254,17 @@ impl Sshd {
     /// tester) and `docs/readme.txt`. For checks that a change is refused,
     /// so none of them is ever tried on the shared `/srv/files`.
     pub fn locked_folder(&self, parent: &str) -> String {
-        let path = format!("{parent}/locked-{}", uuid::Uuid::new_v4());
+        // No uuid: the app crate's tests include this module too.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = format!(
+            "{parent}/locked-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
         self.run_as_root(&format!(
             "mkdir -p '{path}/docs' && echo hi > '{path}/hello.txt' && chmod 640 '{path}/hello.txt' \
              && echo doc > '{path}/docs/readme.txt' && chmod 755 '{path}' '{path}/docs'"
