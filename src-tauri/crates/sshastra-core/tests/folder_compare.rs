@@ -329,8 +329,10 @@ fn entry(name: &str, node: &Node) -> FileEntry {
     }
 }
 
+/// The fake's key for a local path: on Windows the walk joins with `\`, while
+/// the trees here are written with `/`.
 fn text(path: &Path) -> String {
-    path.to_str().unwrap().to_owned()
+    path.to_str().unwrap().replace('\\', "/")
 }
 
 fn unused<T>() -> BoxFuture<'static, FsResult<T>> {
