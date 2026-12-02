@@ -2415,7 +2415,8 @@
     "fixes": {
       "allowLegacyAlgorithms": "Allow legacy algorithms for this Host and retry",
       "allowLegacyAlgorithmsHint": "Older SSH algorithms offer weaker protection. This changes only this Host; turn it off again in the Host editor.",
-      "chooseKey": "Choose a key for this Host"
+      "chooseKey": "Choose a key for this Host",
+      "macLocalNetwork": "On macOS this usually means SSH Astra isn’t allowed on the local network: turn it on in System Settings → Privacy & Security → Local Network, then reopen SSH Astra."
     }
   },
   "settings": {

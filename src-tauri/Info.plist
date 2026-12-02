@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- macOS asks before an app reaches the local network (e.g. an SSH server at 10.x / 192.168.x). -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>SSH Astra connects to SSH servers and port forwards on your local network.</string>
+</dict>
+</plist>

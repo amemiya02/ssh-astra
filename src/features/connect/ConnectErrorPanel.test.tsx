@@ -139,3 +139,14 @@ it("words port knocking failures as their own, never as a sign-in failure, and h
   const failed = shown({ kind: "portKnockFailed", message: "port knocking failed: port 7001: network is unreachable" });
   expect(failed).toContain("Port knocking failed: a knock could not be sent.");
 });
+
+it("points to the Local Network permission when macOS refuses the route at once", () => {
+  const error: CommandError = { kind: "unreachable", message: "cannot reach the host: No route to host (os error 65)" };
+  const agent = vi.spyOn(navigator, "userAgent", "get");
+  agent.mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+  expect(shown(error)).toContain("Privacy &amp; Security → Local Network");
+  expect(shown({ ...error, message: "cannot reach the host: Connection refused (os error 61)" })).not.toContain("Local Network");
+  agent.mockReturnValue("Mozilla/5.0 (X11; Linux x86_64)");
+  expect(shown(error)).not.toContain("Local Network");
+  agent.mockRestore();
+});

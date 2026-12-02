@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { LinkedText } from "@/components/LinkedText";
 import { Button } from "@/components/ui/button";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
+import { currentPlatform } from "@/features/workspace/shortcuts";
 import type { CommandError } from "@/lib/ipc/connect";
 
 const alertClass =
@@ -101,6 +102,8 @@ export function ConnectErrorPanel({ error, addresses = [], fixes = {} }: { error
   const hostId = typeof error.details?.hostId === "string" ? error.details.hostId : undefined;
   const allowLegacy = kind === "noCommonAlgorithm" && error.details?.legacyFix === true ? fixes.allowLegacyAlgorithms : undefined;
   const chooseKey = kind === "tooManyAgentKeys" ? fixes.chooseKey : undefined;
+  // EHOSTUNREACH (65) at once on macOS is usually the Local Network permission, not the route.
+  const macLocalNetwork = kind === "unreachable" && currentPlatform() === "mac" && /\(os error 65\)/.test(error.message);
   return (
     <div role="alert" className={alertClass}>
       <p className="text-destructive flex items-center gap-2 font-semibold">
@@ -110,6 +113,7 @@ export function ConnectErrorPanel({ error, addresses = [], fixes = {} }: { error
       {hop}
       {/* A ProxyCommand's output may hold a sign-in address. */}
       <p className="text-muted-foreground mt-1 break-all whitespace-pre-wrap"><LinkedText text={error.message} shown={shown} /></p>
+      {macLocalNetwork && <p className="text-muted-foreground mt-3 text-xs">{t("connect.fixes.macLocalNetwork")}</p>}
       {hostId !== undefined && allowLegacy && (
         <div className="mt-3 grid gap-1.5">
           <Button size="sm" variant="outline" className="justify-self-start" onClick={() => allowLegacy(hostId)}>

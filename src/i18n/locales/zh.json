@@ -2415,7 +2415,8 @@
     "fixes": {
       "allowLegacyAlgorithms": "为此主机允许旧算法并重试",
       "allowLegacyAlgorithmsHint": "较旧的 SSH 算法提供的保护较弱。此操作只改动这台主机，可在主机编辑器中重新关闭。",
-      "chooseKey": "为此主机选择密钥"
+      "chooseKey": "为此主机选择密钥",
+      "macLocalNetwork": "在 macOS 上，这通常是因为 SSH Astra 没有本地网络权限：请在“系统设置 → 隐私与安全性 → 本地网络”中打开 SSH Astra，然后重新打开 SSH Astra。"
     }
   },
   "settings": {
