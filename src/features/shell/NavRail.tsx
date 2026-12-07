@@ -139,9 +139,9 @@ function RailButton({
 function AppMark() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden className="text-foreground size-7 shrink-0" fill="none">
-      <line x1="8.6" y1="7.8" x2="8.6" y2="14.2" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" opacity="0.72" />
-      <path d="M4.5 5.5 15.5 11l-11 5.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M13.5 17.5h7" stroke="currentColor" className="text-primary" strokeWidth="2.2" strokeLinecap="round" />
+      <line x1="7.2" y1="8.3" x2="7.2" y2="15.7" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" opacity="0.72" />
+      <path d="M4 6.2 12.2 12 4 17.8" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M13.5 17.8h6.7" stroke="currentColor" className="text-primary" strokeWidth="2.3" strokeLinecap="round" />
     </svg>
   );
 }
