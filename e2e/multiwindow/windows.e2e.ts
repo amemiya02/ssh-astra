@@ -18,6 +18,15 @@ async function shortcut(code: string, altKey = false): Promise<void> {
   }, code, altKey);
 }
 
+async function closeSelectedWindow(label: string, remaining: number): Promise<void> {
+  await browser.closeWindow();
+  // WebdriverIO follows closeWindow() with an unawaited switchToWindow(handles[0]);
+  // wait for that switch to land so it cannot overwrite the next selectWindow().
+  await browser.waitUntil(async () =>
+    (await browser.getWindowHandles()).length === remaining
+    && (await browser.getWindowHandle()) !== label);
+}
+
 async function selectWindow(label: string): Promise<void> {
   await browser.switchToWindow(label);
   await $('button[aria-label="Home"]').waitForExist();
@@ -281,8 +290,7 @@ describe("SSH Astra Windows", function () {
     expect(await browser.getWindowHandles()).toHaveLength(3);
     await selectWindow(destination);
     await browser.waitUntil(async () => !(await tabIds()).includes(movedTab));
-    await browser.closeWindow();
-    await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2);
+    await closeSelectedWindow(destination, 2);
 
     await selectWindow(second);
     const desktop = { x: 350, y: 700 };
@@ -298,8 +306,7 @@ describe("SSH Astra Windows", function () {
     await selectWindow(second);
     await browser.waitUntil(async () => !(await tabIds()).includes(movedTab));
     await selectWindow(torn);
-    await browser.closeWindow();
-    await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2);
+    await closeSelectedWindow(torn, 2);
     await selectWindow(second);
     await homeCard().click();
     await activeTab().$('[data-status="connected"]').waitForExist();

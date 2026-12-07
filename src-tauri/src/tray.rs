@@ -318,7 +318,12 @@ mod tests {
         }
 
         // The glyph itself must contain opaque pixels.
-        let opaque_pixels = rgba.chunks_exact(4).filter(|px| px[3] > 200).count();
+        let opaque_pixels = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] > 200)
+            .count();
         assert!(
             opaque_pixels > 50,
             "expected visible glyph pixels, got {opaque_pixels}"
