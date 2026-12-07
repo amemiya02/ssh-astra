@@ -5597,7 +5597,7 @@ dependencies = [
 
 [[package]]
 name = "sshastra"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -5645,7 +5645,7 @@ dependencies = [
 
 [[package]]
 name = "sshastra-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -5690,7 +5690,7 @@ dependencies = [
 
 [[package]]
 name = "sshastra-terminal-helper"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "libc",
  "tempfile",
