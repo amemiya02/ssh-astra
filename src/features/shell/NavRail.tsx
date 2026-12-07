@@ -135,15 +135,13 @@ function RailButton({
   );
 }
 
-/** The app mark: three stars forming `>` and an underscore, the icon's constellation. */
+/** The app mark: a sideways `A` doubling as `>` with an underscore cursor. */
 function AppMark() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden className="text-primary size-7 shrink-0" fill="none">
-      <path d="M6 6.5 12 11l-6 4.5" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" opacity="0.45" />
-      <path d="M13 17.5h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-      <circle cx="6" cy="6.5" r="1.8" fill="currentColor" />
-      <circle cx="12" cy="11" r="1.4" fill="currentColor" />
-      <circle cx="6" cy="15.5" r="1.8" fill="currentColor" />
+    <svg viewBox="0 0 24 24" aria-hidden className="text-foreground size-7 shrink-0" fill="none">
+      <line x1="8.6" y1="7.8" x2="8.6" y2="14.2" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" opacity="0.72" />
+      <path d="M4.5 5.5 15.5 11l-11 5.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M13.5 17.5h7" stroke="currentColor" className="text-primary" strokeWidth="2.2" strokeLinecap="round" />
     </svg>
   );
 }

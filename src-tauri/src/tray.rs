@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sshastra_core::forward::ForwardStatus;
 use sshastra_core::hosts::HostId;
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, WebviewWindow};
@@ -55,10 +56,49 @@ pub(crate) fn setup(app: &AppHandle) {
     }
 }
 
+#[cfg(target_os = "macos")]
+const MACOS_TRAY_TEMPLATE_PNG: &[u8] = include_bytes!("../icons/tray-template.png");
+
+#[cfg(target_os = "macos")]
+fn macos_tray_icon() -> std::io::Result<Image<'static>> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(MACOS_TRAY_TEMPLATE_PNG));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|error| std::io::Error::other(format!("Invalid macOS tray icon: {error}")))?;
+    let mut buf =
+        vec![
+            0;
+            reader
+                .output_buffer_size()
+                .ok_or_else(|| std::io::Error::other("macOS tray icon buffer size overflow"))?
+        ];
+    let info = reader.next_frame(&mut buf).map_err(|error| {
+        std::io::Error::other(format!("Could not decode macOS tray icon: {error}"))
+    })?;
+    buf.truncate(info.buffer_size());
+    Ok(Image::new_owned(buf, info.width, info.height))
+}
+
+fn tray_icon(app: &AppHandle) -> tauri::Result<(Image<'static>, bool)> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        Ok((macos_tray_icon()?, true))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let icon = app
+            .default_window_icon()
+            .ok_or_else(|| std::io::Error::other("The app icon is missing"))?
+            .clone()
+            .to_owned();
+        Ok((icon, false))
+    }
+}
+
 fn build(app: &AppHandle) -> tauri::Result<()> {
-    let icon = app
-        .default_window_icon()
-        .ok_or_else(|| std::io::Error::other("The app icon is missing"))?;
+    let (icon, is_template) = tray_icon(app)?;
     let show = MenuItem::with_id(app, SHOW, "Show Window", true, None::<&str>)?;
     let recent = Submenu::new(app, "Recent Hosts", false)?;
     let forwards = MenuItem::new(app, "Running Port forwards: 0", false, None::<&str>)?;
@@ -66,7 +106,8 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&show, &recent, &forwards, &separator, &quit])?;
     TrayIconBuilder::with_id("sshastra")
-        .icon(icon.clone())
+        .icon(icon)
+        .icon_as_template(is_template)
         .tooltip("SSH Astra")
         .menu(&menu)
         .on_menu_event(on_menu_event)
@@ -250,4 +291,37 @@ pub(crate) fn hide(window: &WebviewWindow) -> tauri::Result<()> {
 #[cfg(target_os = "linux")]
 pub(crate) fn watch_hidden(window: &WebviewWindow) {
     linux::reveal_if_panel_disappears(window.clone());
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::macos_tray_icon;
+
+    #[test]
+    fn macos_tray_icon_is_transparent_template_rgba() {
+        let icon = macos_tray_icon().expect("macOS tray template icon decodes");
+        let (width, height) = (icon.width() as usize, icon.height() as usize);
+        let rgba = icon.rgba();
+        assert_eq!(width, 36);
+        assert_eq!(height, 36);
+        assert_eq!(rgba.len(), width * height * 4);
+
+        // Corners must be fully transparent so macOS renders a native menu bar template glyph.
+        for (x, y) in [
+            (0, 0),
+            (width - 1, 0),
+            (0, height - 1),
+            (width - 1, height - 1),
+        ] {
+            let alpha = rgba[(y * width + x) * 4 + 3];
+            assert_eq!(alpha, 0, "corner ({x}, {y}) should be transparent");
+        }
+
+        // The glyph itself must contain opaque pixels.
+        let opaque_pixels = rgba.chunks_exact(4).filter(|px| px[3] > 200).count();
+        assert!(
+            opaque_pixels > 50,
+            "expected visible glyph pixels, got {opaque_pixels}"
+        );
+    }
 }
