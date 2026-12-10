@@ -1,6 +1,5 @@
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import {
   isLongCommandThreshold,
   isTransfersThreshold,
@@ -10,7 +9,7 @@ import {
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
 import { useSetting } from "@/lib/storage";
 import { CommitField } from "./CommitField";
-import { SettingRow } from "./SettingRow";
+import { SettingRow, ToggleSettingRow } from "./SettingRow";
 import { settingRows } from "./setting-rows";
 
 const rows = {
@@ -29,22 +28,14 @@ export function NotificationsSection() {
   const transfersThresholdRow = settingRows.transfersThreshold;
   return notificationCategories.map((category) => (
     <Fragment key={category}>
-      <SettingRow
+      <ToggleSettingRow
         setting={rows[category]}
         description={category === "longCommand" && !prefs.shellIntegration
           ? t("settings.notifications.longCommand.shellIntegrationOff")
           : undefined}
-      >
-        <SegmentedControl
-          label={t(rows[category].title)}
-          value={settings[category] ? "on" : "off"}
-          options={[
-            { value: "on", label: t("settings.on") },
-            { value: "off", label: t("settings.off") },
-          ]}
-          onChange={(value) => setSettings({ ...settings, [category]: value === "on" })}
-        />
-      </SettingRow>
+        value={settings[category]}
+        onChange={(enabled) => setSettings({ ...settings, [category]: enabled })}
+      />
       {category === "transfers" && (
         <SettingRow setting={transfersThresholdRow}>
           <CommitField

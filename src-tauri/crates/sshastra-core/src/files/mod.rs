@@ -856,10 +856,35 @@ async fn cancellable_scan<T>(
     }
 }
 
+/// Strips trailing `/` characters while preserving a root path of all slashes.
+pub(crate) fn trim_trailing_slashes(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        path
+    } else {
+        trimmed
+    }
+}
+
+/// Joins a `/`-separated relative path onto a local root directory.
+pub(crate) fn local_subpath(root: &std::path::Path, rel: &str) -> std::path::PathBuf {
+    rel.split('/')
+        .filter(|part| !part.is_empty())
+        .fold(root.to_path_buf(), |path, part| path.join(part))
+}
+
+/// Joins a `/`-separated relative path onto a remote root directory.
+pub(crate) fn remote_subpath(root: &str, rel: &str) -> String {
+    if rel.is_empty() {
+        root.to_owned()
+    } else {
+        join(root, rel)
+    }
+}
+
 async fn sum_folder(fs: &(impl RemoteFs + ?Sized), path: &str) -> FsResult<u64> {
     // A trailing slash makes POSIX lstat resolve a directory symlink.
-    let trimmed = path.trim_end_matches('/');
-    let path = if trimmed.is_empty() { path } else { trimmed };
+    let path = trim_trailing_slashes(path);
     if fs.lstat(path).await?.kind != FileKind::Dir {
         return Err(FsError::NotADirectory(path.to_owned()));
     }
@@ -907,8 +932,7 @@ pub async fn change_permissions(
     change: PermissionChange,
 ) -> FsResult<()> {
     // A trailing slash makes POSIX lstat resolve a directory symlink.
-    let trimmed = path.trim_end_matches('/');
-    let path = if trimmed.is_empty() { path } else { trimmed };
+    let path = trim_trailing_slashes(path);
     let root = fs.lstat(path).await?;
     if root.kind == FileKind::Symlink {
         return Ok(());

@@ -27,11 +27,31 @@ pub const DEFAULT_UPLOAD_EXCLUDE: &[&str] = &[
     ".venv",
 ];
 
-/// A compiled list of exclude patterns.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// A compiled list of exclude patterns backed by linear-time `RegexSet` DFAs.
+#[derive(Debug, Clone)]
 pub struct ExcludeRules {
     patterns: Vec<Pattern>,
+    any_set: regex::RegexSet,
+    dir_set: regex::RegexSet,
 }
+
+impl Default for ExcludeRules {
+    fn default() -> Self {
+        Self {
+            patterns: Vec::new(),
+            any_set: regex::RegexSet::empty(),
+            dir_set: regex::RegexSet::empty(),
+        }
+    }
+}
+
+impl PartialEq for ExcludeRules {
+    fn eq(&self, other: &Self) -> bool {
+        self.patterns == other.patterns
+    }
+}
+
+impl Eq for ExcludeRules {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Pattern {
@@ -43,29 +63,36 @@ struct Pattern {
 
 impl ExcludeRules {
     pub fn new<S: AsRef<str>>(patterns: &[S]) -> Self {
-        let patterns = patterns
+        let patterns: Vec<Pattern> = patterns
             .iter()
             .filter_map(|pattern| Pattern::parse(pattern.as_ref()))
             .collect();
-        Self { patterns }
+        let mut any_re = Vec::new();
+        let mut dir_re = Vec::new();
+        for pattern in &patterns {
+            let re = pattern.to_regex();
+            if pattern.dir_only {
+                dir_re.push(re);
+            } else {
+                any_re.push(re);
+            }
+        }
+        let any_set = regex::RegexSet::new(&any_re).unwrap_or_else(|_| regex::RegexSet::empty());
+        let dir_set = regex::RegexSet::new(&dir_re).unwrap_or_else(|_| regex::RegexSet::empty());
+        Self {
+            patterns,
+            any_set,
+            dir_set,
+        }
     }
 
     /// Whether the entry at `rel` (relative to the uploaded folder, `/`
     /// separated) is excluded; `dir` says whether it is a folder.
     pub fn excludes(&self, rel: &str, dir: bool) -> bool {
-        if rel.is_empty() {
+        if rel.is_empty() || self.patterns.is_empty() {
             return false;
         }
-        let path: Vec<&str> = rel.split('/').collect();
-        let name = path[path.len() - 1];
-        self.patterns.iter().any(|pattern| {
-            (dir || !pattern.dir_only)
-                && if pattern.anchored {
-                    segments_match(&pattern.segments, &path)
-                } else {
-                    segment_match(&pattern.segments[0], name)
-                }
-        })
+        self.any_set.is_match(rel) || (dir && self.dir_set.is_match(rel))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -101,54 +128,57 @@ impl Pattern {
             segments,
         })
     }
-}
 
-/// Whether the pattern's segments match all of `path`'s.
-fn segments_match(pattern: &[String], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((first, rest)) if first == "**" => {
-            (0..=path.len()).any(|skip| segments_match(rest, &path[skip..]))
-        }
-        Some((first, rest)) => match path.split_first() {
-            Some((name, path)) => segment_match(first, name) && segments_match(rest, path),
-            None => false,
-        },
-    }
-}
-
-/// Whether one name matches one pattern segment (`*`, `?`, literals).
-fn segment_match(pattern: &str, name: &str) -> bool {
-    let pattern: Vec<char> = pattern.chars().collect();
-    let name: Vec<char> = name.chars().collect();
-    // Classic wildcard matching with backtracking to the last `*`.
-    let (mut p, mut n) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while n < name.len() {
-        match pattern.get(p) {
-            Some('*') => {
-                star = Some((p, n));
-                p += 1;
-            }
-            Some('?') => {
-                p += 1;
-                n += 1;
-            }
-            Some(&c) if c == name[n] => {
-                p += 1;
-                n += 1;
-            }
-            _ => match star {
-                Some((sp, sn)) => {
-                    p = sp + 1;
-                    n = sn + 1;
-                    star = Some((sp, sn + 1));
+    fn to_regex(&self) -> String {
+        fn push_segment(seg: &str, out: &mut String) {
+            for ch in seg.chars() {
+                match ch {
+                    '*' => out.push_str("[^/]*"),
+                    '?' => out.push_str("[^/]"),
+                    c => {
+                        let mut buf = [0u8; 4];
+                        out.push_str(&regex::escape(c.encode_utf8(&mut buf)));
+                    }
                 }
-                None => return false,
-            },
+            }
         }
+        let mut out = String::new();
+        if !self.anchored {
+            out.push_str("(?:^|/)");
+            push_segment(&self.segments[0], &mut out);
+            out.push('$');
+            return out;
+        }
+        out.push('^');
+        // Collapse adjacent `**` segments so the generated regex stays minimal.
+        let mut collapsed: Vec<&str> = Vec::with_capacity(self.segments.len());
+        for seg in &self.segments {
+            if seg == "**" && collapsed.last() == Some(&"**") {
+                continue;
+            }
+            collapsed.push(seg.as_str());
+        }
+        for (i, &seg) in collapsed.iter().enumerate() {
+            if seg == "**" {
+                if collapsed.len() == 1 {
+                    out.push_str(".*");
+                } else if i == 0 {
+                    out.push_str("(?:.*/)?");
+                } else if i + 1 == collapsed.len() {
+                    out.push_str("(?:/.*)?");
+                } else {
+                    out.push_str("(?:/.*)?/");
+                }
+            } else {
+                if i > 0 && collapsed[i - 1] != "**" {
+                    out.push('/');
+                }
+                push_segment(seg, &mut out);
+            }
+        }
+        out.push('$');
+        out
     }
-    pattern[p..].iter().all(|&c| c == '*')
 }
 
 #[cfg(test)]

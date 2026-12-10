@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use serde_json::{Map, Value};
 
 use super::{
-    decode_text, portable_key_path, ssh_address, valid_label, ConfigHost, ImportIssue,
-    ImportProblem, ParsedConfig,
+    decode_text, json_port, json_text as text, portable_key_path, ssh_address, valid_label,
+    ConfigHost, ImportIssue, ImportProblem, ParsedConfig,
 };
 
 /// Reads the SSH sessions of a WindTerm session file (`user.sessions`: a JSON
@@ -17,26 +17,20 @@ pub fn parse_windterm(bytes: &[u8], local_user: &str) -> ParsedConfig {
     let Some(sessions) = session_list(bytes) else {
         parsed
             .issues
-            .push(issue("", true, ImportProblem::WindtermFile));
+            .push(ImportIssue::entry("", true, ImportProblem::WindtermFile));
         return parsed;
     };
     for session in sessions {
         let Value::Object(settings) = session else {
             parsed
                 .issues
-                .push(issue("", true, ImportProblem::WindtermSession));
+                .push(ImportIssue::entry("", true, ImportProblem::WindtermSession));
             continue;
         };
         let entry = entry_name(&settings);
         match parse_session(&settings, local_user) {
-            Ok((host, problems)) => {
-                let issues: Vec<_> = problems
-                    .into_iter()
-                    .map(|problem| issue(&host.name, false, problem))
-                    .collect();
-                parsed.push_host(host, issues);
-            }
-            Err(problem) => parsed.issues.push(issue(&entry, true, problem)),
+            Ok((host, problems)) => parsed.push_host_problems(host, problems),
+            Err(problem) => parsed.issues.push(ImportIssue::entry(entry, true, problem)),
         }
     }
     parsed
@@ -55,23 +49,6 @@ pub(super) fn looks_like_sessions(text: &str) -> bool {
 
 fn session_list(bytes: &[u8]) -> Option<Vec<Value>> {
     serde_json::from_str(&decode_text(bytes)?).ok()
-}
-
-fn issue(entry: &str, dropped: bool, problem: ImportProblem) -> ImportIssue {
-    ImportIssue {
-        entry: entry.to_owned(),
-        line: None,
-        dropped,
-        problem,
-    }
-}
-
-fn text<'a>(settings: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    settings
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
 }
 
 /// The session's label, else its target, as the session tree shows it.
@@ -104,7 +81,11 @@ fn parse_session(
     if user.is_some_and(|user| !valid_label(user) || user.contains([':', '/'])) {
         return Err(ImportProblem::WindtermSession);
     }
-    let port = port(settings.get("session.port"))?;
+    let port = json_port(
+        settings.get("session.port"),
+        false,
+        ImportProblem::WindtermInvalidPort,
+    )?;
     let group_path = group_path(text(settings, "session.group"))?;
 
     let mut problems = Vec::new();
@@ -138,12 +119,7 @@ fn parse_session(
     }
 
     let host = ConfigHost {
-        name,
-        address: address.to_owned(),
-        port,
-        user: user.unwrap_or(local_user).to_owned(),
         identity_file,
-        identities_only: false,
         forward_agent: settings
             .get("ssh.agentForwarding")
             .and_then(Value::as_bool)
@@ -152,24 +128,10 @@ fn parse_session(
             .get("session.keepAlive")
             .and_then(Value::as_u64)
             .and_then(|seconds| u32::try_from(seconds).ok()),
-        jump_host: None,
-        proxy_command: None,
-        forwards: Vec::new(),
         group_path,
+        ..ConfigHost::basic(name, address, port, user.unwrap_or(local_user))
     };
     Ok((host, problems))
-}
-
-fn port(value: Option<&Value>) -> Result<u16, ImportProblem> {
-    let port = match value {
-        None | Some(Value::Null) => return Ok(22),
-        Some(Value::Number(number)) => number.as_u64(),
-        Some(Value::String(text)) => text.trim().parse().ok(),
-        Some(_) => None,
-    };
-    port.and_then(|port| u16::try_from(port).ok())
-        .filter(|&port| port != 0)
-        .ok_or(ImportProblem::WindtermInvalidPort)
 }
 
 fn group_path(value: Option<&str>) -> Result<Vec<String>, ImportProblem> {

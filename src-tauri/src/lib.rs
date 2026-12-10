@@ -355,7 +355,6 @@ pub fn run() {
             commands::sync::sync_unlock,
             commands::sync::sync_set_password,
             commands::sync::sync_resolve,
-            commands::hosts::hosts_list,
             commands::hosts::host_save,
             commands::hosts::host_delete,
             commands::hosts::host_bookmark_add,

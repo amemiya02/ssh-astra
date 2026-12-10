@@ -1,14 +1,14 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { visibleRows } from "@/features/files/fileList";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { readCommandError } from "@/lib/ipc/connect";
 import type { HostImportSource, ImportCandidate, ImportChoices, ImportFormat, ImportIssue, ImportPreview, NameClash } from "@/lib/ipc/hosts";
+import { useVirtualRows } from "@/lib/use-virtual-rows";
 import { checkable, defaultSelection, importOutcome, neededJumpHosts } from "./import-preview";
 import { formatsWithLayout, layoutOf } from "./import-sources";
 
@@ -231,21 +231,7 @@ function CandidateList({ hosts, selected, needed, onToggle, issueText }: {
 }) {
   const { t } = useTranslation();
   const privacy = usePrivacy();
-  const scroller = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewport, setViewport] = useState(0);
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    const measure = () => setViewport(element.clientHeight);
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    measure();
-    return () => observer.disconnect();
-  }, []);
-  const { start, end } = visibleRows({
-    scrollTop, viewport: viewport || fallbackViewport, rowHeight, count: hosts.length, overscan,
-  });
+  const { scroller, start, end, onScroll } = useVirtualRows({ count: hosts.length, rowHeight, overscan, fallbackViewport });
 
   const notes = (host: ImportCandidate): string[] => {
     const list: string[] = [];
@@ -269,7 +255,7 @@ function CandidateList({ hosts, selected, needed, onToggle, issueText }: {
       role="group"
       aria-label={t("hosts.import.preview.list")}
       className="max-h-72 min-h-0 overflow-y-auto rounded-md border"
-      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+      onScroll={onScroll}
     >
       <ul className="relative" style={{ height: hosts.length * rowHeight }}>
         {hosts.slice(start, end).map((host, offset) => {

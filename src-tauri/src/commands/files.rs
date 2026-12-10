@@ -1,6 +1,7 @@
 //! File panel commands: an SFTP session per File panel, over the Host's
 //! existing Connection or a connection opened by the SFTP workspace.
 
+use sshastra_core::util::MutexExt;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -104,16 +105,8 @@ pub fn files_local_open(
     window: WebviewWindow,
     registry: State<'_, FsRegistry>,
 ) -> CommandResult<FsId> {
-    let home = window
-        .path()
-        .home_dir()
-        .map_err(|e| FsError::Io(e.to_string()))?;
-    track_files(
-        &window,
-        &registry,
-        registry.insert(Arc::new(DiskBrowser::new(home))),
-        None,
-    )
+    let disk = local_disk(&window)?;
+    track_files(&window, &registry, registry.insert(Arc::new(disk)), None)
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -168,11 +161,7 @@ pub async fn files_drag_out(
 
 #[tauri::command]
 pub async fn files_local_delete(app: AppHandle, paths: Vec<String>) -> CommandResult<()> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|e| FsError::Io(e.to_string()))?;
-    let disk = DiskBrowser::new(home);
+    let disk = local_disk(&app)?;
     for path in paths {
         disk.remove(&path).await?;
     }
@@ -192,11 +181,8 @@ pub async fn files_local_probe_paths(
     app: AppHandle,
     paths: Vec<String>,
 ) -> CommandResult<Vec<Option<ProbedPath>>> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|e| FsError::Io(e.to_string()))?;
-    Ok(files::probe_paths(Arc::new(DiskBrowser::new(home)), paths).await)
+    let disk = local_disk(&app)?;
+    Ok(files::probe_paths(Arc::new(disk), paths).await)
 }
 
 /// Shows a local file or folder in the system file manager.
@@ -242,6 +228,18 @@ pub async fn files_remote_home(
     Ok(connections.live_files(&host_id).await?.home().await?)
 }
 
+fn open_fs(registry: &FsRegistry, id: FsId) -> CommandResult<Arc<dyn RemoteFs>> {
+    registry.get(id).ok_or_else(CommandError::not_open)
+}
+
+fn local_disk<R: tauri::Runtime>(manager: &impl Manager<R>) -> CommandResult<DiskBrowser> {
+    let home = manager
+        .path()
+        .home_dir()
+        .map_err(|e| FsError::Io(e.to_string()))?;
+    Ok(DiskBrowser::new(home))
+}
+
 /// Lists a directory: `""`/`~` is home, `~/x` under it; the server resolves
 /// the rest. The listing carries the resolved path.
 #[tauri::command]
@@ -250,8 +248,7 @@ pub async fn files_list(
     id: FsId,
     path: String,
 ) -> CommandResult<Listing> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(files::browse(fs.as_ref(), &path).await?)
+    Ok(files::browse(open_fs(&registry, id)?.as_ref(), &path).await?)
 }
 
 /// The optional operations the open file system supports, so the File panel
@@ -261,8 +258,7 @@ pub fn files_capabilities(
     registry: State<'_, FsRegistry>,
     id: FsId,
 ) -> CommandResult<FsCapabilities> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(fs.capabilities())
+    Ok(open_fs(&registry, id)?.capabilities())
 }
 
 /// The value of the environment variable `name` where the file system `id`
@@ -274,8 +270,7 @@ pub async fn files_environment_variable(
     id: FsId,
     name: String,
 ) -> CommandResult<Option<String>> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(fs.environment_variable(&name).await?)
+    Ok(open_fs(&registry, id)?.environment_variable(&name).await?)
 }
 
 /// Creates the directory `path`. Rejects with `alreadyExists` if the name
@@ -286,8 +281,7 @@ pub async fn files_create_dir(
     id: FsId,
     path: String,
 ) -> CommandResult<()> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(fs.create_dir(&path).await?)
+    Ok(open_fs(&registry, id)?.create_dir(&path).await?)
 }
 
 /// Creates an empty file at `path`, rejecting with `alreadyExists` if taken.
@@ -297,8 +291,7 @@ pub async fn files_create_empty(
     id: FsId,
     path: String,
 ) -> CommandResult<()> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(fs.create_empty_file(&path).await?)
+    Ok(open_fs(&registry, id)?.create_empty_file(&path).await?)
 }
 
 /// Renames `from` to `to`, never replacing an existing `to`
@@ -310,8 +303,7 @@ pub async fn files_rename(
     from: String,
     to: String,
 ) -> CommandResult<()> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(fs.rename(&from, &to).await?)
+    Ok(open_fs(&registry, id)?.rename(&from, &to).await?)
 }
 
 /// Copies `from` to `to` on the same Host, never replacing an existing `to`
@@ -324,8 +316,7 @@ pub async fn files_copy(
     from: String,
     to: String,
 ) -> CommandResult<files::CopyRoute> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(files::copy_entry(fs.as_ref(), &from, &to).await?)
+    Ok(files::copy_entry(open_fs(&registry, id)?.as_ref(), &from, &to).await?)
 }
 
 /// Creates the symlink `link` pointing to `target` (stored as given), never
@@ -337,8 +328,9 @@ pub async fn files_create_symlink(
     target: String,
     link: String,
 ) -> CommandResult<()> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(fs.create_symlink(&target, &link).await?)
+    Ok(open_fs(&registry, id)?
+        .create_symlink(&target, &link)
+        .await?)
 }
 
 /// Which archive tools the Host behind an open file system has (probed once
@@ -348,8 +340,7 @@ pub async fn files_archive_tools(
     registry: State<'_, FsRegistry>,
     id: FsId,
 ) -> CommandResult<sshastra_core::files::ArchiveTools> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(fs.archive_tools().await?)
+    Ok(open_fs(&registry, id)?.archive_tools().await?)
 }
 
 /// Archives direct children of a remote directory into a new tar.gz or zip file.
@@ -361,8 +352,9 @@ pub async fn files_compress(
     names: Vec<String>,
     archive: String,
 ) -> CommandResult<()> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(fs.compress(&directory, &names, &archive).await?)
+    Ok(open_fs(&registry, id)?
+        .compress(&directory, &names, &archive)
+        .await?)
 }
 
 /// Expands a remote archive into a new sibling directory.
@@ -373,8 +365,9 @@ pub async fn files_extract_archive(
     directory: String,
     archive: String,
 ) -> CommandResult<()> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(fs.extract_archive(&directory, &archive).await?)
+    Ok(open_fs(&registry, id)?
+        .extract_archive(&directory, &archive)
+        .await?)
 }
 
 /// How many entries deleting `paths` would remove (each path counts itself
@@ -385,7 +378,7 @@ pub async fn files_count(
     id: FsId,
     paths: Vec<String>,
 ) -> CommandResult<u64> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
+    let fs = open_fs(&registry, id)?;
     let mut total = 0;
     for path in &paths {
         total += files::count_tree(fs.as_ref(), path).await?;
@@ -443,7 +436,7 @@ pub async fn files_properties(
     uid: Option<u32>,
     gid: Option<u32>,
 ) -> CommandResult<FileProperties> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
+    let fs = open_fs(&registry, id)?;
     let (names, disk) = tokio::join!(fs.owner_names(uid, gid), fs.disk_space(&path));
     let names = names?;
     Ok(FileProperties {
@@ -505,7 +498,7 @@ pub async fn files_compare_folders(
     let exclude = transfers.queue().upload_exclude();
     let last = std::sync::Mutex::new(None::<std::time::Instant>);
     let progress = move |count: u64| {
-        let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
+        let mut last = last.lock_or_recover();
         if last.is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(100)) {
             *last = Some(std::time::Instant::now());
             let _ = on_progress.send(count);
@@ -539,7 +532,7 @@ pub async fn files_delete(
     id: FsId,
     paths: Vec<String>,
 ) -> CommandResult<()> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
+    let fs = open_fs(&registry, id)?;
     for path in &paths {
         files::remove_tree(fs.as_ref(), path).await?;
     }
@@ -554,8 +547,7 @@ pub async fn files_chmod(
     path: String,
     change: PermissionChange,
 ) -> CommandResult<()> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(files::change_permissions(fs.as_ref(), &path, change).await?)
+    Ok(files::change_permissions(open_fs(&registry, id)?.as_ref(), &path, change).await?)
 }
 
 /// The whole contents of the file `path`, for the File panel's preview: raw
@@ -567,8 +559,9 @@ pub async fn files_read(
     id: FsId,
     path: String,
 ) -> CommandResult<tauri::ipc::Response> {
-    let fs = registry.get(id).ok_or_else(CommandError::not_open)?;
-    Ok(tauri::ipc::Response::new(fs.read_file(&path).await?))
+    Ok(tauri::ipc::Response::new(
+        open_fs(&registry, id)?.read_file(&path).await?,
+    ))
 }
 
 /// Closes the SFTP session; closing one that is already gone is fine.

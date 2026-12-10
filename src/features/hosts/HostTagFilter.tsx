@@ -25,8 +25,10 @@ export function HostTagFilter({ hosts, value, onChange }: {
         title={label}
         onClick={() => onChange(tag)}
         className={cn(
-          "focus-visible:ring-ring/50 h-6 max-w-44 shrink-0 truncate rounded-sm border px-2 text-xs font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-inset",
-          pressed ? "bg-selected text-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground",
+          "focus-visible:ring-ring/50 h-6 max-w-44 shrink-0 truncate rounded-md border px-2 text-xs font-medium transition-[color,background-color,border-color,transform] duration-120 ease-[var(--ease-out)] active:scale-[0.97] outline-none focus-visible:ring-[3px] focus-visible:ring-inset",
+          pressed
+            ? "border-primary/35 bg-selected text-foreground"
+            : "border-[var(--border-subtle)] bg-muted text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground",
         )}
       >
         {label}

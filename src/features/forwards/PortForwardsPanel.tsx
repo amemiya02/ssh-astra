@@ -15,7 +15,7 @@ import { useHosts, hostsStore } from "@/features/hosts/hostsStore";
 import { readCommandError, refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
 import type { ForwardId, ForwardStatus, ListeningPort, PortForward } from "@/lib/ipc/forwards";
 import type { Host } from "@/lib/ipc/hosts";
-import { cn } from "@/lib/utils";
+import { cn, without } from "@/lib/utils";
 import {
   canBeOnDemand,
   defaultBindAddress,
@@ -147,7 +147,7 @@ export function PortForwardsPanel({ host: opened, active = true, visible = activ
   };
 
   return (
-    <div className="text-foreground h-full overflow-y-auto">
+    <div className="bg-surface text-foreground h-full overflow-y-auto">
       <div className="mx-auto max-w-2xl px-6 py-6">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -170,7 +170,9 @@ export function PortForwardsPanel({ host: opened, active = true, visible = activ
 
         {host.forwards.length === 0 && editing === null ? (
           <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
-            <ArrowRightLeft className="text-muted-foreground size-6" aria-hidden />
+            <div className="bg-muted surface-specular flex size-10 items-center justify-center rounded-xl border border-[var(--border-subtle)]">
+              <ArrowRightLeft className="text-muted-foreground size-5" aria-hidden />
+            </div>
             <div className="space-y-1">
               <p className="font-medium">{t("forwards.emptyTitle")}</p>
               <p className="text-muted-foreground max-w-72 text-balance">{t("forwards.emptyBody")}</p>
@@ -180,7 +182,7 @@ export function PortForwardsPanel({ host: opened, active = true, visible = activ
             </Button>
           </div>
         ) : (
-          <ul aria-label={t("forwards.listLabel", { host: privacy.hostName(host) })} className="mt-5 divide-y border-y">
+          <ul aria-label={t("forwards.listLabel", { host: privacy.hostName(host) })} className="mt-5 divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
             {host.forwards.map((rule) =>
               editing?.kind === "edit" && editing.id === rule.id ? (
                 <li key={rule.id} className="py-3">
@@ -357,13 +359,6 @@ function StateDot({ state }: { state: ForwardStatus["state"] | "starting" }) {
       )}
     />
   );
-}
-
-/** `record` without `key`. */
-function without<V>(record: Record<string, V>, key: string): Record<string, V> {
-  const rest = { ...record };
-  delete rest[key];
-  return rest;
 }
 
 const numeric = new Set(["bindPort", "targetPort"]);

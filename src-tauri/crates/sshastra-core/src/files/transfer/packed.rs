@@ -31,8 +31,8 @@ use super::{
 use crate::files::staged_write::Side;
 use crate::files::tar::{self, EntryKind};
 use crate::files::{
-    FileEntry, FileKind, FileStat, FileWriter, FsError, FsResult, PackedKeep, PackedPublished,
-    PackedRead, PackedWrite, RemoteFs,
+    FileEntry, FileKind, FileStat, FsError, FsResult, PackedKeep, PackedPublished, PackedRead,
+    PackedWrite, RemoteFs,
 };
 
 /// A folder with fewer files copies file by file: the archive's start-up
@@ -209,10 +209,11 @@ impl Inner {
             return Ok(None);
         }
         log::info!("transfer id={} packed=done files={fresh_files}", id.0);
+        let kept_set: HashSet<&str> = kept.iter().copied().collect();
         let rest = items
             .iter()
             .filter(|item| match item.stat {
-                Some(_) => kept.contains(&item.rel.as_str()),
+                Some(_) => kept_set.contains(item.rel.as_str()),
                 None => kept.iter().any(|file| within(file, &item.rel)),
             })
             .cloned()
@@ -269,7 +270,7 @@ impl Inner {
             .iter()
             .filter_map(|item| Some((item.rel.as_str(), item.stat.as_ref()?)))
             .collect();
-        let mut reader = tar::Reader::new(archive);
+        let mut reader = tar::Reader::new(tokio::io::BufReader::with_capacity(CHUNK, archive));
         let mut buf = vec![0; CHUNK];
         while let Some(header) = interruptible(control, true, reader.next()).await? {
             let rel = accept(&header, &mut declared)?;
@@ -400,10 +401,9 @@ impl Inner {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let PackedWrite {
-            mut archive,
-            published,
-        } = interruptible(control, true, remote.write_packed(&base, &roots, keep)).await?;
+        let PackedWrite { archive, published } =
+            interruptible(control, true, remote.write_packed(&base, &roots, keep)).await?;
+        let mut archive = tokio::io::BufWriter::with_capacity(CHUNK, archive);
 
         let mut buf = vec![0; CHUNK];
         for item in fresh {
@@ -453,10 +453,20 @@ impl Inner {
                 remaining -= n as u64;
                 self.progress(id, &item.rel, n as u64);
             }
-            let padding = vec![0; tar::padding(stat.size)];
-            interruptible(control, true, put(&mut archive, &padding)).await?;
+            const ZERO_PAD: [u8; 512] = [0; 512];
+            let pad_len = tar::padding(stat.size);
+            if pad_len > 0 {
+                interruptible(control, true, put(&mut archive, &ZERO_PAD[..pad_len])).await?;
+            }
         }
         interruptible(control, true, put(&mut archive, &tar::end())).await?;
+        interruptible(control, true, async {
+            archive
+                .flush()
+                .await
+                .map_err(|e| FsError::ArchiveFailed(e.to_string()))
+        })
+        .await?;
         interruptible(control, true, async {
             archive
                 .shutdown()
@@ -494,7 +504,7 @@ impl Inner {
     }
 }
 
-async fn put(archive: &mut FileWriter, bytes: &[u8]) -> FsResult<()> {
+async fn put<W: tokio::io::AsyncWrite + Unpin>(archive: &mut W, bytes: &[u8]) -> FsResult<()> {
     archive
         .write_all(bytes)
         .await

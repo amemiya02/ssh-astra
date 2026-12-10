@@ -5,6 +5,7 @@
 //! Every change is pushed to the single channel registered with
 //! `transfers_watch`.
 
+use sshastra_core::util::MutexExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -76,7 +77,7 @@ impl TransfersState {
     }
 
     pub(crate) fn system_locale(&self) -> NotificationLocale {
-        *self.system_locale.lock().unwrap_or_else(|p| p.into_inner())
+        *self.system_locale.lock_or_recover()
     }
 
     pub(crate) fn unwatch(&self, label: &str) {

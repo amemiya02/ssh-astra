@@ -330,11 +330,11 @@ export function TabStrip({
         id={tab.id}
         hidden={hidden}
         className={cn(
-          "group/tab relative flex h-7 shrink-0 items-center rounded-lg border transition-colors data-dragging:opacity-50",
+          "group/tab relative flex h-7 shrink-0 items-center rounded-lg border transition-[color,background-color,border-color,box-shadow] duration-150 ease-[var(--ease-out)] data-dragging:opacity-50",
           vertical ? "w-full min-w-0" : "max-w-52 min-w-28",
           active
-            ? "bg-surface text-foreground border-border"
-            : "text-muted-foreground hover:bg-accent/60 hover:text-foreground active:bg-accent border-transparent",
+            ? "bg-surface text-foreground border-border surface-specular font-medium"
+            : "text-muted-foreground hover:bg-accent hover:text-foreground border-transparent",
         )}
         onAuxClick={() => !tab.locked && onTabAction({ type: "close", id: tab.id })}
         menu={<TabMenu
@@ -432,7 +432,7 @@ export function TabStrip({
           <span
             aria-hidden
             className={cn(
-              "pointer-events-none absolute inset-x-2.5 -bottom-px h-0.5 rounded-full",
+              "pointer-events-none absolute inset-x-2.5 -bottom-px h-0.5 rounded-full transition-opacity duration-150",
               !tab.color && hueClasses[hue].line,
               !tab.color && !active && "opacity-40",
             )}
@@ -452,7 +452,7 @@ export function TabStrip({
             tabIndex={-1}
             aria-label={t("tabs.close", { title })}
             className={cn(
-              "text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent/70 focus-visible:ring-ring/50 grid shrink-0 place-items-center rounded-md outline-none focus-visible:opacity-100 focus-visible:ring-2",
+              "text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 grid shrink-0 place-items-center rounded-md transition-[opacity,background-color,color,transform] duration-120 ease-[var(--ease-out)] active:scale-90 outline-none focus-visible:opacity-100 focus-visible:ring-2",
               compact ? "absolute right-0 bottom-0 size-4" : "mr-1 size-5",
               (compact || !active) && "opacity-0 group-hover/tab:opacity-100",
             )}
@@ -537,7 +537,7 @@ export function TabStrip({
               )}
               onClick={() => toggleHost(group.host.id)}
             >
-              <ChevronRight aria-hidden className={cn("shrink-0", compact ? "size-3" : "size-3.5", !closed && "rotate-90")} />
+              <ChevronRight aria-hidden className={cn("shrink-0 transition-transform duration-150 ease-[var(--ease-out)]", compact ? "size-3" : "size-3.5", !closed && "rotate-90")} />
               <HostMonogram host={{ ...host, name }}>
                 {status && <span
                   aria-hidden
@@ -687,7 +687,7 @@ function TabTitleField({ title, compact, onDone }: { title: string; compact: boo
       spellCheck={false}
       className={cn(
         "bg-background text-foreground focus-visible:ring-ring/50 h-6 min-w-0 rounded-md border px-1.5 text-sm outline-none focus-visible:ring-2",
-        compact ? "absolute top-0.5 left-0 z-20 w-48 shadow-md" : "mr-1 flex-1",
+        compact ? "absolute top-0.5 left-0 z-20 w-48 shadow-overlay" : "mr-1 flex-1",
       )}
       // Selecting text with the pointer must not drag the tab.
       onPointerDown={(event) => event.stopPropagation()}

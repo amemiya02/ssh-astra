@@ -177,12 +177,16 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         Ok(Some(b))
     }
 
-    async fn skip(&mut self, bytes: usize) -> FsResult<()> {
-        let mut rest = vec![0u8; bytes];
-        self.inner
-            .read_exact(&mut rest)
-            .await
-            .map_err(|_| malformed("truncated entry"))?;
+    async fn skip(&mut self, mut bytes: u64) -> FsResult<()> {
+        let mut buf = [0u8; 8192];
+        while bytes > 0 {
+            let chunk = (bytes as usize).min(buf.len());
+            self.inner
+                .read_exact(&mut buf[..chunk])
+                .await
+                .map_err(|_| malformed("truncated entry"))?;
+            bytes -= chunk as u64;
+        }
         Ok(())
     }
 
@@ -195,7 +199,7 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             .read_exact(&mut data)
             .await
             .map_err(|_| malformed("truncated entry"))?;
-        self.skip(padding(size)).await?;
+        self.skip(padding(size) as u64).await?;
         Ok(data)
     }
 
@@ -203,8 +207,9 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     /// previous entry's contents must have been read in full.
     pub(super) async fn next(&mut self) -> FsResult<Option<Header>> {
         let previous = std::mem::take(&mut self.pending_padding);
-        self.skip(previous).await?;
+        self.skip(previous as u64).await?;
         let mut long_path = None;
+        let mut pax_size: Option<u64> = None;
         loop {
             let Some(b) = self.read_block().await? else {
                 return Ok(None);
@@ -219,29 +224,34 @@ impl<R: AsyncRead + Unpin> Reader<R> {
             if sum != stored {
                 return Err(malformed("checksum"));
             }
-            let size = number(&b[124..136])?;
+            let raw_size = number(&b[124..136])?;
             let flag = b[156];
             match flag {
                 b'L' => {
-                    let data = self.read_data(size).await?;
+                    let data = self.read_data(raw_size).await?;
                     long_path = Some(text(&data)?);
                     continue;
                 }
                 b'x' => {
-                    let data = self.read_data(size).await?;
-                    if let Some(path) = pax_path(&data)? {
+                    let data = self.read_data(raw_size).await?;
+                    let fields = pax_fields(&data)?;
+                    if let Some(path) = fields.path {
                         long_path = Some(path);
+                    }
+                    if let Some(sz) = fields.size {
+                        pax_size = Some(sz);
                     }
                     continue;
                 }
                 // Long link names and global headers say nothing about
                 // where an entry goes.
                 b'K' | b'g' => {
-                    self.read_data(size).await?;
+                    self.read_data(raw_size).await?;
                     continue;
                 }
                 _ => {}
             }
+            let size = pax_size.take().unwrap_or(raw_size);
             let path = match long_path.take() {
                 Some(path) => path,
                 None => {
@@ -277,7 +287,9 @@ impl<R: AsyncRead + Unpin> Reader<R> {
                 // Only regular files carry contents a caller reads.
                 self.pending_padding = 0;
                 if size > 0 {
-                    let skip = size as usize + padding(size);
+                    let skip = size
+                        .checked_add(padding(size) as u64)
+                        .ok_or_else(|| malformed("entry too large"))?;
                     self.skip(skip).await?;
                 }
                 0
@@ -287,10 +299,16 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     }
 }
 
-/// The `path` record of a pax extended header.
-fn pax_path(data: &[u8]) -> FsResult<Option<String>> {
+struct PaxFields {
+    path: Option<String>,
+    size: Option<u64>,
+}
+
+/// The `path` and `size` records of a pax extended header.
+fn pax_fields(data: &[u8]) -> FsResult<PaxFields> {
     let mut rest = data;
     let mut path = None;
+    let mut size = None;
     while !rest.is_empty() {
         let space = rest
             .iter()
@@ -304,8 +322,64 @@ fn pax_path(data: &[u8]) -> FsResult<Option<String>> {
         let record = &rest[space + 1..len - 1];
         if let Some(value) = record.strip_prefix(b"path=") {
             path = Some(String::from_utf8(value.to_vec()).map_err(|_| malformed("pax path"))?);
+        } else if let Some(value) = record.strip_prefix(b"size=") {
+            let parsed = std::str::from_utf8(value)
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .ok_or_else(|| malformed("pax size"))?;
+            size = Some(parsed);
         }
         rest = &rest[len..];
     }
-    Ok(path)
+    Ok(PaxFields { path, size })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finish_checksum(block: &mut [u8; BLOCK]) {
+        block[148..156].fill(b' ');
+        let sum: u64 = block.iter().map(|&b| u64::from(b)).sum();
+        let field = format!("{sum:06o}\0 ");
+        block[148..156].copy_from_slice(field.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn a4_3_pax_size_supports_over_8gib_and_huge_non_regular_skip_does_not_oom() {
+        // 1. PAX extended header with size=9000000000 (> 8 GiB)
+        let rec = b"19 size=9000000000\n";
+        let mut archive = Vec::new();
+        let mut pax_hdr = [0u8; BLOCK];
+        pax_hdr[..3].copy_from_slice(b"pax");
+        let sz_oct = format!("{:011o}\0", rec.len());
+        pax_hdr[124..136].copy_from_slice(sz_oct.as_bytes());
+        pax_hdr[156] = b'x';
+        finish_checksum(&mut pax_hdr);
+        archive.extend_from_slice(&pax_hdr);
+        archive.extend_from_slice(rec);
+        archive.resize(archive.len() + padding(rec.len() as u64), 0);
+
+        let mut file_hdr = [0u8; BLOCK];
+        file_hdr[..7].copy_from_slice(b"big.bin");
+        file_hdr[124..136].copy_from_slice(b"00000000000\0");
+        file_hdr[156] = b'0';
+        finish_checksum(&mut file_hdr);
+        archive.extend_from_slice(&file_hdr);
+
+        let mut reader = Reader::new(&archive[..]);
+        let hdr = reader.next().await.unwrap().unwrap();
+        assert_eq!(hdr.path, "big.bin");
+        assert_eq!(hdr.size, 9_000_000_000);
+
+        // 2. Non-regular entry claiming 10 GB on truncated stream returns malformed without OOM!
+        let mut dir_hdr = [0u8; BLOCK];
+        dir_hdr[..3].copy_from_slice(b"dir");
+        dir_hdr[124] = 0x80; // base-256
+        dir_hdr[128..136].copy_from_slice(&10_000_000_000u64.to_be_bytes());
+        dir_hdr[156] = b'5';
+        finish_checksum(&mut dir_hdr);
+        let mut reader2 = Reader::new(&dir_hdr[..]);
+        assert!(reader2.next().await.is_err());
+    }
 }

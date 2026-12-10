@@ -164,12 +164,7 @@ fn parse_row(
 }
 
 fn issue(line: usize, dropped: bool, problem: ImportProblem) -> ImportIssue {
-    ImportIssue {
-        entry: String::new(),
-        line: Some(line),
-        dropped,
-        problem,
-    }
+    ImportIssue::at_line(line, dropped, problem)
 }
 
 fn invalid_file(line: usize) -> ParsedConfig {
@@ -327,18 +322,10 @@ impl Endpoint {
 
     fn host(self, name: String, group_path: Vec<String>, jump_host: Option<String>) -> ConfigHost {
         ConfigHost {
-            name,
-            address: self.address,
-            port: self.port,
-            user: self.user,
             identity_file: self.identity_file,
-            identities_only: false,
-            forward_agent: false,
-            keepalive_seconds: None,
             jump_host,
-            proxy_command: None,
-            forwards: Vec::new(),
             group_path,
+            ..ConfigHost::basic(name, self.address, self.port, self.user)
         }
     }
 }

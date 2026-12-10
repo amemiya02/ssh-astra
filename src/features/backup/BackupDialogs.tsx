@@ -2,11 +2,11 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
+import { LabeledInput } from "@/components/DialogParts";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { usePaletteActions } from "@/features/palette/palette-actions";
 import { showToast } from "@/features/toasts/toastStore";
@@ -42,16 +42,10 @@ function ExportDialog({ step, flow }: { step: Extract<BackupStep, { type: "expor
         if (done) showToast((tr) => tr("backup.export.done"));
       });
     }}>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-passphrase`}>{t("backup.export.passphrase")}</Label>
-        <Input id={`${id}-passphrase`} type="password" autoComplete="new-password" autoFocus value={passphrase}
-          onChange={(event) => setPassphrase(event.target.value)} />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-confirm`}>{t("backup.export.confirm")}</Label>
-        <Input id={`${id}-confirm`} type="password" autoComplete="new-password" value={confirmation}
-          onChange={(event) => setConfirmation(event.target.value)} />
-      </div>
+      <LabeledInput id={`${id}-passphrase`} label={t("backup.export.passphrase")} autoComplete="new-password"
+        autoFocus value={passphrase} onChange={setPassphrase} />
+      <LabeledInput id={`${id}-confirm`} label={t("backup.export.confirm")} autoComplete="new-password"
+        value={confirmation} onChange={setConfirmation} />
       <p className="text-muted-foreground text-xs">{t("backup.export.hint")}</p>
       {tried && problem && <p role="alert" className="text-destructive text-xs">{t(`backup.export.${problem}`)}</p>}
       <ErrorText kind={step.error} />
@@ -73,11 +67,8 @@ function UnlockDialog({ step, flow }: { step: Extract<BackupStep, { type: "unloc
       event.preventDefault();
       if (passphrase) void flow.unlock(passphrase);
     }}>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-passphrase`}>{t("backup.export.passphrase")}</Label>
-        <Input id={`${id}-passphrase`} type="password" autoComplete="off" autoFocus value={passphrase}
-          onChange={(event) => setPassphrase(event.target.value)} />
-      </div>
+      <LabeledInput id={`${id}-passphrase`} label={t("backup.export.passphrase")} autoComplete="off"
+        autoFocus value={passphrase} onChange={setPassphrase} />
       <p className="text-muted-foreground truncate text-xs" title={step.path}>{step.path}</p>
       <ErrorText kind={step.error} />
       <DialogFooter>

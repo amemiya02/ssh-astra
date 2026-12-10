@@ -1,5 +1,3 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 /// When a Terminal's output arrives, for the time column: the app sends a
 /// stamp (epoch milliseconds) before an output chunk, and the screen gives the
 /// rows that chunk and the ones after it start the stamp's time. The first
@@ -30,8 +28,6 @@ impl OutputClock {
 
     /// The system clock in epoch milliseconds.
     pub fn now_ms() -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis() as u64)
+        crate::util::now_ms()
     }
 }

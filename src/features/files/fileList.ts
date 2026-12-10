@@ -9,7 +9,68 @@ export interface FileSort {
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const byName = (a: FileEntry, b: FileEntry) => collator.compare(a.name, b.name) || (a.name < b.name ? -1 : 1);
+const byNameCollator = (a: FileEntry, b: FileEntry) => collator.compare(a.name, b.name) || (a.name < b.name ? -1 : 1);
+
+function isPlainAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 127) return false;
+  }
+  return true;
+}
+
+/** Fast natural ASCII case-insensitive comparator matching `Intl.Collator({ numeric: true, sensitivity: "base" })` for ASCII alphanumerics/punctuation. */
+function compareAsciiNatural(a: string, b: string): number {
+  let i = 0;
+  let j = 0;
+  const al = a.length;
+  const bl = b.length;
+  while (i < al && j < bl) {
+    let ca = a.charCodeAt(i);
+    let cb = b.charCodeAt(j);
+    if (ca >= 48 && ca <= 57 && cb >= 48 && cb <= 57) {
+      let ia = i;
+      let ib = j;
+      while (ia < al && a.charCodeAt(ia) === 48) ia++;
+      while (ib < bl && b.charCodeAt(ib) === 48) ib++;
+      let ea = ia;
+      let eb = ib;
+      while (ea < al && a.charCodeAt(ea) >= 48 && a.charCodeAt(ea) <= 57) ea++;
+      while (eb < bl && b.charCodeAt(eb) >= 48 && b.charCodeAt(eb) <= 57) eb++;
+      const lenDiff = ea - ia - (eb - ib);
+      if (lenDiff !== 0) return lenDiff;
+      for (let k = 0; k < ea - ia; k++) {
+        const d = a.charCodeAt(ia + k) - b.charCodeAt(ib + k);
+        if (d !== 0) return d;
+      }
+      i = ea;
+      j = eb;
+      continue;
+    }
+    if (ca >= 65 && ca <= 90) ca += 32;
+    if (cb >= 65 && cb <= 90) cb += 32;
+    if (ca !== cb) return ca - cb;
+    i++;
+    j++;
+  }
+  if (al !== bl) return al - bl;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Only use the fast ASCII path when all characters are alphanumeric, `-`, `_`, or `.` (punctuation collation differs from ASCII order). */
+function isSimpleNaturalAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    const ok =
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      c === 45 ||
+      c === 46 ||
+      c === 95;
+    if (!ok) return false;
+  }
+  return true;
+}
 
 const column: Record<Exclude<SortKey, "name">, (entry: FileEntry) => number> = {
   size: (e) => e.size,
@@ -60,17 +121,36 @@ export function shownEntries(
 ): FileEntry[] {
   const sign = sort.direction === "asc" ? 1 : -1;
   const value = sort.key === "name" ? null : column[sort.key];
-  const compare = (a: FileEntry, b: FileEntry) =>
-    value ? sign * (value(a) - value(b)) || byName(a, b) : sign * byName(a, b);
-  return entries
-    .filter((entry) => showHidden || entry.name === revealed || !entry.name.startsWith("."))
-    .sort((a, b) => Number(isDirLike(b)) - Number(isDirLike(a)) || compare(a, b));
+  const dirs: FileEntry[] = [];
+  const files: FileEntry[] = [];
+  let fastAscii = true;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    if (!showHidden && entry.name !== revealed && entry.name.charCodeAt(0) === 46) continue;
+    if (fastAscii && !isSimpleNaturalAscii(entry.name)) fastAscii = false;
+    if (isDirLike(entry)) dirs.push(entry);
+    else files.push(entry);
+  }
+  const byName = fastAscii
+    ? (a: FileEntry, b: FileEntry) => compareAsciiNatural(a.name, b.name)
+    : byNameCollator;
+  const compare = value
+    ? (a: FileEntry, b: FileEntry) => sign * (value(a) - value(b)) || byName(a, b)
+    : (a: FileEntry, b: FileEntry) => sign * byName(a, b);
+  dirs.sort(compare);
+  files.sort(compare);
+  return dirs.concat(files);
 }
 
 /** The entries whose names contain `filter`, ignoring case (all of them for an empty filter). */
 export function matchingEntries<T extends Pick<FileEntry, "name">>(entries: readonly T[], filter: string): readonly T[] {
+  if (filter === "") return entries;
+  if (isPlainAscii(filter)) {
+    const query = filter.toLowerCase();
+    return entries.filter(({ name }) => (isPlainAscii(name) ? name.toLowerCase() : name.toLocaleLowerCase()).includes(query));
+  }
   const query = filter.toLocaleLowerCase();
-  return query === "" ? entries : entries.filter(({ name }) => name.toLocaleLowerCase().includes(query));
+  return entries.filter(({ name }) => name.toLocaleLowerCase().includes(query));
 }
 
 /** `$NAME` or `${NAME}`: a letter or `_`, then letters, digits or `_`. Anything else stays as typed. */
@@ -160,23 +240,42 @@ export function octalMode(mode: number): string {
 }
 
 const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+const numberFormatCache = new Map<string, Intl.NumberFormat>();
+
+function getNumberFormat(locale: string | undefined, digits: number): Intl.NumberFormat {
+  const key = `${locale ?? ""}:${digits}`;
+  let format = numberFormatCache.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { maximumFractionDigits: digits });
+    numberFormatCache.set(key, format);
+  }
+  return format;
+}
 
 /**
  * `1.5 KiB`: counted in 1024s and named so (IEC units), at most one decimal, the number
  * written as `locale` (the UI language by default) writes it.
  */
 export function formatSize(bytes: number, locale: string | undefined = i18n.resolvedLanguage): string {
-  const digits = (unit: number) => (unit === 0 ? 0 : 1);
-  const shown = (value: number, unit: number) => Math.round(value * 10 ** digits(unit)) / 10 ** digits(unit);
   let value = Math.max(0, bytes);
   let unit = 0;
   // `1023.96 KiB` would show as `1024 KiB`: that is `1 MiB`.
-  while (unit < units.length - 1 && shown(value, unit) >= 1024) {
+  while (unit < units.length - 1 && (unit === 0 ? Math.round(value) : Math.round(value * 10) / 10) >= 1024) {
     value /= 1024;
     unit += 1;
   }
-  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: digits(unit) });
-  return `${number.format(value)} ${units[unit]}`;
+  if (locale === "en" || locale === "en-US") {
+    if (unit === 0) {
+      const n = Math.round(value);
+      return n >= 1000 ? `${Math.floor(n / 1000)},${String(n % 1000).padStart(3, "0")} B` : `${n} B`;
+    }
+    const scaled = Math.round(value * 10);
+    const whole = Math.floor(scaled / 10);
+    const frac = scaled % 10;
+    const wholeText = whole >= 1000 ? `${Math.floor(whole / 1000)},${String(whole % 1000).padStart(3, "0")}` : `${whole}`;
+    return frac === 0 ? `${wholeText} ${units[unit]}` : `${wholeText}.${frac} ${units[unit]}`;
+  }
+  return `${getNumberFormat(locale, unit === 0 ? 0 : 1).format(value)} ${units[unit]}`;
 }
 
 /** `1.5 KiB/s`, in the units of {@link formatSize}. */

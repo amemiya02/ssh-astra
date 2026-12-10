@@ -1,3 +1,4 @@
+use crate::util::MutexExt;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -170,7 +171,7 @@ impl TerminalLogs {
     }
 
     fn lock(&self) -> MutexGuard<'_, HashSet<PathBuf>> {
-        self.open.lock().unwrap_or_else(|error| error.into_inner())
+        self.open.lock_or_recover()
     }
 }
 

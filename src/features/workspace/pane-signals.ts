@@ -1,4 +1,5 @@
 import type { TerminalProgress } from "@/features/terminal/terminal-progress";
+import { createListeners } from "@/lib/utils";
 
 /** Reported progress goes away when its program stops updating it for this long. */
 export const progressTimeout = 5000;
@@ -16,8 +17,7 @@ export interface PaneSignal {
 export function createPaneSignals() {
   const signals = new Map<string, PaneSignal>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
-  const listeners = new Set<() => void>();
-  const changed = () => listeners.forEach((listener) => listener());
+  const { subscribe, notify: changed } = createListeners();
 
   const set = (paneId: string, next: PaneSignal) => {
     if (next.needsInput || next.progress || next.cwd || next.alternateScreen) signals.set(paneId, next);
@@ -67,14 +67,9 @@ export function createPaneSignals() {
       stopTimer(paneId);
       if (signals.delete(paneId)) changed();
     },
-    subscribe(listener: () => void): () => void {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribe,
   };
 }
-
-export type PaneSignals = ReturnType<typeof createPaneSignals>;
 
 /** Every Terminal pane's signals in this Window. */
 export const paneSignals = createPaneSignals();

@@ -8,6 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
+import { useConnectPromptQueue } from "@/features/connect/use-connect-prompt-queue";
 import { hostTagNames } from "@/features/hosts/host-tags";
 import { useHosts } from "@/features/hosts/hostsStore";
 import { searchTree } from "@/features/hosts/hostTree";
@@ -15,7 +16,7 @@ import { dangersToConfirm, type DangerousCommand } from "@/features/terminal/dan
 import { DangerousCommandsQuestion } from "@/features/terminal/DangerousCommands";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
-import { refusal, type CommandError, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
+import type { CommandError } from "@/lib/ipc/connect";
 import * as hostRunIpc from "@/lib/ipc/host-run";
 import { maxConcurrentHosts, maxHostRunTimeoutSeconds } from "@/lib/ipc/host-run";
 import type { Group, GroupId, Host, HostId } from "@/lib/ipc/hosts";
@@ -48,7 +49,6 @@ const dialogClass = "max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-140";
 const fieldClass = "border-input bg-surface h-9 min-w-0 rounded-md border px-2 text-sm font-normal outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 type ScopeKind = HostRunScope["kind"];
-type Question = { prompt: ConnectPrompt; resolve(answer: PromptAnswer): void };
 type Template = ReturnType<typeof hostRunTemplate>;
 type Stage =
   | { kind: "choose" }
@@ -79,28 +79,13 @@ export function HostRunDialog({ snippet, onClose, api = defaultApi }: {
   const [stage, setStage] = useState<Stage>({ kind: "choose" });
   const [timeout, setTimeoutText] = useState(String(defaultTimeoutSeconds));
   /** Connect questions from the run, answered one at a time; the first is shown. */
-  const questions = useRef<Question[]>([]);
-  const [question, setQuestion] = useState<Question | undefined>();
+  const { current: question, ask, answer, cancelAll } = useConnectPromptQueue();
   const runId = useRef<string | null>(null);
-
-  const ask = useCallback((prompt: ConnectPrompt) => new Promise<PromptAnswer>((resolve) => {
-    questions.current = [...questions.current, { prompt, resolve }];
-    setQuestion(questions.current[0]);
-  }), []);
-
-  const answer = useCallback((reply: PromptAnswer) => {
-    const [first, ...rest] = questions.current;
-    questions.current = rest;
-    first?.resolve(reply);
-    setQuestion(rest[0]);
-  }, []);
 
   const stop = useCallback(() => {
     if (runId.current) void api.stopHostRun(runId.current);
-    for (const { prompt, resolve } of questions.current) resolve(refusal(prompt));
-    questions.current = [];
-    setQuestion(undefined);
-  }, [api]);
+    cancelAll();
+  }, [api, cancelAll]);
 
   // Closing (or unmounting) mid-run stops it, so no connect waits on a question nobody sees.
   useEffect(() => () => stop(), [stop]);
@@ -181,7 +166,7 @@ export function HostRunDialog({ snippet, onClose, api = defaultApi }: {
         )}
       </Dialog>
       {question && (
-        <ConnectPromptDialog prompt={question.prompt} open onAnswer={answer} />
+        <ConnectPromptDialog prompt={question} open onAnswer={answer} />
       )}
     </>
   );

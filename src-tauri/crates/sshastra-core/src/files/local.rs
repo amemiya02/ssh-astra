@@ -102,45 +102,44 @@ impl LocalFs for DiskFs {
     }
 
     fn list_dir<'a>(&'a self, path: &'a Path) -> BoxFuture<'a, FsResult<Vec<FileEntry>>> {
+        let dir_path = path.to_path_buf();
         Box::pin(async move {
-            let mut dir = tokio::fs::read_dir(path)
-                .await
-                .map_err(|e| error(path, e))?;
-            let mut entries = Vec::new();
-            while let Some(item) = dir.next_entry().await.map_err(|e| error(path, e))? {
-                let meta = item.metadata().await.map_err(|e| error(&item.path(), e))?;
-                let FileStat {
-                    kind,
-                    size,
-                    modified,
-                    permissions,
-                } = stat(&meta);
-                let link_target = if kind == FileKind::Symlink {
-                    tokio::fs::metadata(item.path())
-                        .await
-                        .ok()
-                        .map(|m| stat(&m).kind)
-                } else {
-                    None
-                };
-                entries.push(FileEntry {
-                    name: item.file_name().into_string().map_err(|_| {
-                        FsError::Io(format!(
-                            "{}: filename is not valid Unicode",
-                            item.path().display()
-                        ))
-                    })?,
-                    kind,
-                    size,
-                    size_unknown: false,
-                    modified,
-                    permissions,
-                    uid: None,
-                    gid: None,
-                    link_target,
-                });
-            }
-            Ok(entries)
+            tokio::task::spawn_blocking(move || {
+                let mut entries = Vec::new();
+                for item in std::fs::read_dir(&dir_path).map_err(|e| error(&dir_path, e))? {
+                    let item = item.map_err(|e| error(&dir_path, e))?;
+                    let Some(name) = decode_entry_name(item.file_name(), &dir_path) else {
+                        continue;
+                    };
+                    let item_path = item.path();
+                    let meta = item.metadata().map_err(|e| error(&item_path, e))?;
+                    let FileStat {
+                        kind,
+                        size,
+                        modified,
+                        permissions,
+                    } = stat(&meta);
+                    let link_target = if kind == FileKind::Symlink {
+                        std::fs::metadata(&item_path).ok().map(|m| stat(&m).kind)
+                    } else {
+                        None
+                    };
+                    entries.push(FileEntry {
+                        name,
+                        kind,
+                        size,
+                        size_unknown: false,
+                        modified,
+                        permissions,
+                        uid: None,
+                        gid: None,
+                        link_target,
+                    });
+                }
+                Ok(entries)
+            })
+            .await
+            .map_err(|e| FsError::Io(e.to_string()))?
         })
     }
 
@@ -288,6 +287,23 @@ impl LocalFs for DiskFs {
                 .await
                 .map_err(|e| error(path, e))
         })
+    }
+}
+
+/// Converts a directory entry's OS filename to UTF-8, logging and skipping
+/// non-UTF-8 POSIX filenames so one malformed entry never blocks listing its
+/// valid UTF-8 siblings.
+fn decode_entry_name(name: std::ffi::OsString, dir: &Path) -> Option<String> {
+    match name.into_string() {
+        Ok(valid) => Some(valid),
+        Err(raw) => {
+            log::warn!(
+                "skipping non-UTF-8 filename {:?} in {}",
+                raw.to_string_lossy(),
+                dir.display()
+            );
+            None
+        }
     }
 }
 
@@ -605,4 +621,37 @@ fn rename_without_replace(_: &Path, _: &Path) -> io::Result<()> {
         io::ErrorKind::Unsupported,
         "rename without replacement is unavailable",
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    use super::{decode_entry_name, DiskFs, LocalFs};
+
+    #[test]
+    fn a1_5_decode_entry_name_skips_non_utf8_without_failing() {
+        let dir = std::path::Path::new("/tmp");
+        assert_eq!(
+            decode_entry_name(OsString::from("valid.txt"), dir).as_deref(),
+            Some("valid.txt")
+        );
+        let non_utf8 = OsString::from_vec(b"caf\xe9.txt".to_vec());
+        assert_eq!(decode_entry_name(non_utf8, dir), None);
+    }
+
+    #[tokio::test]
+    async fn a1_5_list_dir_preserves_valid_siblings_beside_non_utf8_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("valid.txt"), b"ok").unwrap();
+        let bad = dir.path().join(OsStr::from_bytes(b"caf\xe9.txt"));
+        // macOS APFS rejects invalid UTF-8 filenames at the kernel level (EILSEQ);
+        // Linux ext4/tmpfs allow them and exercise the live skip path end-to-end.
+        let _ = std::fs::write(&bad, b"raw");
+
+        let entries = DiskFs.list_dir(dir.path()).await.unwrap();
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["valid.txt"]);
+    }
 }

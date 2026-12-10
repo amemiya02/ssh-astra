@@ -77,8 +77,6 @@ interface Expected {
   sentAt: number;
 }
 
-export type LocalEcho = ReturnType<typeof createLocalEcho>;
-
 export function createLocalEcho({ mode, latency: measured, onSample, onMiss }: Options) {
   let latency = measured;
   let showing = measured !== undefined && measured >= AUTO_SHOW_MS;

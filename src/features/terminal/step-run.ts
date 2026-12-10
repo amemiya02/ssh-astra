@@ -66,9 +66,26 @@ const escapes = new RegExp([
   String.raw`\x1b[\]P_^][^\x07\x1b]*(?:\x07|\x1b\\)`,
   // CSI sequences
   String.raw`\x1b\[[0-?]*[ -/]*[@-~]`,
-  // Other two- and three-byte escapes
-  String.raw`\x1b[ -/]*[0-~]`,
+  // Other two- and three-byte escapes (excluding CSI/OSC/DCS/APC/PM introducers when bare)
+  String.raw`\x1b(?:[ -/]+[0-~]|(?![\[\]P_^])[0-~])`,
 ].join("|"), "g");
+
+/** An incomplete escape sequence at the tail of a chunk, held back until the next chunk finishes it. */
+const trailingIncompleteEscape = new RegExp(String.raw`\x1b(?:\[[0-?]*[ -/]*|[\]P_^][^\x07\x1b]*\x1b?|[ -/]*)?$`);
+
+function splitIncompleteEscape(text: string): { complete: string; pending: string } {
+  const esc = text.lastIndexOf("\x1b");
+  if (esc === -1) return { complete: text, pending: "" };
+  const tail = text.slice(esc);
+  // If `tail` already contains a full escape sequence starting at 0, nothing is pending.
+  escapes.lastIndex = 0;
+  const m = escapes.exec(tail);
+  if (m && m.index === 0) return { complete: text, pending: "" };
+  if (trailingIncompleteEscape.test(tail)) {
+    return { complete: text.slice(0, esc), pending: tail };
+  }
+  return { complete: text, pending: "" };
+}
 
 /** Output as the screen shows its text: escape sequences, carriage returns and other controls left out. */
 export function plainOutput(text: string): string {
@@ -137,11 +154,12 @@ export function startStepRun({ steps, terminal, ask, onStep }: {
 
   const waitOutput = (text: string, timeoutMs: number, watch: NonNullable<StepTerminal["watchOutput"]>) =>
     until(() => {
-      const plain = plainOutput(output);
+      const { complete, pending } = splitIncompleteEscape(output);
+      const plain = plainOutput(complete);
       const at = plain.indexOf(text);
       if (at === -1) return null;
-      // Keep what follows the match for the next wait (escapes in it are left out too).
-      output = plain.slice(at + text.length);
+      // Keep what follows the match plus any trailing incomplete escape sequence for the next wait.
+      output = plain.slice(at + text.length) + pending;
       return "go";
     }, (changed) => watch(() => queueMicrotask(changed)), timeoutMs);
 

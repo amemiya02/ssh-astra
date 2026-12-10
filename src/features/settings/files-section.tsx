@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
 import { filesSetting } from "@/features/files/file-prefs";
 import { pickApplication } from "@/features/files/pick-application";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
 import { showToast } from "@/features/toasts/toastStore";
 import { commitSetting, getSetting, useSetting } from "@/lib/storage";
-import { SettingRow } from "./SettingRow";
+import { SettingRow, ToggleSettingRow } from "./SettingRow";
 import { settingRows } from "./setting-rows";
 import { TypeApplicationsSetting } from "./type-applications-setting";
 
@@ -37,30 +36,19 @@ export function FilesSection() {
     }
   }
 
-  const rows = toggles.map((key) => {
-    const setting = settingRows[key];
-    const label = t(setting.title);
-    return (
-      <SettingRow key={key} setting={setting}
-        description={key === "terminalFollowsFilePanel" && !prefs.shellIntegration
-          ? t("settings.files.terminalFollowsFilePanel.shellIntegrationOff")
-          : undefined}
-      >
-        <SegmentedControl
-          label={label}
-          value={settings[key] ? "on" : "off"}
-          options={[
-            { value: "on", label: t("settings.on") },
-            { value: "off", label: t("settings.off") },
-          ]}
-          onChange={(value) => setSettings({ ...getSetting(filesSetting), [key]: value === "on" })}
-        />
-      </SettingRow>
-    );
-  });
   return (
     <>
-      {rows}
+      {toggles.map((key) => (
+        <ToggleSettingRow
+          key={key}
+          setting={settingRows[key]}
+          description={key === "terminalFollowsFilePanel" && !prefs.shellIntegration
+            ? t("settings.files.terminalFollowsFilePanel.shellIntegrationOff")
+            : undefined}
+          value={settings[key]}
+          onChange={(enabled) => setSettings({ ...getSetting(filesSetting), [key]: enabled })}
+        />
+      ))}
       <SettingRow setting={settingRows.remoteEditApplication}>
         <div className="space-y-1.5">
           <p dir="auto" className="text-muted-foreground max-w-72 text-xs wrap-anywhere">

@@ -22,7 +22,7 @@ pub fn parse_securecrt<'a>(
         let Some(parts) = relative_session_path(path, "ini") else {
             parsed
                 .issues
-                .push(issue("", true, ImportProblem::SecurecrtFile));
+                .push(ImportIssue::entry("", true, ImportProblem::SecurecrtFile));
             continue;
         };
         let (file, groups) = parts.split_last().expect("a session path has a filename");
@@ -36,7 +36,9 @@ pub fn parse_securecrt<'a>(
         let name = file[..file.len() - ".ini".len()].trim();
         match parse_session(&entry, name, groups, bytes, local_user) {
             Ok(session) => sessions.push(session),
-            Err(problem) => parsed.issues.push(issue(&entry, true, problem)),
+            Err(problem) => parsed
+                .issues
+                .push(ImportIssue::entry(&entry, true, problem)),
         }
     }
 
@@ -99,24 +101,15 @@ fn resolve_routes(sessions: Vec<Session>, parsed: &mut ParsedConfig) {
                 session
                     .problems
                     .into_iter()
-                    .map(|problem| issue(&entry, false, problem)),
+                    .map(|problem| ImportIssue::entry(&entry, false, problem)),
             );
         } else {
-            parsed.issues.push(issue(
-                &session.entry,
+            parsed.issues.push(ImportIssue::entry(
+                session.entry,
                 true,
                 ImportProblem::SecurecrtJumpHostUnavailable,
             ));
         }
-    }
-}
-
-fn issue(entry: &str, dropped: bool, problem: ImportProblem) -> ImportIssue {
-    ImportIssue {
-        entry: entry.to_owned(),
-        line: None,
-        dropped,
-        problem,
     }
 }
 
@@ -190,18 +183,9 @@ fn parse_session(
     Ok(Session {
         entry: entry.to_owned(),
         host: ConfigHost {
-            name: name.to_owned(),
-            address: address.to_owned(),
-            port,
-            user: user.to_owned(),
             identity_file,
-            identities_only: false,
-            forward_agent: false,
-            keepalive_seconds: None,
-            jump_host: None,
-            proxy_command: None,
-            forwards: Vec::new(),
             group_path: groups.iter().map(|group| group.trim().to_owned()).collect(),
+            ..ConfigHost::basic(name, address, port, user)
         },
         jump_path,
         problems,

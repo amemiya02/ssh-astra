@@ -33,6 +33,7 @@ import { terminalPasteInput } from "./terminal-input";
 import { watchTerminalProgress } from "./terminal-progress";
 import { terminalOutputs } from "./terminal-outputs";
 import { trackOutputAcks } from "./output-acks";
+import { isBracketedPaste } from "./xterm-helpers";
 import { mergeOutput, type OutputMerger } from "./output-merge";
 import type { OutputTimes } from "./output-times";
 import { coalesceResizes } from "./terminal-resize";
@@ -148,8 +149,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
       // All Local terminals share one answer; they have no Command history to keep the text out of.
       const allowed = await triggerSendApprovals.ask(trigger, { key: "local", label: tRef.current("tabs.localTerminal") });
       if (!allowed || !canTriggerSend() || id !== source) return;
-      const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
-      await writeTerminal(source!, triggerSendInput(action, { bracketed, atShellPrompt: false })).catch(() => undefined);
+      await writeTerminal(source!, triggerSendInput(action, { bracketed: isBracketedPaste(xterm), atShellPrompt: false })).catch(() => undefined);
     };
 
     const offerRestart = () => {
@@ -288,8 +288,7 @@ export function LocalTerminalView({ active = true, visible = active, initialCwd,
             if (!isCurrent() || (paneId !== undefined && movingSourcePane(paneId))) return;
             const text = input && quoteDroppedPaths(input.shellProgram, input.paths);
             if (text === null) throw new Error("Cannot quote these paths for the shell");
-            const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
-            await writeTerminal(opened, terminalPasteInput(text, bracketed, false));
+            await writeTerminal(opened, terminalPasteInput(text, isBracketedPaste(xterm), false));
           };
           pasteDroppedPaths.current = async (paths) => {
             try {

@@ -525,7 +525,8 @@ impl Sample {
                     cpu_percent: before.and_then(|(processes, clock)| {
                         let used = process.cpu_seconds - processes.get(&pid)?.cpu_seconds;
                         // Less time than before is another process with a reused id.
-                        (used >= 0.0).then(|| used / (self.clock - clock) * 100.0)
+                        let pct = used / (self.clock - clock) * 100.0;
+                        (used >= 0.0 && pct.is_finite()).then_some(pct)
                     }),
                     memory: process.memory_kib.saturating_mul(1024),
                     command: process.command.clone(),
@@ -561,7 +562,8 @@ fn cpu_percent(before: [u64; 8], after: [u64; 8]) -> Option<f64> {
 }
 
 fn rate(before: u64, after: u64, seconds: f64) -> Option<f64> {
-    Some(after.checked_sub(before)? as f64 / seconds)
+    let value = after.checked_sub(before)? as f64 / seconds;
+    value.is_finite().then_some(value)
 }
 
 fn parse_frame(frame: &[u8]) -> Option<Frame> {
@@ -921,6 +923,18 @@ pub async fn signal_process(
         )
         .await?;
     signal_result(pid, output.status, &output.stderr)
+}
+
+#[cfg(test)]
+mod assumption_tests {
+    use super::*;
+
+    #[test]
+    fn a6_4_rate_returns_none_instead_of_infinity_on_subnormal_elapsed() {
+        assert_eq!(rate(0, u64::MAX, 1e-305), None);
+        assert_eq!(rate(0, 100, 0.0), None);
+        assert_eq!(rate(100, 200, 2.0), Some(50.0));
+    }
 }
 
 #[cfg(test)]

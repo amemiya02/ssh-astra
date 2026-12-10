@@ -23,6 +23,12 @@ export const hueClasses: Record<AnsiHue, { tile: string; dot: string; line: stri
   cyan: { tile: "bg-ansi-cyan/15 text-ansi-cyan-ink", dot: "bg-ansi-cyan", line: "bg-ansi-cyan" },
 };
 
+function firstCodePoint(part: string | undefined): string | undefined {
+  if (!part) return undefined;
+  const cp = part.codePointAt(0);
+  return cp === undefined ? undefined : String.fromCodePoint(cp);
+}
+
 /**
  * Up to two initials of a Host name: `nas` is `N`, `api-staging` is `AS`. A name ending in a
  * number keeps its last two digits, without leading zeros, so siblings differ and no zero reads
@@ -30,7 +36,7 @@ export const hueClasses: Record<AnsiHue, { tile: string; dot: string; line: stri
  */
 export function monogram(name: string): string {
   const parts = name.split(/[\s._-]+/).filter(Boolean);
-  const first = parts[0]?.[0]?.toUpperCase();
+  const first = firstCodePoint(parts[0])?.toUpperCase();
   const last = parts.at(-1);
   if (parts.length > 1 && first && last && /^\d+$/.test(last)) {
     const number = String(Number(last.slice(-2)));
@@ -39,7 +45,7 @@ export function monogram(name: string): string {
   return (
     parts
       .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase())
+      .map((part) => firstCodePoint(part)?.toUpperCase())
       .join("") || "?"
   );
 }

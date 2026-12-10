@@ -1,3 +1,5 @@
+import { escapeRegExp } from "@/lib/utils";
+
 /**
  * The one table of words that ask for a password, passphrase or one-time code, by language. The core
  * sorts keyboard-interactive questions by the same words, split by class, in
@@ -40,7 +42,7 @@ export const secretPromptWords: Readonly<Record<string, readonly string[]>> = {
 
 /** Scripts written without spaces between words: their words match inside a longer run of letters. */
 const unspaced = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
-const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[ -]/g, "[ -]");
+const escape = (word: string) => escapeRegExp(word).replace(/[ -]/g, "[ -]");
 const words = Object.values(secretPromptWords).flat();
 const secretWord = new RegExp(
   [

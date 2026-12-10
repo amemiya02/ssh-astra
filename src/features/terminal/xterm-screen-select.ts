@@ -1,5 +1,6 @@
 import type { IDisposable, IMarker, Terminal } from "@xterm/xterm";
 import { findScreenMatches, pressHintKey, screenHints, type ScreenHint, type ScreenMatch, type ScreenRow, type ScreenSelectPatterns } from "./screen-select";
+import { createFrameScheduler, disposeAll, registerRowMarker } from "./xterm-helpers";
 import { rowText } from "./xterm-word-highlights";
 
 /**
@@ -47,7 +48,6 @@ export function attachScreenSelect(xterm: Terminal, { patterns, choose }: Option
   let top = 0;
   let typed = "";
   let markers: IMarker[] = [];
-  let frame: number | undefined;
   let wasReadOnly = false;
   let subscriptions: IDisposable[] = [];
 
@@ -63,7 +63,7 @@ export function attachScreenSelect(xterm: Terminal, { patterns, choose }: Option
   };
 
   const clear = () => {
-    markers.forEach((marker) => marker.dispose());
+    disposeAll(markers);
     markers = [];
   };
 
@@ -74,8 +74,7 @@ export function attachScreenSelect(xterm: Terminal, { patterns, choose }: Option
   };
 
   const decorate = (row: number, x: number, width: number, render: (element: HTMLElement) => void) => {
-    const buffer = xterm.buffer.active;
-    const marker = xterm.registerMarker(top + row - buffer.baseY - buffer.cursorY);
+    const marker = registerRowMarker(xterm, top + row);
     if (!marker) return;
     markers.push(marker);
     const decoration = xterm.registerDecoration({ marker, x, width: Math.max(1, Math.min(width, xterm.cols - x)), layer: "top" });
@@ -129,22 +128,21 @@ export function attachScreenSelect(xterm: Terminal, { patterns, choose }: Option
 
   /** The screen changed under the labels: label it again. */
   const rescan = () => {
-    frame = undefined;
     if (!active) return;
     scan();
     if (hints.length) paint();
     else stop();
   };
+  const frames = createFrameScheduler(rescan);
   const schedule = () => {
-    if (active && frame === undefined) frame = requestAnimationFrame(rescan);
+    if (active) frames.schedule();
   };
 
   function stop() {
     if (!active) return;
     active = false;
-    if (frame !== undefined) cancelAnimationFrame(frame);
-    frame = undefined;
-    subscriptions.forEach((subscription) => subscription.dispose());
+    frames.cancel();
+    disposeAll(subscriptions);
     subscriptions = [];
     clear();
     hints = [];

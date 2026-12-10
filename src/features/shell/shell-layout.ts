@@ -1,5 +1,6 @@
 import { defaultSnippetBar, parseSnippetBar, type SnippetBarLayout } from "@/features/snippets/snippet-bar";
 import { defineSection } from "@/lib/storage";
+import { isRecord } from "@/lib/utils";
 
 /** Where the File panel sits relative to the Terminal area. */
 export type FilePanelDock = "right" | "bottom";
@@ -49,10 +50,6 @@ export const layoutSetting = defineSection<ShellLayout>("layout", defaultShellLa
 export function isPanelCollapsed(layout: GroupLayout | undefined, panelId: string): boolean {
   const size = layout?.[panelId];
   return size !== undefined && size < 0.5;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isGroupLayout(value: unknown): value is GroupLayout {

@@ -293,6 +293,9 @@ impl Session {
                 }
                 Zmodem::ReadFile { offset, max_len } => {
                     let offset = u64::from(offset.get());
+                    let Some(remaining) = current.size.checked_sub(offset) else {
+                        return Err(protocol("remote requested file offset past end of file"));
+                    };
                     let at = match &mut reader {
                         Some((reader, at)) if *at == offset => (reader, at),
                         _ => {
@@ -301,8 +304,9 @@ impl Session {
                             (reader, at)
                         }
                     };
-                    let want =
-                        max_len.min(usize::try_from(current.size - offset).unwrap_or(max_len));
+                    let want = max_len
+                        .min(buffer.len())
+                        .min(usize::try_from(remaining).unwrap_or(max_len));
                     let data = read_full(at.0, &mut buffer[..want]).await?;
                     if data.len() < want || want == 0 {
                         return Err(Failure::Local(TransferFailure::Changed {
@@ -467,22 +471,7 @@ impl Session {
         &mut self,
         future: impl std::future::Future<Output = T>,
     ) -> Outcome<T> {
-        tokio::pin!(future);
-        loop {
-            tokio::select! {
-                result = &mut future => return Ok(result),
-                input = self.inputs.recv() => match input {
-                    None => return Err(Failure::Closed),
-                    Some(Input::Output(bytes)) => self.backlog.take(bytes.len()),
-                    Some(Input::Stop) => return Err(Failure::Stopped),
-                    Some(Input::Lost) => {
-                        self.connected = false;
-                        return Err(Failure::Interrupted);
-                    }
-                    Some(Input::Resumed) => {}
-                },
-            }
-        }
+        super::while_waiting(&mut self.inputs, &self.backlog, &mut self.connected, future).await
     }
 
     /// After a finished download: takes output up to the sender's closing

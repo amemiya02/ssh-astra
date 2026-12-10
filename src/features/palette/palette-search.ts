@@ -1,4 +1,4 @@
-import { fuzzyMatch } from "@/features/hosts/hostTree";
+import { fuzzyMatch, fuzzySpanLower } from "@/features/hosts/hostTree";
 import { explicitTagQuery, hasHostTag } from "@/features/hosts/host-tags";
 
 /**
@@ -53,23 +53,31 @@ const inScope = (scope: PaletteScope, group: PaletteGroup) =>
 
 const isWordChar = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
+/** Score from pre-computed span, avoiding allocating `number[]` when highlight indexes aren't needed. */
+function scoreFromSpan(text: string, first: number, last: number, queryLength: number, contiguous: boolean): number {
+  if (contiguous && first === 0) return 4000;
+  if (contiguous && !isWordChar(text[first - 1])) return 3000 - first;
+  if (contiguous) return 2000 - first;
+  return 1000 - Math.min(999, (last - first + 1 - queryLength) * 10 + first);
+}
+
+/** Allocation-free score for non-title fields (`detail`, `keywords`, `tags`). */
+function scoreOnly(text: string, lowerQuery: string): number {
+  const span = fuzzySpanLower(text.toLowerCase(), lowerQuery);
+  if (!span) return -Infinity;
+  return scoreFromSpan(text, span.first, span.last, lowerQuery.length, span.contiguous);
+}
+
 /**
  * How well `text` matches `query`, higher is better, or `null`. In tiers: a prefix, then a
  * substring starting a word, then any substring, then the query's letters in order (tighter wins).
  */
-function score(text: string, query: string): { score: number; indexes: number[] } | null {
-  const indexes = fuzzyMatch(text, query);
-  if (!indexes) return null;
-  // The query is not blank, so there is at least one index.
-  const first = indexes[0] ?? 0;
-  const last = indexes.at(-1) ?? 0;
-  const contiguous = last - first + 1 === indexes.length;
-  let value: number;
-  if (contiguous && first === 0) value = 4000;
-  else if (contiguous && !isWordChar(text[first - 1])) value = 3000 - first;
-  else if (contiguous) value = 2000 - first;
-  else value = 1000 - Math.min(999, (last - first + 1 - indexes.length) * 10 + first);
-  return { score: value, indexes };
+function scoreTitle(text: string, query: string, lowerQuery: string): { score: number; indexes: number[] } | null {
+  const lower = text.toLowerCase();
+  const span = fuzzySpanLower(lower, lowerQuery);
+  if (!span) return null;
+  const indexes = fuzzyMatch(text, query)!;
+  return { score: scoreFromSpan(text, span.first, span.last, lowerQuery.length, span.contiguous), indexes };
 }
 
 const byRecency = (a: PaletteEntry, b: PaletteEntry) => (a.recent ?? Infinity) - (b.recent ?? Infinity);
@@ -99,16 +107,36 @@ export function rankPalette<T extends PaletteEntry>(all: T[], query: string): Ra
       .map((entry) => ({ entry, id: entry.id, titleMatches: [] }));
   }
 
-  const scored = entries.flatMap((entry) => {
-    const title = score(entry.title, q);
-    if (title) return [{ entry, value: title.score, titleMatches: title.indexes }];
+  const lowerQuery = q.toLowerCase();
+  const scored: { entry: T; value: number; titleMatches: number[] }[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    const title = scoreTitle(entry.title, q, lowerQuery);
+    if (title) {
+      scored.push({ entry, value: title.score, titleMatches: title.indexes });
+      continue;
+    }
     // Any title match beats any match elsewhere.
-    const others = [entry.detail ?? "", ...(entry.keywords ?? [])].map((text) => score(text, q)?.score ?? -Infinity);
-    const best = Math.max(...others);
-    if (best !== -Infinity) return [{ entry, value: best - 5000, titleMatches: [] }];
-    const bestTag = Math.max(...(entry.tags ?? []).map((tag) => score(tag, q)?.score ?? -Infinity));
-    return bestTag === -Infinity ? [] : [{ entry, value: bestTag - 10000, titleMatches: [] }];
-  });
+    let best = entry.detail ? scoreOnly(entry.detail, lowerQuery) : -Infinity;
+    if (entry.keywords) {
+      for (let k = 0; k < entry.keywords.length; k++) {
+        const s = scoreOnly(entry.keywords[k]!, lowerQuery);
+        if (s > best) best = s;
+      }
+    }
+    if (best !== -Infinity) {
+      scored.push({ entry, value: best - 5000, titleMatches: [] });
+      continue;
+    }
+    if (entry.tags) {
+      let bestTag = -Infinity;
+      for (let t = 0; t < entry.tags.length; t++) {
+        const s = scoreOnly(entry.tags[t]!, lowerQuery);
+        if (s > bestTag) bestTag = s;
+      }
+      if (bestTag !== -Infinity) scored.push({ entry, value: bestTag - 10000, titleMatches: [] });
+    }
+  }
   return scored
     .sort((a, b) => b.value - a.value || byOpenThenRecency(a.entry, b.entry))
     .map(({ entry, titleMatches }) => ({ entry, id: entry.id, titleMatches }));

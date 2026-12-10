@@ -46,7 +46,7 @@ export function HostMonogram({
       aria-hidden
       data-host-icon={icon}
       className={cn(
-        "relative grid shrink-0 place-items-center leading-none font-semibold",
+        "relative grid shrink-0 place-items-center leading-none font-semibold ring-1 ring-inset ring-current/15",
         sizes[size],
         hueClasses[hostHue(host)].tile,
         className,

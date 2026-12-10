@@ -146,7 +146,7 @@ export function OpenSshStartupOffer() {
   const [dismissed, setDismissed] = useState(false);
   if (!status.startupOffer || dismissed) return null;
   return (
-    <div className="bg-popover fixed bottom-8 left-4 z-10 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-md border p-2 text-sm shadow-md">
+    <div className="bg-popover shadow-overlay toast-enter fixed bottom-8 left-4 z-10 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-xl border p-2.5 text-sm">
       <p role="status" className="px-1">{t(`${copy}.read.startupOffer`)}</p>
       <OpenSshImportButton status={status} />
       <Button size="sm" variant="ghost" onClick={() => setDismissed(true)}>{t(`${copy}.read.dismiss`)}</Button>

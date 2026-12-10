@@ -435,6 +435,17 @@ impl SftpFs {
         matches!(self.source, SftpSource::Elevated(_))
     }
 
+    fn unless_elevated<'a, T: Send + 'a>(
+        &self,
+        fut: impl std::future::Future<Output = FsResult<T>> + Send + 'a,
+    ) -> BoxFuture<'a, FsResult<T>> {
+        if self.is_elevated() {
+            Box::pin(async { Err(FsError::ArchiveUnavailable) })
+        } else {
+            Box::pin(fut)
+        }
+    }
+
     /// A new SFTP stream from this session's source.
     async fn open_stream(&self) -> FsResult<SftpStream> {
         match &self.source {
@@ -1121,10 +1132,7 @@ impl RemoteFs for SftpFs {
         names: &'a [String],
         archive: &'a str,
     ) -> BoxFuture<'a, FsResult<()>> {
-        if self.is_elevated() {
-            return Box::pin(async { Err(FsError::ArchiveUnavailable) });
-        }
-        Box::pin(super::archive::compress(
+        self.unless_elevated(super::archive::compress(
             &self.connection,
             directory,
             names,
@@ -1133,10 +1141,7 @@ impl RemoteFs for SftpFs {
     }
 
     fn archive_tools(&self) -> BoxFuture<'_, FsResult<ArchiveTools>> {
-        if self.is_elevated() {
-            return Box::pin(async { Err(FsError::ArchiveUnavailable) });
-        }
-        Box::pin(async move {
+        self.unless_elevated(async move {
             self.connection
                 .archive_tools()
                 .await
@@ -1153,10 +1158,7 @@ impl RemoteFs for SftpFs {
         directory: &'a str,
         archive: &'a str,
     ) -> BoxFuture<'a, FsResult<()>> {
-        if self.is_elevated() {
-            return Box::pin(async { Err(FsError::ArchiveUnavailable) });
-        }
-        Box::pin(super::archive::extract(
+        self.unless_elevated(super::archive::extract(
             &self.connection,
             directory,
             archive,
@@ -1180,10 +1182,7 @@ impl RemoteFs for SftpFs {
         root: &'a str,
         members: &'a [String],
     ) -> BoxFuture<'a, FsResult<PackedRead>> {
-        if self.is_elevated() {
-            return Box::pin(async { Err(FsError::ArchiveUnavailable) });
-        }
-        Box::pin(super::packed::read(&self.connection, root, members))
+        self.unless_elevated(super::packed::read(&self.connection, root, members))
     }
 
     fn write_packed<'a>(
@@ -1192,10 +1191,7 @@ impl RemoteFs for SftpFs {
         roots: &'a [String],
         keep: PackedKeep,
     ) -> BoxFuture<'a, FsResult<PackedWrite>> {
-        if self.is_elevated() {
-            return Box::pin(async { Err(FsError::ArchiveUnavailable) });
-        }
-        Box::pin(super::packed::write(&self.connection, base, roots, keep))
+        self.unless_elevated(super::packed::write(&self.connection, base, roots, keep))
     }
 
     fn remove_file<'a>(&'a self, path: &'a str) -> BoxFuture<'a, FsResult<()>> {

@@ -3,6 +3,7 @@
 //! an empty folder of its own inside a [`RunFolder`], and the system drag then
 //! offers what that folder holds.
 
+use crate::util::MutexExt;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,7 +36,7 @@ impl DragStaging {
 
     /// A new, empty folder to download one drag's files into.
     pub fn create(&self) -> std::io::Result<(DragStageId, PathBuf)> {
-        let closed = self.closed.lock().unwrap_or_else(|p| p.into_inner());
+        let closed = self.closed.lock_or_recover();
         if *closed {
             return Err(std::io::Error::other("the app is closing"));
         }
@@ -70,7 +71,7 @@ impl DragStaging {
 
     /// Deletes every staged drag with the run folder. For app exit.
     pub fn close(&self) {
-        *self.closed.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        *self.closed.lock_or_recover() = true;
         self.lock().clear();
         self.run.close();
     }
@@ -80,6 +81,6 @@ impl DragStaging {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<DragStageId>> {
-        self.open.lock().unwrap_or_else(|p| p.into_inner())
+        self.open.lock_or_recover()
     }
 }

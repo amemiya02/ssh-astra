@@ -36,15 +36,18 @@
 
   --primary: var(--ui-primary);
   --primary-foreground: var(--ui-primary-foreground);
-  --muted: color-mix(in oklab, var(--ui-foreground) 6%, var(--ui-ground));
+  --muted: color-mix(in oklab, var(--ui-foreground) 5.5%, var(--ui-ground));
   --secondary: var(--muted);
   --secondary-foreground: var(--foreground);
   --muted-foreground: var(--ui-muted-foreground);
-  --accent: color-mix(in oklab, var(--ui-foreground) 9%, var(--ui-ground));
+  /* Alpha-blended so hover/selection lifts cleanly over ground, sidebar, surface AND raised popovers. */
+  --accent: color-mix(in oklab, var(--ui-foreground) 7.5%, transparent);
   --accent-foreground: var(--foreground);
   --selected: color-mix(in oklab, var(--ui-primary) 14%, transparent);
 
   --border: var(--ui-border);
+  --border-subtle: color-mix(in oklab, var(--ui-border) 62%, transparent);
+  --border-strong: color-mix(in oklab, var(--ui-foreground) 18%, var(--ui-border));
   --input: color-mix(in oklab, var(--ui-foreground) 22%, var(--ui-ground));
   --ring: var(--ui-primary);
 
@@ -54,13 +57,19 @@
   --success: var(--ui-success);
   --warning: var(--ui-warning);
 
+  /* Crisp 1px top-edge light catch derived strictly from the theme palette. */
+  --specular: inset 0 1px 0 color-mix(in oklab, white 70%, transparent);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
   /* Light themes lift panels with a soft shadow; dark themes (below) rely on borders. */
   --elevation-panel:
     0 1px 2px color-mix(in oklab, var(--ui-foreground) 7%, transparent),
     0 2px 8px color-mix(in oklab, var(--ui-foreground) 5%, transparent);
   --elevation-overlay:
-    0 12px 32px color-mix(in oklab, var(--ui-foreground) 18%, transparent),
-    0 2px 6px color-mix(in oklab, var(--ui-foreground) 8%, transparent);
+    0 16px 40px -8px color-mix(in oklab, var(--ui-foreground) 17%, transparent),
+    0 4px 12px -2px color-mix(in oklab, var(--ui-foreground) 8%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--ui-foreground) 6%, transparent);
   --overlay: color-mix(in oklab, var(--ui-foreground) 30%, transparent);
 }
 
@@ -73,9 +82,14 @@
 }
 
 .dark {
+  --accent: color-mix(in oklab, var(--ui-foreground) 9%, transparent);
+  --specular: inset 0 1px 0 color-mix(in oklab, var(--ui-foreground) 7%, transparent);
   --elevation-panel: 0 0 0 1px var(--ui-border);
   --elevation-overlay:
-    0 16px 40px color-mix(in oklab, var(--ui-sidebar) 85%, transparent), 0 0 0 1px var(--ui-border);
+    0 24px 48px -12px color-mix(in oklab, var(--ui-sidebar) 88%, transparent),
+    0 8px 18px -6px color-mix(in oklab, var(--ui-sidebar) 65%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--ui-foreground) 10%, var(--ui-border)),
+    inset 0 1px 0 color-mix(in oklab, var(--ui-foreground) 8%, transparent);
   --overlay: color-mix(in oklab, var(--ui-sidebar) 72%, transparent);
 }
 
@@ -163,19 +177,47 @@
       overscroll-behavior: none;
     }
   }
-  /* Menus and tooltips appear instantly for users who ask for less motion. */
+  /* Preserve gentle state-comprehension opacity/color fades while removing movement under reduced motion. */
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
     ::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
+      transition-property: color, background-color, border-color, opacity !important;
+      transition-duration: 120ms !important;
     }
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklch, var(--foreground) 20%, transparent) transparent;
+    scrollbar-color: color-mix(in oklch, var(--foreground) 18%, transparent) transparent;
+  }
+  *:hover {
+    scrollbar-color: color-mix(in oklch, var(--foreground) 30%, transparent) transparent;
+  }
+}
+
+.surface-specular {
+  box-shadow: var(--specular);
+}
+
+.toast-enter {
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+.overlay-enter {
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 180ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
   }
 }
 

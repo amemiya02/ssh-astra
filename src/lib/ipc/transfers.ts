@@ -87,8 +87,14 @@ export type ConflictAnswer = ConflictAction | `${ConflictAction}All`;
  * resolves with every transfer now. One watcher at a time: a new call replaces the old.
  */
 export function watchTransfers(onEvent: (transfer: Transfer) => void): Promise<Transfer[]> {
+  let channel: Channel<Transfer>;
+  try {
+    channel = new Channel<Transfer>(onEvent);
+  } catch {
+    return Promise.resolve([]);
+  }
   const systemLocale = resolveLanguage(navigator.languages ?? [navigator.language]);
-  return invoke<Transfer[]>("transfers_watch", { onEvent: new Channel<Transfer>(onEvent), systemLocale });
+  return invoke<Transfer[]>("transfers_watch", { onEvent: channel, systemLocale });
 }
 
 /** Queues uploading local files or folders into `remoteDir` over the Host's live Connection. */

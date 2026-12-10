@@ -645,6 +645,15 @@ export function createFileBrowserStore(
       return failures;
     };
 
+    const openRemoteEdit = async (path: string, name: string, size: number, application?: string | null) => {
+      const elevatedFs = get().elevatedFs;
+      if (size > maxEditSize && !remoteEdits.isOpen(path, elevatedFs)) {
+        set({ editQuestion: { path, name, reason: "tooLarge" } });
+      } else {
+        await remoteEdits.open(path, application === undefined ? { elevatedFs } : { application, elevatedFs });
+      }
+    };
+
     return {
       phase: "closed",
       elevatedFs: null,
@@ -833,18 +842,13 @@ export function createFileBrowserStore(
           } catch (e) {
             if (get().path === dir) set({ error: readCommandError(e) });
           }
-        } else if (entry.kind === "file" && entry.size > maxEditSize && !remoteEdits.isOpen(path, get().elevatedFs)) {
-          set({ editQuestion: { path, name: entry.name, reason: "tooLarge" } });
-        } else if (isFileLike(entry)) await remoteEdits.open(path, { elevatedFs: get().elevatedFs });
+        } else if (isFileLike(entry)) await openRemoteEdit(path, entry.name, entry.kind === "file" ? entry.size : 0);
       },
 
       async openWith(entry, application) {
         const dir = get().path;
         if (dir === null || local || !isFileLike(entry)) return;
-        const path = childPath(dir, entry.name);
-        if (entry.kind === "file" && entry.size > maxEditSize && !remoteEdits.isOpen(path, get().elevatedFs)) {
-          set({ editQuestion: { path, name: entry.name, reason: "tooLarge" } });
-        } else await remoteEdits.open(path, { application, elevatedFs: get().elevatedFs });
+        await openRemoteEdit(childPath(dir, entry.name), entry.name, entry.kind === "file" ? entry.size : 0, application);
       },
 
       locate(path, kind) {
@@ -857,9 +861,7 @@ export function createFileBrowserStore(
       },
 
       async editPath(path, size) {
-        if (size > maxEditSize && !remoteEdits.isOpen(path, get().elevatedFs)) {
-          set({ editQuestion: { path, name: path.slice(path.lastIndexOf("/") + 1), reason: "tooLarge" } });
-        } else await remoteEdits.open(path, { elevatedFs: get().elevatedFs });
+        await openRemoteEdit(path, path.slice(path.lastIndexOf("/") + 1), size);
       },
 
       async answerEditQuestion(answer) {

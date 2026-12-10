@@ -1,5 +1,6 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { unlistenLater } from "@/lib/utils";
 import type { connectPromptChannel } from "./connect";
 import { decodeTerminalMessage, type TerminalEvent, type TerminalId, type TerminalMessage } from "./terminal";
 import type { HostId } from "./hosts";
@@ -107,8 +108,8 @@ export function tabDropTarget(x: number, y: number): Promise<TabDropTarget> {
 export function onTabMovesIn(onIncoming: () => void, onFailed: () => void): () => void {
   if (!isTauri()) return () => {};
   const window = getCurrentWebviewWindow();
-  const subscriptions = [window.listen("tab-move-incoming", onIncoming), window.listen("tab-move-failed", onFailed)];
-  return () => subscriptions.forEach((subscription) => void subscription.then((unlisten) => unlisten(), () => undefined));
+  const unlisteners = [window.listen("tab-move-incoming", onIncoming), window.listen("tab-move-failed", onFailed)].map(unlistenLater);
+  return () => unlisteners.forEach((unlisten) => unlisten());
 }
 
 export function cancelTabMove(token: string): Promise<void> {
@@ -150,9 +151,9 @@ export function onWindowReturn(listener: () => void): () => void {
     fullscreen = value;
   }, () => undefined);
   void readFullscreen();
-  const subscriptions = [
+  const unlisteners = [
     window.onResized(() => void readFullscreen()),
     window.onFocusChanged(({ payload: focused }) => { if (focused) listener(); }),
-  ];
-  return () => subscriptions.forEach((subscription) => void subscription.then((unlisten) => unlisten(), () => undefined));
+  ].map(unlistenLater);
+  return () => unlisteners.forEach((unlisten) => unlisten());
 }

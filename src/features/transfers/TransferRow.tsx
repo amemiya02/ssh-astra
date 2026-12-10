@@ -178,10 +178,10 @@ export function TransferRow({ transfer, speed, canReveal = false, queuePlace }: 
           {!calculating && (
             <div
               className={cn(
-                "h-full rounded-full transition-[width]",
+                "h-full w-full origin-left rounded-full transition-transform duration-200 ease-[var(--ease-out)]",
                 failed ? "bg-destructive" : stalled ? "bg-warning" : "bg-primary",
               )}
-              style={{ width: `${percent}%` }}
+              style={{ transform: `scaleX(${Math.max(0, Math.min(100, percent)) / 100})` }}
             />
           )}
         </div>

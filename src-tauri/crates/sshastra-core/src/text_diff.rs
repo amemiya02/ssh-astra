@@ -164,13 +164,24 @@ pub fn compare_texts(left: &str, right: &str, budget: usize) -> TextComparison {
             final_newline,
         };
     }
-    let mut ids = std::collections::HashMap::new();
-    let mut intern = |line: &str| {
-        let next = ids.len() as u32;
-        *ids.entry(line.to_owned()).or_insert(next)
-    };
-    let x: Vec<u32> = a.lines.iter().map(|line| intern(line)).collect();
-    let y: Vec<u32> = b.lines.iter().map(|line| intern(line)).collect();
+    let mut ids: std::collections::HashMap<&str, u32> =
+        std::collections::HashMap::with_capacity(a.lines.len().max(b.lines.len()));
+    let x: Vec<u32> = a
+        .lines
+        .iter()
+        .map(|&line| {
+            let next = ids.len() as u32;
+            *ids.entry(line).or_insert(next)
+        })
+        .collect();
+    let y: Vec<u32> = b
+        .lines
+        .iter()
+        .map(|&line| {
+            let next = ids.len() as u32;
+            *ids.entry(line).or_insert(next)
+        })
+        .collect();
     let mut differ = Differ::new(&x, &y, budget);
     differ.run(0, x.len(), 0, y.len());
     let (mut i, mut j, mut added, mut removed) = (0, 0, 0, 0);

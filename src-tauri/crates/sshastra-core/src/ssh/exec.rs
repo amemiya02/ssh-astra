@@ -287,10 +287,43 @@ async fn end(channel: &ExecChannel) {
     let _ = timeout(END_TIMEOUT, channel.close()).await;
 }
 
-/// Quotes text as exactly one POSIX shell word. The caller still controls
-/// how the receiving program distinguishes a filename from an option.
+/// Quotes text as exactly one shell word across POSIX shells (`sh`, `bash`,
+/// `zsh`, `dash`, `ksh`) and `fish`.
+///
+/// Inside single quotes, POSIX treats every byte literally except `'`, while
+/// `fish` additionally interprets `\\` and `\'` (and a trailing `\` before `'`).
+/// Emitting `\'` and hazardous `\` runs outside single quotes keeps the quoted
+/// word identical in both shell families while leaving ordinary `\x` sequences
+/// (like `\0040`) untouched inside single quotes.
 pub fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('\'');
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' => out.push_str(r"'\''"),
+            '\\' => {
+                let mut count = 1usize;
+                while chars.peek() == Some(&'\\') {
+                    chars.next();
+                    count += 1;
+                }
+                let hazardous_in_fish = count > 1 || matches!(chars.peek(), None | Some('\''));
+                if hazardous_in_fish {
+                    out.push('\'');
+                    for _ in 0..count {
+                        out.push_str(r"\\");
+                    }
+                    out.push('\'');
+                } else {
+                    out.push('\\');
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('\'');
+    out
 }
 
 #[cfg(test)]
@@ -335,8 +368,89 @@ mod tests {
             ("line\nbreak", "'line\nbreak'"),
             ("$HOME `pwd`", "'$HOME `pwd`'"),
             ("-leading", "'-leading'"),
+            // Single backslash before non-quote/non-backslash stays inside quotes (valid in POSIX & fish).
+            (r"/srv/a\0040b", r"'/srv/a\0040b'"),
+            // Backslash runs and `\'` / trailing `\` are emitted outside quotes so fish cannot interpret them.
+            (r"a\\b", r"'a'\\\\'b'"),
+            (r"trailing\", r"'trailing'\\''"),
+            (r"a\' ; id ; #", r"'a'\\''\'' ; id ; #'"),
         ] {
             assert_eq!(shell_quote(text), quoted, "literal {text:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a3_3_shell_quote_round_trips_in_posix_sh_and_is_fish_escape_free() {
+        /// Simulates fish's single-quoted / unquoted word tokenizer to prove
+        /// `shell_quote(s)` evaluates to the exact original `s` in fish as well.
+        fn eval_fish_word(quoted: &str) -> String {
+            let mut out = String::new();
+            let mut in_single = false;
+            let mut chars = quoted.chars();
+            while let Some(c) = chars.next() {
+                if in_single {
+                    if c == '\'' {
+                        in_single = false;
+                    } else if c == '\\' {
+                        match chars.next() {
+                            Some('\'') => out.push('\''),
+                            Some('\\') => out.push('\\'),
+                            Some(other) => {
+                                out.push('\\');
+                                out.push(other);
+                            }
+                            None => panic!("unterminated fish single quote in {quoted:?}"),
+                        }
+                    } else {
+                        out.push(c);
+                    }
+                } else if c == '\'' {
+                    in_single = true;
+                } else if c == '\\' {
+                    out.push(chars.next().expect("dangling backslash outside quotes"));
+                } else {
+                    panic!("unquoted bare character {c:?} in {quoted:?}");
+                }
+            }
+            assert!(!in_single, "unclosed single quote in {quoted:?}");
+            out
+        }
+
+        let payloads = [
+            "",
+            "simple",
+            r"a\' ; id ; #",
+            r"a\\' ; id ; #",
+            r"a\\\' ; id ; #",
+            r"trailing\",
+            r"trailing\\",
+            r"\leading",
+            r"\\leading",
+            r"'\'\\'\''",
+            "/srv/a\\0040b",
+            "$HOME `id` $(uname)",
+            "line1\nline2",
+        ];
+
+        for payload in payloads {
+            let quoted = shell_quote(payload);
+            assert_eq!(
+                eval_fish_word(&quoted),
+                payload,
+                "fish eval for {payload:?}"
+            );
+
+            let output = std::process::Command::new("/bin/sh")
+                .args(["-c", &format!("printf '%s' {quoted}")])
+                .output()
+                .expect("run /bin/sh");
+            assert!(output.status.success(), "/bin/sh failed for {payload:?}");
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                payload,
+                "/bin/sh eval for {payload:?}"
+            );
         }
     }
 }

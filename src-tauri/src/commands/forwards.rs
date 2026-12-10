@@ -4,6 +4,7 @@
 //! later, when a program arrives; its questions go to a Window's channel
 //! registered with `forwards_prompts`.
 
+use sshastra_core::util::MutexExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -95,7 +96,7 @@ impl ForwardsState {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|p| p.into_inner())
+    mutex.lock_or_recover()
 }
 
 /// Sends the questions of this Window's on-demand connects to `on_prompt`

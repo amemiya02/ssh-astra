@@ -2,28 +2,23 @@
 //! never kept; an opened Backup waits in memory for the user's answer to its
 //! preview.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
-use sshastra_core::hosts::HostId;
 use sshastra_core::sync::backup::{self, BackupError};
 use sshastra_core::sync::container::ContainerError;
 use sshastra_core::sync::restore::{self, RestoreChoices, RestoreMode, RestorePreview};
-use sshastra_core::sync::{DocumentError, Portability, Stamp, SyncDocument};
-use sshastra_core::terminal::CommandHistory;
-use tauri::State;
+use sshastra_core::sync::{DocumentError, Stamp, SyncDocument};
+use sshastra_core::util::MutexExt;
+use tauri::{AppHandle, Manager, State};
 
-use super::connections::ConnectionsState;
-use super::credentials::Vault;
-use super::forwards::ForwardsState;
-use super::hosts::{forget_deleted_hosts, HostsState};
-use super::settings::{apply_saved_section, SettingsState};
+use super::hosts::HostsState;
+use super::settings::SettingsState;
 use super::snippets::SnippetsState;
-use super::sync::local_snapshot;
-use super::transfers::TransfersState;
+use super::sync::{apply_synced_data, local_snapshot};
 use crate::error::{CommandError, CommandResult};
 
 /// Backups opened for a restore, by token, until restored or discarded.
@@ -100,7 +95,7 @@ pub async fn backup_open(
         merge: restore::preview(&local, &document, RestoreMode::Merge),
         replace: restore::preview(&local, &document, RestoreMode::Replace),
     };
-    let mut backups = state.opened.lock().unwrap_or_else(|p| p.into_inner());
+    let mut backups = state.opened.lock_or_recover();
     backups.clear();
     backups.insert(opened.token.clone(), document);
     Ok(opened)
@@ -108,70 +103,35 @@ pub async fn backup_open(
 
 /// Restores the opened Backup `token` in `mode` with the preview's answers,
 /// writing the Host list, the Snippets and each changed settings section once.
-#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn backup_restore(
+    app: AppHandle,
     state: State<'_, BackupState>,
-    hosts: State<'_, HostsState>,
-    snippets: State<'_, SnippetsState>,
-    settings: State<'_, SettingsState>,
-    transfers: State<'_, TransfersState>,
-    forwards: State<'_, ForwardsState>,
-    connections: State<'_, ConnectionsState>,
-    vault: State<'_, Vault>,
-    history: State<'_, CommandHistory>,
     token: String,
     mode: RestoreMode,
     choices: RestoreChoices,
 ) -> CommandResult<()> {
     let backup = state
         .opened
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
+        .lock_or_recover()
         .remove(&token)
         .ok_or_else(CommandError::backup_not_open)?;
-    let local = local_document(&hosts, &snippets, &settings)?;
+    let local = local_document(
+        &app.state::<HostsState>(),
+        &app.state::<SnippetsState>(),
+        &app.state::<SettingsState>(),
+    )?;
     let data = restore::restore(&local, &backup, mode, &choices)
         .data()
         .map_err(BackupError::from)?;
-    let removed = hosts.edit(|store| {
-        let kept: HashSet<&HostId> = data.hosts.iter().map(|host| &host.id).collect();
-        let removed: Vec<HostId> = store
-            .list()
-            .iter()
-            .filter(|host| !kept.contains(&host.id))
-            .map(|host| host.id.clone())
-            .collect();
-        store.replace_synced(data.groups, data.hosts)?;
-        Ok(removed)
-    })?;
-    forget_deleted_hosts(&forwards, &connections, &vault, &history, removed);
-    snippets.edit(|store| Ok(store.replace_synced(data.snippets)?))?;
-    let changes = settings.changes();
-    settings.with(|store| {
-        let sections = Portability::table().sections_to_write(
-            store.sections(),
-            &data.settings,
-            &data.triggers,
-        );
-        for (section, value) in sections {
-            store.set(&section, value.clone())?;
-            apply_saved_section(&section, store, &transfers, &hosts);
-            settings.touch_sync(&section);
-            changes.publish(section, value, None);
-        }
-        Ok(())
-    })
+    apply_synced_data(&app, data, None, None, true)?;
+    Ok(())
 }
 
 /// Forgets an opened Backup the user did not restore.
 #[tauri::command]
 pub fn backup_discard(state: State<'_, BackupState>, token: String) {
-    state
-        .opened
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .remove(&token);
+    state.opened.lock_or_recover().remove(&token);
 }
 
 impl From<BackupError> for CommandError {

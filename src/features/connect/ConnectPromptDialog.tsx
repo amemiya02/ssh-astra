@@ -59,6 +59,81 @@ function Question({ prompt, onAnswer, hideCredentialSaving }: Omit<Props, "open"
   }
 }
 
+/** Shared form body for single-secret prompts (password, key passphrase, and sudo). */
+function SecretPromptForm({
+  inputId,
+  title,
+  description,
+  descriptionClassName,
+  label,
+  retry,
+  retryText,
+  extraDescribedBy,
+  footerNote,
+  canSave,
+  hideCredentialSaving,
+  submitLabel,
+  onSubmit,
+  onCancel,
+}: {
+  inputId: string;
+  title: string;
+  description: string;
+  descriptionClassName?: string;
+  label: string;
+  retry: boolean;
+  retryText: string;
+  extraDescribedBy?: string;
+  footerNote?: string;
+  canSave?: boolean;
+  hideCredentialSaving?: boolean;
+  submitLabel?: string;
+  onSubmit: (secret: string, save: boolean) => void;
+  onCancel: () => void;
+}) {
+  const [secret, setSecret] = useState("");
+  const [save, setSave] = useState(false);
+  const describedBy = [retry ? `${inputId}-retry` : "", extraDescribedBy ?? ""].filter(Boolean).join(" ") || undefined;
+  return (
+    <form
+      className="grid gap-3.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit(secret, !hideCredentialSaving && Boolean(canSave) && save);
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription className={descriptionClassName}>{description}</DialogDescription>
+      </DialogHeader>
+      <div className="grid gap-1.5">
+        <Label htmlFor={inputId} className="text-xs">{label}</Label>
+        <Input
+          id={inputId}
+          type="password"
+          autoFocus
+          autoComplete="off"
+          className="h-8"
+          aria-invalid={retry || undefined}
+          aria-describedby={describedBy}
+          value={secret}
+          onChange={(event) => setSecret(event.target.value)}
+        />
+        {retry && (
+          <p id={`${inputId}-retry`} role="alert" className="text-destructive text-xs">{retryText}</p>
+        )}
+      </div>
+      {footerNote && extraDescribedBy && (
+        <p id={extraDescribedBy} className="text-muted-foreground text-xs">{footerNote}</p>
+      )}
+      {canSave !== undefined && !hideCredentialSaving && (
+        <SaveField id={`${inputId}-save`} canSave={canSave} checked={save} onChange={setSave} />
+      )}
+      <FormFooter onCancel={onCancel} submitLabel={submitLabel} />
+    </form>
+  );
+}
+
 /** The password `sudo` asks for to start Elevated file access. It is never saved, so no checkbox. */
 function SudoPasswordQuestion({
   prompt,
@@ -68,53 +143,22 @@ function SudoPasswordQuestion({
   onAnswer: Props["onAnswer"];
 }) {
   const { t } = useTranslation();
-  const privacy = usePrivacy();
-  const [password, setPassword] = useState("");
+  const host = usePrivacy().address(prompt.host);
   const inputId = `prompt-${prompt.id}-sudo`;
-  const host = privacy.address(prompt.host);
   return (
-    <form
-      className="grid gap-3.5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onAnswer({ type: "password", password });
-      }}
-    >
-      <DialogHeader>
-        <DialogTitle>{t("connect.sudo.title", { host })}</DialogTitle>
-        <DialogDescription>{t("connect.sudo.description", { user: prompt.user, host })}</DialogDescription>
-      </DialogHeader>
-      <div className="grid gap-1.5">
-        <Label htmlFor={inputId} className="text-xs">
-          {t("connect.sudo.label", { account: prompt.askedFor })}
-        </Label>
-        <Input
-          id={inputId}
-          type="password"
-          autoFocus
-          autoComplete="off"
-          className="h-8"
-          aria-invalid={prompt.retry || undefined}
-          aria-describedby={prompt.retry ? `${inputId}-retry ${inputId}-never-saved` : `${inputId}-never-saved`}
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-        />
-        {prompt.retry && (
-          <p id={`${inputId}-retry`} role="alert" className="text-destructive text-xs">
-            {t("connect.sudo.retry")}
-          </p>
-        )}
-      </div>
-      <p id={`${inputId}-never-saved`} className="text-muted-foreground text-xs">{t("connect.sudo.neverSaved")}</p>
-      <DialogFooter>
-        <Button type="button" variant="outline" size="sm" onClick={() => onAnswer({ type: "password", password: null })}>
-          {t("connect.cancel")}
-        </Button>
-        <Button type="submit" size="sm">
-          {t("connect.sudo.submit")}
-        </Button>
-      </DialogFooter>
-    </form>
+    <SecretPromptForm
+      inputId={inputId}
+      title={t("connect.sudo.title", { host })}
+      description={t("connect.sudo.description", { user: prompt.user, host })}
+      label={t("connect.sudo.label", { account: prompt.askedFor })}
+      retry={prompt.retry}
+      retryText={t("connect.sudo.retry")}
+      extraDescribedBy={`${inputId}-never-saved`}
+      footerNote={t("connect.sudo.neverSaved")}
+      submitLabel={t("connect.sudo.submit")}
+      onSubmit={(password) => onAnswer({ type: "password", password })}
+      onCancel={() => onAnswer({ type: "password", password: null })}
+    />
   );
 }
 
@@ -148,7 +192,7 @@ function SaveField({
 }
 
 /** Cancel + submit for the form-shaped questions. */
-function FormFooter({ onCancel }: { onCancel: () => void }) {
+function FormFooter({ onCancel, submitLabel }: { onCancel: () => void; submitLabel?: string }) {
   const { t } = useTranslation();
   return (
     <DialogFooter>
@@ -156,7 +200,7 @@ function FormFooter({ onCancel }: { onCancel: () => void }) {
         {t("connect.cancel")}
       </Button>
       <Button type="submit" size="sm">
-        {t("connect.password.submit")}
+        {submitLabel ?? t("connect.password.submit")}
       </Button>
     </DialogFooter>
   );
@@ -172,45 +216,20 @@ function PassphraseQuestion({
   hideCredentialSaving: Props["hideCredentialSaving"];
 }) {
   const { t } = useTranslation();
-  const [passphrase, setPassphrase] = useState("");
-  const [save, setSave] = useState(false);
-  const inputId = `prompt-${prompt.id}-passphrase`;
   return (
-    <form
-      className="grid gap-3.5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onAnswer({ type: "passphrase", passphrase, save: !hideCredentialSaving && prompt.canSave && save });
-      }}
-    >
-      <DialogHeader>
-        <DialogTitle>{t("connect.passphrase.title")}</DialogTitle>
-        <DialogDescription className="font-mono break-all">{prompt.keyPath}</DialogDescription>
-      </DialogHeader>
-      <div className="grid gap-1.5">
-        <Label htmlFor={inputId} className="text-xs">
-          {t("connect.passphrase.label")}
-        </Label>
-        <Input
-          id={inputId}
-          type="password"
-          autoFocus
-          autoComplete="off"
-          className="h-8"
-          aria-invalid={prompt.retry || undefined}
-          aria-describedby={prompt.retry ? `${inputId}-retry` : undefined}
-          value={passphrase}
-          onChange={(event) => setPassphrase(event.target.value)}
-        />
-        {prompt.retry && (
-          <p id={`${inputId}-retry`} role="alert" className="text-destructive text-xs">
-            {t("connect.passphrase.retry")}
-          </p>
-        )}
-      </div>
-      {!hideCredentialSaving && <SaveField id={`${inputId}-save`} canSave={prompt.canSave} checked={save} onChange={setSave} />}
-      <FormFooter onCancel={() => onAnswer({ type: "passphrase", passphrase: null })} />
-    </form>
+    <SecretPromptForm
+      inputId={`prompt-${prompt.id}-passphrase`}
+      title={t("connect.passphrase.title")}
+      description={prompt.keyPath}
+      descriptionClassName="font-mono break-all"
+      label={t("connect.passphrase.label")}
+      retry={prompt.retry}
+      retryText={t("connect.passphrase.retry")}
+      canSave={prompt.canSave}
+      hideCredentialSaving={hideCredentialSaving}
+      onSubmit={(passphrase, save) => onAnswer({ type: "passphrase", passphrase, save })}
+      onCancel={() => onAnswer({ type: "passphrase", passphrase: null })}
+    />
   );
 }
 
@@ -328,57 +347,19 @@ function PasswordQuestion({
   hideCredentialSaving: Props["hideCredentialSaving"];
 }) {
   const { t } = useTranslation();
-  const privacy = usePrivacy();
-  const [password, setPassword] = useState("");
-  const [save, setSave] = useState(false);
-  const inputId = `prompt-${prompt.id}-password`;
+  const prefix = prompt.proxy ? "proxy.prompt" : "connect.password";
   return (
-    <form
-      className="grid gap-3.5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onAnswer({ type: "password", password, save: !hideCredentialSaving && prompt.canSave && save });
-      }}
-    >
-      <DialogHeader>
-        <DialogTitle>{t(prompt.proxy ? "proxy.prompt.title" : "connect.password.title", { user: prompt.user, host: privacy.address(prompt.host) })}</DialogTitle>
-        <DialogDescription>{t(prompt.proxy ? "proxy.prompt.description" : "connect.password.description")}</DialogDescription>
-      </DialogHeader>
-      <div className="grid gap-1.5">
-        <Label htmlFor={inputId} className="text-xs">
-          {t(prompt.proxy ? "proxy.prompt.label" : "connect.password.label")}
-        </Label>
-        <Input
-          id={inputId}
-          type="password"
-          autoFocus
-          autoComplete="off"
-          className="h-8"
-          aria-invalid={prompt.retry || undefined}
-          aria-describedby={prompt.retry ? `${inputId}-retry` : undefined}
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-        />
-        {prompt.retry && (
-          <p id={`${inputId}-retry`} role="alert" className="text-destructive text-xs">
-            {t(prompt.proxy ? "proxy.prompt.retry" : "connect.password.retry")}
-          </p>
-        )}
-      </div>
-      {!hideCredentialSaving && <SaveField id={`${inputId}-save`} canSave={prompt.canSave} checked={save} onChange={setSave} />}
-      <DialogFooter>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => onAnswer({ type: "password", password: null })}
-        >
-          {t("connect.cancel")}
-        </Button>
-        <Button type="submit" size="sm">
-          {t("connect.password.submit")}
-        </Button>
-      </DialogFooter>
-    </form>
+    <SecretPromptForm
+      inputId={`prompt-${prompt.id}-password`}
+      title={t(`${prefix}.title`, { user: prompt.user, host: usePrivacy().address(prompt.host) })}
+      description={t(`${prefix}.description`)}
+      label={t(`${prefix}.label`)}
+      retry={prompt.retry}
+      retryText={t(`${prefix}.retry`)}
+      canSave={prompt.canSave}
+      hideCredentialSaving={hideCredentialSaving}
+      onSubmit={(password, save) => onAnswer({ type: "password", password, save })}
+      onCancel={() => onAnswer({ type: "password", password: null })}
+    />
   );
 }

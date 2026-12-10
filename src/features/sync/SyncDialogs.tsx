@@ -2,10 +2,9 @@ import { isTauri } from "@tauri-apps/api/core";
 import { TriangleAlert } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { LabeledInput as PassphraseField } from "@/components/DialogParts";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { usePaletteActions } from "@/features/palette/palette-actions";
 import { syncNow } from "@/lib/ipc/sync";
 import type { SyncTargetConfig } from "@/lib/ipc/sync";
@@ -17,25 +16,6 @@ function ErrorText({ kind, target }: { kind: string | null; target?: SyncTargetC
   const { t } = useTranslation();
   if (!kind) return null;
   return <p role="alert" className="text-destructive text-xs">{t(syncFailureKey(kind, target))}</p>;
-}
-
-function PassphraseField({ id, label, value, onChange, autoFocus, autoComplete, type = "password" }: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  autoFocus?: boolean;
-  autoComplete: string;
-  type?: "password" | "text" | "url";
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <Input id={id} type={type} autoComplete={autoComplete} autoFocus={autoFocus} value={value}
-        spellCheck={type === "password" ? undefined : false}
-        onChange={(event) => onChange(event.target.value)} />
-    </div>
-  );
 }
 
 /** Where the sync file goes: a folder (picked next), a WebDAV address or a git repository. */
@@ -115,11 +95,8 @@ function GitTarget({ step, sync }: { step: Extract<SyncSetup, { type: "git" }>; 
     }}>
       <PassphraseField id={`${id}-url`} type="text" label={t("sync.git.url")} value={url} onChange={setUrl}
         autoFocus autoComplete="off" />
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={`${id}-branch`}>{t("sync.git.branch")}</Label>
-        <Input id={`${id}-branch`} autoComplete="off" spellCheck={false} placeholder={defaultGitBranch} value={branch}
-          onChange={(event) => setBranch(event.target.value)} />
-      </div>
+      <PassphraseField id={`${id}-branch`} type="text" label={t("sync.git.branch")} value={branch}
+        onChange={setBranch} autoComplete="off" placeholder={defaultGitBranch} />
       <p className="text-muted-foreground text-xs">{t("sync.git.hint")}</p>
       <ErrorText kind={step.error} target="git" />
       <DialogFooter>

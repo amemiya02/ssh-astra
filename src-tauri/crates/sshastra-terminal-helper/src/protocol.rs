@@ -315,6 +315,7 @@ impl Reader<'_> {
 #[derive(Default)]
 pub struct Decoder {
     buf: Vec<u8>,
+    head: usize,
 }
 
 impl Decoder {
@@ -323,6 +324,15 @@ impl Decoder {
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
+        if self.head == self.buf.len() {
+            self.buf.clear();
+            self.head = 0;
+        } else if self.head >= 4096 && self.head * 2 >= self.buf.len() {
+            let remaining = self.buf.len() - self.head;
+            self.buf.copy_within(self.head.., 0);
+            self.buf.truncate(remaining);
+            self.head = 0;
+        }
         self.buf.extend_from_slice(bytes);
     }
 
@@ -340,7 +350,8 @@ impl Decoder {
         &mut self,
         decode: fn(u8, &[u8]) -> Result<T, FrameError>,
     ) -> Result<Option<T>, FrameError> {
-        let Some(header) = self.buf.first_chunk::<HEADER>() else {
+        let avail = &self.buf[self.head..];
+        let Some(header) = avail.first_chunk::<HEADER>() else {
             return Ok(None);
         };
         let kind = header[0];
@@ -348,11 +359,15 @@ impl Decoder {
         if len > MAX_PAYLOAD {
             return Err(FrameError::TooLong);
         }
-        if self.buf.len() < HEADER + len {
+        if avail.len() < HEADER + len {
             return Ok(None);
         }
-        let frame = decode(kind, &self.buf[HEADER..HEADER + len]);
-        self.buf.drain(..HEADER + len);
+        let frame = decode(kind, &avail[HEADER..HEADER + len]);
+        self.head += HEADER + len;
+        if self.head == self.buf.len() {
+            self.buf.clear();
+            self.head = 0;
+        }
         frame.map(Some)
     }
 }

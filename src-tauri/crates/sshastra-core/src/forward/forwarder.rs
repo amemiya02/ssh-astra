@@ -3,6 +3,7 @@
 //! stopping the last one lets it disconnect. An on-demand rule listens with
 //! no Connection and gets one only while programs use it.
 
+use crate::util::MutexExt;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::io;
@@ -478,7 +479,7 @@ impl Drop for PortForwarder {
 
 impl Inner {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+        self.state.lock_or_recover()
     }
 
     fn publish<'a>(

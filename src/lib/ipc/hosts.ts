@@ -251,10 +251,6 @@ export interface HostTree {
   shared?: true;
 }
 
-export function listHosts(): Promise<Host[]> {
-  return invoke<Host[]>("hosts_list");
-}
-
 export interface HostOsChange {
   hostId: HostId;
   detectedOs: DetectedOs | null;
@@ -263,9 +259,14 @@ export interface HostOsChange {
 export type HostTreeChange = HostOsChange | { tree: HostTree };
 
 export function loadHostTree(onChange?: (event: HostTreeChange) => void): Promise<HostTree> {
-  return onChange
-    ? invoke<HostTree>("host_tree_watch", { onChange: new Channel(onChange) })
-    : invoke<HostTree>("host_tree");
+  if (!onChange) return invoke<HostTree>("host_tree");
+  let channel: Channel<HostTreeChange>;
+  try {
+    channel = new Channel(onChange);
+  } catch {
+    return Promise.resolve({ groups: [], hosts: [] });
+  }
+  return invoke<HostTree>("host_tree_watch", { onChange: channel });
 }
 
 /** Why a Terminal asked to be durable ran as an ordinary one (`sshastra_core::ssh::durable::DurableUnavailable`). */

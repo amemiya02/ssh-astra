@@ -1,5 +1,6 @@
 //! Settings commands: the versioned settings file (SettingsStore).
 
+use sshastra_core::util::MutexExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -80,7 +81,7 @@ impl SettingsState {
         &self,
         f: impl FnOnce(&mut SettingsStore) -> CommandResult<T>,
     ) -> CommandResult<T> {
-        let mut guard = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        let mut guard = self.store.lock_or_recover();
         match guard.as_mut() {
             Ok(store) => f(store),
             Err(e) => Err(e.clone()),

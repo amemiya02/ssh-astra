@@ -1,9 +1,9 @@
-import { Download, FileInput, FolderPlus, Plus, Search, Upload, X } from "lucide-react";
+import { Download, FileInput, FolderPlus, Plus, Search, Upload } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { IconButton } from "@/components/IconButton";
+import { SearchField } from "@/components/SearchField";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import type { HostConnection } from "@/features/connect/hostConnection";
 import type { HostId } from "@/lib/ipc/hosts";
 import { useSetting } from "@/lib/storage";
@@ -63,10 +63,15 @@ export function HostsPanel({
   } else if (tree.hosts.length > 0 || tree.groups.length > 0 || selectedTag !== null) {
     list = (
       <div className="flex h-full flex-col gap-2">
-        <SearchField value={query} onChange={(value) => {
-          clearHostSelection();
-          setQuery(value);
-        }} />
+        <SearchField
+          value={query}
+          label={t("hosts.search")}
+          clearLabel={t("hosts.clearSearch")}
+          onChange={(value) => {
+            clearHostSelection();
+            setQuery(value);
+          }}
+        />
         <HostTagFilter hosts={tree.hosts} value={selectedTag} onChange={(tag) => {
           clearHostSelection();
           setSelectedTag(tag);
@@ -144,37 +149,5 @@ export function HostsPanel({
     >
       {list}
     </HostsSidebar>
-  );
-}
-
-/** Escape clears the search. */
-function SearchField({ value, onChange }: { value: string; onChange(value: string): void }) {
-  const { t } = useTranslation();
-  return (
-    <div className="relative">
-      <Search aria-hidden className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-3.5" />
-      <Input
-        type="search"
-        aria-label={t("hosts.search")}
-        placeholder={t("hosts.search")}
-        className="bg-surface h-7.5 pr-8 pl-8 text-sm [&::-webkit-search-cancel-button]:hidden"
-        value={value}
-        autoCapitalize="off"
-        autoCorrect="off"
-        spellCheck={false}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && value) {
-            event.preventDefault();
-            onChange("");
-          }
-        }}
-      />
-      {value && (
-        <IconButton label={t("hosts.clearSearch")} className="absolute top-0.5 right-0.5" onClick={() => onChange("")}>
-          <X />
-        </IconButton>
-      )}
-    </div>
   );
 }

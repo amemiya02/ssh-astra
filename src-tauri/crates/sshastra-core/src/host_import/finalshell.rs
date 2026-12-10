@@ -4,8 +4,8 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::{
-    decode_text, relative_session_path, ssh_address, valid_label, ConfigHost, ImportIssue,
-    ImportProblem, ParsedConfig,
+    decode_text, json_port, json_text as text, relative_session_path, ssh_address, valid_label,
+    ConfigHost, ImportIssue, ImportProblem, ParsedConfig,
 };
 
 /// The end of a FinalShell connection file's name (`<id>_connect_config.json`).
@@ -47,14 +47,16 @@ pub fn parse_finalshell<'a>(
         let Some(parts) = relative_session_path(path, "json") else {
             parsed
                 .issues
-                .push(issue("", true, ImportProblem::FinalshellFile));
+                .push(ImportIssue::entry("", true, ImportProblem::FinalshellFile));
             continue;
         };
         let (file, directories) = parts.split_last().expect("a session path has a filename");
         let Some(settings) = settings(bytes) else {
-            parsed
-                .issues
-                .push(issue(&parts.join("/"), true, ImportProblem::FinalshellFile));
+            parsed.issues.push(ImportIssue::entry(
+                parts.join("/"),
+                true,
+                ImportProblem::FinalshellFile,
+            ));
             continue;
         };
         let entry = text(&settings, "name")
@@ -62,14 +64,8 @@ pub fn parse_finalshell<'a>(
             .filter(|name| valid_label(name))
             .map_or_else(|| (*file).to_owned(), str::to_owned);
         match parse_connection(&settings, directories, &folders, local_user) {
-            Ok((host, problems)) => {
-                let issues: Vec<_> = problems
-                    .into_iter()
-                    .map(|problem| issue(&host.name, false, problem))
-                    .collect();
-                parsed.push_host(host, issues);
-            }
-            Err(problem) => parsed.issues.push(issue(&entry, true, problem)),
+            Ok((host, problems)) => parsed.push_host_problems(host, problems),
+            Err(problem) => parsed.issues.push(ImportIssue::entry(entry, true, problem)),
         }
     }
     parsed
@@ -120,23 +116,6 @@ fn read_folders(bytes: &[u8], folders: &mut HashMap<String, Folder>) {
     }
 }
 
-fn issue(entry: &str, dropped: bool, problem: ImportProblem) -> ImportIssue {
-    ImportIssue {
-        entry: entry.to_owned(),
-        line: None,
-        dropped,
-        problem,
-    }
-}
-
-fn text<'a>(settings: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    settings
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-}
-
 fn parse_connection(
     settings: &Map<String, Value>,
     directories: &[&str],
@@ -164,7 +143,11 @@ fn parse_connection(
     if user.is_some_and(|user| !valid_label(user) || user.contains([':', '/'])) {
         return Err(ImportProblem::FinalshellSession);
     }
-    let port = port(settings.get("port"))?;
+    let port = json_port(
+        settings.get("port"),
+        false,
+        ImportProblem::FinalshellInvalidPort,
+    )?;
     let group_path = group_path(text(settings, "parent_id"), directories, folders)?;
 
     let mut problems = Vec::new();
@@ -193,32 +176,10 @@ fn parse_connection(
     }
 
     let host = ConfigHost {
-        name: name.to_owned(),
-        address: address.to_owned(),
-        port,
-        user: user.unwrap_or(local_user).to_owned(),
-        identity_file: None,
-        identities_only: false,
-        forward_agent: false,
-        keepalive_seconds: None,
-        jump_host: None,
-        proxy_command: None,
-        forwards: Vec::new(),
         group_path,
+        ..ConfigHost::basic(name, address, port, user.unwrap_or(local_user))
     };
     Ok((host, problems))
-}
-
-fn port(value: Option<&Value>) -> Result<u16, ImportProblem> {
-    let port = match value {
-        None | Some(Value::Null) => return Ok(22),
-        Some(Value::Number(number)) => number.as_u64(),
-        Some(Value::String(text)) => text.trim().parse().ok(),
-        Some(_) => None,
-    };
-    port.and_then(|port| u16::try_from(port).ok())
-        .filter(|&port| port != 0)
-        .ok_or(ImportProblem::FinalshellInvalidPort)
 }
 
 /// The folders from the top down to `parent`, else the folders on disk.

@@ -1,6 +1,7 @@
 import type { IMarker, Terminal } from "@xterm/xterm";
 import type { AnsiHue } from "@/theme/monogram-ink";
 import type { ManualHighlightColors } from "@/theme/terminal-themes";
+import { createFrameScheduler, disposeAll, registerRowMarker } from "./xterm-helpers";
 import { rowText } from "./xterm-word-highlights";
 
 export interface ManualHighlight {
@@ -40,15 +41,13 @@ export function attachManualHighlights(xterm: Terminal, initialColors: ManualHig
   let colors = initialColors;
   let highlights: ManualHighlight[] = [];
   let markers: IMarker[] = [];
-  let frame: number | undefined;
 
   const unpaint = () => {
-    for (const marker of markers) marker.dispose();
+    disposeAll(markers);
     markers = [];
   };
 
   const paint = () => {
-    frame = undefined;
     unpaint();
     const buffer = xterm.buffer.active;
     if (!highlights.length || buffer.type !== "normal") return;
@@ -63,7 +62,7 @@ export function attachManualHighlights(xterm: Terminal, initialColors: ManualHig
           const x = columns[index];
           const last = columns[index + needle.length - 1];
           if (x === undefined || last === undefined) continue;
-          marker ??= xterm.registerMarker(row - buffer.baseY - buffer.cursorY);
+          marker ??= registerRowMarker(xterm, row, buffer);
           if (!marker) break;
           const { background, foreground } = colors[hue];
           // The top layer wins over keyword highlights, and its colours over the selection's.
@@ -81,8 +80,9 @@ export function attachManualHighlights(xterm: Terminal, initialColors: ManualHig
     }
   };
 
+  const frames = createFrameScheduler(paint);
   const schedule = () => {
-    if (highlights.length && frame === undefined) frame = requestAnimationFrame(paint);
+    if (highlights.length) frames.schedule();
   };
 
   const subscriptions = [xterm.onScroll(schedule), xterm.onWriteParsed(schedule), xterm.onResize(schedule)];
@@ -106,8 +106,8 @@ export function attachManualHighlights(xterm: Terminal, initialColors: ManualHig
       schedule();
     },
     dispose() {
-      subscriptions.forEach((subscription) => subscription.dispose());
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      disposeAll(subscriptions);
+      frames.cancel();
       highlights = [];
       unpaint();
     },

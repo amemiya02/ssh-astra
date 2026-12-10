@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { echoLatencies } from "@/features/terminal/echo-latency";
 import type { ConnectionHealth } from "@/lib/ipc/terminal";
+import { createListeners } from "@/lib/utils";
 
 export type { ConnectionHealth };
 
@@ -30,11 +31,11 @@ type EchoLatencies = Pick<typeof echoLatencies, "get" | "subscribe">;
  */
 export function createConnectionHealths(echo: EchoLatencies = echoLatencies) {
   const panes = new Map<string, { hostId: string; core: ConnectionHealth }>();
-  const listeners = new Set<() => void>();
+  const { subscribe, notify } = createListeners();
   let version = 0;
   const changed = () => {
     version++;
-    listeners.forEach((listener) => listener());
+    notify();
   };
   const pane = (paneId: string): ConnectionHealth => {
     const entry = panes.get(paneId);
@@ -57,10 +58,7 @@ export function createConnectionHealths(echo: EchoLatencies = echoLatencies) {
     host(hostId: string): ConnectionHealth {
       return worstHealth([...panes].filter(([, entry]) => entry.hostId === hostId).map(([id]) => pane(id)));
     },
-    subscribe(listener: () => void): () => void {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribe,
     /** Changes whenever anything above may have. */
     snapshot(): number {
       return version;

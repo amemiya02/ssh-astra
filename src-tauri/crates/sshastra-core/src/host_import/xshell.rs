@@ -19,7 +19,7 @@ pub fn parse_xshell<'a>(
         let Some(parts) = relative_session_path(path, "xsh") else {
             parsed
                 .issues
-                .push(issue("", true, ImportProblem::XshellFile));
+                .push(ImportIssue::entry("", true, ImportProblem::XshellFile));
             continue;
         };
         let entry = parts.join("/");
@@ -29,11 +29,13 @@ pub fn parse_xshell<'a>(
                 parsed.issues.extend(
                     problems
                         .into_iter()
-                        .map(|problem| issue(&entry, false, problem)),
+                        .map(|problem| ImportIssue::entry(&entry, false, problem)),
                 );
                 sessions.push((host, gateway, first..parsed.issues.len()));
             }
-            Err(problem) => parsed.issues.push(issue(&entry, true, problem)),
+            Err(problem) => parsed
+                .issues
+                .push(ImportIssue::entry(&entry, true, problem)),
         }
     }
 
@@ -62,15 +64,6 @@ pub fn parse_xshell<'a>(
         parsed.hosts.push(host);
     }
     parsed
-}
-
-fn issue(entry: &str, dropped: bool, problem: ImportProblem) -> ImportIssue {
-    ImportIssue {
-        entry: entry.to_owned(),
-        line: None,
-        dropped,
-        problem,
-    }
 }
 
 /// The text is an Xshell session: its `[CONNECTION]` section names a protocol.
@@ -319,18 +312,9 @@ impl Endpoint {
 
     fn host(self, name: String, group_path: Vec<String>) -> ConfigHost {
         ConfigHost {
-            name,
-            address: self.address,
-            port: self.port,
-            user: self.user,
             identity_file: self.identity_file,
-            identities_only: false,
-            forward_agent: false,
-            keepalive_seconds: None,
-            jump_host: None,
-            proxy_command: None,
-            forwards: Vec::new(),
             group_path,
+            ..ConfigHost::basic(name, self.address, self.port, self.user)
         }
     }
 }

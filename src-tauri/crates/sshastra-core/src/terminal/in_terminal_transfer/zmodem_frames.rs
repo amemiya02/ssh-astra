@@ -25,7 +25,7 @@ const HEX_DIGITS: usize = 14;
 
 /// Ten CAN, which make the other end give up, then ten backspaces to erase
 /// them from a terminal that shows them (what lrzsz itself sends).
-pub(super) const ABORT: [u8; 20] = [
+pub(crate) const ABORT: [u8; 20] = [
     ZDLE, ZDLE, ZDLE, ZDLE, ZDLE, ZDLE, ZDLE, ZDLE, ZDLE, ZDLE, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
 ];
 
@@ -74,6 +74,9 @@ pub(crate) struct ZmodemDetector {
     /// In that time, the last byte dropped was part of the program's answer
     /// to a cancel (CANs, then backspaces), which may go on in the next chunk.
     in_cancel: bool,
+    /// A lone trailing CAN at the end of a quiet-window chunk, held one chunk
+    /// to see if the next chunk starts with another CAN (a split cancel burst).
+    pending_can: bool,
 }
 
 /// How long after a transfer ends the program's resent headers are dropped.
@@ -85,7 +88,26 @@ impl ZmodemDetector {
     /// framing is dropped instead. Without `allowed` (tmux view) output
     /// passes unchanged.
     pub(crate) fn feed(&mut self, bytes: Vec<u8>, replaying: bool, allowed: bool) -> RawDetected {
+        // Fast zero-copy path for ordinary output with no ZMODEM sentinels.
+        if allowed
+            && self.held.is_empty()
+            && !self.skipping
+            && !self.star
+            && !self.in_cancel
+            && !self.pending_can
+            && self.quiet_until.is_none_or(|until| Instant::now() >= until)
+            && !bytes.contains(&ZDLE)
+            && !bytes.ends_with(b"*")
+            && !bytes.ends_with(b"r")
+            && !bytes.ends_with(b"rz")
+            && !bytes.ends_with(SZ_PREFIX)
+        {
+            return RawDetected::Plain(bytes);
+        }
         let mut buf = std::mem::take(&mut self.held);
+        if std::mem::take(&mut self.pending_can) {
+            buf.push(ZDLE);
+        }
         buf.extend_from_slice(&bytes);
         if !allowed {
             self.pass(&buf);
@@ -95,6 +117,8 @@ impl ZmodemDetector {
             self.skipping = false;
             if self.quiet_until.is_some_and(|until| Instant::now() < until) {
                 buf = self.without_cancel_answer(buf);
+            } else {
+                self.in_cancel = false;
             }
         }
         let mut shown = Vec::new();
@@ -183,7 +207,10 @@ impl ZmodemDetector {
     /// Output held back as a possible header start, for the screen: the
     /// shell's output stops here.
     pub(crate) fn take_held(&mut self) -> Vec<u8> {
-        let held = std::mem::take(&mut self.held);
+        let mut held = std::mem::take(&mut self.held);
+        if std::mem::take(&mut self.pending_can) {
+            held.push(ZDLE);
+        }
         if self.skipping {
             return Vec::new();
         }
@@ -208,8 +235,14 @@ impl ZmodemDetector {
             let byte = bytes[at];
             if byte == ZDLE {
                 let run = bytes[at..].iter().take_while(|&&b| b == ZDLE).count();
-                if run >= 2 {
+                if run >= 2 || self.in_cancel {
                     self.in_cancel = true;
+                } else if at + 1 == bytes.len()
+                    && kept.last().copied().or(self.star.then_some(ZPAD)) != Some(ZPAD)
+                {
+                    // A lone trailing CAN not preceded by ZPAD may be the start of a
+                    // chunk-split cancel burst; wait for the next chunk to decide.
+                    self.pending_can = true;
                 } else {
                     self.in_cancel = false;
                     kept.push(byte);
@@ -385,7 +418,7 @@ pub(super) fn hex_headers(bytes: &[u8]) -> Vec<(usize, usize, u8)> {
 /// `bytes` without the headers that start a transfer (and their trailers,
 /// and the `rz\r` before a `ZRQINIT`): output a program printed while it
 /// waited, given back to the screen once the transfer was turned down.
-pub(super) fn without_start_headers(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn without_start_headers(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
     for (start, end, kind) in hex_headers(bytes) {
@@ -464,7 +497,7 @@ pub(super) fn escape_line_breaks(bytes: &[u8]) -> Vec<u8> {
 /// cancelled: the part after the last byte that looks like protocol
 /// (control characters other than the ones text uses, or bytes that are
 /// not UTF-8).
-pub(super) fn text_after_protocol(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn text_after_protocol(bytes: &[u8]) -> Vec<u8> {
     let mut cut = 0;
     let mut at = 0;
     for chunk in bytes.utf8_chunks() {

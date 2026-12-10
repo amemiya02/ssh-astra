@@ -635,7 +635,12 @@ pub async fn remote_terminal_open(
                 metadata.observe(&event);
             }
             if let Some(command) = history_command(&event) {
-                command_history::record(&reconnect_app, &reconnect_host_id, command);
+                let app = reconnect_app.clone();
+                let host_id = reconnect_host_id.clone();
+                let command = command.to_owned();
+                tauri::async_runtime::spawn_blocking(move || {
+                    command_history::record(&app, &host_id, &command);
+                });
             }
             let reconnected = matches!(
                 event,

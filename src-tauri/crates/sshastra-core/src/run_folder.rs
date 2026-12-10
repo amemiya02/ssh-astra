@@ -10,6 +10,7 @@
 //! (refused otherwise), and it and every run folder are private (0700).
 //! Cleaning never follows a link.
 
+use crate::util::MutexExt;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -55,7 +56,7 @@ impl RunFolder {
 
     /// Unlocks and deletes the folder with everything in it. For app exit.
     pub fn close(&self) {
-        drop(self.lock.lock().unwrap_or_else(|p| p.into_inner()).take());
+        drop(self.lock.lock_or_recover().take());
         let _ = std::fs::remove_dir_all(&self.path);
     }
 }

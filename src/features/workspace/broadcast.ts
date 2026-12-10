@@ -215,11 +215,22 @@ export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
     updateWorkspace(paneId: string | undefined, tabIds: readonly string[], paneIds: readonly string[]) {
       activePaneId = paneId;
       openPanes = new Set(paneIds);
-      const { mode, left } = store.getState();
-      if (mode && mode.scope !== "group" && !tabIds.includes(mode.tabId)) stop();
-      else if ([...left].some((id) => !openPanes.has(id))) {
-        store.setState({ left: new Set([...left].filter((id) => openPanes.has(id))) });
+      const { mode, left, paused } = store.getState();
+      if (mode && mode.scope === "tab" && !tabIds.includes(mode.tabId)) {
+        stop();
+        return;
       }
+      const nextLeft = [...left].some((id) => !openPanes.has(id))
+        ? new Set([...left].filter((id) => openPanes.has(id)))
+        : undefined;
+      const clearedPause = paused !== null && "paneId" in paused && !openPanes.has(paused.paneId);
+      if (nextLeft || clearedPause) {
+        store.setState({
+          ...(nextLeft ? { left: nextLeft } : {}),
+          ...(clearedPause ? { paused: null } : {}),
+        });
+      }
+      if (clearedPause) checkPrompts(recipients().map(([id]) => id));
     },
     /** Each open pane's tab: a Terminal dragged into another tab broadcasts with that tab from now on. */
     followTabs(paneTabs: ReadonlyMap<string, string>) {
@@ -232,6 +243,7 @@ export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
       const next = new Map(writers);
       for (const [paneId, writer] of moved) next.set(paneId, { ...writer, tabId: paneTabs.get(paneId)! });
       store.setState({ writers: next });
+      checkPrompts(moved.map(([paneId]) => paneId));
     },
     toggle(scope: BroadcastScope, tabId: string) {
       const { mode } = store.getState();
@@ -256,6 +268,7 @@ export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
       if (on) next.add(paneId);
       else next.delete(paneId);
       store.setState({ transferring: next });
+      if (!on) checkPrompts([paneId]);
     },
     /** Brings a pane that left (its shell was replaced) back into the running Broadcast. */
     rejoin(paneId: string) {
@@ -280,6 +293,7 @@ export function createBroadcast(groups: readonly BroadcastGroup[] = []) {
         writers: new Map(writers).set(paneId, writer),
         left: newShell && mode ? new Set(left).add(paneId) : left,
       }));
+      if (!newShell) checkPrompts([paneId]);
       return () => {
         const { writers } = store.getState();
         // `followTabs` may have replaced the entry with a copy in another tab.

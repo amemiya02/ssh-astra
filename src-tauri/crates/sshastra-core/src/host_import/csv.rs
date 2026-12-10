@@ -16,14 +16,18 @@ pub fn parse_csv(text: &str) -> ParsedConfig {
     let columns = match columns {
         Ok(columns) => columns,
         Err(problem) => {
-            parsed.issues.push(issue(line, problem));
+            parsed
+                .issues
+                .push(ImportIssue::at_line(line, true, problem));
             return parsed;
         }
     };
     for (line, fields) in records {
         match fields.and_then(|fields| columns.host(&fields)) {
             Ok(host) => parsed.hosts.push(host),
-            Err(problem) => parsed.issues.push(issue(line, problem)),
+            Err(problem) => parsed
+                .issues
+                .push(ImportIssue::at_line(line, true, problem)),
         }
     }
     parsed
@@ -45,15 +49,6 @@ fn records(text: &str) -> impl Iterator<Item = (usize, Result<Vec<String>, Impor
     .filter(|(_, fields)| {
         !matches!(fields, Ok(fields) if fields.len() == 1 && fields[0].trim().is_empty())
     })
-}
-
-fn issue(line: usize, problem: ImportProblem) -> ImportIssue {
-    ImportIssue {
-        entry: String::new(),
-        line: Some(line),
-        dropped: true,
-        problem,
-    }
 }
 
 struct Columns {
@@ -118,18 +113,8 @@ impl Columns {
             return Err(ImportProblem::CsvInvalidGroup);
         }
         Ok(ConfigHost {
-            name: name.to_owned(),
-            address: address.to_owned(),
-            port,
-            user: user.to_owned(),
-            identity_file: None,
-            identities_only: false,
-            forward_agent: false,
-            keepalive_seconds: None,
-            jump_host: None,
-            proxy_command: None,
-            forwards: Vec::new(),
             group_path,
+            ..ConfigHost::basic(name, address, port, user)
         })
     }
 }

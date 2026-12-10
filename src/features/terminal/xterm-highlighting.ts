@@ -10,6 +10,8 @@ import {
   type HighlightRule,
   type TerminalHighlighting,
 } from "./terminal-highlighting";
+import { createFrameScheduler, disposeAll, registerRowMarker, wrappedRowText } from "./xterm-helpers";
+import { rowText } from "./xterm-word-highlights";
 
 interface LinePart {
   row: number;
@@ -52,15 +54,9 @@ function visibleLines(buffer: IBuffer, rows: number, cols: number): VisibleLine[
     if (!line) break;
     while (line) {
       const next = buffer.getLine(row + 1);
-      const wraps = next?.isWrapped === true;
-      let columns = Math.min(cols, line.length);
-      if (wraps && columns <= maxScanColumns && next.getCell(0)?.getWidth() === 2) {
-        const lastCell = line.getCell(columns - 1);
-        // xterm leaves an empty cell if a wide glyph has to wrap to the next row.
-        if (lastCell?.getCode() === 0 && lastCell.getWidth() === 1) columns--;
-      }
+      const { text: piece, wraps } = wrappedRowText(line, next, cols, maxScanColumns);
       const start = text.length;
-      text += line.translateToString(!wraps, 0, Math.min(columns, maxScanColumns));
+      text += piece;
       if (row >= top && row < limit) parts.push({ row, start, end: text.length });
       row++;
       if (text.length >= maxScanColumns) {
@@ -85,20 +81,9 @@ function decorateRow(
   const line = rowMatches.length ? buffer.getLine(row) : undefined;
   if (!line) return;
 
-  // A matched character can occupy two cells, and one cell can hold multiple code units.
-  const columns: number[] = [];
-  const widths: number[] = [];
-  const cell = buffer.getNullCell();
-  for (let col = 0; col < xterm.cols && columns.length < end - start;) {
-    if (!line.getCell(col, cell)) break;
-    const width = cell.getWidth() || 1;
-    widths[col] = width;
-    const length = cell.getChars().length || 1;
-    for (let i = 0; i < length; i++) columns.push(col);
-    col += width;
-  }
-
-  const marker = xterm.registerMarker(row - buffer.baseY - buffer.cursorY);
+  const { columns, widths } = rowText(buffer, row, xterm.cols);
+  const marker = registerRowMarker(xterm, row, buffer);
+  if (!marker) return;
   for (const match of rowMatches) {
     const x = columns[Math.max(0, match.start - start)];
     const last = columns[Math.min(end, match.end) - start - 1];
@@ -121,19 +106,16 @@ export function attachTerminalHighlighting(xterm: Terminal, config: TerminalHigh
   const cache = new Map<string, HighlightMatch[]>();
   let painted: PaintedRow[] = [];
   let cancelBatch: (() => void) | undefined;
-  let frame: number | undefined;
 
   function clearPaint() {
     for (const { marker } of painted) marker.dispose();
     painted = [];
   }
 
-  function schedule() {
-    if (frame === undefined) frame = requestAnimationFrame(refresh);
-  }
+  const frames = createFrameScheduler(refresh);
+  const { schedule } = frames;
 
   function refresh() {
-    frame = undefined;
     const buffer = xterm.buffer.active;
     if (buffer.type !== "normal") return;
     const lines = visibleLines(buffer, xterm.rows, xterm.cols);
@@ -206,8 +188,8 @@ export function attachTerminalHighlighting(xterm: Terminal, config: TerminalHigh
   ];
   schedule();
   return () => {
-    subscriptions.forEach((subscription) => subscription.dispose());
-    if (frame !== undefined) cancelAnimationFrame(frame);
+    disposeAll(subscriptions);
+    frames.cancel();
     cancelBatch?.();
     clearPaint();
   };

@@ -735,9 +735,49 @@ impl Library {
             .collect()
     }
 
+    /// `host`'s Groups, its own first, then outwards, using a pre-indexed map.
+    fn groups_of_indexed<'a>(
+        &'a self,
+        host: &'a Host,
+        by_id: &std::collections::HashMap<&'a GroupId, &'a Group>,
+    ) -> Vec<&'a Group> {
+        let mut out = Vec::new();
+        let mut current = host.group_id.as_ref();
+        let limit = self.groups.len() + 1;
+        while let Some(id) = current {
+            if out.len() >= limit {
+                break;
+            }
+            let Some(&group) = by_id.get(id) else {
+                break;
+            };
+            out.push(group);
+            current = group.parent_id.as_ref();
+        }
+        out
+    }
+
+    fn groups_by_id(&self) -> std::collections::HashMap<&GroupId, &Group> {
+        self.groups.iter().map(|g| (&g.id, g)).collect()
+    }
+
     /// Fills in what `host` leaves unset from its Groups, nearest first, and
     /// the built-in defaults. A Group's Jump host never applies to itself.
     fn resolve(&self, host: &Host) -> ResolvedHost {
+        let groups = self.groups_of(host);
+        Self::resolve_with_groups(host, &groups)
+    }
+
+    fn resolve_indexed(
+        &self,
+        host: &Host,
+        by_id: &std::collections::HashMap<&GroupId, &Group>,
+    ) -> ResolvedHost {
+        let groups = self.groups_of_indexed(host, by_id);
+        Self::resolve_with_groups(host, &groups)
+    }
+
+    fn resolve_with_groups(host: &Host, groups: &[&Group]) -> ResolvedHost {
         fn nearest<T>(
             groups: &[&Group],
             pick: impl Fn(&GroupDefaults) -> Option<T>,
@@ -746,20 +786,19 @@ impl Library {
                 .iter()
                 .find_map(|g| pick(&g.defaults).map(|value| (value, g.id.clone())))
         }
-        let groups = self.groups_of(host);
         let mut resolved = host.clone();
         let mut inherited = BTreeMap::new();
         let mut take = |field: HostDefault, from: GroupId| {
             inherited.insert(field, Some(from));
         };
         if resolved.user.trim().is_empty() {
-            if let Some((user, from)) = nearest(&groups, |d| d.user.clone()) {
+            if let Some((user, from)) = nearest(groups, |d| d.user.clone()) {
                 resolved.user = user;
                 take(HostDefault::User, from);
             }
         }
         if resolved.port == 0 {
-            match nearest(&groups, |d| d.port) {
+            match nearest(groups, |d| d.port) {
                 Some((port, from)) => {
                     resolved.port = port;
                     take(HostDefault::Port, from);
@@ -768,7 +807,7 @@ impl Library {
             }
         }
         if resolved.jump_host.is_none() {
-            if let Some((jump, from)) = nearest(&groups, |d| d.jump_host.clone()) {
+            if let Some((jump, from)) = nearest(groups, |d| d.jump_host.clone()) {
                 if jump != host.id {
                     resolved.jump_host = Some(jump);
                     take(HostDefault::JumpHost, from);
@@ -776,28 +815,28 @@ impl Library {
             }
         }
         if resolved.proxy.is_inherit() {
-            if let Some((proxy, from)) = nearest(&groups, |d| {
-                (!d.proxy.is_inherit()).then(|| d.proxy.clone())
-            }) {
+            if let Some((proxy, from)) =
+                nearest(groups, |d| (!d.proxy.is_inherit()).then(|| d.proxy.clone()))
+            {
                 resolved.proxy = proxy;
                 take(HostDefault::Proxy, from);
             }
         }
         if resolved.keepalive_seconds.is_none() {
-            if let Some((seconds, from)) = nearest(&groups, |d| d.keepalive_seconds) {
+            if let Some((seconds, from)) = nearest(groups, |d| d.keepalive_seconds) {
                 resolved.keepalive_seconds = Some(seconds);
                 take(HostDefault::KeepaliveSeconds, from);
             }
         }
         if resolved.terminal_scheme.is_none() {
-            if let Some((scheme, from)) = nearest(&groups, |d| d.terminal_scheme.clone()) {
+            if let Some((scheme, from)) = nearest(groups, |d| d.terminal_scheme.clone()) {
                 resolved.terminal_scheme = Some(scheme);
                 take(HostDefault::TerminalScheme, from);
             }
         }
         if resolved.tags.is_empty() {
             if let Some((tags, from)) =
-                nearest(&groups, |d| (!d.tags.is_empty()).then(|| d.tags.clone()))
+                nearest(groups, |d| (!d.tags.is_empty()).then(|| d.tags.clone()))
             {
                 resolved.tags = tags;
                 take(HostDefault::Tags, from);
@@ -949,22 +988,24 @@ impl HostStore {
 
     /// Every Host, resolved, in list order.
     pub fn resolved_hosts(&self) -> Vec<Host> {
+        let by_id = self.library.groups_by_id();
         self.library
             .hosts
             .iter()
-            .map(|host| self.library.resolve(host).host)
+            .map(|host| self.library.resolve_indexed(host, &by_id).host)
             .collect()
     }
 
     /// [`HostStore::tree`] with every Host resolved.
     pub fn view(&self) -> HostTreeView {
+        let by_id = self.library.groups_by_id();
         HostTreeView {
             groups: self.library.groups.clone(),
             hosts: self
                 .library
                 .hosts
                 .iter()
-                .map(|host| self.library.resolve(host))
+                .map(|host| self.library.resolve_indexed(host, &by_id))
                 .collect(),
         }
     }

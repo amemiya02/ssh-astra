@@ -18,15 +18,18 @@ function Miniature({ theme }: { theme: AppTheme }) {
       className="flex aspect-16/10 w-full flex-col overflow-hidden rounded-md border"
       style={{ backgroundColor: ui.ground, borderColor: ui.border }}
     >
-      <div className="flex h-[14%] shrink-0 items-end gap-1 px-1.5">
-        <span className="h-[70%] w-[22%] rounded-t-[3px]" style={{ backgroundColor: ui.surface }} />
-        <span className="h-[50%] w-[16%] rounded-t-[3px]" style={{ backgroundColor: ui.border }} />
+      <div className="flex h-[15%] shrink-0 items-center gap-1 px-1.5" style={{ borderBottom: `1px solid ${ui.border}` }}>
+        <span className="size-1 rounded-full opacity-55" style={{ backgroundColor: term.red }} />
+        <span className="size-1 rounded-full opacity-55" style={{ backgroundColor: term.yellow }} />
+        <span className="size-1 rounded-full opacity-55" style={{ backgroundColor: term.green }} />
+        <span className="ml-1 h-[68%] w-[24%] rounded-[3px]" style={{ backgroundColor: ui.surface }} />
+        <span className="h-[52%] w-[16%] rounded-[3px] opacity-55" style={{ backgroundColor: ui.border }} />
       </div>
       <div className="flex min-h-0 flex-1">
-        <div className="flex w-[24%] flex-col gap-1 p-1.5" style={{ backgroundColor: ui.sidebar }}>
+        <div className="flex w-[24%] flex-col gap-1 p-1.5" style={{ backgroundColor: ui.sidebar, borderRight: `1px solid ${ui.border}` }}>
           <span className="h-1 w-full rounded-full" style={{ backgroundColor: ui.primary }} />
           <span className="h-1 w-3/4 rounded-full" style={{ backgroundColor: ui.mutedForeground, opacity: 0.45 }} />
-          <span className="h-1 w-2/3 rounded-full" style={{ backgroundColor: ui.mutedForeground, opacity: 0.45 }} />
+          <span className="h-1 w-2/3 rounded-full" style={{ backgroundColor: ui.mutedForeground, opacity: 0.35 }} />
         </div>
         <div
           className="flex min-w-0 flex-1 flex-col overflow-hidden px-2 py-1.5 font-mono text-[9px] leading-[1.45] whitespace-nowrap"
@@ -39,8 +42,11 @@ function Miniature({ theme }: { theme: AppTheme }) {
           <div>
             <span style={{ color: term.cyan }}>deploy</span> <span style={{ color: term.magenta }}>ok</span>
           </div>
-          <div>
-            <span style={{ color: term.red }}>warn</span> disk 91%
+          <div className="flex items-center gap-1">
+            <span>
+              <span style={{ color: term.red }}>warn</span> disk 91%
+            </span>
+            <span className="inline-block h-2 w-1 rounded-[1px] opacity-85" style={{ backgroundColor: term.cursor }} />
           </div>
           <div data-swatches className="mt-auto flex items-center gap-[3px] pt-1">
             {swatchHues.map((hue) => (
@@ -114,9 +120,11 @@ function ThemeGroup<T extends AppThemeId>({ label, hint, ids, checked, onPick, o
                 onPreview(null);
               }}
               className={cn(
-                "group/card flex cursor-pointer flex-col gap-1.5 rounded-lg border p-1.5 text-left transition-colors outline-none",
+                "group/card flex cursor-pointer flex-col gap-1.5 rounded-lg border p-1.5 text-left transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.98] outline-none",
                 "hover:bg-accent focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                isChecked ? "border-primary bg-selected" : "border-transparent",
+                isChecked
+                  ? "border-primary bg-selected ring-primary/20 ring-1"
+                  : "border-transparent hover:border-[var(--border-strong)]",
               )}
             >
               <Miniature theme={theme} />

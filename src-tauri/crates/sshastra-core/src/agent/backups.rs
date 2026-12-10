@@ -197,6 +197,18 @@ pub async fn restore_backup(fs: Arc<dyn RemoteFs>, id: &BackupId) -> FsResult<St
     if is_sensitive(&record.path) {
         return Err(FsError::PermissionDenied(record.path));
     }
+    if let Ok(resolved) = fs.canonicalize(&record.path).await {
+        if is_sensitive(&resolved) {
+            return Err(FsError::PermissionDenied(record.path));
+        }
+    } else if let Some((folder, name)) = record.path.rsplit_once('/') {
+        let parent = if folder.is_empty() { "/" } else { folder };
+        if let Ok(resolved_parent) = fs.canonicalize(parent).await {
+            if is_sensitive(&format!("{resolved_parent}/{name}")) {
+                return Err(FsError::PermissionDenied(record.path));
+            }
+        }
+    }
     let bytes = fs
         .read_file(&format!("{folder}/{}", id.data_name()))
         .await?;

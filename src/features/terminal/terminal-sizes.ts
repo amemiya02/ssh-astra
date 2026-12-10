@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { TerminalSize } from "@/lib/ipc/terminal";
+import { createListeners } from "@/lib/utils";
 
 /**
  * Each pane's Terminal size as its screen last measured it (`createScreenResizer`'s `onSize`),
@@ -7,24 +8,20 @@ import type { TerminalSize } from "@/lib/ipc/terminal";
  */
 export function createTerminalSizes() {
   const sizes = new Map<string, TerminalSize>();
-  const listeners = new Set<() => void>();
-  const changed = () => listeners.forEach((listener) => listener());
+  const { subscribe, notify } = createListeners();
   return {
     set(paneId: string, size: TerminalSize) {
       const current = sizes.get(paneId);
       if (current?.cols === size.cols && current.rows === size.rows) return;
       sizes.set(paneId, { cols: size.cols, rows: size.rows });
-      changed();
+      notify();
     },
     /** The pane's Terminal is gone. */
     delete(paneId: string) {
-      if (sizes.delete(paneId)) changed();
+      if (sizes.delete(paneId)) notify();
     },
     get: (paneId: string): TerminalSize | undefined => sizes.get(paneId),
-    subscribe(listener: () => void): () => void {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribe,
   };
 }
 

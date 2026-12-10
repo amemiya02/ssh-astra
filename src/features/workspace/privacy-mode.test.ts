@@ -4,6 +4,7 @@ import { fakeAddress, hideAddresses } from "./privacy-mode";
 const salt = "0123456789abcdef0123456789abcdef";
 const documentationIpv4 = /^(192\.0\.2|198\.51\.100|203\.0\.113)\.(\d{1,3})$/;
 const documentationIpv6 = /^2001:db8(:[0-9a-f]{1,4}){6}$/;
+const documentationIpv6Zoned = /^2001:db8(:[0-9a-f]{1,4}){6}%if([1-9]\d?)$/;
 const documentationName = /^host-[0-9a-f]{6}\.example\.com$/;
 
 describe("fakeAddress", () => {
@@ -17,10 +18,15 @@ describe("fakeAddress", () => {
     }
   });
 
-  it("turns an IPv6 address into one under 2001:db8::/32, keeping its zone", () => {
+  it("turns an IPv6 address into one under 2001:db8::/32 and masks its zone", () => {
     expect(fakeAddress("fe80::1", salt)).toMatch(documentationIpv6);
     expect(fakeAddress("2606:4700::1111", salt)).toMatch(documentationIpv6);
-    expect(fakeAddress("fe80::1%en0", salt)).toBe(`${fakeAddress("fe80::1", salt)}%en0`);
+    const zoned = fakeAddress("fe80::1%en0", salt);
+    expect(zoned).toMatch(documentationIpv6Zoned);
+    expect(zoned.startsWith(`${fakeAddress("fe80::1", salt)}%if`)).toBe(true);
+    expect(zoned).not.toContain("en0");
+    expect(fakeAddress("fe80::1%EN0", salt)).toBe(zoned);
+    expect(fakeAddress("fe80::1%wg-corp-vpn", salt)).not.toContain("wg-corp-vpn");
     expect(fakeAddress("[fe80::1]", salt)).toBe(fakeAddress("fe80::1", salt));
   });
 
@@ -70,7 +76,7 @@ describe("hideAddresses", () => {
 
   it("replaces every IPv4 and IPv6 literal, known or not", () => {
     expect(shown("from 192.168.1.20 and 10.0.0.5")).toBe(`from ${fake("192.168.1.20")} and ${fake("10.0.0.5")}`);
-    expect(shown("[fe80::2]:22 and fe80::1%en0")).toBe(`[${fake("fe80::2")}]:22 and ${fake("fe80::1")}%en0`);
+    expect(shown("[fe80::2]:22 and fe80::1%en0")).toBe(`[${fake("fe80::2")}]:22 and ${fake("fe80::1%en0")}`);
     expect(shown("from 192.168.1.20")).toMatch(/^from (192\.0\.2|198\.51\.100|203\.0\.113)\.\d+$/);
   });
 
@@ -79,7 +85,8 @@ describe("hideAddresses", () => {
   });
 
   it("changes nothing when run again over its own result", () => {
-    const once = shown("tester@db.lan (10.0.0.5, fe80::1) refused");
+    const once = shown("tester@db.lan (10.0.0.5, fe80::1, fe80::1%wg-corp-vpn) refused");
+    expect(once).not.toContain("wg-corp-vpn");
     expect(shown(once)).toBe(once);
   });
 });

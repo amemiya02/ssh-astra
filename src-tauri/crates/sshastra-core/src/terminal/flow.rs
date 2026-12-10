@@ -6,6 +6,7 @@
 //! resumes when no more than [`OutputFlow::LOW_WATER`] are. A paused reader stops
 //! reading the SSH channel or the local PTY, so the shell's writes block.
 
+use crate::util::MutexExt;
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
@@ -159,9 +160,7 @@ impl fmt::Debug for OutputFlow {
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state.lock_or_recover()
     }
 
     fn wake(&self) {

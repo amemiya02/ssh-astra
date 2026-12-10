@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -14,7 +13,7 @@ import {
 import { useSetting } from "@/lib/storage";
 import { OpenSshReadSettings } from "@/features/hosts/openSshSync";
 import { openSshProblems, openSshSyncSetting } from "@/features/hosts/openSshSyncSetting";
-import { SettingRow } from "./SettingRow";
+import { OnOffControl, SettingRow } from "./SettingRow";
 import { settingRows } from "./setting-rows";
 import { useSettingRowVisible } from "./settings-view";
 
@@ -60,16 +59,12 @@ function VisibleOpenSshSyncSetting() {
     <>
       <SettingRow setting={settingRows.openSshSync}>
         <div className="flex flex-wrap items-center gap-2" aria-busy={busy}>
-          <SegmentedControl
+          <OnOffControl
             label={t(settingRows.openSshSync.title)}
-            value={status.enabled ? "on" : "off"}
-            options={[
-              { value: "on", label: t("settings.on") },
-              { value: "off", label: t("settings.off") },
-            ]}
-            onChange={(value) => {
-              if (busy || (value === "on") === status.enabled) return;
-              void run(value === "on"
+            value={status.enabled}
+            onChange={(enabled) => {
+              if (busy || enabled === status.enabled) return;
+              void run(enabled
                 ? async () => setPreview(await previewOpenSshSync())
                 : disableOpenSshSync);
             }}

@@ -13,11 +13,15 @@ const SUDOERS_FILES: [&str; 2] = ["/etc/sudoers", "/usr/local/etc/sudoers"];
 
 /// Whether `canonical` (a path with links resolved) is sudo policy:
 /// `/etc/sudoers`, `/usr/local/etc/sudoers`, or a direct child of their
-/// `sudoers.d` directories.
+/// `sudoers.d` directories (including macOS's `/private/etc/...` canonical path).
 pub fn is_sudoers(canonical: &str) -> bool {
-    SUDOERS_FILES.contains(&canonical)
+    let normalized = canonical
+        .strip_prefix("/private")
+        .filter(|rest| rest.starts_with("/etc/"))
+        .unwrap_or(canonical);
+    SUDOERS_FILES.contains(&normalized)
         || SUDOERS_DIRS.iter().any(|dir| {
-            canonical
+            normalized
                 .strip_prefix(dir)
                 .is_some_and(|name| !name.is_empty() && !name.contains('/'))
         })

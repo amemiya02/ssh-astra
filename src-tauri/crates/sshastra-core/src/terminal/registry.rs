@@ -1,3 +1,4 @@
+use crate::util::MutexExt;
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -105,9 +106,7 @@ impl SavedTerminalMetadata {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, SavedTerminalState> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.state.lock_or_recover()
     }
 }
 
@@ -154,11 +153,7 @@ impl TerminalRegistry {
 
     /// How many Terminals are open.
     pub fn open_count(&self) -> usize {
-        self.0
-            .terminals
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .len()
+        self.0.terminals.lock_or_recover().len()
     }
 
     pub fn saved_terminals(&self) -> Vec<(TerminalId, Arc<SavedTerminalMetadata>)> {
@@ -368,9 +363,6 @@ impl TerminalRegistry {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<TerminalId, OpenTerminal>> {
         // A panic while holding the lock leaves the map itself intact.
-        self.0
-            .terminals
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.0.terminals.lock_or_recover()
     }
 }

@@ -1,6 +1,7 @@
 //! One pending user decision per Window. The original renderer is notified
 //! when a request ends, even when its Terminal has since moved elsewhere.
 
+use sshastra_core::util::MutexExt;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -96,7 +97,7 @@ impl Drop for ReviewWait {
 
 impl PendingReviews {
     fn lock(&self) -> MutexGuard<'_, HashMap<String, PendingReview>> {
-        self.windows.lock().unwrap_or_else(|p| p.into_inner())
+        self.windows.lock_or_recover()
     }
 
     pub(super) fn request(

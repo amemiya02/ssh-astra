@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { unlistenLater } from "@/lib/utils";
 import type { HostId } from "./hosts";
 
 /** One recorded command line: how often it ran and when last (Unix milliseconds). */
@@ -32,8 +33,9 @@ export function watchCommandHistory(hostId: HostId, refresh: () => void): () => 
   });
   // Subscribe before reading, so a concurrent write always invalidates that snapshot.
   void subscription.then(() => { if (active) refresh(); }, () => { if (active) refresh(); });
+  const unlisten = unlistenLater(subscription);
   return () => {
     active = false;
-    void subscription.then((unlisten) => unlisten(), () => undefined);
+    unlisten();
   };
 }

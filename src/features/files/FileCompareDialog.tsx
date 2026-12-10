@@ -1,7 +1,8 @@
 import { ArrowLeftRight, LoaderCircle } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
+import { StatusNotice as Notice } from "@/components/DialogParts";
 import { IconButton } from "@/components/IconButton";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -146,13 +147,4 @@ function DiffList({ comparison }: { comparison: TextComparison }) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
   const rows = useMemo(() => diffRows(comparison.lines, context, expanded), [comparison, expanded]);
   return <DiffLines rows={rows} label={t("files.compare.lines")} onExpand={(from) => setExpanded(new Set([...expanded, from]))} />;
-}
-
-function Notice({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
-  return (
-    <p role={alert ? "alert" : "status"}
-      className={cn(alert ? "text-destructive" : "text-muted-foreground", "flex min-h-24 flex-1 items-center justify-center gap-2 p-3 text-center text-sm")}>
-      {children}
-    </p>
-  );
 }

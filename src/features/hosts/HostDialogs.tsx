@@ -604,7 +604,7 @@ export function HostFormDialogContent({
             <textarea
               id="host-form-notes"
               rows={3}
-              className="border-input dark:bg-input/30 focus-visible:border-ring focus-visible:ring-ring/50 w-full min-w-0 resize-y rounded-md border bg-transparent px-3 py-2 text-sm shadow-xs outline-none focus-visible:ring-[3px]"
+              className="border-input bg-surface hover:border-[var(--border-strong)] focus-visible:border-ring focus-visible:ring-ring/50 w-full min-w-0 resize-y rounded-md border px-3 py-2 text-sm transition-[color,border-color,box-shadow] duration-150 outline-none focus-visible:ring-[3px]"
               value={values.notes}
               aria-describedby="host-form-notes-hint"
               onChange={(event) => setValues((v) => ({ ...v, notes: event.target.value }))}

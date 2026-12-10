@@ -6,6 +6,7 @@
 //!
 //! Agent access has none of these (ADR 0004).
 
+use sshastra_core::util::MutexExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -27,7 +28,7 @@ pub struct DurableSupportState(Mutex<HashMap<HostId, DurableUnavailable>>);
 impl DurableSupportState {
     /// Records how a Terminal asked to be durable on `host` turned out.
     pub fn record(&self, host: &HostId, status: &DurableStatus) {
-        let mut reasons = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut reasons = self.0.lock_or_recover();
         match status {
             DurableStatus::Durable(_) => reasons.remove(host),
             DurableStatus::Unavailable(reason) => reasons.insert(host.clone(), reason.clone()),
@@ -35,7 +36,7 @@ impl DurableSupportState {
     }
 
     fn reason(&self, host: &HostId) -> Option<DurableUnavailable> {
-        let reasons = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let reasons = self.0.lock_or_recover();
         reasons.get(host).cloned()
     }
 }

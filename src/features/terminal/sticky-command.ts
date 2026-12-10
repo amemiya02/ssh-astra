@@ -1,5 +1,6 @@
 import type { Terminal } from "@xterm/xterm";
 import type { CommandMark, CommandMarks } from "./command-marks";
+import { createFrameScheduler, disposeAll, findLast } from "./xterm-helpers";
 
 /** The pinned command line takes at most this many rows... */
 const maxRows = 5;
@@ -26,10 +27,6 @@ interface Pinned {
   rows: string[];
 }
 
-function findLast<T>(items: readonly T[], matches: (item: T) => boolean): T | undefined {
-  for (let i = items.length - 1; i >= 0; i--) if (matches(items[i]!)) return items[i];
-}
-
 const sameRows = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((row, i) => row === b[i]);
 
 /**
@@ -49,7 +46,6 @@ export function attachStickyCommand(
 ) {
   let { enabled, excluded } = options;
   let pinned: Pinned | undefined;
-  let frame: number | undefined;
 
   const element = document.createElement("div");
   element.className = "terminal-sticky-command";
@@ -100,7 +96,6 @@ export function attachStickyCommand(
   };
 
   const render = () => {
-    frame = undefined;
     const next = pick();
     if (next) style();
     if (next?.mark === pinned?.mark && sameRows(next?.rows ?? [], pinned?.rows ?? [])) return;
@@ -115,9 +110,8 @@ export function attachStickyCommand(
   };
 
   // Scrolling during a burst of output asks many times a frame; look once.
-  const schedule = () => {
-    if (frame === undefined) frame = requestAnimationFrame(render);
-  };
+  const frames = createFrameScheduler(render);
+  const { schedule } = frames;
 
   const subscriptions = [
     xterm.onScroll(schedule),
@@ -135,12 +129,10 @@ export function attachStickyCommand(
       schedule();
     },
     dispose() {
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      frames.cancel();
       unsubscribe();
-      subscriptions.forEach((subscription) => subscription.dispose());
+      disposeAll(subscriptions);
       element.remove();
     },
   };
 }
-
-export type StickyCommand = ReturnType<typeof attachStickyCommand>;

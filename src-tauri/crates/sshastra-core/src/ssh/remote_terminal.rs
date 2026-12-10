@@ -2174,10 +2174,7 @@ impl Runner {
             attempts: 1,
             first_delay: Duration::ZERO,
         };
-        let mut policy = ReconnectPolicy {
-            attempts: self.policy.attempts.max(1),
-            ..self.policy
-        };
+        let mut policy = self.policy;
         if let Some(parting) = parting.filter(ServerParting::on_purpose) {
             log::info!(
                 "remote Terminal not reconnecting: the server ended the Connection code={}",

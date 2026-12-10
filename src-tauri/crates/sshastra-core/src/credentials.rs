@@ -7,6 +7,7 @@
 //! none (e.g. Linux without a Secret Service): then nothing is saved and the
 //! user is asked every time. Tests use [`MemoryVault`].
 
+use crate::util::MutexExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -122,7 +123,7 @@ impl MemoryVault {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(HostId, CredentialKind), String>> {
-        self.entries.lock().unwrap_or_else(|p| p.into_inner())
+        self.entries.lock_or_recover()
     }
 }
 

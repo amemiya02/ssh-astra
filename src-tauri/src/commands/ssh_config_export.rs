@@ -1,5 +1,6 @@
 //! Approval and status for the shared OpenSSH sync setting.
 
+use sshastra_core::util::MutexExt;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -109,17 +110,17 @@ impl OpenSshSync {
     /// The same lock is held while subscribing to settings changes so newer
     /// sync results cannot slip between the first snapshot and the watch.
     pub(super) fn with_status<T>(&self, read: impl FnOnce(&OpenSshStatus) -> T) -> T {
-        let runtime = self.runtime.lock().unwrap_or_else(|p| p.into_inner());
+        let runtime = self.runtime.lock_or_recover();
         read(&runtime.status)
     }
 
     pub fn forget_preview(&self, window: &str) {
-        let mut runtime = self.runtime.lock().unwrap_or_else(|p| p.into_inner());
+        let mut runtime = self.runtime.lock_or_recover();
         runtime.previews.remove(window);
     }
 
     pub fn preview(&self, window: &str) -> CommandResult<OpenSshPreview> {
-        let mut runtime = self.runtime.lock().unwrap_or_else(|p| p.into_inner());
+        let mut runtime = self.runtime.lock_or_recover();
         runtime.previews.remove(window);
         let plan = self.export()?.preview()?;
         let adds_include = plan.adds_include();
@@ -140,7 +141,7 @@ impl OpenSshSync {
         hosts: &[Host],
         settings: &mut SettingsStore,
     ) -> CommandResult<SettingsChange> {
-        let mut runtime = self.runtime.lock().unwrap_or_else(|p| p.into_inner());
+        let mut runtime = self.runtime.lock_or_recover();
         let (_, plan) = runtime
             .previews
             .remove(window)
@@ -172,7 +173,7 @@ impl OpenSshSync {
         hosts: Option<&[Host]>,
         settings: &mut SettingsStore,
     ) -> CommandResult<SettingsChange> {
-        let mut runtime = self.runtime.lock().unwrap_or_else(|p| p.into_inner());
+        let mut runtime = self.runtime.lock_or_recover();
         if !runtime.status.enabled {
             return Ok(self.publish(&runtime.status));
         }
@@ -201,7 +202,7 @@ impl OpenSshSync {
     }
 
     pub fn rebuild(&self, hosts: &[Host], settings: Option<ConnectionSettings>) {
-        let mut runtime = self.runtime.lock().unwrap_or_else(|p| p.into_inner());
+        let mut runtime = self.runtime.lock_or_recover();
         if let Some(settings) = settings {
             runtime.connection = settings;
         }
@@ -210,7 +211,7 @@ impl OpenSshSync {
 
     pub fn unavailable_hosts(&self) {
         self.startup_done.send_replace(true);
-        let mut runtime = self.runtime.lock().unwrap_or_else(|p| p.into_inner());
+        let mut runtime = self.runtime.lock_or_recover();
         if runtime.status.enabled {
             runtime.status.problem = Some("hostsUnavailable");
         }
@@ -250,7 +251,7 @@ impl OpenSshSync {
     fn read_back(hosts: &HostsState, startup: bool, approval: Option<u64>) -> CommandResult<()> {
         let sync = hosts.open_ssh();
         let request = {
-            let mut runtime = sync.runtime.lock().unwrap_or_else(|p| p.into_inner());
+            let mut runtime = sync.runtime.lock_or_recover();
             if !runtime.status.enabled {
                 return if approval.is_some() {
                     Err(CommandError::open_ssh_read_changed())
@@ -275,7 +276,7 @@ impl OpenSshSync {
         approval: Option<u64>,
         user: CommandResult<UserConfig>,
     ) -> CommandResult<()> {
-        let mut runtime = self.runtime.lock().unwrap_or_else(|p| p.into_inner());
+        let mut runtime = self.runtime.lock_or_recover();
         if !runtime.status.enabled || runtime.read_request != request {
             return if approval.is_some() {
                 Err(CommandError::open_ssh_read_changed())

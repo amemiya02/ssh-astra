@@ -112,7 +112,11 @@ export function StatusBar({
             >
               <span aria-hidden data-health={health} className={cn(
                 "size-1.5 shrink-0 rounded-full",
-                health === "normal" ? "bg-success" : health === "slow" ? "bg-warning" : "bg-destructive motion-safe:animate-pulse",
+                health === "normal"
+                  ? "bg-success shadow-[0_0_0_2px_color-mix(in_oklab,var(--success)_22%,transparent)]"
+                  : health === "slow"
+                    ? "bg-warning shadow-[0_0_0_2px_color-mix(in_oklab,var(--warning)_24%,transparent)]"
+                    : "bg-destructive motion-safe:animate-pulse shadow-[0_0_0_2px_color-mix(in_oklab,var(--destructive)_26%,transparent)]",
               )} />
               <span className="truncate">{name}</span>
               {healthText && (
@@ -223,7 +227,7 @@ export function StatusAlerts({ broadcast, browse, shortcutSequence }: Pick<Statu
           role="status"
           aria-label={t("status.shortcutWaitingLabel", { keys: shortcutSequence })}
           title={t("status.shortcutWaitingLabel", { keys: shortcutSequence })}
-          className="text-foreground flex min-w-0 items-center gap-1.5 border-r px-2.5"
+          className="text-foreground flex min-w-0 items-center gap-1.5 border-r border-[var(--border-subtle)] px-2.5"
         >
           <Keyboard className="text-primary size-3 shrink-0" aria-hidden />
           <span className="truncate">{t("status.shortcutWaiting", { keys: shortcutSequence })}</span>
@@ -308,7 +312,7 @@ function Segment({
   onClick?(): void;
   children: ReactNode;
 }) {
-  const className = "flex min-w-0 items-center gap-1.5 border-r px-2.5";
+  const className = "flex min-w-0 items-center gap-1.5 border-r border-[var(--border-subtle)] px-2.5";
   if (as === "button") {
     return (
       <button
@@ -316,7 +320,7 @@ function Segment({
         title={title}
         aria-label={label}
         aria-description={description}
-        className={cn(className, "hover:bg-accent hover:text-foreground active:bg-accent/70 focus-visible:ring-ring/50 outline-none focus-visible:ring-2 focus-visible:ring-inset")}
+        className={cn(className, "hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 transition-colors duration-100 outline-none focus-visible:ring-2 focus-visible:ring-inset")}
         onClick={onClick}
       >
         {children}

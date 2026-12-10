@@ -18,13 +18,13 @@
 //!   them first.
 //! - Entries that are the same, and entries not checked, are not touched.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    join, remove_tree, ConflictAction, Difference, FileStat, FolderEntry, FsError, FsResult,
-    RemoteFs, RemoteTransfer, TransferId, TransferQueue,
+    remove_tree, ConflictAction, Difference, FileStat, FolderEntry, FsError, FsResult, RemoteFs,
+    RemoteTransfer, TransferId, TransferQueue,
 };
 
 /// Which way a sync copies.
@@ -290,19 +290,7 @@ fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
-fn local_path(root: &Path, rel: &str) -> PathBuf {
-    rel.split('/')
-        .filter(|part| !part.is_empty())
-        .fold(root.to_path_buf(), |path, part| path.join(part))
-}
-
-fn remote_path(root: &str, rel: &str) -> String {
-    if rel.is_empty() {
-        root.to_owned()
-    } else {
-        join(root, rel)
-    }
-}
+use super::{local_subpath as local_path, remote_subpath as remote_path};
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,6 @@
 import type { Terminal } from "@xterm/xterm";
 import { outputTimeLabel, type OutputTimeFormat, type OutputTimes } from "./output-times";
+import { createFrameScheduler, disposeAll } from "./xterm-helpers";
 
 /**
  * Draws the time column into `column`, an element beside the Terminal's
@@ -16,47 +17,78 @@ export function attachTimeColumn(
   options: { format: OutputTimeFormat | undefined },
 ) {
   let { format } = options;
-  let frame: number | undefined;
   const rows: HTMLElement[] = [];
+  let geometryDirty = true;
+  let cachedTop = 0;
+  let cachedRowHeight = 0;
+  let appliedTop = Number.NaN;
+  let appliedRowHeight = Number.NaN;
+
+  const measureGeometry = () => {
+    const screen = xterm.element?.querySelector(".xterm-screen");
+    const screenBox = screen?.getBoundingClientRect();
+    const columnBox = column.getBoundingClientRect();
+    cachedRowHeight = screenBox && xterm.rows > 0 ? screenBox.height / xterm.rows : 0;
+    cachedTop = screenBox ? screenBox.top - columnBox.top : 0;
+    geometryDirty = false;
+  };
 
   const render = () => {
-    frame = undefined;
     const shown = format;
     if (!shown) return;
+    let rowsChanged = false;
     while (rows.length < xterm.rows) {
       const row = document.createElement("div");
       row.className = "terminal-time-row";
       column.append(row);
       rows.push(row);
+      rowsChanged = true;
     }
-    while (rows.length > xterm.rows) rows.pop()!.remove();
-    const screen = xterm.element?.querySelector(".xterm-screen");
-    const screenBox = screen?.getBoundingClientRect();
-    const columnBox = column.getBoundingClientRect();
-    const rowHeight = screenBox ? screenBox.height / xterm.rows : 0;
-    const top = screenBox ? screenBox.top - columnBox.top : 0;
+    while (rows.length > xterm.rows) {
+      rows.pop()!.remove();
+      rowsChanged = true;
+    }
+    if (geometryDirty || rowsChanged) measureGeometry();
+    const layoutChanged = rowsChanged || cachedTop !== appliedTop || cachedRowHeight !== appliedRowHeight;
+    if (layoutChanged) {
+      appliedTop = cachedTop;
+      appliedRowHeight = cachedRowHeight;
+    }
+
     const buffer = xterm.buffer.normal;
     const normal = xterm.buffer.active.type === "normal";
     const commands = shown === "sinceCommand" ? times.commandSource()?.commands() ?? [] : [];
-    rows.forEach((row, index) => {
+    const heightCss = `${cachedRowHeight}px`;
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index]!;
       const line = buffer.viewportY + index;
       const time = normal && !buffer.getLine(line)?.isWrapped ? times.timeAt(line) : undefined;
       const text = time === undefined ? "" : outputTimeLabel(time, line, shown, commands);
       if (row.textContent !== text) row.textContent = text;
-      row.style.top = `${top + index * rowHeight}px`;
-      row.style.height = `${rowHeight}px`;
-      row.style.lineHeight = `${rowHeight}px`;
-    });
+      if (layoutChanged) {
+        row.style.top = `${cachedTop + index * cachedRowHeight}px`;
+        row.style.height = heightCss;
+        row.style.lineHeight = heightCss;
+      }
+    }
   };
 
-  const schedule = () => {
-    if (frame === undefined) frame = requestAnimationFrame(render);
+  const frames = createFrameScheduler(render);
+  const { schedule } = frames;
+
+  const invalidateGeometry = () => {
+    geometryDirty = true;
+    schedule();
   };
+
+  const observer = typeof ResizeObserver === "function" ? new ResizeObserver(invalidateGeometry) : undefined;
+  observer?.observe(column);
+  if (xterm.element) observer?.observe(xterm.element);
 
   const subscriptions = [
     xterm.onRender(schedule),
     xterm.onScroll(schedule),
-    xterm.onResize(schedule),
+    xterm.onResize(invalidateGeometry),
     xterm.onWriteParsed(schedule),
     xterm.buffer.onBufferChange(schedule),
   ];
@@ -66,12 +98,16 @@ export function attachTimeColumn(
   return {
     update(next: { format: OutputTimeFormat | undefined }) {
       format = next.format;
+      geometryDirty = true;
+      appliedTop = Number.NaN;
+      appliedRowHeight = Number.NaN;
       if (!format) rows.splice(0).forEach((row) => row.remove());
       schedule();
     },
     dispose() {
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      subscriptions.forEach((subscription) => subscription.dispose());
+      frames.cancel();
+      observer?.disconnect();
+      disposeAll(subscriptions);
       unsubscribe();
       rows.splice(0).forEach((row) => row.remove());
     },

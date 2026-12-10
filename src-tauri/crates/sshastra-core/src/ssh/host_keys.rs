@@ -1,5 +1,6 @@
 //! Verify server keys against OpenSSH's files and trust granted for this run.
 
+use crate::util::MutexExt;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -82,8 +83,8 @@ impl HostKeys {
             }
         };
         {
-            let known_hosts = self.known_hosts.lock().unwrap_or_else(|p| p.into_inner());
-            let temporary = self.temporary.lock().unwrap_or_else(|p| p.into_inner());
+            let known_hosts = self.known_hosts.lock_or_recover();
+            let temporary = self.temporary.lock_or_recover();
             if Self::trust(&known_hosts, endpoint, &key, temporary.get(endpoint))? != Trust::Unknown
             {
                 return Ok(());
@@ -104,8 +105,8 @@ impl HostKeys {
 
         // Another handshake or a file edit may have recorded or revoked the key
         // while this prompt was open. Recheck under the same lock as the update.
-        let known_hosts = self.known_hosts.lock().unwrap_or_else(|p| p.into_inner());
-        let mut temporary = self.temporary.lock().unwrap_or_else(|p| p.into_inner());
+        let known_hosts = self.known_hosts.lock_or_recover();
+        let mut temporary = self.temporary.lock_or_recover();
         match (
             Self::trust(&known_hosts, endpoint, &key, temporary.get(endpoint))?,
             save,

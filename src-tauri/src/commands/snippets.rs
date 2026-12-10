@@ -1,5 +1,6 @@
 //! IPC for the saved Snippet library.
 
+use sshastra_core::util::MutexExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -33,7 +34,7 @@ impl SnippetsState {
         &self,
         f: impl FnOnce(&mut SnippetStore) -> CommandResult<T>,
     ) -> CommandResult<T> {
-        let mut guard = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        let mut guard = self.store.lock_or_recover();
         match guard.as_mut() {
             Ok(store) => f(store),
             Err(error) => Err(error.clone()),

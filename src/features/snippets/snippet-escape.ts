@@ -84,18 +84,28 @@ export function quotingAt(text: string, shell: SnippetShell): Quoting {
   return quotingAfter(text, shell, "bare");
 }
 
+const psSingleQuote = /['‘’‚‛]/;
+const psDoubleQuote = /["“”„]/;
+const commentStartBefore = /[\s;&|({`]/;
+
 /** Continues {@link quotingAt} from `quoting` over more literal text. */
 export function quotingAfter(text: string, shell: SnippetShell, quoting: Quoting): Quoting {
   // A remote shell is most likely bash or zsh, so its command reads with their rules.
   const escape = shell === "powershell" ? "`" : shell === "cmd" ? "^" : "\\";
+  const isSingle = (c: string) => c === "'" || (shell === "powershell" && psSingleQuote.test(c));
+  const isDouble = (c: string) => c === '"' || (shell === "powershell" && psDoubleQuote.test(c));
   let state = quoting;
   for (let index = 0; index < text.length; index++) {
-    const char = text[index];
+    const char = text[index]!;
     switch (state) {
       case "bare":
-        if (char === escape) index++;
-        else if (char === '"') state = "double";
-        else if (char === "'" && shell !== "cmd") state = "single";
+        if (char === "#" && shell !== "cmd" && (index === 0 || commentStartBefore.test(text[index - 1]!))) {
+          const nl = text.indexOf("\n", index + 1);
+          if (nl === -1) return state;
+          index = nl;
+        } else if (char === escape) index++;
+        else if (isDouble(char)) state = "double";
+        else if (isSingle(char) && shell !== "cmd") state = "single";
         else if (char === "$" && text[index + 1] === "'" && (shell === "posix" || shell === "unknown")) {
           state = "ansi";
           index++;
@@ -103,8 +113,8 @@ export function quotingAfter(text: string, shell: SnippetShell, quoting: Quoting
         break;
       case "single":
         if (shell === "fish" && char === "\\" && (text[index + 1] === "\\" || text[index + 1] === "'")) index++;
-        else if (char === "'" && shell === "powershell" && text[index + 1] === "'") index++;
-        else if (char === "'") state = "bare";
+        else if (shell === "powershell" && isSingle(char) && text[index + 1] !== undefined && isSingle(text[index + 1]!)) index++;
+        else if (isSingle(char)) state = "bare";
         break;
       case "ansi":
         if (char === "\\") index++;
@@ -112,8 +122,8 @@ export function quotingAfter(text: string, shell: SnippetShell, quoting: Quoting
         break;
       case "double":
         if (char === escape && shell !== "cmd") index++;
-        else if (char === '"' && shell === "powershell" && text[index + 1] === '"') index++;
-        else if (char === '"') state = "bare";
+        else if (shell === "powershell" && isDouble(char) && text[index + 1] !== undefined && isDouble(text[index + 1]!)) index++;
+        else if (isDouble(char)) state = "bare";
         break;
     }
   }

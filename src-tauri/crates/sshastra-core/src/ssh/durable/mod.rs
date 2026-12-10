@@ -20,9 +20,9 @@
 //! screen keeps up (`terminal::OutputFlow`), so the screen's pace reaches
 //! the helper's flow control and, through it, the program on the PTY.
 
-mod install;
+pub(crate) mod install;
 mod manage;
-mod offsets;
+pub(crate) mod offsets;
 mod shell;
 
 use std::fmt;
@@ -125,11 +125,10 @@ impl Helper {
     /// Its file name on the Host: named by the first 16 hex digits of its
     /// SHA-256, so each app version's helper sits beside older ones.
     pub(crate) fn file_name(&self) -> String {
-        let hex: String = self.sha256[..8]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        format!("sshastra-terminal-{hex}")
+        format!(
+            "sshastra-terminal-{}",
+            crate::util::hex_lower(&self.sha256[..8])
+        )
     }
 }
 
@@ -161,7 +160,7 @@ pub fn helper_included() -> bool {
 
 /// The SHA-256 of the helper this build embeds for `arch`, as lowercase hex.
 pub fn helper_sha256(arch: HelperArch) -> Option<String> {
-    helper(arch).map(|helper| helper.sha256.iter().map(|b| format!("{b:02x}")).collect())
+    helper(arch).map(|helper| crate::util::hex_lower(&helper.sha256))
 }
 
 #[cfg(test)]

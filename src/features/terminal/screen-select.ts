@@ -59,27 +59,51 @@ export function normalizeScreenSelectPattern(raw: unknown): string {
   }
 }
 
-/** Trailing punctuation that ends a sentence around a URL rather than belonging to it. */
+/** Trailing punctuation that ends a sentence around a URL rather than belonging to it (O(L) single pass). */
 function trimUrl(url: string): string {
-  let end = url.length;
-  for (;;) {
-    const last = url[end - 1];
-    if (last && ".,;:!?'\"".includes(last)) end--;
-    else if (last === ")" && count(url.slice(0, end), "(") < count(url.slice(0, end), ")")) end--;
-    else if (last === "]" && count(url.slice(0, end), "[") < count(url.slice(0, end), "]")) end--;
-    else return url.slice(0, end);
+  let openParen = 0;
+  let closeParen = 0;
+  let openBracket = 0;
+  let closeBracket = 0;
+  for (let i = 0; i < url.length; i++) {
+    const c = url.charCodeAt(i);
+    if (c === 40) openParen++;
+    else if (c === 41) closeParen++;
+    else if (c === 91) openBracket++;
+    else if (c === 93) closeBracket++;
   }
+  let end = url.length;
+  while (end > 0) {
+    const c = url.charCodeAt(end - 1);
+    if (c === 46 || c === 44 || c === 59 || c === 58 || c === 33 || c === 63 || c === 39 || c === 34) {
+      end--;
+    } else if (c === 41 && openParen < closeParen) {
+      closeParen--;
+      end--;
+    } else if (c === 93 && openBracket < closeBracket) {
+      closeBracket--;
+      end--;
+    } else {
+      break;
+    }
+  }
+  return end === url.length ? url : url.slice(0, end);
 }
-
-const count = (text: string, character: string) => text.split(character).length - 1;
 
 interface Found { kind: ScreenMatch["kind"]; start: number; end: number }
 
 const regexFinder = (kind: ScreenMatch["kind"], pattern: RegExp, trim?: (text: string) => string) =>
-  (text: string): Found[] => [...text.matchAll(pattern)].flatMap((match) => {
-    const written = trim ? trim(match[0]) : match[0];
-    return written ? [{ kind, start: match.index, end: match.index + written.length }] : [];
-  });
+  (text: string): Found[] => {
+    const out: Found[] = [];
+    pattern.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(text)) !== null) {
+      const written = trim ? trim(match[0]) : match[0];
+      if (written) out.push({ kind, start: match.index, end: match.index + written.length });
+      if (match[0].length === 0) pattern.lastIndex++;
+    }
+    return out;
+  };
 
 const finders: Record<ScreenSelectKind, (text: string) => Found[]> = {
   url: regexFinder("url", /\b(?:https?|ftp|file|sftp|ssh):\/\/[^\s<>"'`]+/giu, trimUrl),
@@ -109,7 +133,15 @@ function logicalLines(rows: readonly ScreenRow[]) {
   return lines;
 }
 
-const kindOrder: readonly ScreenMatch["kind"][] = ["custom", "url", "uuid", "ip", "path", "hash", "number"];
+const kindRank: Record<ScreenMatch["kind"], number> = {
+  custom: 0,
+  url: 1,
+  uuid: 2,
+  ip: 3,
+  path: 4,
+  hash: 5,
+  number: 6,
+};
 
 /**
  * Every match on the screen, in reading order. Where two overlap the longer
@@ -123,16 +155,33 @@ export function findScreenMatches(rows: readonly ScreenRow[], patterns: ScreenSe
   ];
   const matches: ScreenMatch[] = [];
   for (const { text, cells } of logicalLines(rows)) {
-    const found = search.flatMap((find) => find(text))
-      .filter(({ start, end }) => end > start)
-      .sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind));
-    const kept: Found[] = [];
-    for (const candidate of found) {
-      const overlapping = kept.findIndex((other) => candidate.start < other.end && candidate.end > other.start);
-      if (overlapping === -1) kept.push(candidate);
-      else if (candidate.end - candidate.start > kept[overlapping]!.end - kept[overlapping]!.start) kept[overlapping] = candidate;
+    const found: Found[] = [];
+    for (let s = 0; s < search.length; s++) {
+      const items = search[s]!(text);
+      for (let j = 0; j < items.length; j++) {
+        const item = items[j]!;
+        if (item.end > item.start) found.push(item);
+      }
     }
-    for (const { kind, start, end } of kept.sort((a, b) => a.start - b.start)) {
+    if (found.length === 0) continue;
+    found.sort(
+      (a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start) || kindRank[a.kind] - kindRank[b.kind],
+    );
+    // Linear sweep-line over start-sorted intervals: `kept` stays sorted and non-overlapping.
+    const kept: Found[] = [];
+    for (let i = 0; i < found.length; i++) {
+      const candidate = found[i]!;
+      const last = kept.at(-1);
+      if (!last || candidate.start >= last.end) {
+        kept.push(candidate);
+      } else if (candidate.end - candidate.start > last.end - last.start) {
+        // Replace `last` only if it does not also overlap the interval before `last`.
+        const prev = kept.length >= 2 ? kept[kept.length - 2] : undefined;
+        if (!prev || candidate.start >= prev.end) kept[kept.length - 1] = candidate;
+      }
+    }
+    for (let i = 0; i < kept.length; i++) {
+      const { kind, start, end } = kept[i]!;
       const written = text.slice(start, end);
       if (!written.trim()) continue;
       matches.push({ kind, text: written, start: cells[start]!, end: cells[end]! });
@@ -167,12 +216,24 @@ export function hintLabels(count: number): string[] {
  * letters can label, the topmost, get none.
  */
 export function screenHints(matches: readonly ScreenMatch[]): ScreenHint[] {
+  // Reverse iteration visits each text's last occurrence first; Map insertion order yields bottom-up order in O(M).
   const byText = new Map<string, ScreenMatch[]>();
-  for (const match of matches) byText.set(match.text, [...(byText.get(match.text) ?? []), match]);
-  // By their last place on the screen, from the bottom up.
-  const texts = [...byText.keys()].sort((a, b) => matches.lastIndexOf(byText.get(b)!.at(-1)!) - matches.lastIndexOf(byText.get(a)!.at(-1)!));
-  const labels = hintLabels(texts.length);
-  return labels.map((label, index) => ({ label, text: texts[index]!, matches: byText.get(texts[index]!)! }));
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const match = matches[i]!;
+    let list = byText.get(match.text);
+    if (!list) byText.set(match.text, (list = []));
+    list.push(match);
+  }
+  const labels = hintLabels(byText.size);
+  const hints = new Array<ScreenHint>(labels.length);
+  let index = 0;
+  for (const [text, list] of byText) {
+    if (index >= labels.length) break;
+    list.reverse();
+    hints[index] = { label: labels[index]!, text, matches: list };
+    index++;
+  }
+  return hints;
 }
 
 /**

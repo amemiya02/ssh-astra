@@ -1,5 +1,22 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { Search, X } from "lucide-react";
+import {
+  ArrowDownUp,
+  Bell,
+  Cable,
+  FolderOpen,
+  HardDriveDownload,
+  Keyboard,
+  Palette,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Stethoscope,
+  Terminal,
+  Wifi,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -10,6 +27,22 @@ import { settingsPageSections } from "./sections";
 import { settingRows, shortcutRows, type SettingsCategory } from "./setting-rows";
 import { filterSettingsRows } from "./settings-search";
 import { SettingsViewContext } from "./settings-view";
+
+const categoryIcons: Record<SettingsCategory, LucideIcon> = {
+  appearance: Palette,
+  terminal: Terminal,
+  triggers: Sparkles,
+  files: FolderOpen,
+  connection: Wifi,
+  transfers: ArrowDownUp,
+  shortcuts: Keyboard,
+  backup: HardDriveDownload,
+  knownHosts: ShieldCheck,
+  notifications: Bell,
+  updates: RefreshCw,
+  agentAccess: Cable,
+  diagnostics: Stethoscope,
+};
 
 /** The rows this app shows; a row whose setting has no effect here is left out. */
 function availableRows() {
@@ -41,8 +74,8 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="@container text-foreground flex h-full min-h-0 flex-col">
-      <header className="shrink-0 border-b px-5 py-4">
+    <div className="@container bg-surface text-foreground flex h-full min-h-0 flex-col">
+      <header className="shrink-0 border-b border-[var(--border-subtle)] px-6 py-4">
         <h2 className="text-lg font-semibold">{t("settings.title")}</h2>
         <p className="text-muted-foreground mt-0.5">{t("settings.lead")}</p>
         <div role="search" className="relative mt-3 max-w-md">
@@ -56,7 +89,7 @@ export function SettingsPage() {
             onChange={(event) => updateQuery(event.target.value)}
             spellCheck={false}
             autoComplete="off"
-            className="bg-ground pl-9 pr-9 shadow-none [&::-webkit-search-cancel-button]:appearance-none"
+            className="bg-background pl-9 pr-9 shadow-none [&::-webkit-search-cancel-button]:appearance-none"
           />
           {query && (
             <Button
@@ -78,10 +111,11 @@ export function SettingsPage() {
       <div className="flex min-h-0 flex-1 flex-col @[34rem]:flex-row">
         <nav
           aria-label={t("settings.search.categories")}
-          className="flex shrink-0 gap-1 overflow-auto border-b p-2 @[34rem]:w-36 @[34rem]:flex-col @[34rem]:border-r @[34rem]:border-b-0"
+          className="bg-background/35 flex shrink-0 gap-1 overflow-auto border-b border-[var(--border-subtle)] p-2 @[34rem]:w-44 @[34rem]:flex-col @[34rem]:border-r @[34rem]:border-b-0"
         >
           {settingsPageSections.map(({ id }) => {
             const current = !searching && id === category;
+            const Icon = categoryIcons[id];
             return (
               <Button
                 key={id}
@@ -94,17 +128,20 @@ export function SettingsPage() {
                   updateQuery("");
                 }}
                 className={cn(
-                  "justify-start",
-                  current ? "bg-selected text-foreground" : "text-muted-foreground",
+                  "justify-start gap-2",
+                  current
+                    ? "bg-selected text-foreground ring-primary/20 font-medium ring-1 ring-inset"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
+                <Icon aria-hidden className={cn("size-3.5 shrink-0", current ? "text-primary" : "opacity-75")} />
                 {t(`settings.sections.${id}`)}
               </Button>
             );
           })}
         </nav>
         <div ref={contentRef} className="min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-2xl px-5 py-4">
+          <div className="mx-auto max-w-2xl px-6 py-5">
             {visibleRows.size === 0 && (
               <p role="status" className="text-muted-foreground py-2">{t("settings.search.noResults")}</p>
             )}
@@ -114,12 +151,12 @@ export function SettingsPage() {
                   key={id}
                   hidden={!visibleCategories.has(id)}
                   aria-labelledby={`${pageId}-${id}`}
-                  className="mb-5 last:mb-0"
+                  className="mb-6 last:mb-0"
                 >
-                  <h3 id={`${pageId}-${id}`} className="text-muted-foreground border-b pb-1.5 text-xs font-semibold">
+                  <h3 id={`${pageId}-${id}`} className="text-muted-foreground border-b border-[var(--border-subtle)] pb-1.5 text-xs font-semibold">
                     {t(`settings.sections.${id}`)}
                   </h3>
-                  <div className="divide-y">
+                  <div className="divide-y divide-[var(--border-subtle)]">
                     <Component />
                   </div>
                 </section>

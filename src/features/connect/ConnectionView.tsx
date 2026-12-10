@@ -81,16 +81,21 @@ export function ConnectionSteps({ host, steps, shell = true }: {
         const shown: Stage[] = hop.steps.has("waiting") ? ["waiting", ...stages] : stages;
         const name = hop.jumpHost ? t("connect.progress.jumpHost", { name: hop.name }) : hop.name;
         return (
-          <div key={id} className="border-border bg-surface overflow-hidden rounded-lg border">
-            <h3 className="border-border bg-muted/40 border-b px-3 py-2 text-xs font-semibold break-words">{name}</h3>
-            <ol aria-label={name} className="divide-border divide-y">
+          <div key={id} className="border-border bg-background/60 surface-specular overflow-hidden rounded-xl border">
+            <h3 className="bg-muted/45 border-b border-[var(--border-subtle)] px-3.5 py-2 text-xs font-semibold break-words">{name}</h3>
+            <ol aria-label={name} className="divide-y divide-[var(--border-subtle)]">
               {shown.map((stage) => {
                 const step = hop.steps.get(stage);
                 const status = step?.status ?? "pending";
                 const { Icon, color } = statusStyle[status];
                 const elapsed = step && (step.elapsedMs + (status === "running" ? Math.max(0, now - step.receivedAt) : 0));
                 return (
-                  <li key={stage} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2 text-xs">
+                  <li
+                    key={stage}
+                    className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3.5 py-2 text-xs transition-colors duration-150 ${
+                      status === "running" ? "bg-warning/[0.06]" : status === "failed" ? "bg-destructive/[0.06]" : ""
+                    }`}
+                  >
                     <Icon className={`size-3.5 shrink-0 ${color}`} aria-hidden />
                     <span className="min-w-24 flex-1 font-medium">
                       {progressStageLabel(t, { stage, from: step?.from }, privacy.text)}
@@ -137,8 +142,8 @@ interface Props {
 export function ConnectionView({ host, steps, error, onRetry, onEditHost, onClose, details, addresses, fixes }: Props) {
   const { t } = useTranslation();
   return (
-    <div className="bg-surface absolute inset-0 overflow-auto px-4 py-5 sm:px-6">
-      <div className="mx-auto max-w-lg space-y-3">
+    <div className="bg-surface absolute inset-0 overflow-auto px-4 py-6 sm:px-6">
+      <div className="mx-auto flex min-h-full max-w-lg flex-col justify-center space-y-3">
         <h2 className="text-base font-semibold">{t(error ? "connect.progress.failed" : "connect.progress.connecting")}</h2>
         <ConnectionSteps host={host} steps={steps} />
         {!error && details && <ConnectionDetailsButton details={details} />}

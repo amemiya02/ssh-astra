@@ -6,49 +6,38 @@ import { ProxyFields } from "@/features/connect/ProxyFields";
 import { parseProxyForm, proxyFormFrom, type ProxyField } from "@/features/connect/proxy-form";
 import { clearGlobalProxyPassword } from "@/lib/ipc/credentials";
 import type { ProxyConfig } from "@/lib/ipc/hosts";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { connectionSetting, keepaliveChoices } from "@/features/connect/connection-settings";
 import { useSetting } from "@/lib/storage";
 import { CommitField } from "./CommitField";
 import { OpenSshSyncSetting } from "./open-ssh-sync-setting";
-import { SettingRow } from "./SettingRow";
+import { ChoiceSettingRow, SettingRow, ToggleSettingRow } from "./SettingRow";
 import { settingRows } from "./setting-rows";
+import { withCurrentChoice } from "./settings-view";
 
 export function ConnectionSection() {
   const { t } = useTranslation();
   const [settings, setSettings] = useSetting(connectionSetting);
-  const label = t(settingRows.keepalive.title);
   // A hand-edited value outside the choices still shows, as its own option.
-  const choices = keepaliveChoices.some((s) => s === settings.keepaliveSeconds)
-    ? [...keepaliveChoices]
-    : [...keepaliveChoices, settings.keepaliveSeconds].sort((a, b) => a - b);
+  const choices = withCurrentChoice(keepaliveChoices, settings.keepaliveSeconds);
   return (
     <>
-      <SettingRow setting={settingRows.osDetection}>
-        <SegmentedControl
-          label={t(settingRows.osDetection.title)}
-          value={settings.detectOs ? "on" : "off"}
-          options={[
-            { value: "on", label: t("settings.on") },
-            { value: "off", label: t("settings.off") },
-          ]}
-          onChange={(value) => setSettings({ ...settings, detectOs: value === "on" })}
-        />
-      </SettingRow>
-      <SettingRow setting={settingRows.keepalive}>
-        <SegmentedControl
-          label={label}
-          value={String(settings.keepaliveSeconds)}
-          options={choices.map((seconds) => ({
-            value: String(seconds),
-            label:
-              seconds === 0
-                ? t("settings.connection.keepalive.off")
-                : t("settings.connection.keepalive.seconds", { count: seconds }),
-          }))}
-          onChange={(value) => setSettings({ ...settings, keepaliveSeconds: Number(value) })}
-        />
-      </SettingRow>
+      <ToggleSettingRow
+        setting={settingRows.osDetection}
+        value={settings.detectOs}
+        onChange={(detectOs) => setSettings({ ...settings, detectOs })}
+      />
+      <ChoiceSettingRow
+        setting={settingRows.keepalive}
+        value={String(settings.keepaliveSeconds)}
+        options={choices.map((seconds) => ({
+          value: String(seconds),
+          label:
+            seconds === 0
+              ? t("settings.connection.keepalive.off")
+              : t("settings.connection.keepalive.seconds", { count: seconds }),
+        }))}
+        onChange={(value) => setSettings({ ...settings, keepaliveSeconds: Number(value) })}
+      />
       <SettingRow setting={settingRows.agentPath}>
         <CommitField
           id="settings-connection-agent-path"

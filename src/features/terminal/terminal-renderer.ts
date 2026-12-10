@@ -30,8 +30,8 @@ const acceleration = {
     if (!this.on) return false;
     const now = Date.now();
     const last = this.incidents.at(-1);
-    if (last !== undefined && now - last < incidentGap) return true;
-    this.incidents = [...this.incidents.filter((time) => now - time < lossWindow), now];
+    if (last !== undefined && now - last >= 0 && now - last < incidentGap) return true;
+    this.incidents = [...this.incidents.filter((time) => now - time >= 0 && now - time < lossWindow), now];
     if (this.incidents.length <= rebuildLimit) return true;
     this.on = false;
     this.renderers.forEach((renderer) => renderer.dropWebgl());

@@ -74,6 +74,7 @@ fn parse_config(
             directives: Vec::new(),
         }],
         aliases: Vec::new(),
+        seen_aliases: HashSet::new(),
         issues: Vec::new(),
         includes,
     };
@@ -84,7 +85,7 @@ fn parse_config(
         mut issues,
         ..
     } = reader;
-    let config = Config { blocks, ctx };
+    let config = Config::new(blocks, ctx);
     let mut hosts = Hosts::default();
     for alias in &aliases {
         match config.alias_host(alias) {
@@ -134,14 +135,18 @@ impl Selector {
             Self::All => true,
             Self::Never => false,
             Self::Patterns(patterns) => {
-                let alias = alias.to_lowercase();
                 let mut any = false;
                 for pattern in patterns {
                     let (negated, pattern) = match pattern.strip_prefix('!') {
                         Some(rest) => (true, rest),
                         None => (false, pattern.as_str()),
                     };
-                    if glob(&pattern.to_lowercase(), &alias) {
+                    let hit = if pattern.contains(['*', '?']) {
+                        crate::wildcard::matches_str_ci(pattern, alias)
+                    } else {
+                        pattern.eq_ignore_ascii_case(alias)
+                    };
+                    if hit {
                         if negated {
                             return false;
                         }
@@ -174,6 +179,7 @@ impl Directive {
 struct Reader<'a> {
     blocks: Vec<Block>,
     aliases: Vec<String>,
+    seen_aliases: HashSet<String>,
     issues: Vec<ImportIssue>,
     includes: &'a mut dyn FnMut(&str) -> Result<Vec<IncludedFile>, String>,
 }
@@ -189,7 +195,7 @@ impl Reader<'_> {
                     let args = split_args(raw);
                     for pattern in &args {
                         let literal = !pattern.starts_with('!') && !pattern.contains(['*', '?']);
-                        if literal && !self.aliases.contains(pattern) {
+                        if literal && self.seen_aliases.insert(pattern.clone()) {
                             self.aliases.push(pattern.clone());
                         }
                     }
@@ -321,30 +327,6 @@ pub(crate) fn split_args(text: &str) -> Vec<String> {
     }
 }
 
-/// `*` and `?` glob match.
-fn glob(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = Some((pi, ti));
-            pi += 1;
-        } else if let Some((sp, st)) = star {
-            pi = sp + 1;
-            ti = st + 1;
-            star = Some((sp, st + 1));
-        } else {
-            return false;
-        }
-    }
-    p[pi..].iter().all(|&c| c == '*')
-}
-
 // --- Resolving: the settings that apply to one alias ----------------------
 
 enum Proxy {
@@ -449,10 +431,46 @@ struct Pending {
 
 struct Config<'a> {
     blocks: Vec<Block>,
+    /// Lowercase literal alias -> block indices with pure-literal `Host` selectors.
+    exact_blocks: HashMap<String, Vec<usize>>,
+    /// Block indices with `All`, wildcard, or negated `Host` selectors (sorted ascending).
+    dynamic_blocks: Vec<usize>,
     ctx: &'a ParseContext,
 }
 
-impl Config<'_> {
+impl<'a> Config<'a> {
+    fn new(blocks: Vec<Block>, ctx: &'a ParseContext) -> Self {
+        let mut exact_blocks: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut dynamic_blocks = Vec::new();
+        for (idx, block) in blocks.iter().enumerate() {
+            match &block.selector {
+                Selector::Never => {}
+                Selector::All => dynamic_blocks.push(idx),
+                Selector::Patterns(patterns) => {
+                    let is_dynamic = patterns
+                        .iter()
+                        .any(|p| p.starts_with('!') || p.contains(['*', '?']));
+                    if is_dynamic {
+                        dynamic_blocks.push(idx);
+                    } else {
+                        for p in patterns {
+                            let list = exact_blocks.entry(p.to_ascii_lowercase()).or_default();
+                            if list.last() != Some(&idx) {
+                                list.push(idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            blocks,
+            exact_blocks,
+            dynamic_blocks,
+            ctx,
+        }
+    }
+
     fn settings(&self, alias: &str) -> Settings {
         let mut s = Settings::default();
         let set = |slot: &mut Option<String>, d: &Directive| {
@@ -460,8 +478,43 @@ impl Config<'_> {
                 *slot = d.args.first().cloned();
             }
         };
-        for block in self.blocks.iter().filter(|b| b.selector.matches(alias)) {
-            for d in &block.directives {
+        let lower = alias.to_ascii_lowercase();
+        let exact = self
+            .exact_blocks
+            .get(&lower)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let dyn_slice = self.dynamic_blocks.as_slice();
+        let (mut ei, mut di) = (0, 0);
+        while ei < exact.len() || di < dyn_slice.len() {
+            let (idx, matched) = match (exact.get(ei), dyn_slice.get(di)) {
+                (Some(&a), Some(&b)) if a < b => {
+                    ei += 1;
+                    (a, true)
+                }
+                (Some(&a), Some(&b)) if a == b => {
+                    ei += 1;
+                    di += 1;
+                    (a, true)
+                }
+                (Some(_), Some(&b)) => {
+                    di += 1;
+                    (b, self.blocks[b].selector.matches(alias))
+                }
+                (Some(&a), None) => {
+                    ei += 1;
+                    (a, true)
+                }
+                (None, Some(&b)) => {
+                    di += 1;
+                    (b, self.blocks[b].selector.matches(alias))
+                }
+                (None, None) => break,
+            };
+            if !matched {
+                continue;
+            }
+            for d in &self.blocks[idx].directives {
                 match d.keyword.as_str() {
                     "hostname" => set(&mut s.host_name, d),
                     "port" => set(&mut s.port, d),
@@ -522,18 +575,12 @@ impl Config<'_> {
             ))
         });
         Ok(ConfigHost {
-            name: alias.to_owned(),
-            address,
-            port,
-            user,
             identity_file,
             identities_only: yes_or_no("IdentitiesOnly", s.identities_only.as_deref())?,
             forward_agent: yes_or_no("ForwardAgent", s.forward_agent.as_deref())?,
             keepalive_seconds: server_alive_interval(s.server_alive_interval.as_deref())?,
-            jump_host: None,
             proxy_command: s.proxy_command()?,
-            forwards: Vec::new(),
-            group_path: Vec::new(),
+            ..ConfigHost::basic(alias, address, port, user)
         })
     }
 
@@ -824,20 +871,18 @@ impl Hosts {
                 Ok(host) => host,
                 Err(ImportProblem::InvalidValue { directive, .. }) if directive == "Port" => {
                     ConfigHost {
-                        name: hop.host.clone(),
-                        address: hop.host.clone(),
-                        port: 22,
-                        user: config.ctx.local_user.clone(),
-                        identity_file: None,
                         identities_only: yes_or_no("IdentitiesOnly", s.identities_only.as_deref())?,
                         forward_agent: yes_or_no("ForwardAgent", s.forward_agent.as_deref())?,
                         keepalive_seconds: server_alive_interval(
                             s.server_alive_interval.as_deref(),
                         )?,
-                        jump_host: None,
                         proxy_command: s.proxy_command()?,
-                        forwards: Vec::new(),
-                        group_path: Vec::new(),
+                        ..ConfigHost::basic(
+                            hop.host.clone(),
+                            hop.host.clone(),
+                            22,
+                            config.ctx.local_user.clone(),
+                        )
                     }
                 }
                 Err(problem) => return Err(problem),

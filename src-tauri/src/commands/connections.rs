@@ -4,6 +4,7 @@
 //! with no Terminal (`HeldConnections`); holds are pushed to the channel
 //! registered with `connections_watch`.
 
+use sshastra_core::util::MutexExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -154,7 +155,7 @@ impl TemporaryHosts {
         self.with(|entries| entries.remove(id));
     }
     fn with<T>(&self, f: impl FnOnce(&mut HashMap<HostId, Arc<TemporaryRoute>>) -> T) -> T {
-        f(&mut self.0.lock().unwrap_or_else(|p| p.into_inner()))
+        f(&mut self.0.lock_or_recover())
     }
 }
 

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { unlistenLater } from "@/lib/utils";
 import type { QuickConnectTarget } from "./hosts";
 
 export type SshLinkTarget = QuickConnectTarget & { user: string };
@@ -47,8 +48,9 @@ export function watchLaunches(receive: (requests: LaunchRequest[]) => void): () 
   void subscription.then(drain, () => {
     if (active) console.warn("Could not listen for launch requests");
   });
+  const unlisten = unlistenLater(subscription);
   return () => {
     active = false;
-    void subscription.then((unlisten) => unlisten(), () => undefined);
+    unlisten();
   };
 }

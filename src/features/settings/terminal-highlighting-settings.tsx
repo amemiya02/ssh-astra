@@ -1,7 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -15,12 +14,9 @@ import {
 } from "@/features/terminal/terminal-highlighting";
 import { terminalSetting, type TerminalPrefs } from "@/features/terminal/terminal-prefs";
 import { getSetting } from "@/lib/storage";
-import { ansiHues } from "@/theme/monogram-ink";
-import { SettingRow } from "./SettingRow";
+import { AnsiHueSelect, PatternKindSelect, ToggleSettingRow } from "./SettingRow";
 import { settingRows } from "./setting-rows";
 import { useSettingRowVisible } from "./settings-view";
-
-const selectClass = "h-8 min-w-0 rounded-md border border-input bg-surface px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function RuleRow({ rule, autoFocus, onChange, onRemove }: {
   rule: CustomHighlightRule;
@@ -61,12 +57,11 @@ function RuleRow({ rule, autoFocus, onChange, onRemove }: {
           autoComplete="off"
         />
         <div className="flex shrink-0 items-center gap-2">
-          <select
-            aria-label={t("settings.terminal.highlighting.kind")}
-            className={selectClass}
+          <PatternKindSelect
+            label={t("settings.terminal.highlighting.kind")}
             value={kind}
-            onChange={(event) => {
-              const next = { kind: event.target.value === "regex" ? "regex" : "text", pattern } as const;
+            onChange={(nextKind) => {
+              const next = { kind: nextKind, pattern } as const;
               if (pattern && !isValidHighlightPattern(next.kind, pattern)) {
                 setDraft(next);
               } else {
@@ -74,24 +69,8 @@ function RuleRow({ rule, autoFocus, onChange, onRemove }: {
                 setDraft(null);
               }
             }}
-          >
-            <option value="text">{t("settings.terminal.highlighting.text")}</option>
-            <option value="regex">{t("settings.terminal.highlighting.regex")}</option>
-          </select>
-          <div className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-full" style={{ backgroundColor: `var(--ansi-${rule.hue})` }} />
-            <select
-              aria-label={t("settings.terminal.highlighting.color")}
-              className={selectClass}
-              value={rule.hue}
-              onChange={(event) => {
-                const hue = ansiHues.find((value) => value === event.target.value);
-                if (hue) onChange({ hue });
-              }}
-            >
-              {ansiHues.map((hue) => <option key={hue} value={hue}>{t(`settings.terminal.highlighting.colors.${hue}`)}</option>)}
-            </select>
-          </div>
+          />
+          <AnsiHueSelect value={rule.hue} onChange={(hue) => onChange({ hue })} />
           <Checkbox
             aria-label={t("settings.terminal.highlighting.enabled")}
             checked={rule.enabled}
@@ -187,7 +166,6 @@ export function TerminalHighlightingSettings({ config, updatePrefs }: {
   const showBuiltIn = useSettingRowVisible(settingRows.builtInHighlighting);
   const showCustom = useSettingRowVisible(settingRows.customHighlighting);
   if (!showBuiltIn && !showCustom) return null;
-  const builtInLabel = t(settingRows.builtInHighlighting.title);
 
   const update = (change: (current: TerminalHighlighting) => TerminalHighlighting) =>
     updatePrefs({ highlighting: change(getSetting(terminalSetting).highlighting) });
@@ -199,17 +177,11 @@ export function TerminalHighlightingSettings({ config, updatePrefs }: {
       <p id={headingId} className="font-medium">
         {t(showBuiltIn ? "settings.terminal.highlighting.label" : settingRows.customHighlighting.title)}
       </p>
-      <SettingRow setting={settingRows.builtInHighlighting}>
-        <SegmentedControl
-          label={builtInLabel}
-          value={config.builtIn ? "on" : "off"}
-          options={[
-            { value: "on", label: t("settings.on") },
-            { value: "off", label: t("settings.off") },
-          ]}
-          onChange={(next) => update((current) => ({ ...current, builtIn: next === "on" }))}
-        />
-      </SettingRow>
+      <ToggleSettingRow
+        setting={settingRows.builtInHighlighting}
+        value={config.builtIn}
+        onChange={(builtIn) => update((current) => ({ ...current, builtIn }))}
+      />
       {showBuiltIn && config.builtIn && (
         <BuiltInRuleChoices
           chosen={config.builtInRules}

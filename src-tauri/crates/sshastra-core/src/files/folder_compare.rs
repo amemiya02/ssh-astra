@@ -17,7 +17,7 @@
 //!   compared folders) are left out on both sides and counted.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -204,19 +204,7 @@ pub async fn compare_folders(
     }
 }
 
-fn local_path(root: &Path, rel: &str) -> PathBuf {
-    rel.split('/')
-        .filter(|part| !part.is_empty())
-        .fold(root.to_path_buf(), |path, part| path.join(part))
-}
-
-fn remote_path(root: &str, rel: &str) -> String {
-    if rel.is_empty() {
-        root.to_owned()
-    } else {
-        join(root, rel)
-    }
-}
+use super::{local_subpath as local_path, remote_subpath as remote_path};
 
 async fn local_listing(fs: &dyn LocalFs, dir: &Path) -> FsResult<Vec<FileEntry>> {
     let mut entries = fs.list_dir(dir).await?;

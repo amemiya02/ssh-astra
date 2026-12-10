@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createListeners } from "@/lib/utils";
 
 /**
  * How fast a remote Terminal's shell echoes typed characters, measured by Local echo
@@ -16,10 +16,10 @@ const none: EchoLatency = { misses: 0 };
 /** Every remote Terminal pane's echo latency in this Window, by pane id. */
 export function createEchoLatencies() {
   const panes = new Map<string, EchoLatency>();
-  const listeners = new Set<() => void>();
+  const { subscribe, notify } = createListeners();
   const save = (paneId: string, next: EchoLatency) => {
     panes.set(paneId, next);
-    listeners.forEach((listener) => listener());
+    notify();
   };
   const get = (paneId: string): EchoLatency => panes.get(paneId) ?? none;
 
@@ -34,17 +34,10 @@ export function createEchoLatencies() {
     },
     /** The Terminal went away. */
     remove(paneId: string) {
-      if (panes.delete(paneId)) listeners.forEach((listener) => listener());
+      if (panes.delete(paneId)) notify();
     },
-    subscribe(listener: () => void): () => void {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribe,
   };
 }
 
 export const echoLatencies = createEchoLatencies();
-
-export function useEchoLatency(paneId: string): EchoLatency {
-  return useSyncExternalStore(echoLatencies.subscribe, () => echoLatencies.get(paneId));
-}

@@ -13,7 +13,13 @@ export interface HeldEvent {
  * watcher at a time: a new call replaces the old.
  */
 export function watchConnections(onEvent: (event: HeldEvent) => void): Promise<HostId[]> {
-  return invoke<HostId[]>("connections_watch", { onEvent: new Channel<HeldEvent>(onEvent) });
+  let channel: Channel<HeldEvent>;
+  try {
+    channel = new Channel<HeldEvent>(onEvent);
+  } catch {
+    return Promise.resolve([]);
+  }
+  return invoke<HostId[]>("connections_watch", { onEvent: channel });
 }
 
 /**

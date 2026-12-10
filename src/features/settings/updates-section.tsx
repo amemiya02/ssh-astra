@@ -1,12 +1,11 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
 import { updateSetting } from "@/features/updates/update-settings";
 import { updatesStore, useUpdates } from "@/features/updates/updatesStore";
 import { useSetting } from "@/lib/storage";
-import { SettingRow } from "./SettingRow";
+import { SettingRow, ToggleSettingRow } from "./SettingRow";
 import { settingRows } from "./setting-rows";
 
 /** The running version, once the app has said it. */
@@ -23,7 +22,6 @@ export function UpdatesSection() {
   const [settings, setSettings] = useSetting(updateSetting);
   const status = useUpdates((s) => s.status);
   const version = useAppVersion();
-  const autoLabel = t(settingRows.checkOnStartup.title);
   const busy = status.type === "checking" || status.type === "downloading" || status.type === "restarting";
 
   return (
@@ -42,17 +40,11 @@ export function UpdatesSection() {
           {status.type === "checking" ? t("updates.checking") : t("updates.check")}
         </Button>
       </SettingRow>
-      <SettingRow setting={settingRows.checkOnStartup}>
-        <SegmentedControl
-          label={autoLabel}
-          value={settings.checkOnStartup ? "on" : "off"}
-          options={[
-            { value: "on", label: t("settings.on") },
-            { value: "off", label: t("settings.off") },
-          ]}
-          onChange={(next) => setSettings({ ...settings, checkOnStartup: next === "on" })}
-        />
-      </SettingRow>
+      <ToggleSettingRow
+        setting={settingRows.checkOnStartup}
+        value={settings.checkOnStartup}
+        onChange={(checkOnStartup) => setSettings({ ...settings, checkOnStartup })}
+      />
     </>
   );
 }

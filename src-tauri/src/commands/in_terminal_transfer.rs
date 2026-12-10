@@ -17,6 +17,7 @@
 //! ends. What the Terminal shows is worded from the
 //! `terminal.inTerminalTransfer` copy in the Interface language.
 
+use sshastra_core::util::MutexExt;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -156,7 +157,7 @@ impl PendingTransferQuestions {
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<u64, Pending>> {
-        self.requests.lock().unwrap_or_else(|p| p.into_inner())
+        self.requests.lock_or_recover()
     }
 }
 

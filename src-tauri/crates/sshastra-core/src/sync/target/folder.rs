@@ -4,6 +4,7 @@
 //! the rename; writers elsewhere race through the sync service, which leaves
 //! conflicted copies that `read` returns as `others`.
 
+use crate::util::MutexExt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -49,7 +50,7 @@ impl FolderTarget {
     fn read_blocking(&self) -> Result<Option<Versioned>, SyncTargetError> {
         self.check_dir()?;
         let Some(bytes) = read_if_present(&self.file())? else {
-            *self.copies().lock().unwrap_or_else(|p| p.into_inner()) = Vec::new();
+            *self.copies().lock_or_recover() = Vec::new();
             return Ok(None);
         };
         let mut copies = Vec::new();
@@ -64,7 +65,7 @@ impl FolderTarget {
             }
         }
         copies.sort_by(|a, b| a.0.cmp(&b.0));
-        *self.copies().lock().unwrap_or_else(|p| p.into_inner()) = copies
+        *self.copies().lock_or_recover() = copies
             .iter()
             .map(|(path, bytes)| (path.clone(), revision_of(bytes)))
             .collect();
@@ -101,7 +102,7 @@ impl FolderTarget {
             let _ = fs::remove_file(&tmp);
             return result;
         }
-        let copies = std::mem::take(&mut *self.copies().lock().unwrap_or_else(|p| p.into_inner()));
+        let copies = std::mem::take(&mut *self.copies().lock_or_recover());
         for (path, revision) in copies {
             let unchanged = read_if_present(&path)
                 .ok()
@@ -157,10 +158,5 @@ fn read_if_present(path: &Path) -> Result<Option<Vec<u8>>, SyncTargetError> {
 }
 
 fn revision_of(bytes: &[u8]) -> Revision {
-    Revision(
-        Sha256::digest(bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
-    )
+    Revision(crate::util::hex_lower(&Sha256::digest(bytes)))
 }

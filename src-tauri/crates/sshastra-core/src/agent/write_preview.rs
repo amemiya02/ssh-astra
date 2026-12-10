@@ -97,12 +97,7 @@ impl WritePreview {
 
 /// Lowercase hex SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        hex.push_str(&format!("{byte:02x}"));
-    }
-    hex
+    crate::util::hex_lower(&Sha256::digest(bytes))
 }
 
 fn summary(bytes: &[u8]) -> FileSummary {

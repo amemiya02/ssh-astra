@@ -20,7 +20,9 @@ export function ConnectionHealthBanner({ health, onDisconnect }: {
       <div
         role="status"
         data-connection-health={health}
-        className="bg-popover text-popover-foreground shadow-overlay pointer-events-auto flex max-w-full items-center gap-2 rounded-lg border px-3 py-1.5 text-xs"
+        className={`bg-popover text-popover-foreground shadow-overlay overlay-enter pointer-events-auto flex max-w-full items-center gap-2 rounded-lg border px-3 py-1.5 text-xs ${
+          unresponsive ? "border-destructive/40" : "border-warning/35"
+        }`}
       >
         <Icon className={unresponsive ? "text-destructive size-3.5 shrink-0" : "text-warning size-3.5 shrink-0"} aria-hidden />
         <span className="font-medium whitespace-nowrap">{t(`connect.health.${health}`)}</span>

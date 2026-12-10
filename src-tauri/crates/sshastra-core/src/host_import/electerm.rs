@@ -3,8 +3,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use super::{
-    decode_text, portable_key_path, ssh_address, valid_label, ConfigHost, ImportIssue,
-    ImportProblem, ParsedConfig,
+    decode_text, json_port, json_text as text, portable_key_path, ssh_address, valid_label,
+    ConfigHost, ImportIssue, ImportProblem, ParsedConfig,
 };
 use crate::forward::{ForwardDraft, ForwardKind};
 
@@ -23,7 +23,7 @@ pub fn parse_electerm(bytes: &[u8], local_user: &str) -> ParsedConfig {
     let Some((bookmarks, groups)) = export(bytes) else {
         parsed
             .issues
-            .push(issue("", true, ImportProblem::ElectermFile));
+            .push(ImportIssue::entry("", true, ImportProblem::ElectermFile));
         return parsed;
     };
     let groups = GroupTree::new(&groups);
@@ -31,19 +31,13 @@ pub fn parse_electerm(bytes: &[u8], local_user: &str) -> ParsedConfig {
         let Value::Object(settings) = bookmark else {
             parsed
                 .issues
-                .push(issue("", true, ImportProblem::ElectermSession));
+                .push(ImportIssue::entry("", true, ImportProblem::ElectermSession));
             continue;
         };
         let entry = entry_name(&settings);
         match parse_bookmark(&settings, &groups, local_user) {
-            Ok((host, problems)) => {
-                let issues: Vec<_> = problems
-                    .into_iter()
-                    .map(|problem| issue(&host.name, false, problem))
-                    .collect();
-                parsed.push_host(host, issues);
-            }
-            Err(problem) => parsed.issues.push(issue(&entry, true, problem)),
+            Ok((host, problems)) => parsed.push_host_problems(host, problems),
+            Err(problem) => parsed.issues.push(ImportIssue::entry(entry, true, problem)),
         }
     }
     parsed
@@ -88,23 +82,6 @@ fn export(bytes: &[u8]) -> Option<(Vec<Value>, Vec<Value>)> {
     }
 }
 
-fn issue(entry: &str, dropped: bool, problem: ImportProblem) -> ImportIssue {
-    ImportIssue {
-        entry: entry.to_owned(),
-        line: None,
-        dropped,
-        problem,
-    }
-}
-
-fn text<'a>(settings: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    settings
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-}
-
 /// The bookmark's title, else what it connects to, as electerm lists it.
 fn entry_name(settings: &Map<String, Value>) -> String {
     ["title", "host", "url", "path"]
@@ -147,7 +124,11 @@ fn parse_bookmark(
     if user.is_some_and(|user| !valid_label(user) || user.contains([':', '/', '@'])) {
         return Err(ImportProblem::ElectermSession);
     }
-    let port = port(settings.get("port"))?;
+    let port = json_port(
+        settings.get("port"),
+        true,
+        ImportProblem::ElectermInvalidPort,
+    )?;
     let group_path = text(settings, "id").map_or(Ok(Vec::new()), |id| groups.path_of(id))?;
 
     let mut problems = Vec::new();
@@ -187,33 +168,17 @@ fn parse_bookmark(
     }
 
     let host = ConfigHost {
-        name,
-        address: address.to_owned(),
-        port,
-        user: user.unwrap_or(local_user).to_owned(),
         identity_file,
-        identities_only: false,
         forward_agent: settings
             .get("agentForward")
             .and_then(Value::as_bool)
             .unwrap_or(false),
-        keepalive_seconds: None,
-        jump_host: None,
         proxy_command: proxy_command.map(str::to_owned),
         forwards,
         group_path,
+        ..ConfigHost::basic(name, address, port, user.unwrap_or(local_user))
     };
     Ok((host, problems))
-}
-
-/// A port as electerm saves it (a number, or text typed in a form); none
-/// means 22.
-fn port(value: Option<&Value>) -> Result<u16, ImportProblem> {
-    match value {
-        None | Some(Value::Null) => Ok(22),
-        Some(Value::String(text)) if text.trim().is_empty() => Ok(22),
-        Some(value) => port_number(value).ok_or(ImportProblem::ElectermInvalidPort),
-    }
 }
 
 fn port_number(value: &Value) -> Option<u16> {

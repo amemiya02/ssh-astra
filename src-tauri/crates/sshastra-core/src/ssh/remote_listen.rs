@@ -3,6 +3,7 @@
 //! channel in the client Handler, which routes it by address and port to the
 //! [`RemoteListener`] that asked for it.
 
+use crate::util::MutexExt;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
@@ -37,7 +38,7 @@ pub(super) struct Routes(Arc<Mutex<Table>>);
 
 impl Routes {
     fn lock(&self) -> std::sync::MutexGuard<'_, Table> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.0.lock_or_recover()
     }
 
     /// Where a channel the server opened for `address:port` goes, if anyone
@@ -117,7 +118,7 @@ fn bound(address: &str) -> Bound {
 /// the connection came in on for a wildcard), so: the same spelling first,
 /// then an equivalent address, then the only listener on the port, then the
 /// only wildcard one. `None` when that leaves no single owner.
-fn owner(listening: &[&str], reported: &str) -> Option<usize> {
+pub(crate) fn owner(listening: &[&str], reported: &str) -> Option<usize> {
     let only = |matches: Vec<usize>| (matches.len() == 1).then(|| matches[0]);
     let matching = |test: &dyn Fn(&str) -> bool| -> Vec<usize> {
         (0..listening.len())

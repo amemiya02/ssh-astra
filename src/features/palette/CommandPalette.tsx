@@ -286,7 +286,7 @@ function PaletteContent({
                   )}
                   {entry.open && (
                     <span title={t("palette.openHint", { key: modifierLabel })}
-                      className="text-muted-foreground border-border shrink-0 rounded border px-1.5 text-xs leading-5">
+                      className="bg-selected text-primary border-primary/25 shrink-0 rounded-md border px-1.5 text-xs leading-5 font-medium">
                       {t("palette.open")}
                     </span>
                   )}
@@ -297,7 +297,7 @@ function PaletteContent({
           </CommandGroup>
         ))}
       </CommandList>
-      <p className="text-muted-foreground border-t px-3 py-2 text-xs">{t("palette.hint", { key: modifierLabel })}</p>
+      <p className="bg-muted/45 text-muted-foreground border-t border-[var(--border-subtle)] px-3.5 py-2 text-xs">{t("palette.hint", { key: modifierLabel })}</p>
     </>
   );
 }

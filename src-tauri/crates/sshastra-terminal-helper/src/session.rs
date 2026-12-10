@@ -127,6 +127,14 @@ impl Session {
     /// all its output went out.
     pub fn next_frame(&mut self, conn: ConnId) -> Option<HelperFrame> {
         let client = self.client.as_mut().filter(|c| c.conn == conn)?;
+        // If unthrottled output (e.g. post-exit drain) advanced `ring.oldest()` past `client.sent`,
+        // advance `client.sent` and `client.acked` so Output offsets match the real stream position
+        // and bytes are never delivered twice.
+        let oldest = self.ring.oldest();
+        if client.sent < oldest {
+            client.sent = oldest;
+            client.acked = client.acked.max(oldest);
+        }
         let max = self
             .flow
             .sendable(client.sent, client.acked)

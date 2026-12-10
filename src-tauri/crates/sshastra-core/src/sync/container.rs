@@ -83,6 +83,9 @@ impl Key {
 
     /// The whole file: header, then the payload encrypted under a fresh nonce.
     pub fn seal(&self, payload: &[u8]) -> Result<Vec<u8>, ContainerError> {
+        if payload.len() > MAX_FILE_SIZE.saturating_sub(HEADER_LEN + TAG_LEN) {
+            return Err(ContainerError::TooLarge);
+        }
         let mut nonce = [0; NONCE_LEN];
         random(&mut nonce)?;
         let header = header(&self.salt, &nonce);

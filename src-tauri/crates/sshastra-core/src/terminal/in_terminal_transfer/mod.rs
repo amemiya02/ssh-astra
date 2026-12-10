@@ -35,10 +35,10 @@
 //! is told so and ends.
 
 mod text;
-mod trigger;
-mod trzsz;
+pub(crate) mod trigger;
+pub(crate) mod trzsz;
 mod zmodem;
-mod zmodem_frames;
+pub(crate) mod zmodem_frames;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -581,6 +581,32 @@ pub async fn upload_available(connection: &crate::ssh::Connection) -> bool {
         .exec("command -v trz >/dev/null 2>&1", limits)
         .await
         .is_ok_and(|output| output.status == 0)
+}
+
+/// Waits for `future`, dropping shell output meanwhile until the user answers
+/// or the transfer stops/loses its connection.
+async fn while_waiting<T>(
+    inputs: &mut mpsc::UnboundedReceiver<Input>,
+    backlog: &Backlog,
+    connected: &mut bool,
+    future: impl std::future::Future<Output = T>,
+) -> trzsz::Outcome<T> {
+    tokio::pin!(future);
+    loop {
+        tokio::select! {
+            result = &mut future => return Ok(result),
+            input = inputs.recv() => match input {
+                None => return Err(trzsz::Failure::Closed),
+                Some(Input::Output(bytes)) => backlog.take(bytes.len()),
+                Some(Input::Stop) => return Err(trzsz::Failure::Stopped),
+                Some(Input::Lost) => {
+                    *connected = false;
+                    return Err(trzsz::Failure::Interrupted);
+                }
+                Some(Input::Resumed) => {}
+            },
+        }
+    }
 }
 
 #[cfg(test)]

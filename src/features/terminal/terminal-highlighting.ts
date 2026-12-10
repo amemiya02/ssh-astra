@@ -1,3 +1,4 @@
+import { escapeRegExp } from "@/lib/utils";
 import { ansiHues, type AnsiHue } from "@/theme/monogram-ink";
 
 export interface HighlightRule {
@@ -70,13 +71,9 @@ export function activeBuiltInRules({ builtIn, builtInRules }: TerminalHighlighti
 export const maxCustomHighlightRules = maxHighlightRules - builtInHighlightRules.length;
 export const defaultTerminalHighlighting: TerminalHighlighting = { builtIn: true, builtInRules: defaultBuiltInRules, rules: [] };
 
-function escapePattern(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /** Rules are case-insensitive; a text rule matches its text literally. */
 export function highlightExpression(kind: HighlightRule["kind"], pattern: string): RegExp {
-  return new RegExp(kind === "text" ? escapePattern(pattern) : pattern, "giu");
+  return new RegExp(kind === "text" ? escapeRegExp(pattern) : pattern, "giu");
 }
 
 export function isValidHighlightPattern(kind: HighlightRule["kind"], pattern: string): boolean {
@@ -174,17 +171,27 @@ export function matchPatternLines(texts: readonly string[], matchers: Iterable<P
 type HighlightMatcher = ReturnType<typeof compileHighlightRules>[number];
 
 export function matchHighlightLines(texts: readonly string[], matchers: Iterable<HighlightMatcher>): HighlightMatch[][] {
-  const colors = texts.map((text) => new Uint8Array(isHighlightableLine(text) ? text.length : 0));
+  const colors: (Uint8Array | null)[] = new Array<Uint8Array | null>(texts.length).fill(null);
+  const eligible = texts.map((text) => text.length > 0 && isHighlightableLine(text));
   for (const { expression, color } of matchers) {
-    for (const [index, text] of texts.entries()) {
-      const line = colors[index];
-      if (!line?.length) continue;
-      for (const match of text.matchAll(expression)) {
+    for (let index = 0; index < texts.length; index++) {
+      if (!eligible[index]) continue;
+      const text = texts[index]!;
+      expression.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = expression.exec(text)) !== null) {
+        if (match[0].length === 0) {
+          expression.lastIndex++;
+          continue;
+        }
+        let line = colors[index];
+        if (!line) colors[index] = line = new Uint8Array(text.length);
         line.fill(color, match.index, match.index + match[0].length);
       }
     }
   }
   return colors.map((line) => {
+    if (!line) return [];
     const matches: HighlightMatch[] = [];
     for (let start = 0; start < line.length;) {
       const color = line[start]!;

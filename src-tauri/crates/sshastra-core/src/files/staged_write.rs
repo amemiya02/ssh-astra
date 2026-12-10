@@ -1,5 +1,6 @@
 //! Write each transfer to a sibling file before publishing it at its final path.
 
+use crate::util::MutexExt;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::io;
@@ -448,7 +449,7 @@ pub(super) struct StageSlots {
 impl StageSlots {
     pub(super) fn for_path(&self, temp: &Side) -> Arc<StageSlot> {
         let key = temp.key();
-        let mut slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+        let mut slots = self.slots.lock_or_recover();
         if let Some(slot) = slots.get(&key).and_then(Weak::upgrade) {
             return slot;
         }

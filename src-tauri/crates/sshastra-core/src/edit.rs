@@ -9,6 +9,7 @@
 //! stable base ([`RemoteEditor::start`]), so a run that crashed leaves its
 //! files where the next run finds and deletes them.
 
+use crate::util::MutexExt;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -309,8 +310,7 @@ fn owned_edit<'a>(
         .get(&id)
         .filter(|edit| {
             edit.events
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
+                .lock_or_recover()
                 .sinks
                 .contains_key(&Some(owner.id))
         })
@@ -502,10 +502,7 @@ impl RemoteEditor {
         subscription: EditSubscription<'_>,
     ) -> Result<OpenedEdit, EditError> {
         let opened = self.launch(id, &edit.local_path, application)?;
-        edit.events
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .subscribe(subscription);
+        edit.events.lock_or_recover().subscribe(subscription);
         Ok(opened)
     }
 
@@ -772,7 +769,7 @@ impl RemoteEditor {
 
     fn release_locked(edits: &mut HashMap<EditId, Edit>, id: EditId, owner: Uuid) {
         let Some(edit) = edits.get(&id) else { return };
-        let mut events = edit.events.lock().unwrap_or_else(|p| p.into_inner());
+        let mut events = edit.events.lock_or_recover();
         let last_owner = events.sinks.remove(&Some(owner)).is_some() && events.sinks.is_empty();
         drop(events);
         if last_owner {
@@ -817,7 +814,7 @@ impl RemoteEditor {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<EditId, Edit>> {
-        self.edits.lock().unwrap_or_else(|p| p.into_inner())
+        self.edits.lock_or_recover()
     }
 }
 
@@ -851,10 +848,7 @@ enum UploadRequest {
 
 impl Uploader {
     fn send(&self, event: EditEvent) {
-        self.events
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .send(event);
+        self.events.lock_or_recover().send(event);
     }
 
     async fn run(

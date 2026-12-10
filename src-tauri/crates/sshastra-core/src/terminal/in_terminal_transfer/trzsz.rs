@@ -434,22 +434,7 @@ impl Session {
         &mut self,
         future: impl std::future::Future<Output = T>,
     ) -> Outcome<T> {
-        tokio::pin!(future);
-        loop {
-            tokio::select! {
-                result = &mut future => return Ok(result),
-                input = self.inputs.recv() => match input {
-                    None => return Err(Failure::Closed),
-                    Some(Input::Output(bytes)) => self.backlog.take(bytes.len()),
-                    Some(Input::Stop) => return Err(Failure::Stopped),
-                    Some(Input::Lost) => {
-                        self.connected = false;
-                        return Err(Failure::Interrupted);
-                    }
-                    Some(Input::Resumed) => {}
-                },
-            }
-        }
+        super::while_waiting(&mut self.inputs, &self.backlog, &mut self.connected, future).await
     }
 
     /// Drops output until none arrives for `quiet` while connected.
@@ -705,6 +690,13 @@ pub(super) fn clean_name(name: &str) -> String {
         end -= 1;
     }
     clean.truncate(end);
+    // Re-strip trailing dots/spaces that truncation may have exposed (e.g. "a"*199 + ".txt" -> "a"*199 + ".").
+    while clean.ends_with(['.', ' ']) {
+        clean.pop();
+    }
+    if clean.is_empty() {
+        return "download".into();
+    }
     clean
 }
 
@@ -1039,5 +1031,19 @@ mod tests {
         let done = progress.line(4096, true, 200, &English).unwrap();
         assert!(done.contains("100%  4.0 KiB / 4.0 KiB"), "{done}");
         assert!(done.ends_with("\r\n"));
+    }
+
+    #[test]
+    fn a4_5_clean_name_strips_trailing_dots_and_spaces_exposed_by_truncation() {
+        let name = format!("{}.txt", "a".repeat(199));
+        let cleaned = clean_name(&name);
+        assert!(cleaned.len() <= 200);
+        assert!(
+            !cleaned.ends_with('.') && !cleaned.ends_with(' '),
+            "truncation left trailing dot/space: {cleaned:?}"
+        );
+        let spaces = format!("{}   x", "b".repeat(197));
+        let cleaned2 = clean_name(&spaces);
+        assert!(!cleaned2.ends_with(' ') && !cleaned2.ends_with('.'));
     }
 }

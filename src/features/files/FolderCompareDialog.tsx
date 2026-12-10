@@ -1,6 +1,7 @@
 import { LoaderCircle } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { StatusNotice as Notice } from "@/components/DialogParts";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -8,9 +9,10 @@ import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { readCommandError, type CommandError } from "@/lib/ipc/connect";
 import type { FileStat, FolderComparison, FolderEntry } from "@/lib/ipc/files";
 import type { SyncReport } from "@/lib/ipc/transfers";
+import { useVirtualRows } from "@/lib/use-virtual-rows";
 import { cn } from "@/lib/utils";
 import { errorText } from "./fileErrors";
-import { formatSize, visibleRows } from "./fileList";
+import { formatSize } from "./fileList";
 import {
   categoryCounts, categoryOf, defaultCategories, folderCategories, shownFolderEntries, syncable, syncCounts, syncDeletes, syncDirections,
   type FolderCategory, type SyncDirection,
@@ -305,19 +307,7 @@ function EntryList({ rows, hostName, checks }: { rows: readonly FolderEntry[]; h
     () => new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "medium" }),
     [i18n.language],
   );
-  const scroller = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewport, setViewport] = useState(0);
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    const measure = () => setViewport(element.clientHeight);
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    measure();
-    return () => observer.disconnect();
-  }, []);
-  const { start, end } = visibleRows({ scrollTop, viewport, rowHeight, count: rows.length, overscan });
+  const { scroller, start, end, onScroll } = useVirtualRows({ count: rows.length, rowHeight, overscan });
   const side = (stat: FileStat | null) => {
     if (!stat) return "";
     const when = stat.modified === null ? "" : dateFormat.format(stat.modified * 1000);
@@ -339,7 +329,7 @@ function EntryList({ rows, hostName, checks }: { rows: readonly FolderEntry[]; h
         <span role="columnheader" className="truncate">{hostName}</span>
       </div>
       <div ref={scroller} role="rowgroup" tabIndex={0} className="bg-surface focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-[3px]"
-        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
+        onScroll={onScroll}>
         <div className="relative" style={{ height: rows.length * rowHeight }}>
           {rows.slice(start, end).map((entry, offset) => {
             const category = categoryOf(entry.difference);
@@ -364,14 +354,5 @@ function EntryList({ rows, hostName, checks }: { rows: readonly FolderEntry[]; h
         </div>
       </div>
     </div>
-  );
-}
-
-function Notice({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
-  return (
-    <p role={alert ? "alert" : "status"}
-      className={cn(alert ? "text-destructive" : "text-muted-foreground", "flex min-h-24 flex-1 items-center justify-center gap-2 p-3 text-center text-sm")}>
-      {children}
-    </p>
   );
 }

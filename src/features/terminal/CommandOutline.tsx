@@ -94,7 +94,7 @@ export function CommandOutline({ paneId, previewSide = "left" }: { paneId: strin
                   </TooltipPrimitive.Trigger>
                   <TooltipPrimitive.Portal>
                     <TooltipPrimitive.Content side={previewSide} align="start" sideOffset={6} collisionPadding={8}
-                      className="border-border bg-popover text-popover-foreground z-50 max-w-[min(32rem,calc(100vw-2rem))] rounded-md border px-2 py-1 shadow-sm">
+                      className="border-border bg-popover text-popover-foreground z-50 max-w-[min(32rem,calc(100vw-2rem))] rounded-md border px-2 py-1 shadow-overlay">
                       <OutputPreview source={source} mark={mark} />
                     </TooltipPrimitive.Content>
                   </TooltipPrimitive.Portal>

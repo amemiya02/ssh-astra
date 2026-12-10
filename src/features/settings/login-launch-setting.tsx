@@ -1,8 +1,7 @@
 import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { commitSetting, defineSection, useSetting } from "@/lib/storage";
-import { SettingRow } from "./SettingRow";
+import { OnOffControl, SettingRow } from "./SettingRow";
 import { settingRows } from "./setting-rows";
 import { SettingsViewContext } from "./settings-view";
 
@@ -22,10 +21,6 @@ export function LoginLaunchSetting() {
   const searching = useContext(SettingsViewContext)?.searching ?? false;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"registration" | "preference">();
-  const options = [
-    { value: "on", label: t("settings.on") },
-    { value: "off", label: t("settings.off") },
-  ] as const;
 
   async function change(action: () => Promise<void>, failure: typeof error) {
     setBusy(true);
@@ -47,11 +42,10 @@ export function LoginLaunchSetting() {
       >
         {enabled !== null && (
           <fieldset disabled={busy} className="disabled:opacity-50">
-            <SegmentedControl
+            <OnOffControl
               label={t(settingRows.launchAtLogin.title)}
-              value={enabled ? "on" : "off"}
-              options={options}
-              onChange={(next) => void change(() => commitSetting(loginLaunch, { enabled: next === "on" }), "registration")}
+              value={enabled}
+              onChange={(next) => void change(() => commitSetting(loginLaunch, { enabled: next }), "registration")}
             />
             {error === "registration" && (
               <p role="alert" className="text-destructive mt-1 text-xs">{t("settings.launchAtLogin.error")}</p>
@@ -62,11 +56,10 @@ export function LoginLaunchSetting() {
       {enabled ? (
         <SettingRow setting={settingRows.startInTray}>
           <fieldset disabled={busy} className="disabled:opacity-50">
-            <SegmentedControl
+            <OnOffControl
               label={t(settingRows.startInTray.title)}
-              value={startInTray ? "on" : "off"}
-              options={options}
-              onChange={(next) => void change(() => commitSetting(loginLaunchPreferences, { startInTray: next === "on" }), "preference")}
+              value={startInTray}
+              onChange={(next) => void change(() => commitSetting(loginLaunchPreferences, { startInTray: next }), "preference")}
             />
             {error === "preference" && (
               <p role="alert" className="text-destructive mt-1 text-xs">{t("settings.startInTray.error")}</p>

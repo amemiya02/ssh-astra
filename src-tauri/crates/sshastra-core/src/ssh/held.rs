@@ -1,6 +1,7 @@
 //! Connections kept open on their own ("connect only"): no Terminal or Port
 //! forward needs them, the user just wants the Host connected.
 
+use crate::util::MutexExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -115,7 +116,7 @@ impl Drop for HeldConnections {
 
 impl Inner {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<HostId, Held>> {
-        self.held.lock().unwrap_or_else(|p| p.into_inner())
+        self.held.lock_or_recover()
     }
 
     fn emit(&self, host: &HostId, held: bool) {

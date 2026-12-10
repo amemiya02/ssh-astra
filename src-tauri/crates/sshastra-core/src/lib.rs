@@ -23,4 +23,10 @@ pub mod sync;
 pub mod terminal;
 pub mod text_diff;
 pub mod text_file;
+pub mod util;
 mod wildcard;
+
+#[cfg(test)]
+mod implicit_assumptions_tests;
+#[cfg(test)]
+mod prop_bug_regressions;

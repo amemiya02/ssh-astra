@@ -3,6 +3,7 @@
 //! `prompt_answer` command carrying the same id. Progress on that Channel
 //! has no id and needs no reply.
 
+use sshastra_core::util::MutexExt;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -146,9 +147,7 @@ impl PendingPrompts {
     fn lock(
         &self,
     ) -> std::sync::MutexGuard<'_, Option<HashMap<u64, oneshot::Sender<PromptAnswer>>>> {
-        self.waiting
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.waiting.lock_or_recover()
     }
 }
 

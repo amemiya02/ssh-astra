@@ -101,29 +101,35 @@ const RULES: &[Rule] = &[
     anywhere(&[".sshastra-*"]),
 ];
 
-/// Whether an absolute path, already free of `.`, `..` and empty segments,
-/// falls under a rule.
+/// Whether an absolute path falls under a rule. Normalizes `.` and `..`
+/// lexically and treats macOS's `/private/etc/...` canonical prefix as `/etc/...`.
 pub fn is_sensitive(path: &str) -> bool {
-    let parts: Vec<String> = path
+    let normalized = lexical(path);
+    let source = normalized.as_deref().unwrap_or(path);
+    let parts: Vec<String> = source
         .split('/')
         .filter(|part| !part.is_empty())
         .map(str::to_ascii_lowercase)
         .collect();
-    RULES.iter().any(|rule| {
-        let starts = if rule.anchored {
-            0..=0
-        } else {
-            0..=parts.len()
-        };
-        starts.into_iter().any(|start| {
-            parts.len() >= start + rule.parts.len()
-                && rule
-                    .parts
-                    .iter()
-                    .zip(&parts[start..])
-                    .all(|(pattern, part)| component_matches(pattern, part))
+    let macos_etc = parts.len() >= 2 && parts[0] == "private" && parts[1] == "etc";
+    let matches_slice = |slice: &[String]| {
+        RULES.iter().any(|rule| {
+            let starts = if rule.anchored {
+                0..=0
+            } else {
+                0..=slice.len()
+            };
+            starts.into_iter().any(|start| {
+                slice.len() >= start + rule.parts.len()
+                    && rule
+                        .parts
+                        .iter()
+                        .zip(&slice[start..])
+                        .all(|(pattern, part)| component_matches(pattern, part))
+            })
         })
-    })
+    };
+    matches_slice(&parts) || (macos_etc && matches_slice(&parts[1..]))
 }
 
 fn component_matches(pattern: &str, part: &str) -> bool {

@@ -22,10 +22,17 @@ export function ToastRegion() {
       {messages.length > 0 && (
         <ul className="pointer-events-none absolute right-3 bottom-2 z-40 flex max-h-[calc(100%-1rem)] w-88 max-w-[calc(100%-1.5rem)] flex-col gap-1.5 overflow-y-auto">
           {messages.map(({ id, kind, text }) => (
-            <li key={id} className="bg-popover text-popover-foreground shadow-panel pointer-events-auto flex shrink-0 items-start gap-2 rounded-lg border p-2 pl-3">
-              {kind === "error"
-                ? <CircleAlert className="text-destructive mt-1 size-4 shrink-0" aria-hidden />
-                : <CircleCheck className="text-success mt-1 size-4 shrink-0" aria-hidden />}
+            <li key={id} className="bg-popover text-popover-foreground shadow-overlay toast-enter pointer-events-auto flex shrink-0 items-start gap-2.5 rounded-xl border p-2.5 pl-3">
+              <span
+                aria-hidden
+                className={kind === "error"
+                  ? "bg-destructive/12 text-destructive mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md"
+                  : "bg-success/12 text-success mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md"}
+              >
+                {kind === "error"
+                  ? <CircleAlert className="size-3.5" />
+                  : <CircleCheck className="size-3.5" />}
+              </span>
               <p className="min-w-0 flex-1 py-0.5 wrap-anywhere">{text}</p>
               <IconButton
                 label={t("toast.dismiss", { message: text })}

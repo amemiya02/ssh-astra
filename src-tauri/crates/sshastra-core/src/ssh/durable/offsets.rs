@@ -9,6 +9,7 @@
 //! the same difference are kept as one entry, which is all of them for UTF-8
 //! output once the Shell integration startup is over.
 
+use crate::util::MutexExt;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -105,9 +106,7 @@ impl OffsetTable {
     }
 
     fn lock(&self) -> MutexGuard<'_, Table> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.0.lock_or_recover()
     }
 }
 

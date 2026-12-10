@@ -175,8 +175,8 @@ const ZSH_HOOK: &str = concat!(
 // branch the injection opens.
 const FISH_HOOK: &str = concat!(
     " function __sshastra_preexec --on-event fish_preexec; set -g __sshastra_running 1;",
-    " set -l line $argv[1]; test (string length -- \"$line\") -le 2700; or set line \"\";",
-    " printf \"\\e]6973;start;1;%s;%s\\a\" $__sshastra_check (string escape --style=url -- \"$line\"); end;",
+    " set -l enc (string escape --style=url -- \"$argv[1]\"); test (string length -- \"$enc\") -le 8100; or set enc \"\";",
+    " printf \"\\e]6973;start;1;%s;%s\\a\" $__sshastra_check \"$enc\"; end;",
     " function __sshastra_postexec --on-event fish_postexec; set -l rc $status;",
     " set -q __sshastra_running; and printf \"\\e]6973;end;%s;%d\\a\" $__sshastra_check $rc;",
     " set -e __sshastra_running; end;",
@@ -496,6 +496,20 @@ impl ShellOutput {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Shown {
+        // Fast path: when idle in Ground state with no escape/C1 bytes, avoid per-byte scanning.
+        if self.carry.is_empty()
+            && self.held.is_none()
+            && !self.expecting
+            && self.keepalive.is_none()
+            && self.parser.is_ground()
+            && !bytes.iter().any(|&b| b == 0x1b || b == 0xc2)
+        {
+            return Shown {
+                output: bytes.to_vec(),
+                events: Vec::new(),
+                ready_at: None,
+            };
+        }
         let carried = std::mem::take(&mut self.carry);
         // Indices into `input`: the held back start of a sequence, then `bytes`.
         let offset = carried.len();
@@ -602,6 +616,10 @@ impl ShellOutput {
             .unwrap_or(input.len());
         out.extend_from_slice(&input[copied..hold]);
         self.carry = input[hold..].to_vec();
+        // Never allow an overflowed or CAN/SUB-aborted `6973;` marker to leak the secret MarkerCheck.
+        if self.check.is_some() && out.windows(5).any(|w| w == b"6973;") {
+            mask_check(&mut out, self.check.as_ref());
+        }
         if let Some(reply) = &mut self.keepalive {
             reply.held.append(&mut out);
         } else if let Some(end) = keepalive_end {
@@ -727,6 +745,10 @@ pub struct CwdParser {
 }
 
 impl CwdParser {
+    fn is_ground(&self) -> bool {
+        self.state == State::Ground
+    }
+
     /// Scans the next chunk of output; returns the directories reported in
     /// it, in order.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<String> {

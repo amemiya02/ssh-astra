@@ -9,6 +9,7 @@
 //! Every change goes to the listener as a whole [`Transfer`]; byte progress
 //! is throttled to one update per transfer every [`PROGRESS_INTERVAL`].
 
+use crate::util::MutexExt;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
@@ -791,11 +792,7 @@ impl TransferQueue {
     /// Hands `run` the [`AfterQueue`] action once it is due (after the
     /// listener heard the last transfer finish).
     pub fn on_after_queue(&self, run: impl Fn(AfterQueue) + Send + Sync + 'static) {
-        *self
-            .inner
-            .after_queue
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = Some(Box::new(run));
+        *self.inner.after_queue.lock_or_recover() = Some(Box::new(run));
     }
 
     /// Settles every conflict with `action` instead of asking; `None` asks.
@@ -1196,8 +1193,7 @@ impl TransferQueue {
     }
 
     fn enqueue(&self, job: Job, completion: Option<oneshot::Sender<FsResult<()>>>) -> TransferId {
-        *self.inner.runtime.lock().unwrap_or_else(|p| p.into_inner()) =
-            Some(tokio::runtime::Handle::current());
+        *self.inner.runtime.lock_or_recover() = Some(tokio::runtime::Handle::current());
         let mut st = self.inner.lock();
         st.next_id += 1;
         let id = TransferId(st.next_id);
@@ -1295,7 +1291,7 @@ impl From<FsError> for Stop {
 
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+        self.state.lock_or_recover()
     }
 
     /// Keep notifications in mutation order, including a cancel racing with
@@ -1434,8 +1430,7 @@ impl Inner {
 
     fn runtime(&self) -> tokio::runtime::Handle {
         self.runtime
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .lock_or_recover()
             .clone()
             .expect("a transfer was queued on a runtime")
     }
@@ -1557,7 +1552,7 @@ impl Inner {
             return;
         };
         log::info!("transfer queue finished action={action:?}");
-        if let Some(run) = &*self.after_queue.lock().unwrap_or_else(|p| p.into_inner()) {
+        if let Some(run) = &*self.after_queue.lock_or_recover() {
             run(action);
         }
     }

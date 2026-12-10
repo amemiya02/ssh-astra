@@ -5,6 +5,8 @@
 //! entries used once, last used at the file's modification time (a millisecond apart, so the
 //! order holds), and saved as version 2 on the next change.
 
+use crate::util::MutexExt;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -51,10 +53,41 @@ enum Stored {
 
 type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime_sec: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+fn file_stamp(meta: &fs::Metadata) -> FileStamp {
+    FileStamp {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        #[cfg(unix)]
+        ino: std::os::unix::fs::MetadataExt::ino(meta),
+        #[cfg(unix)]
+        ctime_sec: std::os::unix::fs::MetadataExt::ctime(meta),
+        #[cfg(unix)]
+        ctime_nsec: std::os::unix::fs::MetadataExt::ctime_nsec(meta),
+    }
+}
+
+struct CachedHostHistory {
+    stamp: Option<FileStamp>,
+    commands: Vec<HistoryEntry>,
+}
+
 pub struct CommandHistory {
     directory: PathBuf,
-    /// Serialize the read, update and replace with other writes and clears.
-    writes: std::sync::Mutex<()>,
+    /// Serialize the read, update and replace with other writes and clears,
+    /// holding a stamp-validated in-memory cache of each Host's entries.
+    cache: std::sync::Mutex<HashMap<PathBuf, CachedHostHistory>>,
     /// The current time in Unix milliseconds.
     now: Clock,
 }
@@ -69,7 +102,7 @@ impl CommandHistory {
     pub fn with_clock(directory: PathBuf, now: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
         Self {
             directory,
-            writes: std::sync::Mutex::new(()),
+            cache: std::sync::Mutex::new(HashMap::new()),
             now: Box::new(now),
         }
     }
@@ -81,13 +114,13 @@ impl CommandHistory {
         settings: &TerminalSettings,
         host: &HostId,
     ) -> io::Result<Vec<HistoryEntry>> {
-        let _lock = self.lock();
+        let mut cache = self.lock();
         let path = self.path(host);
-        let mut commands = read(&path)?;
-        if self.forget_expired(settings, &mut commands) {
-            save(&path, &commands)?;
+        let entry = load_cached(&mut cache, &path)?;
+        if self.forget_expired(settings, &mut entry.commands) {
+            entry.stamp = save(&path, &entry.commands)?;
         }
-        Ok(commands)
+        Ok(entry.commands.clone())
     }
 
     /// Returns whether a Shell integration command line changed a saved Host's history.
@@ -98,58 +131,82 @@ impl CommandHistory {
         host: &HostId,
         command: &str,
     ) -> io::Result<bool> {
+        if hosts.get(host).is_none() {
+            return Ok(false);
+        }
+        self.record_saved(settings, host, command)
+    }
+
+    /// Like [`Self::record`], when the caller has already verified that `host` is saved
+    /// so it does not need to hold the Host store lock across disk I/O.
+    pub fn record_saved(
+        &self,
+        settings: &TerminalSettings,
+        host: &HostId,
+        command: &str,
+    ) -> io::Result<bool> {
         if !settings.command_history
             || !settings.shell_integration
             || command.is_empty()
             || command.starts_with(' ')
-            || hosts.get(host).is_none()
         {
             return Ok(false);
         }
 
-        let _lock = self.lock();
+        let mut cache = self.lock();
         let path = self.path(host);
-        let mut commands = read(&path)?;
-        self.forget_expired(settings, &mut commands);
-        let count = match commands.iter().position(|entry| entry.command == command) {
-            Some(index) => commands.remove(index).count.saturating_add(1),
+        let entry = load_cached(&mut cache, &path)?;
+        self.forget_expired(settings, &mut entry.commands);
+        let now = (self.now)();
+        if let Some(first) = entry.commands.first_mut() {
+            if first.command == command {
+                first.count = first.count.saturating_add(1);
+                first.last_used = now;
+                entry.stamp = save(&path, &entry.commands)?;
+                return Ok(true);
+            }
+        }
+        let count = match entry.commands.iter().position(|e| e.command == command) {
+            Some(index) => entry.commands.remove(index).count.saturating_add(1),
             None => 1,
         };
-        commands.truncate(MAX_COMMANDS_PER_HOST - 1);
-        commands.insert(
+        entry.commands.truncate(MAX_COMMANDS_PER_HOST - 1);
+        entry.commands.insert(
             0,
             HistoryEntry {
                 command: command.to_owned(),
                 count,
-                last_used: (self.now)(),
+                last_used: now,
             },
         );
-        save(&path, &commands)?;
+        entry.stamp = save(&path, &entry.commands)?;
         Ok(true)
     }
 
     /// Forgets one command line. Returns whether the history had it.
     pub fn remove(&self, host: &HostId, command: &str) -> io::Result<bool> {
-        let _lock = self.lock();
+        let mut cache = self.lock();
         let path = self.path(host);
-        let mut commands = read(&path)?;
-        let before = commands.len();
-        commands.retain(|entry| entry.command != command);
-        if commands.len() == before {
+        let entry = load_cached(&mut cache, &path)?;
+        let before = entry.commands.len();
+        entry.commands.retain(|e| e.command != command);
+        if entry.commands.len() == before {
             return Ok(false);
         }
-        save(&path, &commands)?;
+        entry.stamp = save(&path, &entry.commands)?;
         Ok(true)
     }
 
     /// Removes the saved Host's file. Clearing missing history creates nothing.
     pub fn clear(&self, host: &HostId) -> io::Result<()> {
-        let _lock = self.lock();
-        remove_file(&self.path(host))
+        let mut cache = self.lock();
+        let path = self.path(host);
+        cache.remove(&path);
+        remove_file(&path)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.writes.lock().unwrap_or_else(|p| p.into_inner())
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, CachedHostHistory>> {
+        self.cache.lock_or_recover()
     }
 
     /// Drops commands unused for longer than the retention period (at least a day). Returns
@@ -213,17 +270,45 @@ fn read(path: &Path) -> io::Result<Vec<HistoryEntry>> {
     }
 }
 
-/// Writes `commands`, or removes the file when there are none.
-fn save(path: &Path, commands: &[HistoryEntry]) -> io::Result<()> {
+fn disk_stamp(path: &Path) -> io::Result<Option<FileStamp>> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(Some(file_stamp(&meta))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn load_cached<'a>(
+    cache: &'a mut HashMap<PathBuf, CachedHostHistory>,
+    path: &Path,
+) -> io::Result<&'a mut CachedHostHistory> {
+    let stamp = disk_stamp(path)?;
+    let hit = cache.get(path).is_some_and(|entry| entry.stamp == stamp);
+    if !hit {
+        let commands = if stamp.is_some() {
+            read(path)?
+        } else {
+            Vec::new()
+        };
+        cache.insert(path.to_path_buf(), CachedHostHistory { stamp, commands });
+    }
+    Ok(cache.get_mut(path).expect("inserted above"))
+}
+
+/// Writes `commands` as compact JSON, or removes the file when there are none.
+fn save(path: &Path, commands: &[HistoryEntry]) -> io::Result<Option<FileStamp>> {
     if commands.is_empty() {
-        return remove_file(path);
+        remove_file(path)?;
+        return Ok(None);
     }
     let file = HistoryFile {
         version: VERSION,
         commands,
     };
-    let contents = serde_json::to_vec_pretty(&file).map_err(io::Error::other)?;
-    write_atomically_private(path, &contents)
+    let mut contents = Vec::with_capacity(commands.len().saturating_mul(64).saturating_add(32));
+    serde_json::to_writer(&mut contents, &file).map_err(io::Error::other)?;
+    write_atomically_private(path, &contents)?;
+    disk_stamp(path)
 }
 
 fn remove_file(path: &Path) -> io::Result<()> {

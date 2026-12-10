@@ -114,7 +114,13 @@ function RailButton({
 }) {
   return (
     <div className="relative flex w-full justify-center">
-      {pressed && <span aria-hidden data-rail-indicator className="bg-primary absolute top-2 bottom-2 left-0 w-0.5 rounded-r-full" />}
+      {pressed && (
+        <span
+          aria-hidden
+          data-rail-indicator
+          className="bg-primary absolute top-2 bottom-2 left-0 w-0.5 rounded-r-full shadow-[0_0_8px_color-mix(in_oklab,var(--primary)_55%,transparent)]"
+        />
+      )}
       <IconButton
         label={label}
         shortcut={shortcut}
@@ -122,9 +128,9 @@ function RailButton({
         aria-pressed={pressed}
         aria-current={active ? "page" : undefined}
         className={cn(
-          "size-9 rounded-lg [&_svg:not([class*='size-'])]:size-[18px]",
+          "size-9 rounded-lg active:scale-[0.94] [&_svg:not([class*='size-'])]:size-[18px]",
           active
-            ? "bg-selected text-primary hover:bg-selected hover:text-primary"
+            ? "bg-selected text-primary ring-primary/20 hover:bg-selected hover:text-primary ring-1 ring-inset"
             : cn("hover:bg-accent active:bg-accent/70", pressed && "text-foreground hover:text-foreground"),
         )}
         onClick={onClick}
@@ -135,13 +141,19 @@ function RailButton({
   );
 }
 
-/** The app mark: a sideways `A` doubling as `>` with an underscore cursor. */
+/** The app mark: a sideways `A` doubling as `>` with an underscore cursor inside a machined squircle. */
 function AppMark() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden className="text-foreground size-7 shrink-0" fill="none">
-      <line x1="7.2" y1="8.3" x2="7.2" y2="15.7" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" opacity="0.72" />
-      <path d="M4 6.2 12.2 12 4 17.8" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M13.5 17.8h6.7" stroke="currentColor" className="text-primary" strokeWidth="2.3" strokeLinecap="round" />
-    </svg>
+    <div
+      aria-hidden
+      className="bg-surface/75 surface-specular flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-[var(--border-subtle)]"
+    >
+      <svg viewBox="0 0 24 24" className="text-foreground size-5 shrink-0" fill="none">
+        <line x1="7.2" y1="8.3" x2="7.2" y2="15.7" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" opacity="0.65" />
+        <path d="M4 6.2 12.2 12 4 17.8" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M13.5 17.8h6.7" stroke="currentColor" className="text-primary" strokeWidth="4.2" strokeLinecap="round" opacity="0.22" />
+        <path d="M13.5 17.8h6.7" stroke="currentColor" className="text-primary" strokeWidth="2.3" strokeLinecap="round" />
+      </svg>
+    </div>
   );
 }

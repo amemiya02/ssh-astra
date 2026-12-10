@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { CompletionCandidate } from "./command-completion";
 import { placeCompletionList, type CellRect, type CompletionView } from "./terminal-completion";
 
-const panel = "invisible absolute top-0 left-0 z-20 w-72 max-w-[calc(100%_-_1rem)] rounded-md border border-border bg-popover px-1.5 py-1 text-popover-foreground shadow-sm";
+const panel = "invisible absolute top-0 left-0 z-20 w-72 max-w-[calc(100%_-_1rem)] rounded-lg border border-border bg-popover px-1.5 py-1 text-popover-foreground shadow-overlay";
 /** `max-h-52`: the tallest the list grows when there is room. */
 const tallest = 208;
 const gutter = 8;

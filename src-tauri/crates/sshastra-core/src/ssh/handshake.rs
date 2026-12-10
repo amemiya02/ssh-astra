@@ -2,6 +2,7 @@
 //! time spent waiting on the server: while the user is answering a prompt
 //! (or a keychain dialog is up) the clock stands still.
 
+use crate::util::MutexExt;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -66,7 +67,7 @@ impl Deadline {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+        self.state.lock_or_recover()
     }
 }
 

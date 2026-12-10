@@ -7,6 +7,7 @@
 //! bytes from X on ([`OutputBuffer::since`]); bytes already dropped are
 //! reported as missing rather than skipped silently.
 
+use crate::util::MutexExt;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -96,8 +97,17 @@ impl OutputBuffer {
         let bytes = if start < oldest {
             Vec::new()
         } else {
-            let range = (start - oldest) as usize..(to - oldest) as usize;
-            ring.bytes.range(range).copied().collect()
+            let lo = (start - oldest) as usize;
+            let hi = (to - oldest) as usize;
+            let mut out = Vec::with_capacity(hi - lo);
+            let (first, second) = ring.bytes.as_slices();
+            if lo < first.len() {
+                out.extend_from_slice(&first[lo..hi.min(first.len())]);
+            }
+            if hi > first.len() {
+                out.extend_from_slice(&second[lo.saturating_sub(first.len())..hi - first.len()]);
+            }
+            out
         };
         Ok(OutputSince {
             missing: start - from,
@@ -107,9 +117,7 @@ impl OutputBuffer {
     }
 
     fn lock(&self) -> MutexGuard<'_, Ring> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.0.lock_or_recover()
     }
 }
 

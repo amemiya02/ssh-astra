@@ -5,6 +5,7 @@
 //! through its grace period (`ssh::health`), and when the user gives up on
 //! one.
 
+use crate::util::MutexExt;
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +31,7 @@ enum Side {
 impl LinkCut {
     pub(crate) fn cut(&self) {
         self.cut.store(true, Ordering::SeqCst);
-        let wakers = std::mem::take(&mut *self.wakers.lock().unwrap_or_else(|p| p.into_inner()));
+        let wakers = std::mem::take(&mut *self.wakers.lock_or_recover());
         for waker in wakers.into_iter().flatten() {
             waker.wake();
         }
@@ -45,7 +46,7 @@ impl LinkCut {
         if self.is_cut() {
             return Err(cut_error());
         }
-        let mut wakers = self.wakers.lock().unwrap_or_else(|p| p.into_inner());
+        let mut wakers = self.wakers.lock_or_recover();
         let slot = &mut wakers[side as usize];
         if !slot.as_ref().is_some_and(|w| w.will_wake(cx.waker())) {
             *slot = Some(cx.waker().clone());

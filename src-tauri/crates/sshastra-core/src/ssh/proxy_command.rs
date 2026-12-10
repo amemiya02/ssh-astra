@@ -1,5 +1,6 @@
 //! A first-hop SSH transport owned by the Connection and its byte stream.
 
+use crate::util::MutexExt;
 use std::io;
 use std::pin::Pin;
 use std::process::Stdio;
@@ -154,14 +155,14 @@ struct State {
 
 impl State {
     fn stop(&self) {
-        self.child.lock().unwrap_or_else(|p| p.into_inner()).take();
+        self.child.lock_or_recover().take();
     }
 }
 
 async fn capture_stderr(mut stderr: ChildStderr, state: Arc<State>) {
     let mut buffer = [0; 1024];
     while let Ok(length @ 1..) = stderr.read(&mut buffer).await {
-        let mut captured = state.stderr.lock().unwrap_or_else(|p| p.into_inner());
+        let mut captured = state.stderr.lock_or_recover();
         let count = length.min(STDERR_LIMIT - captured.len());
         captured.extend_from_slice(&buffer[..count]);
     }
@@ -183,7 +184,7 @@ impl Process {
         // EOF on stdout may arrive just before the stderr task drains the last
         // bytes. A descendant that kept stderr open cannot hold up the error.
         let _ = tokio::time::timeout(Duration::from_millis(100), &mut self.capture).await;
-        let stderr = self.state.stderr.lock().unwrap_or_else(|p| p.into_inner());
+        let stderr = self.state.stderr.lock_or_recover();
         let text = String::from_utf8_lossy(&stderr);
         let detail: String = text
             .chars()

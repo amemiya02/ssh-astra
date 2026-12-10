@@ -1,4 +1,5 @@
 import type { IBuffer, IMarker, Terminal } from "@xterm/xterm";
+import { createFrameScheduler, disposeAll, registerRowMarker } from "./xterm-helpers";
 
 const wordCharacter = /[\p{L}\p{N}_]/u;
 const maxWordLength = 100;
@@ -7,20 +8,41 @@ const maxHighlights = 200;
 /** Selection changes on every mouse move while dragging; mark once it settles. */
 const settleMs = 150;
 
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLowSurrogate = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
+function codePointAtStart(text: string, index: number): string | undefined {
+  if (index < 0 || index >= text.length) return undefined;
+  const cp = text.codePointAt(index);
+  return cp === undefined ? undefined : String.fromCodePoint(cp);
+}
+
+function codePointBefore(text: string, index: number): string | undefined {
+  if (index <= 0 || index > text.length) return undefined;
+  const prev = index - 1;
+  if (prev > 0 && isLowSurrogate(text.charCodeAt(prev)) && isHighSurrogate(text.charCodeAt(prev - 1))) {
+    return text.slice(prev - 1, index);
+  }
+  return text[prev];
+}
+
 /** The word to mark for a selection: one line, no spaces, with a letter or digit; else undefined. */
 export function selectedWord(selection: string): string | undefined {
   if (selection.length < 2 || selection.length > maxWordLength || /[\s\p{Cc}]/u.test(selection)) return undefined;
+  if ([...selection].length < 2) return undefined;
   return /[\p{L}\p{N}]/u.test(selection) ? selection : undefined;
 }
 
 /** Where `word` occurs in `text` as a whole word, by code unit index. */
 export function wordOccurrences(text: string, word: string): number[] {
   const found: number[] = [];
-  const startsWithWord = wordCharacter.test(word[0]!);
-  const endsWithWord = wordCharacter.test(word.at(-1)!);
+  const first = codePointAtStart(word, 0);
+  const last = codePointBefore(word, word.length);
+  const startsWithWord = first !== undefined && wordCharacter.test(first);
+  const endsWithWord = last !== undefined && wordCharacter.test(last);
   for (let index = text.indexOf(word); index !== -1; index = text.indexOf(word, index + 1)) {
-    const before = text[index - 1];
-    const after = text[index + word.length];
+    const before = codePointBefore(text, index);
+    const after = codePointAtStart(text, index + word.length);
     if (startsWithWord && before !== undefined && wordCharacter.test(before)) continue;
     if (endsWithWord && after !== undefined && wordCharacter.test(after)) continue;
     found.push(index);
@@ -58,15 +80,13 @@ export function attachWordHighlights(xterm: Terminal, { suspended }: { suspended
   let word: string | undefined;
   let markers: IMarker[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let frame: number | undefined;
 
   const clear = () => {
-    for (const marker of markers) marker.dispose();
+    disposeAll(markers);
     markers = [];
   };
 
   const paint = () => {
-    frame = undefined;
     clear();
     const buffer = xterm.buffer.active;
     if (!word || buffer.type !== "normal") return;
@@ -84,7 +104,7 @@ export function attachWordHighlights(xterm: Terminal, { suspended }: { suspended
         if (x === undefined || last === undefined) continue;
         // The selection itself shows as selected.
         if (selected && selected.start.y === row && selected.start.x === x) continue;
-        marker ??= xterm.registerMarker(row - buffer.baseY - buffer.cursorY);
+        marker ??= registerRowMarker(xterm, row, buffer);
         if (!marker) break;
         const decoration = xterm.registerDecoration({ marker, x, width: last + widths[last]! - x });
         decoration?.onRender((element) => {
@@ -96,8 +116,9 @@ export function attachWordHighlights(xterm: Terminal, { suspended }: { suspended
     }
   };
 
+  const frames = createFrameScheduler(paint);
   const schedule = () => {
-    if (word && frame === undefined) frame = requestAnimationFrame(paint);
+    if (word) frames.schedule();
   };
 
   const onSelection = xterm.onSelectionChange(() => {
@@ -113,9 +134,9 @@ export function attachWordHighlights(xterm: Terminal, { suspended }: { suspended
 
   return {
     dispose() {
-      subscriptions.forEach((subscription) => subscription.dispose());
+      disposeAll(subscriptions);
       clearTimeout(timer);
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      frames.cancel();
       word = undefined;
       clear();
     },

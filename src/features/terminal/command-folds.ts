@@ -1,5 +1,6 @@
 import type { IDecoration, IMarker, Terminal } from "@xterm/xterm";
 import type { CommandMark, CommandMarks } from "./command-marks";
+import { applyXtermTextStyle } from "./xterm-helpers";
 
 interface Options {
   /** The text on a folded command's row, for how many rows it hides. */
@@ -25,12 +26,7 @@ export function attachCommandFolds(xterm: Terminal, marks: CommandMarks, options
     if (!decoration) return;
     let styled: HTMLElement | undefined;
     decoration.onRender((element) => {
-      const { fontFamily, fontSize, theme } = xterm.options;
-      Object.assign(element.style, {
-        fontFamily: fontFamily ?? "",
-        fontSize: fontSize ? `${fontSize}px` : "",
-        color: theme?.foreground ?? "",
-      });
+      applyXtermTextStyle(element, xterm);
       if (styled === element) return;
       styled = element;
       element.classList.add("terminal-command-fold");
@@ -51,10 +47,7 @@ export function attachCommandFolds(xterm: Terminal, marks: CommandMarks, options
   };
 
   const sync = () => {
-    const folded = new Map(marks.commands().flatMap((view) => {
-      const fold = marks.folded(view);
-      return fold ? [[view, fold] as const] : [];
-    }));
+    const folded = new Map(marks.foldedEntries());
     for (const view of [...shown.keys()]) if (shown.get(view)?.marker !== folded.get(view)?.marker) remove(view);
     for (const [view, fold] of folded) if (!shown.has(view)) show(view, fold.marker, fold.rows);
   };

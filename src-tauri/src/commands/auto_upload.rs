@@ -5,6 +5,7 @@
 //! end says so (its panel closed, its Connection dropped), when it stops by
 //! itself (reported on its channel), or when its Window goes away.
 
+use sshastra_core::util::MutexExt;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,7 +30,7 @@ pub struct AutoUploads {
 
 impl AutoUploads {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, (String, AutoUpload)>> {
-        self.running.lock().unwrap_or_else(|p| p.into_inner())
+        self.running.lock_or_recover()
     }
 
     /// Stops every auto-upload the Window started.
@@ -73,10 +74,7 @@ pub async fn auto_upload_start(
             // Dropped on a task of its own: this runs inside the upload's task.
             let running = Arc::clone(&running);
             tauri::async_runtime::spawn(async move {
-                running
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .remove(&id);
+                running.lock_or_recover().remove(&id);
             });
         }
         heard

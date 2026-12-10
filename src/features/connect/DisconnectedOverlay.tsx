@@ -28,8 +28,8 @@ export function DisconnectedOverlay({ host, state, steps, onReconnect, details, 
   const { t } = useTranslation();
   const privacy = usePrivacy();
   return (
-    <div className="bg-overlay absolute inset-0 z-10 flex items-center justify-center p-4">
-      <div className="bg-popover text-popover-foreground shadow-overlay grid max-h-full w-full max-w-lg gap-3 overflow-auto rounded-xl border px-5 py-4">
+    <div className="bg-overlay absolute inset-0 z-10 flex items-center justify-center p-4 backdrop-blur-[3px]">
+      <div className="bg-popover text-popover-foreground shadow-overlay overlay-enter grid max-h-full w-full max-w-lg gap-3.5 overflow-auto rounded-xl border px-5 py-5">
         <div className="grid justify-items-center gap-2 text-center" role="status">
           <p className="flex items-center gap-2 font-semibold">
             <Unplug className="text-destructive size-4 shrink-0" aria-hidden />

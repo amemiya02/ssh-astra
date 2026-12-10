@@ -12,7 +12,7 @@ import { usePageVisible } from "@/lib/page-visibility";
 import { ResourcePanel } from "./ResourcePanel";
 import type { ResourceHistories } from "./resource-history";
 
-const tabStyle = "h-full border-b-2 border-transparent px-2 pt-0.5 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[state=active]:border-primary data-[state=active]:text-foreground";
+const tabStyle = "relative h-full px-2.5 text-xs font-medium text-muted-foreground transition-colors duration-150 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[state=active]:text-foreground after:pointer-events-none after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary after:opacity-0 after:transition-opacity after:duration-150 data-[state=active]:after:opacity-100";
 
 export type { TerminalDockView };
 
@@ -55,7 +55,7 @@ export function TerminalDock({ paneId, terminalId, generation = 0, histories, vi
   return (
     <Tabs.Root activationMode="manual" value={view} onValueChange={(next) => onSelect(next as TerminalDockView)}
       className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-10 shrink-0 items-center justify-between gap-1 border-b px-2">
+      <header className="flex h-10 shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] px-2">
         <Tabs.List aria-label={t("resources.dock")} className="flex h-full items-center gap-1">
           <Tabs.Trigger value="files" className={tabStyle}>{t("files.title")}</Tabs.Trigger>
           <Tabs.Trigger value="resources" className={tabStyle}>{t("resources.title")}</Tabs.Trigger>

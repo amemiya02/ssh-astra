@@ -1,3 +1,4 @@
+use crate::util::MutexExt;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -91,6 +92,6 @@ impl FsRegistry {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<FsId, OpenFs>> {
-        self.open.lock().unwrap_or_else(|p| p.into_inner())
+        self.open.lock_or_recover()
     }
 }

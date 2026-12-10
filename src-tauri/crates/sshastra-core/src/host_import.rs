@@ -62,6 +62,31 @@ pub struct ConfigHost {
     pub group_path: Vec<String>,
 }
 
+impl ConfigHost {
+    /// A Host with the four required SSH fields and empty/default optional fields.
+    pub(crate) fn basic(
+        name: impl Into<String>,
+        address: impl Into<String>,
+        port: u16,
+        user: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            address: address.into(),
+            port,
+            user: user.into(),
+            identity_file: None,
+            identities_only: false,
+            forward_agent: false,
+            keepalive_seconds: None,
+            jump_host: None,
+            proxy_command: None,
+            forwards: Vec::new(),
+            group_path: Vec::new(),
+        }
+    }
+}
+
 /// Something in the config that could not be imported as written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,6 +99,26 @@ pub struct ImportIssue {
     /// The Host was not imported at all (otherwise only this part of it).
     pub dropped: bool,
     pub problem: ImportProblem,
+}
+
+impl ImportIssue {
+    pub(crate) fn entry(entry: impl Into<String>, dropped: bool, problem: ImportProblem) -> Self {
+        Self {
+            entry: entry.into(),
+            line: None,
+            dropped,
+            problem,
+        }
+    }
+
+    pub(crate) fn at_line(line: usize, dropped: bool, problem: ImportProblem) -> Self {
+        Self {
+            entry: String::new(),
+            line: Some(line),
+            dropped,
+            problem,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -221,6 +266,21 @@ impl ParsedConfig {
         }
     }
 
+    /// Adds `host` and links each partial `ImportProblem` under `host.name`.
+    pub(crate) fn push_host_problems(
+        &mut self,
+        host: ConfigHost,
+        problems: impl IntoIterator<Item = ImportProblem>,
+    ) {
+        let entry = host.name.clone();
+        self.push_host(
+            host,
+            problems
+                .into_iter()
+                .map(|problem| ImportIssue::entry(&entry, false, problem)),
+        );
+    }
+
     /// Records that `issues[issue]` concerns `hosts[host]`.
     pub fn link(&mut self, host: usize, issue: usize) {
         self.host_issues.push((host, issue));
@@ -275,6 +335,39 @@ fn decode_ansi(bytes: &[u8]) -> Cow<'_, str> {
     }
     GBK.decode_without_bom_handling_and_without_replacement(bytes)
         .unwrap_or_else(|| WINDOWS_1252.decode_without_bom_handling(bytes).0)
+}
+
+/// Non-empty trimmed string value from a JSON object.
+fn json_text<'a>(
+    settings: &'a serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Option<&'a str> {
+    settings
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+/// Port number (1..=65535) from a JSON number or string; missing/`null` defaults to 22.
+/// When `allow_empty_string` is true, blank strings also default to 22.
+fn json_port(
+    value: Option<&serde_json::Value>,
+    allow_empty_string: bool,
+    invalid: ImportProblem,
+) -> Result<u16, ImportProblem> {
+    let port = match value {
+        None | Some(serde_json::Value::Null) => return Ok(22),
+        Some(serde_json::Value::String(text)) if allow_empty_string && text.trim().is_empty() => {
+            return Ok(22)
+        }
+        Some(serde_json::Value::Number(number)) => number.as_u64(),
+        Some(serde_json::Value::String(text)) => text.trim().parse().ok(),
+        Some(_) => None,
+    };
+    port.and_then(|port| u16::try_from(port).ok())
+        .filter(|&port| port != 0)
+        .ok_or(invalid)
 }
 
 fn valid_label(value: &str) -> bool {

@@ -46,7 +46,7 @@ export function SegmentedControl<T extends string>({
       ref={groupRef}
       role="radiogroup"
       aria-label={label}
-      className={cn("bg-muted inline-flex gap-0.5 rounded-md p-0.5", className)}
+      className={cn("bg-muted border border-[var(--border-subtle)] inline-flex gap-0.5 rounded-md p-0.5", className)}
       onKeyDown={onKeyDown}
     >
       {options.map((option) => {
@@ -60,8 +60,8 @@ export function SegmentedControl<T extends string>({
             data-value={option.value}
             tabIndex={checked ? 0 : -1}
             className={cn(
-              "focus-visible:ring-ring/50 h-6.5 rounded-sm px-2.5 text-xs outline-none transition-colors focus-visible:ring-[3px]",
-              checked ? "bg-surface text-foreground shadow-panel" : "text-muted-foreground hover:text-foreground",
+              "focus-visible:ring-ring/50 h-6.5 rounded-[5px] px-2.5 text-xs outline-none transition-[color,background-color,box-shadow,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.98] focus-visible:ring-[3px]",
+              checked ? "bg-surface text-foreground font-medium shadow-panel surface-specular" : "text-muted-foreground hover:text-foreground",
             )}
             onClick={() => onChange(option.value)}
           >

@@ -109,11 +109,36 @@ impl Portability {
                 .iter()
                 .filter_map(|(id, value)| {
                     id.strip_prefix(&prefix)
+                        .filter(|field| self.is_portable_field(section, field))
                         .map(|field| (field.to_owned(), value.clone()))
                 })
                 .collect();
             let next = if let Some(whole) = settings.get(section) {
-                Some(whole.clone())
+                match (whole, current) {
+                    (Value::Object(incoming), _)
+                        if current.is_some_and(Value::is_object)
+                            || self
+                                .0
+                                .get(section)
+                                .is_some_and(|e| !e.local_fields.is_empty()) =>
+                    {
+                        let mut object = match current {
+                            Some(Value::Object(object)) => object.clone(),
+                            _ => Map::new(),
+                        };
+                        object.retain(|field, _| !self.is_portable_field(section, field));
+                        for (field, value) in incoming {
+                            if self.is_portable_field(section, field) {
+                                object.insert(field.clone(), value.clone());
+                            }
+                        }
+                        if section == TRIGGERS_SECTION {
+                            object.insert(TRIGGER_RULES.into(), Value::Array(triggers.to_vec()));
+                        }
+                        Some(Value::Object(object))
+                    }
+                    _ => Some(whole.clone()),
+                }
             } else if current.is_some_and(Value::is_object)
                 || !fields.is_empty()
                 || (section == TRIGGERS_SECTION && !triggers.is_empty())

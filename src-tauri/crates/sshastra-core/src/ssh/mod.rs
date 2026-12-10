@@ -39,7 +39,7 @@ mod port_knock;
 mod progress;
 mod prompt_kind;
 mod proxy_command;
-mod remote_listen;
+pub(crate) mod remote_listen;
 mod remote_terminal;
 mod shell;
 
@@ -58,6 +58,7 @@ pub use prompt_kind::{classify_prompt, looks_like_secret_prompt, PromptKind};
 pub use remote_terminal::{DurableStatus, ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions};
 pub use shell::{RemoteShell, ShellSetup, DEFAULT_TERM};
 
+use crate::util::MutexExt;
 use agent_forward::AgentForwarding;
 use host_keys::{Endpoint, HostKeys};
 use progress::HopProgress;
@@ -468,14 +469,13 @@ struct Slot {
 impl Slot {
     fn live(&self) -> Option<Arc<Connection>> {
         self.current
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .lock_or_recover()
             .upgrade()
             .filter(|connection| !connection.is_closed())
     }
 
     fn publish(&self, connection: &Arc<Connection>) {
-        *self.current.lock().unwrap_or_else(|p| p.into_inner()) = Arc::downgrade(connection);
+        *self.current.lock_or_recover() = Arc::downgrade(connection);
     }
 }
 
@@ -580,28 +580,22 @@ impl ConnectionManager {
     /// (`None`: never). Three silent intervals and a grace period drop the
     /// Connection (`ssh::health`).
     pub fn set_keepalive_interval(&self, interval: Option<Duration>) {
-        *self
-            .keepalive_interval
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = interval;
+        *self.keepalive_interval.lock_or_recover() = interval;
     }
 
     /// Sets the global connection settings for new Connections.
     pub fn apply_settings(&self, settings: &ConnectionSettings) {
         self.set_keepalive_interval(settings.keepalive_interval());
-        *self.agent.lock().unwrap_or_else(|p| p.into_inner()) =
+        *self.agent.lock_or_recover() =
             Agent::from_path(&settings.agent_path, self.home_dir.as_deref());
-        *self.proxy.lock().unwrap_or_else(|p| p.into_inner()) = settings.proxy.clone();
+        *self.proxy.lock_or_recover() = settings.proxy.clone();
     }
 
     fn client_config(&self, host: &Host) -> Arc<client::Config> {
         let keepalive_interval = match host.keepalive_seconds {
             Some(0) => None,
             Some(seconds) => Some(Duration::from_secs(u64::from(seconds))),
-            None => *self
-                .keepalive_interval
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()),
+            None => *self.keepalive_interval.lock_or_recover(),
         };
         let preferred = algorithms::preferred(host.allow_legacy_algorithms);
         Arc::new(client::Config {
@@ -735,8 +729,7 @@ impl ConnectionManager {
     /// An in-flight handshake can still record trust in this scope.
     pub fn preserve_temporary_host_trust(&self, temporary: &TemporaryHost) {
         self.promoted_host_keys
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .lock_or_recover()
             .insert(temporary.host.id.clone(), Arc::clone(&temporary.keys));
     }
 
@@ -873,10 +866,7 @@ impl ConnectionManager {
         purpose: ConnectionPurpose<'_>,
     ) -> Result<FirstHop, ConnectError> {
         let (proxy, owner) = match &host.proxy {
-            HostProxy::Inherit => (
-                self.proxy.lock().unwrap_or_else(|p| p.into_inner()).clone(),
-                None,
-            ),
+            HostProxy::Inherit => (self.proxy.lock_or_recover().clone(), None),
             HostProxy::Direct => (None, None),
             HostProxy::Override(config) => (Some(config.clone()), Some(&host.id)),
             HostProxy::ProxyCommand(command) => {
@@ -941,8 +931,7 @@ impl ConnectionManager {
     /// The number of live, shared SSH transports, including those held only by SFTP or a Jump host.
     pub fn live_count(&self) -> usize {
         self.slots
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .lock_or_recover()
             .values()
             .filter(|slot| slot.live().is_some())
             .count()
@@ -1054,7 +1043,7 @@ impl ConnectionManager {
     /// `id`'s slot, created on first use. Slots of Hosts with no Connection
     /// and no connect in flight are dropped on the way.
     fn slot(&self, id: &HostId) -> Arc<Slot> {
-        let mut slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+        let mut slots = self.slots.lock_or_recover();
         slots.retain(|_, slot| Arc::strong_count(slot) > 1 || slot.live().is_some());
         Arc::clone(slots.entry(id.clone()).or_default())
     }
@@ -1122,7 +1111,7 @@ impl ConnectionManager {
             config.keepalive_interval.map(loss_limit),
             Arc::clone(&cut),
         );
-        let agent = self.agent.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let agent = self.agent.lock_or_recover().clone();
         let agent_forwarding = (matches!(purpose, ConnectionPurpose::Shared)
             && host.forward_agent
             && agent != Agent::None)
@@ -1145,8 +1134,7 @@ impl ConnectionManager {
                 ConnectionPurpose::Temporary(keys) => Arc::clone(keys),
                 _ => self
                     .promoted_host_keys
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
+                    .lock_or_recover()
                     .get(&host.id)
                     .cloned()
                     .unwrap_or_else(|| Arc::clone(&self.host_keys)),

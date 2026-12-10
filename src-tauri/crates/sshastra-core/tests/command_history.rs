@@ -292,3 +292,28 @@ fn a_history_file_from_a_newer_version_is_never_overwritten() {
     assert!(history.remove(&host.id, "pwd").is_err());
     assert_eq!(fs::read_to_string(&file).unwrap(), newer);
 }
+
+#[test]
+fn record_saved_updates_most_recent_command_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hosts = HostStore::open(dir.path().join("hosts.json")).unwrap();
+    let host = hosts.upsert(None, draft("test")).unwrap();
+    let (history, now) = history_at(dir.path().join("command-history"));
+    let t0 = now.load(Ordering::SeqCst);
+
+    assert!(history
+        .record_saved(&enabled(), &host.id, "git status")
+        .unwrap());
+    now.fetch_add(5_000, Ordering::SeqCst);
+    assert!(history
+        .record_saved(&enabled(), &host.id, "git status")
+        .unwrap());
+    assert_eq!(
+        history.list(&enabled(), &host.id).unwrap(),
+        [HistoryEntry {
+            command: "git status".to_owned(),
+            count: 2,
+            last_used: t0 + 5_000,
+        }]
+    );
+}

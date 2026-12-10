@@ -59,10 +59,7 @@ impl Base {
 pub fn item_hash(value: &Value) -> String {
     let mut canonical = String::new();
     write_canonical(value, &mut canonical);
-    Sha256::digest(canonical.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::util::hex_lower(&Sha256::digest(canonical.as_bytes()))
 }
 
 fn write_canonical(value: &Value, out: &mut String) {

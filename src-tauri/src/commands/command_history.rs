@@ -11,24 +11,33 @@ use crate::error::CommandResult;
 const HISTORY_CHANGED: &str = "command-history-changed";
 
 pub(super) fn record(app: &AppHandle, host_id: &HostId, command: &str) {
-    let changed = app.state::<HostsState>().with(|hosts| {
-        // Quick connect keeps its ID when saved. Check the current saved Host
-        // list, so that its existing Terminal can start recording at that point.
-        app.state::<SettingsState>().with(|settings| {
-            let settings: TerminalSettings = settings.section(TerminalSettings::SECTION);
-            match app
-                .state::<CommandHistory>()
-                .record(&settings, hosts, host_id, command)
-            {
-                Ok(changed) => Ok(changed),
-                Err(error) => {
-                    log::warn!("Command history write failed: {:?}", error.kind());
-                    Ok(false)
-                }
-            }
-        })
-    });
-    if matches!(changed, Ok(true)) {
+    // Quick connect keeps its ID when saved. Check the current saved Host
+    // list and snapshot settings, then release both locks before disk I/O.
+    let saved = app
+        .state::<HostsState>()
+        .with(|hosts| Ok(hosts.get(host_id).is_some()))
+        .unwrap_or(false);
+    if !saved {
+        return;
+    }
+    let settings = match app
+        .state::<SettingsState>()
+        .with(|settings| Ok(settings.section::<TerminalSettings>(TerminalSettings::SECTION)))
+    {
+        Ok(settings) => settings,
+        Err(_) => return,
+    };
+    let changed = match app
+        .state::<CommandHistory>()
+        .record_saved(&settings, host_id, command)
+    {
+        Ok(changed) => changed,
+        Err(error) => {
+            log::warn!("Command history write failed: {:?}", error.kind());
+            false
+        }
+    };
+    if changed {
         let _ = app.emit(HISTORY_CHANGED, host_id);
     }
 }
@@ -47,8 +56,9 @@ pub fn command_history_list(
         store
             .get(&host_id)
             .ok_or_else(|| HostStoreError::NotFound(host_id.clone()))?;
-        Ok(history.list(&terminal, &host_id)?)
-    })
+        Ok(())
+    })?;
+    Ok(history.list(&terminal, &host_id)?)
 }
 
 /// Forgets one command line of a saved Host's history.
@@ -60,12 +70,13 @@ pub fn command_history_remove(
     host_id: HostId,
     command: String,
 ) -> CommandResult<()> {
-    let removed = hosts.with(|store| {
+    hosts.with(|store| {
         store
             .get(&host_id)
             .ok_or_else(|| HostStoreError::NotFound(host_id.clone()))?;
-        Ok(history.remove(&host_id, &command)?)
+        Ok(())
     })?;
+    let removed = history.remove(&host_id, &command)?;
     if removed {
         let _ = app.emit(HISTORY_CHANGED, &host_id);
     }
@@ -83,8 +94,9 @@ pub fn command_history_clear(
         store
             .get(&host_id)
             .ok_or_else(|| HostStoreError::NotFound(host_id.clone()))?;
-        Ok(history.clear(&host_id)?)
+        Ok(())
     })?;
+    history.clear(&host_id)?;
     let _ = app.emit(HISTORY_CHANGED, &host_id);
     Ok(())
 }

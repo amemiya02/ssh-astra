@@ -270,21 +270,11 @@ pub async fn checksum_through(fs: &(impl RemoteFs + ?Sized), path: &str) -> FsRe
     })
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+use super::trim_trailing_slashes as trimmed;
+use crate::util::hex_lower as hex;
 
 fn is_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-fn trimmed(path: &str) -> &str {
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        path
-    } else {
-        trimmed
-    }
 }
 
 #[cfg(test)]

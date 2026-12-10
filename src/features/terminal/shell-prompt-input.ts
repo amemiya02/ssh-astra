@@ -67,8 +67,8 @@ export function trackShellPromptInput(xterm: Terminal) {
   // Reflow can move the prompt's ending column without emitting a new marker.
   const resize = xterm.onResize(clearBoundary);
 
-  function renderedInput(): ShellPromptInput | undefined {
-    if (!boundary || pendingWrites > 0 || boundary.marker.isDisposed) return;
+  function activePrompt() {
+    if (!boundary || boundary.marker.isDisposed) return;
     const buffer = xterm.buffer.active;
     const { marker, column, prompt } = boundary;
     const cursorLine = buffer.baseY + buffer.cursorY;
@@ -76,6 +76,14 @@ export function trackShellPromptInput(xterm: Terminal) {
     if (buffer.type !== "normal" || buffer.viewportY !== buffer.baseY || cursorLine < marker.line || cursorColumn >= xterm.cols) return;
     const first = buffer.getLine(marker.line);
     if (!first || first.translateToString(false, 0, column) !== prompt) return;
+    return { buffer, marker, column, first, cursorLine, cursorColumn };
+  }
+
+  function renderedInput(): ShellPromptInput | undefined {
+    if (pendingWrites > 0) return;
+    const state = activePrompt();
+    if (!state) return;
+    const { buffer, marker, column, first, cursorLine, cursorColumn } = state;
     const cell = buffer.getNullCell();
     let columns = 0;
     let text = "";
@@ -103,14 +111,9 @@ export function trackShellPromptInput(xterm: Terminal) {
 
   // Whatever echo is pending; text after the cursor (an autosuggestion) is left out.
   function renderedToCursor(): RenderedPromptInput | undefined {
-    if (!boundary || boundary.marker.isDisposed) return;
-    const buffer = xterm.buffer.active;
-    const { marker, column, prompt } = boundary;
-    const cursorLine = buffer.baseY + buffer.cursorY;
-    const cursorColumn = buffer.cursorX;
-    if (buffer.type !== "normal" || buffer.viewportY !== buffer.baseY || cursorLine < marker.line || cursorColumn >= xterm.cols) return;
-    const first = buffer.getLine(marker.line);
-    if (!first || first.translateToString(false, 0, column) !== prompt) return;
+    const state = activePrompt();
+    if (!state) return;
+    const { buffer, marker, column, first, cursorLine, cursorColumn } = state;
     let text = "";
     for (let row = marker.line; row <= cursorLine; row++) {
       const line = row === marker.line ? first : buffer.getLine(row);

@@ -31,27 +31,37 @@ export interface PathLinkOptions {
 /** A logical line longer than this many rows is not searched for paths. */
 const maxRows = 20;
 
-/** One logical line: its text and, for each UTF-16 unit, the cell it is drawn in. */
-export function logicalLine(xterm: Terminal, row: number): { text: string; cells: IBufferCellPosition[]; first: number } | undefined {
+/** One logical line: its text and, for each UTF-16 unit, the start and end cells it occupies. */
+export function logicalLine(
+  xterm: Terminal,
+  row: number,
+): { text: string; cells: IBufferCellPosition[]; endCells: IBufferCellPosition[]; first: number } | undefined {
   const buffer = xterm.buffer.active;
   let first = row;
   while (first > 0 && buffer.getLine(first)?.isWrapped && row - first < maxRows) first--;
   if (buffer.getLine(first)?.isWrapped) return;
   let text = "";
   const cells: IBufferCellPosition[] = [];
+  const endCells: IBufferCellPosition[] = [];
   const scratch = buffer.getNullCell();
   for (let y = first; y < first + maxRows; y++) {
     const line = buffer.getLine(y);
     if (!line || (y > first && !line.isWrapped)) break;
     for (let x = 0; x < line.length; x++) {
       const cell = line.getCell(x, scratch);
-      if (!cell || cell.getWidth() === 0) continue;
+      const width = cell?.getWidth() ?? 0;
+      if (!cell || width === 0) continue;
       const chars = cell.getChars() || " ";
       text += chars;
-      for (let i = 0; i < chars.length; i++) cells.push({ x: x + 1, y: y + 1 });
+      const startPos = { x: x + 1, y: y + 1 };
+      const endPos = width > 1 ? { x: x + width, y: y + 1 } : startPos;
+      for (let i = 0; i < chars.length; i++) {
+        cells.push(startPos);
+        endCells.push(endPos);
+      }
     }
   }
-  return { text, cells, first };
+  return { text, cells, endCells, first };
 }
 
 /**
@@ -79,7 +89,7 @@ export function attachPathLinks(xterm: Terminal, options: PathLinkOptions): { di
           link,
           resolved: resolveLinkPath(link.path, base),
           start: line.cells[link.start]!,
-          end: line.cells[link.end - 1]!,
+          end: line.endCells[link.end - 1]!,
         }))
         .filter(({ resolved, start, end }) => resolved !== undefined && start.y <= bufferLineNumber && end.y >= bufferLineNumber);
       if (found.length === 0) {

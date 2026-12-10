@@ -20,7 +20,7 @@ import type { Group, GroupId, Host, HostId, HostTree } from "@/lib/ipc/hosts";
 import { defineSection, useSetting } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import type { HostEditorFocus } from "./hostForm";
-import { dropMove, groupHosts, type DragItem, type DropPosition, type DropTarget, type MoveOp, type TreeNode } from "./hostTree";
+import { dropMove, groupHostCounts as computeGroupHostCounts, type DragItem, type DropPosition, type DropTarget, type MoveOp, type TreeNode } from "./hostTree";
 import { ConnectionDot } from "@/features/connect/ConnectionDot";
 import type { HostConnection } from "@/features/connect/hostConnection";
 import { privacyModeSetting, privateTarget, workspaceHostName } from "@/features/workspace/privacy-mode";
@@ -29,7 +29,7 @@ import { HostMonogram } from "./HostMonogram";
 import { OpenSshMissing } from "./openSshSync";
 import { emptyHostSelection, selectHost, type HostSelection } from "./host-selection";
 import { hostMenuEntries } from "./hostMenu";
-import { RowContextMenu, RowMoreMenu, type MenuEntry } from "./RowMenu";
+import { RowContextMenu, RowMoreMenu, type LazyMenuEntries, type MenuEntry } from "./RowMenu";
 
 /** What the user can do to rows; `useHostsController` owns the dialogs and the store calls. */
 export interface HostListActions {
@@ -164,10 +164,16 @@ export function HostList({
     visit(nodes);
     return ids;
   }, [nodes, collapsed, searching]);
-  const groupHostCounts = useMemo(
-    () => new Map(tree.groups.map((group) => [group.id, groupHosts(tree, group.id).length])),
-    [tree],
-  );
+  const groupHostCounts = useMemo(() => computeGroupHostCounts(tree), [tree]);
+  const groupsByParent = useMemo(() => {
+    const map = new Map<GroupId | null, Group[]>();
+    for (const g of tree.groups) {
+      const list = map.get(g.parentId);
+      if (list) list.push(g);
+      else map.set(g.parentId, [g]);
+    }
+    return map;
+  }, [tree.groups]);
   const selectedInList = new Set(selection.ids);
   const ids = visibleIds.filter((id) => selectedInList.has(id));
   const selectedSet = new Set(ids);
@@ -215,7 +221,7 @@ export function HostList({
     const entries: MenuEntry[] = [];
     entries.push({ type: "item", label: t("hosts.topLevel"), ...action(null) });
     const walk = (parent: GroupId | null, depth: number) => {
-      for (const g of tree.groups.filter((g) => g.parentId === parent)) {
+      for (const g of groupsByParent.get(parent) ?? []) {
         entries.push({ type: "item", label: g.name, depth, ...action(g.id) });
         walk(g.id, depth + 1);
       }
@@ -235,7 +241,7 @@ export function HostList({
         const item: DragItem = { kind: "host", id: node.host.id };
         const key = keyOf(item);
         const host = node.host;
-        const entries = hostMenuEntries(host, actions, t, moveEntries(item));
+        const entries = () => hostMenuEntries(host, actions, t, moveEntries(item));
         return (
           <li key={key}>
             <TreeRow
@@ -273,7 +279,7 @@ export function HostList({
       const key = keyOf(item);
       const open = searching || !collapsed.has(group.id);
       const hostCount = groupHostCounts.get(group.id) ?? 0;
-      const entries: MenuEntry[] = [
+      const entries = (): MenuEntry[] => [
         {
           type: "item",
           label: t("hosts.openGroup", { count: hostCount }),
@@ -378,7 +384,7 @@ export function HostList({
                 <RowMoreMenu
                   label={t("hosts.batch.actions")}
                   align="end"
-                  entries={[
+                  entries={() => [
                     { type: "item", label: t("hosts.batch.connect"), icon: <Terminal />, onSelect: () => batchActions.connect(ids) },
                     {
                       type: "sub",
@@ -439,7 +445,7 @@ function TreeRow({
   label: string;
   disabled: boolean;
   dropPosition?: DropPosition;
-  entries: MenuEntry[];
+  entries: LazyMenuEntries;
   moreLabel: string;
   children: ReactNode;
 }) {
@@ -464,7 +470,7 @@ function TreeRow({
         <RowMoreMenu
           entries={entries}
           label={moreLabel}
-          className="absolute right-1 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+          className="absolute right-1 opacity-0 transition-opacity duration-120 group-hover/row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
         />
         {(dropPosition === "before" || dropPosition === "after") && (
           <span
@@ -481,7 +487,7 @@ function TreeRow({
 }
 
 const rowButton =
-  "focus-visible:ring-ring/50 flex w-full min-w-0 items-center rounded-lg text-left outline-none focus-visible:ring-[3px]";
+  "focus-visible:ring-ring/50 flex w-full min-w-0 items-center rounded-lg text-left transition-colors duration-100 outline-none focus-visible:ring-[3px]";
 
 function HostRowButton({
   host,
@@ -515,7 +521,7 @@ function HostRowButton({
       title={notes ? `${notes}\n\n${t("hosts.openHint")}` : t("hosts.openHint")}
       aria-pressed={selected}
       aria-keyshortcuts="Enter Space Shift+Space Control+Space Meta+Space"
-      className={cn(rowButton, "h-7.5 gap-2 px-2 pr-8", selected ? "bg-selected" : "hover:bg-accent active:bg-accent/70")}
+      className={cn(rowButton, "h-7.5 gap-2 px-2 pr-8", selected ? "bg-selected ring-primary/20 ring-1 ring-inset" : "hover:bg-accent active:bg-accent/70")}
       onClick={(event) => onSelect(selectionMode(event))}
       onDoubleClick={(event) => {
         if (selectionMode(event) === "single") onOpen();
@@ -588,7 +594,7 @@ function GroupRowButton({
       className={cn(
         rowButton,
         "text-muted-foreground h-7 gap-1.5 px-1.5 pr-8 text-xs font-semibold",
-        selected ? "bg-selected" : "hover:bg-accent",
+        selected ? "bg-selected ring-primary/20 ring-1 ring-inset" : "hover:bg-accent",
       )}
       onClick={onToggle}
       onKeyDown={(event) => {
@@ -601,7 +607,7 @@ function GroupRowButton({
         }
       }}
     >
-      <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+      <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 transition-transform duration-150 ease-[var(--ease-out)]", open && "rotate-90")} />
       <Folder aria-hidden className="text-primary size-3.5 shrink-0" />
       <span className="truncate">{group.name}</span>
     </button>

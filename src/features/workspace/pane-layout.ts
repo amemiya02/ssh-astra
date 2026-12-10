@@ -29,7 +29,9 @@ export function resizePaneLayout(layout: PaneLayout, { path, after, fraction }: 
   if (!before || !next) return layout;
   const combined = before.ratio + next.ratio;
   const ratio = combined * fraction;
-  if (ratio <= 0 || ratio >= combined || ratio === before.ratio) return layout;
+  if (!Number.isFinite(combined) || !Number.isFinite(ratio) || ratio <= 0 || ratio >= combined || ratio === before.ratio) {
+    return layout;
+  }
   const children = [...layout.children];
   children[after] = { ...before, ratio };
   children[after + 1] = { ...next, ratio: combined - ratio };

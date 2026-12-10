@@ -4,6 +4,7 @@ import { manualHighlightColors } from "@/theme/terminal-themes";
 import { requestTriggerHits } from "./terminal-highlight-jobs";
 import { highlightExpression, matchPatternLines, maxHighlightLineLength, type PatternHit } from "./terminal-highlighting";
 import { minTriggerSendCooldownSeconds, triggerApplies, triggerPatternProblem, type Trigger, type TriggerTarget } from "./triggers";
+import { applyXtermTextStyle, registerRowMarker, wrappedRowText } from "./xterm-helpers";
 import { rowText } from "./xterm-word-highlights";
 
 /** One logical line's rows, by code unit offsets into its text; `offset` counts rows from its first. */
@@ -44,16 +45,10 @@ function readLine(buffer: IBuffer, first: number, cols: number) {
   let line = buffer.getLine(row);
   while (line) {
     const next = buffer.getLine(row + 1);
-    const wraps = next?.isWrapped === true;
+    const { text: piece, wraps } = wrappedRowText(line, next, cols);
     if (text.length < maxHighlightLineLength) {
-      let columns = Math.min(cols, line.length);
-      if (wraps && next.getCell(0)?.getWidth() === 2) {
-        const lastCell = line.getCell(columns - 1);
-        // xterm leaves an empty cell if a wide glyph has to wrap to the next row.
-        if (lastCell?.getCode() === 0 && lastCell.getWidth() === 1) columns--;
-      }
       const start = text.length;
-      text += line.translateToString(!wraps, 0, columns);
+      text += piece;
       parts.push({ offset: row - first, start, end: text.length });
     }
     row++;
@@ -110,8 +105,7 @@ export function attachTriggers(xterm: Terminal, options: {
     return state;
   };
   const newState = (row: number, skip = false): LineState | undefined => {
-    const buffer = xterm.buffer.active;
-    const marker = xterm.registerMarker(row - buffer.baseY - buffer.cursorY) as IMarker | undefined;
+    const marker = registerRowMarker(xterm, row);
     return marker && { marker, fired: new Set(), refs: 1, skip };
   };
   const setCurrent = (state: LineState | undefined) => {
@@ -162,11 +156,6 @@ export function attachTriggers(xterm: Terminal, options: {
     if (painted.length > maxPaintedRows) painted.shift()!.dispose();
   }
 
-  function rowMarker(row: number) {
-    const buffer = xterm.buffer.active;
-    return xterm.registerMarker(row - buffer.baseY - buffer.cursorY) as IMarker | undefined;
-  }
-
   function paintHighlight({ state, parts }: Snapshot, ranges: PatternHit["ranges"], hue: AnsiHue) {
     const { background, foreground } = manualHighlightColors(xterm.options.theme ?? {})[hue];
     const buffer = xterm.buffer.active;
@@ -175,7 +164,7 @@ export function attachTriggers(xterm: Terminal, options: {
       if (!inRow.length) continue;
       const row = state.marker.line + part.offset;
       const { columns, widths } = rowText(buffer, row, xterm.cols);
-      const marker = rowMarker(row);
+      const marker = registerRowMarker(xterm, row, buffer);
       if (!marker) continue;
       for (const [start, end] of inRow) {
         const x = columns[Math.max(start, part.start) - part.start];
@@ -188,18 +177,13 @@ export function attachTriggers(xterm: Terminal, options: {
   }
 
   function paintHint({ state, parts }: Snapshot, label: string) {
-    const marker = rowMarker(state.marker.line + (parts.at(-1)?.offset ?? 0));
+    const marker = registerRowMarker(xterm, state.marker.line + (parts.at(-1)?.offset ?? 0));
     if (!marker) return;
     const width = Math.max(1, Math.min(Array.from(label).length + 2, maxHintCells, Math.floor(xterm.cols / 2)));
     const decoration = xterm.registerDecoration({ marker, x: 0, width, anchor: "right", layer: "top" });
     let styled: HTMLElement | undefined;
     decoration?.onRender((element) => {
-      const { fontFamily, fontSize, theme } = xterm.options;
-      Object.assign(element.style, {
-        fontFamily: fontFamily ?? "",
-        fontSize: fontSize ? `${fontSize}px` : "",
-        color: theme?.foreground ?? "",
-      });
+      applyXtermTextStyle(element, xterm);
       if (styled === element) return;
       styled = element;
       element.classList.add("terminal-trigger-hint");

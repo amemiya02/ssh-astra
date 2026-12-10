@@ -4,6 +4,7 @@
 //! [`connect_host`], prompts included. Only the front end's Snippet runner
 //! calls this; agent access has no way to it.
 
+use sshastra_core::util::MutexExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -30,7 +31,7 @@ pub struct HostRuns(Mutex<HashMap<String, Arc<HostRunStop>>>);
 
 impl HostRuns {
     fn with<T>(&self, f: impl FnOnce(&mut HashMap<String, Arc<HostRunStop>>) -> T) -> T {
-        f(&mut self.0.lock().unwrap_or_else(|p| p.into_inner()))
+        f(&mut self.0.lock_or_recover())
     }
 }
 

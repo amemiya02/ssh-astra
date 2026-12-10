@@ -87,7 +87,13 @@ export interface ForwardEvent {
  * running or failed now. One watcher at a time: a new call replaces the old.
  */
 export function watchForwards(onEvent: (event: ForwardEvent) => void): Promise<ForwardEvent[]> {
-  return invoke<ForwardEvent[]>("forwards_watch", { onEvent: new Channel<ForwardEvent>(onEvent) });
+  let channel: Channel<ForwardEvent>;
+  try {
+    channel = new Channel<ForwardEvent>(onEvent);
+  } catch {
+    return Promise.resolve([]);
+  }
+  return invoke<ForwardEvent[]>("forwards_watch", { onEvent: channel });
 }
 
 /** Adds a rule to a Host (no `id`), or replaces the rule with `id`. */

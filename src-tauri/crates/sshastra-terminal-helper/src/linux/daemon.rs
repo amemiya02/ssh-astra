@@ -255,20 +255,26 @@ impl Daemon {
 
     fn poll_timeout(&self) -> libc::c_int {
         let now = Instant::now();
-        let mut deadlines = vec![self.next_watch];
-        deadlines.extend(self.kill_at);
-        deadlines.extend(self.exited_at.map(|t| t + EXIT_LINGER));
+        let mut earliest = self.next_watch;
+        if let Some(t) = self.kill_at {
+            earliest = earliest.min(t);
+        }
+        if let Some(t) = self.exited_at {
+            earliest = earliest.min(t + EXIT_LINGER);
+        }
         for conn in &self.conns {
-            deadlines.push(match conn.closing {
+            let deadline = match conn.closing {
                 Some(deadline) => deadline,
                 None if !conn.helloed => conn.accepted + HELLO_TIMEOUT,
                 None => continue,
-            });
+            };
+            earliest = earliest.min(deadline);
         }
-        let earliest = deadlines.into_iter().min().unwrap_or(now);
         let wait = earliest.saturating_duration_since(now);
-        // Round up so a deadline has passed when poll returns.
-        (wait.as_millis() as libc::c_int).saturating_add(1)
+        // Round up so a deadline has passed when poll returns; clamp to avoid negative c_int wrap.
+        libc::c_int::try_from(wait.as_millis())
+            .unwrap_or(libc::c_int::MAX)
+            .saturating_add(1)
     }
 
     fn on_signals(&mut self) {
@@ -296,12 +302,20 @@ impl Daemon {
             return;
         };
         if let Some(master) = self.master.take() {
-            // What the shell wrote last, ignoring flow control: the PTY is
-            // about to close.
+            // What the shell wrote last, ignoring flow control, bounded so a background
+            // grandchild keeping the PTY slave open (e.g. `yes & exit`) cannot hang `reap()`.
+            const MAX_REAP_DRAIN: usize = 2 * 1024 * 1024;
             let mut file = fs::File::from(master);
             let mut buf = [0u8; 16 * 1024];
-            while let Ok(n @ 1..) = file.read(&mut buf) {
-                self.session.pty_output(&buf[..n]);
+            let mut drained = 0usize;
+            while drained < MAX_REAP_DRAIN {
+                match file.read(&mut buf) {
+                    Ok(n @ 1..) => {
+                        self.session.pty_output(&buf[..n]);
+                        drained += n;
+                    }
+                    _ => break,
+                }
             }
         }
         self.input.clear();

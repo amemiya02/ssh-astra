@@ -1,3 +1,4 @@
+use crate::util::MutexExt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -345,7 +346,7 @@ impl TerminalOutput {
     }
 
     fn lock(&self) -> MutexGuard<'_, OutputState> {
-        self.state.lock().unwrap_or_else(|error| error.into_inner())
+        self.state.lock_or_recover()
     }
 }
 
@@ -437,7 +438,7 @@ fn create_log_file(
 
 struct LogWriter {
     path: PathBuf,
-    file: File,
+    file: io::BufWriter<File>,
     text: TerminalLogText,
     ready: String,
     /// Set when lines start with their time.
@@ -465,7 +466,7 @@ impl LogWriter {
             .map(|logs| logs.opened(&path, options.retention));
         Ok(Self {
             path,
-            file,
+            file: io::BufWriter::with_capacity(64 * 1024, file),
             text: TerminalLogText::default(),
             ready: String::new(),
             clock: options.timestamps.then_some(clock),
@@ -483,7 +484,7 @@ impl LogWriter {
             self.text.feed(chunk, &mut self.ready);
             self.flush_ready(now)?;
         }
-        Ok(())
+        self.file.flush()
     }
 
     fn finish_line(&mut self, newline: bool) -> io::Result<()> {
@@ -492,7 +493,8 @@ impl LogWriter {
         if newline && !self.ready.is_empty() {
             self.ready.push('\n');
         }
-        self.flush_ready(now)
+        self.flush_ready(now)?;
+        self.file.flush()
     }
 
     fn now(&self) -> Option<DateTime<FixedOffset>> {
@@ -504,16 +506,43 @@ impl LogWriter {
     /// lines that started in this chunk.
     fn flush_ready(&mut self, now: Option<DateTime<FixedOffset>>) -> io::Result<()> {
         let Some(now) = now else {
-            self.file.write_all(self.ready.as_bytes())?;
-            self.ready.clear();
+            if !self.ready.is_empty() {
+                self.file.write_all(self.ready.as_bytes())?;
+                self.ready.clear();
+            }
             return Ok(());
         };
+        if self.ready.is_empty() {
+            return Ok(());
+        }
         let mut stamp = self.pending_since.unwrap_or(now);
+        // Format `now` once per chunk instead of formatting on every single line.
+        let mut now_buf = String::with_capacity(26);
+        let _ = std::fmt::Write::write_fmt(
+            &mut now_buf,
+            format_args!("{}", now.format("[%Y-%m-%d %H:%M:%S%.3f]")),
+        );
+        let first_buf = if stamp == now {
+            None
+        } else {
+            let mut b = String::with_capacity(26);
+            let _ = std::fmt::Write::write_fmt(
+                &mut b,
+                format_args!("{}", stamp.format("[%Y-%m-%d %H:%M:%S%.3f]")),
+            );
+            Some(b)
+        };
+        let mut using_first = first_buf.is_some();
+
         self.stamped.clear();
         for segment in self.ready.split_inclusive('\n') {
             if self.at_line_start {
-                let time = stamp.format("[%Y-%m-%d %H:%M:%S%.3f]");
-                self.stamped.push_str(&time.to_string());
+                let formatted = if using_first {
+                    first_buf.as_deref().unwrap_or(&now_buf)
+                } else {
+                    &now_buf
+                };
+                self.stamped.push_str(formatted);
                 if segment != "\n" {
                     self.stamped.push(' ');
                 }
@@ -522,6 +551,7 @@ impl LogWriter {
             self.at_line_start = segment.ends_with('\n');
             if self.at_line_start {
                 stamp = now;
+                using_first = false;
             }
         }
         self.ready.clear();

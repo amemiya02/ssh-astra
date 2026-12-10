@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { formatSize } from "@/features/files/fileList";
 import { resourceHistoryMs, type ResourceTrendSample } from "./resource-history";
@@ -36,10 +37,10 @@ export function ResourceTrends({ history }: { history: readonly ResourceTrendSam
           const max = metric.format === "percent" ? 100 : Math.max(0.01, ...values);
           const value = latest[metric.field];
           return (
-            <figure key={metric.field} className="bg-ground min-w-0 rounded-md border px-2 py-1.5">
+            <figure key={metric.field} className="bg-background surface-specular min-w-0 rounded-lg border border-[var(--border-subtle)] px-2.5 py-2">
               <figcaption className="flex flex-wrap justify-between gap-x-1">
                 <span className="text-muted-foreground">{label}</span>
-                <span className="tabular-nums">{value === null ? "—" : format(value, metric.format)}</span>
+                <span className="font-medium tabular-nums">{value === null ? "—" : format(value, metric.format)}</span>
               </figcaption>
               {values.length > 0 && (
                 <Sparkline history={history} metric={metric} max={max} latest={latest.sampledAt}
@@ -64,30 +65,61 @@ function Sparkline({ history, metric, max, latest, label }: {
   latest: number;
   label: string;
 }) {
+  const gradientId = useId();
   const chartWidth = 120;
   const chartHeight = 32;
   const padding = 2;
+  const baseline = chartHeight - padding;
   const oldest = latest - resourceHistoryMs;
   const x = (timestamp: number) => padding + ((timestamp - oldest) / resourceHistoryMs) * (chartWidth - 2 * padding);
-  const y = (value: number) => chartHeight - padding - (value / max) * (chartHeight - 2 * padding);
+  const y = (value: number) => baseline - (value / max) * (chartHeight - 2 * padding);
   let previous: number | undefined;
   let path = "";
+  let area = "";
+  let segmentStartX: number | undefined;
+  let segmentLastX: number | undefined;
+  const closeArea = () => {
+    if (segmentStartX !== undefined && segmentLastX !== undefined) {
+      area += `L${segmentLastX.toFixed(1)},${baseline.toFixed(1)}L${segmentStartX.toFixed(1)},${baseline.toFixed(1)}Z`;
+    }
+    segmentStartX = undefined;
+    segmentLastX = undefined;
+  };
   for (const sample of history) {
     const value = sample[metric.field];
     if (value === null) {
       previous = undefined;
+      closeArea();
       continue;
     }
+    const px = x(sample.sampledAt);
+    const py = y(value);
     const connected = previous !== undefined && sample.sampledAt - previous <= 10_000;
-    path += `${connected ? "L" : "M"}${x(sample.sampledAt).toFixed(1)},${y(value).toFixed(1)}`;
+    if (!connected) {
+      closeArea();
+      segmentStartX = px;
+      area += `M${px.toFixed(1)},${py.toFixed(1)}`;
+    } else {
+      area += `L${px.toFixed(1)},${py.toFixed(1)}`;
+    }
+    segmentLastX = px;
+    path += `${connected ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`;
     previous = sample.sampledAt;
   }
+  closeArea();
   const current = history.at(-1)?.[metric.field];
   return (
-    <svg className="text-primary mt-1 h-8 w-full" viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+    <svg className="text-primary mt-1.5 h-8 w-full" viewBox={`0 0 ${chartWidth} ${chartHeight}`}
       preserveAspectRatio="none" role="img" aria-label={label}>
-      <path d={path} stroke="currentColor" fill="none" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-      {current != null && <circle cx={x(latest)} cy={y(current)} r={1.5} fill="currentColor" />}
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
+          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {area && <path d={area} fill={`url(#${gradientId})`} />}
+      <path d={path} stroke="currentColor" fill="none" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      {current != null && <circle cx={x(latest)} cy={y(current)} r={1.8} fill="currentColor" />}
     </svg>
   );
 }

@@ -83,6 +83,24 @@ pub(crate) struct Detector {
 impl Detector {
     /// Looks for a trigger in the next chunk of screen output.
     pub(crate) fn feed(&mut self, bytes: Vec<u8>) -> Detected {
+        // Fast zero-copy path: when nothing is held and `MARKER` cannot appear in `tail + bytes`,
+        // avoid allocating/concatenating/splitting the chunk at all.
+        if self.held.is_empty() && find(&bytes, MARKER).is_none() {
+            let boundary_hit = if !self.tail.is_empty() && !bytes.is_empty() {
+                let take = bytes.len().min(MARKER.len() - 1);
+                let mut bridge = [0u8; 32];
+                let tlen = self.tail.len();
+                bridge[..tlen].copy_from_slice(&self.tail);
+                bridge[tlen..tlen + take].copy_from_slice(&bytes[..take]);
+                find(&bridge[..tlen + take], MARKER).is_some()
+            } else {
+                false
+            };
+            if !boundary_hit {
+                self.remember_tail(&bytes);
+                return Detected::Plain(bytes);
+            }
+        }
         // Bytes before `shown` were shown already: searched, never shown again.
         let (mut search, shown) = if self.held.is_empty() {
             let shown = self.tail.len();
@@ -100,7 +118,8 @@ impl Detector {
             }
             let Some(newline) = search[at..].iter().position(|&b| b == b'\n') else {
                 if search.len() - at > MAX_TRIGGER_LINE {
-                    break;
+                    from = at + MARKER.len();
+                    continue;
                 }
                 let before = unshown(&search, at);
                 self.remember_tail(&before);

@@ -2,6 +2,7 @@
 //! session runs exactly one `sftp-server` under `sudo`, and everything that
 //! would open another SFTP channel gets a virtual stream of it instead.
 
+use crate::util::MutexExt;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -111,7 +112,7 @@ impl SftpMux {
 
 impl Shared {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+        self.state.lock_or_recover()
     }
 
     /// Sends a session's packet on to the server under an id of the mux's.

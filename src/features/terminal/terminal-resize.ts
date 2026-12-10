@@ -124,5 +124,3 @@ export function coalesceResizes(send: (id: TerminalId, size: TerminalSize) => Pr
     detach,
   };
 }
-
-export type ResizeSender = ReturnType<typeof coalesceResizes>;

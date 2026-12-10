@@ -57,7 +57,7 @@ async function start() {
   createRoot(root).render(
     <StrictMode>
       <ThemeProvider>
-        <TooltipProvider delayDuration={500}>
+        <TooltipProvider delayDuration={500} skipDelayDuration={300}>
           <App initialTabs={initialTabs} initialBroadcastGroups={initialBroadcastGroups} startupTabsAcrossWindows={startupTabsAcrossWindows} incomingMove={incoming?.ready} />
         </TooltipProvider>
       </ThemeProvider>

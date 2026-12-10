@@ -978,7 +978,7 @@ export function XtermView({
           <div
             role="tooltip"
             dir="ltr"
-            className="pointer-events-none absolute inset-x-3 bottom-2 z-10 w-fit max-w-full wrap-anywhere rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
+            className="pointer-events-none absolute inset-x-3 bottom-2 z-10 w-fit max-w-full wrap-anywhere rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-overlay"
           >
             {linkDestination}
             {prefs.linkOpen === "modifierClick" && (
@@ -994,7 +994,7 @@ export function XtermView({
           <div
             role="status"
             aria-label={t("terminal.timestamp.label")}
-            className="pointer-events-none absolute right-3 bottom-2 z-10 w-fit max-w-[calc(100%-1.5rem)] rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
+            className="pointer-events-none absolute right-3 bottom-2 z-10 w-fit max-w-[calc(100%-1.5rem)] rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-overlay"
           >
             <span className="text-muted-foreground">{t("terminal.timestamp.label")} · </span>
             {t("terminal.timestamp.value", timestampTexts(selectedTime, i18n.language))}

@@ -31,7 +31,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::TransferQueue;
-use super::{join, ConflictAction, ExcludeRules, FileKind, FsError, FsResult, RemoteTransfer};
+use super::{ConflictAction, ExcludeRules, FileKind, FsError, FsResult, RemoteTransfer};
 use crate::ssh::BoxFuture;
 
 /// How long the folder must be quiet before its changes are uploaded.
@@ -333,11 +333,7 @@ fn relative(root: &Path, path: &Path) -> Option<String> {
     Some(parts?.join("/"))
 }
 
-fn local_path(root: &Path, rel: &str) -> PathBuf {
-    rel.split('/')
-        .filter(|part| !part.is_empty())
-        .fold(root.to_path_buf(), |path, part| path.join(part))
-}
+use super::{local_subpath as local_path, remote_subpath};
 
 /// Where an auto-upload's changes go.
 pub trait AutoUploadTarget: Send + Sync {
@@ -472,11 +468,7 @@ pub struct QueueTarget {
 
 impl QueueTarget {
     fn remote_path(&self, rel: &str) -> String {
-        if rel.is_empty() {
-            self.remote_root.clone()
-        } else {
-            join(&self.remote_root, rel)
-        }
+        remote_subpath(&self.remote_root, rel)
     }
 
     async fn make_parents(&self, fs: &dyn super::RemoteFs, rel: &str) -> FsResult<()> {

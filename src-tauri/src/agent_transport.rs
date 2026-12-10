@@ -3,6 +3,7 @@
 
 mod platform;
 
+use sshastra_core::util::MutexExt;
 use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -80,7 +81,7 @@ impl AgentService {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<Server>> {
-        self.server.lock().unwrap_or_else(|p| p.into_inner())
+        self.server.lock_or_recover()
     }
 }
 

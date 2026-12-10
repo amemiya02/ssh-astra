@@ -27,7 +27,7 @@ export function resizeResourceHistory(history: readonly ResourceTrendSample[], n
   const buckets = new Map<number, ResourceTrendSample>();
   for (const point of history) {
     const age = now - point.sampledAt;
-    if (age < resourceHistoryMs) buckets.set(Math.floor(age / (interval * 1000)), point);
+    if (age >= 0 && age < resourceHistoryMs) buckets.set(Math.floor(age / (interval * 1000)), point);
   }
   return [...buckets.values()];
 }
@@ -54,7 +54,12 @@ export function recordResourceSample(
     send: combinedRate("sendRate"),
   };
   const capacity = resourceHistoryMs / (interval * 1000);
-  return [...history, point].filter((sample) => sampledAt - sample.sampledAt < resourceHistoryMs).slice(-capacity);
+  return [...history, point]
+    .filter((sample) => {
+      const age = sampledAt - sample.sampledAt;
+      return age >= 0 && age < resourceHistoryMs;
+    })
+    .slice(-capacity);
 }
 
 function usagePercent({ used, total }: ResourceUsage) {

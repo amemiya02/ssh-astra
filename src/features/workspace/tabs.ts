@@ -605,9 +605,12 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
       return duplicateTab(state, action);
     case "removeMovedTab":
       return closeTabs(state, action.id, "close", undefined, true);
-    case "adoptMovedTab":
+    case "adoptMovedTab": {
       if (state.tabs.some((tab) => tab.id === action.tab.id)) return state;
+      const movedPanes = tabPanes(action.tab);
+      if (movedPanes.some((pane) => tabOfPane(state, pane.id) || openDuplicate(state, pane))) return state;
       return { ...state, tabs: [...state.tabs, action.tab], activeId: action.tab.id };
+    }
     case "close":
     case "closeOthers":
       return closeTabs(state, action.id, action.type);
@@ -650,7 +653,16 @@ function reduceTabs(state: TabsState, action: TabsAction): TabsState {
     case "split": {
       const tab = action.paneId === undefined ? activeTab(state) : tabOfPane(state, action.paneId);
       // tmux splits a tmux window's panes.
-      if (!tab || tab.tmux || !canSplit(tab, action.paneId) || tabOfPane(state, action.pane.id) || action.pane.kind === "transfers") return state;
+      if (
+        !tab ||
+        tab.tmux ||
+        !canSplit(tab, action.paneId) ||
+        !sharesTab(action.pane) ||
+        tabOfPane(state, action.pane.id) ||
+        openDuplicate(state, action.pane)
+      ) {
+        return state;
+      }
       const layout = replaceLeaf(tab.layout, action.paneId ?? tab.activePaneId, (pane) => ({
         type: "split",
         orientation: action.orientation,
@@ -1099,6 +1111,7 @@ function mapLeaves(
     if (next === undefined) return [];
     return [next === child.layout ? child : { ...child, layout: next }];
   });
+  if (children.length === 0) return undefined;
   if (children.length === 1) return children[0]!.layout;
   if (children.length < layout.children.length) {
     const total = children.reduce((sum, child) => sum + child.ratio, 0);

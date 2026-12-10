@@ -6,6 +6,7 @@
 //! target configuration is the local settings section `sync`; the base is
 //! `sync-state.json`.
 
+use sshastra_core::util::MutexExt;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -280,7 +281,7 @@ impl SyncService {
     }
 
     fn update(&self, change: impl FnOnce(&mut SyncStatus)) {
-        let mut status = self.status.lock().unwrap_or_else(|p| p.into_inner());
+        let mut status = self.status.lock_or_recover();
         let before = status.clone();
         change(&mut status);
         if *status != before {
@@ -588,18 +589,21 @@ impl LocalData for AppData {
     }
 }
 
-/// Writes `data` into the stores in `stores`, each only if it has not
-/// changed since `since`; `false` when one had.
-fn apply_data(
+/// Writes `data` into the selected stores (or all stores when `stores` is `None`).
+/// When `since` is `Some`, each store is written only if its generation still matches,
+/// returning `Ok(false)` on a concurrent edit. When `touch_sync` is `true`, written
+/// settings sections mark sync dirty (used by backup restore).
+pub(super) fn apply_synced_data(
     app: &AppHandle,
     data: sshastra_core::sync::SyncedData,
-    stores: &BTreeSet<Store>,
-    since: &Generations,
+    stores: Option<&BTreeSet<Store>>,
+    since: Option<&Generations>,
+    touch_sync: bool,
 ) -> CommandResult<bool> {
-    if stores.contains(&Store::Hosts) {
+    if stores.is_none_or(|s| s.contains(&Store::Hosts)) {
         let hosts = app.state::<HostsState>();
         let removed = hosts.edit(|store| {
-            if store.generation() != since.hosts {
+            if since.is_some_and(|g| store.generation() != g.hosts) {
                 return Ok(None);
             }
             let kept: HashSet<&HostId> = data.hosts.iter().map(|host| &host.id).collect();
@@ -623,9 +627,9 @@ fn apply_data(
             removed,
         );
     }
-    if stores.contains(&Store::Snippets) {
+    if stores.is_none_or(|s| s.contains(&Store::Snippets)) {
         let applied = app.state::<SnippetsState>().edit(|store| {
-            if store.generation() != since.snippets {
+            if since.is_some_and(|g| store.generation() != g.snippets) {
                 return Ok(false);
             }
             store.replace_synced(data.snippets.clone())?;
@@ -635,13 +639,13 @@ fn apply_data(
             return Ok(false);
         }
     }
-    if stores.contains(&Store::Settings) {
+    if stores.is_none_or(|s| s.contains(&Store::Settings)) {
         let settings = app.state::<SettingsState>();
         let changes = settings.changes();
         let transfers = app.state::<TransfersState>();
         let hosts = app.state::<HostsState>();
         let applied = settings.with(|store| {
-            if store.generation() != since.settings {
+            if since.is_some_and(|g| store.generation() != g.settings) {
                 return Ok(false);
             }
             let sections = Portability::table().sections_to_write(
@@ -652,6 +656,9 @@ fn apply_data(
             for (section, value) in sections {
                 store.set(&section, value.clone())?;
                 apply_saved_section(&section, store, &transfers, &hosts);
+                if touch_sync {
+                    settings.touch_sync(&section);
+                }
                 changes.publish(section, value, None);
             }
             Ok(true)
@@ -661,6 +668,17 @@ fn apply_data(
         }
     }
     Ok(true)
+}
+
+/// Writes `data` into the stores in `stores`, each only if it has not
+/// changed since `since`; `false` when one had.
+fn apply_data(
+    app: &AppHandle,
+    data: sshastra_core::sync::SyncedData,
+    stores: &BTreeSet<Store>,
+    since: &Generations,
+) -> CommandResult<bool> {
+    apply_synced_data(app, data, Some(stores), Some(since), false)
 }
 
 fn sync_error(error: SyncError) -> CommandError {
@@ -675,10 +693,7 @@ pub fn sync_watch(
     on_change: Channel<SyncStatus>,
 ) -> SyncStatus {
     sync.watches.subscribe(window.label(), on_change, || {
-        sync.status
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        sync.status.lock_or_recover().clone()
     })
 }
 

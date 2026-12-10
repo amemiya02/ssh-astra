@@ -1,5 +1,6 @@
 import type { TabNotify } from "@/features/notifications/notification-policy";
 import { defineSection } from "@/lib/storage";
+import { isRecord } from "@/lib/utils";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { DurableTerminalRef, TmuxSessionRef } from "@/lib/ipc/terminal";
 import { ansiHues } from "@/theme/monogram-ink";
@@ -183,7 +184,8 @@ function parsePane(raw: unknown): SavedPane | undefined {
       const { cwd } = raw;
       const shellId = parseLocalShellId(raw.shellId);
       const pane: SavedPane = { id, kind };
-      if (typeof cwd === "string" && cwd.startsWith("/") && !cwd.includes("\0")) pane.cwd = cwd;
+      const validCwd = typeof cwd === "string" && !cwd.includes("\0") && (cwd.startsWith("/") || /^[A-Za-z]:[\\/]/.test(cwd));
+      if (validCwd) pane.cwd = cwd;
       if (shellId !== undefined) pane.shellId = shellId;
       return pane;
     }
@@ -263,10 +265,6 @@ function positiveRatio(value: unknown): number {
 
 function isId(value: unknown): value is string {
   return typeof value === "string" && /^\S+$/.test(value);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Resolves saved Host ids against the current Host list and repairs the resulting gaps. */

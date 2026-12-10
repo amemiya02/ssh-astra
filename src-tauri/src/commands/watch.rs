@@ -1,6 +1,7 @@
 //! Install a watcher and sample its initial state under the same lock used for sending
 //! changes. Core listeners run after releasing their domain locks.
 
+use sshastra_core::util::MutexExt;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::ipc::{Channel, IpcResponse};
@@ -20,7 +21,7 @@ impl<E: Clone + IpcResponse> Watcher<E> {
         channel: Channel<E>,
         snapshot: impl FnOnce() -> S,
     ) -> S {
-        let mut current = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut current = self.0.lock_or_recover();
         let initial = snapshot();
         current.insert(window.to_owned(), channel);
         initial
@@ -28,22 +29,18 @@ impl<E: Clone + IpcResponse> Watcher<E> {
 
     pub fn send(&self, event: E) {
         self.0
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+            .lock_or_recover()
             .retain(|_, channel| channel.send(event.clone()).is_ok());
     }
 
     pub fn send_to(&self, window: &str, event: E) {
-        if let Some(channel) = self.0.lock().unwrap_or_else(|p| p.into_inner()).get(window) {
+        if let Some(channel) = self.0.lock_or_recover().get(window) {
             let _ = channel.send(event);
         }
     }
 
     pub fn unsubscribe(&self, window: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(window);
+        self.0.lock_or_recover().remove(window);
     }
 }
 

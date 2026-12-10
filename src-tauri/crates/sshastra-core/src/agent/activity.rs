@@ -1,6 +1,7 @@
 //! Local activity metadata for MCP tools. The recorder never receives arguments
 //! before validation, RPC frames, tool responses, or backend diagnostics.
 
+use crate::util::MutexExt;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -302,7 +303,7 @@ impl AgentActivityLog {
     }
 
     fn lock(&self) -> MutexGuard<'_, Archive> {
-        self.archive.lock().unwrap_or_else(|p| p.into_inner())
+        self.archive.lock_or_recover()
     }
 
     fn open(&self) -> io::Result<MutexGuard<'_, Archive>> {

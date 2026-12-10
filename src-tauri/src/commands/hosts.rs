@@ -1,5 +1,6 @@
 //! Host commands: the saved Host list (HostStore) with its Groups.
 
+use sshastra_core::util::MutexExt;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -85,13 +86,13 @@ impl HostsState {
 
     /// Runs `f` on every Host resolved, as the OpenSSH config fragment writes them.
     pub(super) fn with_export_hosts<T>(&self, f: impl FnOnce(Option<&[Host]>) -> T) -> T {
-        let guard = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        let guard = self.store.lock_or_recover();
         let hosts = guard.as_ref().ok().map(HostStore::resolved_hosts);
         f(hosts.as_deref())
     }
 
     pub fn with<T>(&self, f: impl FnOnce(&mut HostStore) -> CommandResult<T>) -> CommandResult<T> {
-        let mut guard = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        let mut guard = self.store.lock_or_recover();
         match guard.as_mut() {
             Ok(store) => f(store),
             Err(e) => Err(e.clone()),
@@ -109,15 +110,12 @@ impl HostsState {
             if store.generation() != generation {
                 self.sync.touch();
             }
-            self.approvals
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .retain(|id, pending| {
-                    pending.receiver_count() != 0
-                        && store
-                            .get(id)
-                            .is_some_and(|host| host.agent_access == AgentPermission::Approval)
-                });
+            self.approvals.lock_or_recover().retain(|id, pending| {
+                pending.receiver_count() != 0
+                    && store
+                        .get(id)
+                        .is_some_and(|host| host.agent_access == AgentPermission::Approval)
+            });
             self.changes.send(HostTreeChange { tree: store.view() });
             self.open_ssh.rebuild(&store.resolved_hosts(), None);
             Ok(result)
@@ -133,7 +131,7 @@ impl HostsState {
             {
                 return Ok(None);
             }
-            let mut pending = self.approvals.lock().unwrap_or_else(|p| p.into_inner());
+            let mut pending = self.approvals.lock_or_recover();
             pending.retain(|_, watch| watch.receiver_count() != 0);
             Ok(Some(
                 pending
@@ -178,12 +176,6 @@ impl HostsState {
         })
         .unwrap_or_default()
     }
-}
-
-/// Every Host, resolved (values left to Groups filled in).
-#[tauri::command]
-pub fn hosts_list(hosts: State<'_, HostsState>) -> CommandResult<Vec<Host>> {
-    hosts.with(|store| Ok(store.resolved_hosts()))
 }
 
 /// Adds a Host (`id` omitted) as the last one in `group_id`, or replaces the
@@ -493,7 +485,7 @@ impl HostsState {
                 ParsedSource::OpenSsh(user) => store.preview_open_ssh(user),
             })
         })?;
-        let mut imports = self.imports.lock().unwrap_or_else(|p| p.into_inner());
+        let mut imports = self.imports.lock_or_recover();
         imports.next += 1;
         let id = imports.next;
         imports.by_window.insert(window.to_owned(), (id, parsed));
@@ -501,7 +493,7 @@ impl HostsState {
     }
 
     fn take_import(&self, window: &str, id: u64) -> CommandResult<ParsedSource> {
-        let mut imports = self.imports.lock().unwrap_or_else(|p| p.into_inner());
+        let mut imports = self.imports.lock_or_recover();
         match imports.by_window.remove(window) {
             Some((held, parsed)) if held == id => Ok(parsed),
             Some(other) => {
@@ -513,11 +505,7 @@ impl HostsState {
     }
 
     fn forget_import(&self, window: &str) {
-        self.imports
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .by_window
-            .remove(window);
+        self.imports.lock_or_recover().by_window.remove(window);
     }
 }
 

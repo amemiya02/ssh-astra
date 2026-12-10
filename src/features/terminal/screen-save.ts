@@ -1,14 +1,13 @@
 import type { Terminal } from "@xterm/xterm";
 import { pickSavePath, saveTextFile } from "@/lib/ipc/system";
-
-const pad = (value: number, length = 2) => String(value).padStart(length, "0");
+import { pad2 } from "@/lib/utils";
 
 /** The suggested file name: the Terminal's label and the local time, e.g. `web-01-2026-11-29-090507.txt`. */
 export function screenFileName(name: string, at: Date): string {
   // eslint-disable-next-line no-control-regex
   const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").replace(/^[\s.-]+|[\s.-]+$/g, "") || "terminal";
-  const date = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
-  const time = `${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}`;
+  const date = `${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())}`;
+  const time = `${pad2(at.getHours())}${pad2(at.getMinutes())}${pad2(at.getSeconds())}`;
   return `${safe}-${date}-${time}.txt`;
 }
 

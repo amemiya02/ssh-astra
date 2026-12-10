@@ -414,18 +414,16 @@ impl Session<'_> {
             report(problem);
         }
         Ok(ConfigHost {
-            name: name.to_owned(),
-            address,
-            port,
-            user: user.unwrap_or_else(|| local_user.to_owned()),
             identity_file,
-            identities_only: false,
             forward_agent,
             keepalive_seconds,
-            jump_host: None,
-            proxy_command: None,
-            forwards: Vec::new(),
             group_path: self.path[..self.path.len() - 1].to_vec(),
+            ..ConfigHost::basic(
+                name,
+                address,
+                port,
+                user.unwrap_or_else(|| local_user.to_owned()),
+            )
         })
     }
 
@@ -502,21 +500,16 @@ impl Session<'_> {
         let port = self.port("ProxyPort", DEFAULT_PROXY_PORT)?;
         Ok(Jump::Direct(
             ConfigHost {
-                name: address.clone(),
-                address,
-                port,
-                user: inline_user
-                    .or(user)
-                    .or(default_user)
-                    .unwrap_or_else(|| local_user.to_owned()),
                 identity_file,
-                identities_only: false,
-                forward_agent: false,
-                keepalive_seconds: None,
-                jump_host: None,
-                proxy_command: None,
-                forwards: Vec::new(),
-                group_path: Vec::new(),
+                ..ConfigHost::basic(
+                    address.clone(),
+                    address,
+                    port,
+                    inline_user
+                        .or(user)
+                        .or(default_user)
+                        .unwrap_or_else(|| local_user.to_owned()),
+                )
             },
             settings,
         ))

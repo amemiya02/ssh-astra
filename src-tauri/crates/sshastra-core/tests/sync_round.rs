@@ -547,3 +547,120 @@ async fn the_passphrase_reaches_no_file_a_round_writes() {
         }
     }
 }
+
+#[tokio::test]
+async fn a5_3_failed_or_conflicted_target_write_leaves_local_stores_and_base_untouched() {
+    use sshastra_core::sync::target::{Revision, SyncTargetError, Versioned};
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct FailOnceTarget {
+        inner: FolderTarget,
+        failures_left: AtomicUsize,
+        conflict: bool,
+    }
+
+    impl SyncTarget for FailOnceTarget {
+        fn read(
+            &self,
+        ) -> Pin<Box<dyn Future<Output = Result<Option<Versioned>, SyncTargetError>> + Send + '_>>
+        {
+            self.inner.read()
+        }
+        fn write<'a>(
+            &'a self,
+            bytes: &'a [u8],
+            expected: Option<&'a Revision>,
+        ) -> Pin<Box<dyn Future<Output = Result<Revision, SyncTargetError>> + Send + 'a>> {
+            if self.failures_left.load(Ordering::SeqCst) > 0 {
+                self.failures_left.fetch_sub(1, Ordering::SeqCst);
+                let err = if self.conflict {
+                    SyncTargetError::Conflict
+                } else {
+                    SyncTargetError::Unreachable("simulated outage".into())
+                };
+                return Box::pin(async move { Err(err) });
+            }
+            self.inner.write(bytes, expected)
+        }
+    }
+
+    let folder = shared_folder();
+    let mut studio = Computer::new("Studio", folder.path());
+    let mut laptop = Computer::new("Laptop", folder.path());
+    studio.hosts().upsert(None, draft("web", 22)).unwrap();
+    studio.sync().await;
+    laptop.sync().await;
+    let web = studio.host_id("web");
+
+    // Studio edits `web` to port 2222; Laptop adds a new snippet `disk`.
+    studio
+        .hosts()
+        .upsert(Some(web.clone()), draft("web", 2222))
+        .unwrap();
+    studio.sync().await;
+    laptop
+        .snippets()
+        .upsert(None, snippet("disk", "df -h"))
+        .unwrap();
+
+    // 1. A target write failure (network outage) must leave Laptop's local `web` at port 22
+    //    (not prematurely updated to 2222) and `state.base()` intact.
+    let failing = FailOnceTarget {
+        inner: FolderTarget::new(folder.path()),
+        failures_left: AtomicUsize::new(1),
+        conflict: false,
+    };
+    let mut state = SyncState::load(&laptop.state_path()).unwrap();
+    let base_before = state.base();
+    let stamp = Stamp {
+        at: laptop.clock + 60_000,
+        by: "Laptop".into(),
+    };
+    let err = round::run(
+        &failing,
+        &laptop.stores,
+        &mut state,
+        &mut laptop.keys,
+        &HashMap::new(),
+        &stamp,
+    )
+    .await;
+    assert!(matches!(
+        err,
+        Err(SyncError::Target(SyncTargetError::Unreachable(_)))
+    ));
+    assert_eq!(laptop.hosts().get(&web).unwrap().port, 22);
+    assert_eq!(state.base(), base_before);
+
+    // Meanwhile Studio changes `web` AGAIN to port 2223. Because Laptop never partially
+    // committed 2222 locally, retrying Laptop's sync converges to 2223 with ZERO conflicts!
+    studio
+        .hosts()
+        .upsert(Some(web.clone()), draft("web", 2223))
+        .unwrap();
+    studio.sync().await;
+
+    // 2. A write conflict on attempt 1 also retries cleanly without partial local mutation.
+    let conflict_once = FailOnceTarget {
+        inner: FolderTarget::new(folder.path()),
+        failures_left: AtomicUsize::new(1),
+        conflict: true,
+    };
+    let report = round::run(
+        &conflict_once,
+        &laptop.stores,
+        &mut state,
+        &mut laptop.keys,
+        &HashMap::new(),
+        &stamp,
+    )
+    .await
+    .unwrap();
+    assert!(report.conflicts.is_empty());
+    assert!(report.applied);
+    assert!(report.wrote);
+    assert_eq!(laptop.hosts().get(&web).unwrap().port, 2223);
+    assert_eq!(laptop.snippets().list().len(), 1);
+}

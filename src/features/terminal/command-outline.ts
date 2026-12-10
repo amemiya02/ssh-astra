@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { createListeners, noopSubscribe } from "@/lib/utils";
 import type { CommandMark, CommandMarks } from "./command-marks";
 
 /** What the Command outline reads from and does to one Terminal. */
@@ -18,26 +19,22 @@ export interface CommandOutlineSource {
 /** The Command mark store of every mounted remote Terminal, by pane id. */
 function createCommandOutlines() {
   const sources = new Map<string, CommandOutlineSource>();
-  const listeners = new Set<() => void>();
-  const changed = () => listeners.forEach((listener) => listener());
+  const { subscribe, notify } = createListeners();
   return {
     /** Offers a Terminal's Command marks while it is mounted; returns the unregister call. */
     register(paneId: string, source: CommandOutlineSource): () => void {
       sources.set(paneId, source);
-      changed();
+      notify();
       return () => {
         if (sources.get(paneId) !== source) return;
         sources.delete(paneId);
-        changed();
+        notify();
       };
     },
     get(paneId: string): CommandOutlineSource | undefined {
       return sources.get(paneId);
     },
-    subscribe(listener: () => void): () => void {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribe,
   };
 }
 
@@ -70,11 +67,9 @@ function commandList(source: CommandOutlineSource) {
   return list;
 }
 
-const noSubscription = () => () => {};
-
 export function useOutlineCommands(source: CommandOutlineSource | undefined): readonly CommandMark[] {
   const list = source && commandList(source);
-  return useSyncExternalStore(list?.subscribe ?? noSubscription, list?.read ?? (() => noCommands));
+  return useSyncExternalStore(list?.subscribe ?? noopSubscribe, list?.read ?? (() => noCommands));
 }
 
 /** Newest first, keeping those whose command line contains `query` (any case). */

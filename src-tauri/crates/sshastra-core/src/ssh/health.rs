@@ -21,6 +21,7 @@
 //! [`HealthMonitor`] a Connection holds pushes the tracker's state through a
 //! `watch` channel, waking on its own when it changes with time.
 
+use crate::util::MutexExt;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
@@ -280,7 +281,7 @@ impl HealthMonitor {
     }
 
     fn tracker(&self) -> std::sync::MutexGuard<'_, HealthTracker> {
-        self.tracker.lock().unwrap_or_else(|p| p.into_inner())
+        self.tracker.lock_or_recover()
     }
 
     /// Probes `connection` while it is suspected lost.

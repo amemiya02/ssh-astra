@@ -356,3 +356,34 @@ fn a_slow_screen_pauses_output_without_losing_any_of_the_log() {
     assert!(most_unacknowledged <= OutputFlow::HIGH_WATER + 16 * 1024);
     assert!(std::fs::read_to_string(path).unwrap() == expected);
 }
+
+#[test]
+fn a1_3_wide_characters_and_combining_marks_track_terminal_display_columns() {
+    let cases = [
+        // Backspacing a 2-column CJK char sends two BS (0x08) bytes before CSI K.
+        ("a中\x08\x08\x1b[K", "a"),
+        // Single BS + CSI K into the trailing half of a wide char drops the partial wide char cleanly.
+        ("a中\x08\x1b[K", "a"),
+        // Carriage return overwriting the first wide char with two ASCII chars keeps the second wide char.
+        ("中文\rAB", "AB文"),
+        // Overwriting the left half of a wide char replaces its orphaned trailing column with space.
+        ("a中b\rXY", "XY b"),
+        // Zero-width combining mark attaches to the preceding cell without consuming a column.
+        ("e\u{0301}\x08a", "a"),
+        ("e\u{0301}\n", "e\u{0301}\n"),
+        // 2-column emoji erased by two BS + CSI K preserves preceding ASCII.
+        ("ok😀\x08\x08\x1b[K", "ok"),
+    ];
+    for (raw, expected) in cases {
+        let bytes = raw.as_bytes();
+        // Verify chunk-boundary independence as well.
+        for boundary in 0..=bytes.len() {
+            let mut parser = TerminalLogText::default();
+            let mut text = String::new();
+            parser.feed(&bytes[..boundary], &mut text);
+            parser.feed(&bytes[boundary..], &mut text);
+            parser.finish(&mut text);
+            assert_eq!(text, expected, "raw={raw:?} boundary={boundary}");
+        }
+    }
+}

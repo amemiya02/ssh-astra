@@ -8,6 +8,7 @@
 //! served in the order they were made. Changing the limit wakes every
 //! waiting step, which reserves again at the new rate.
 
+use crate::util::MutexExt;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -26,8 +27,39 @@ pub(super) struct SpeedLimit {
 struct Budget {
     /// Bytes per second; 0 is no limit.
     rate: u64,
+    /// Monotonic generation bumped each time `set` resets `paid_until`.
+    generation: u64,
     /// When every reservation made so far is paid for.
     paid_until: Instant,
+}
+
+struct RefundGuard<'a> {
+    limit: &'a SpeedLimit,
+    generation: u64,
+    cost: Duration,
+    due: Instant,
+    armed: bool,
+}
+
+impl Drop for RefundGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let now = Instant::now();
+        let unused = self.due.saturating_duration_since(now).min(self.cost);
+        if unused.is_zero() {
+            return;
+        }
+        let mut budget = self.limit.lock();
+        if budget.generation == self.generation {
+            budget.paid_until = budget
+                .paid_until
+                .checked_sub(unused)
+                .unwrap_or(now)
+                .max(now);
+        }
+    }
 }
 
 impl SpeedLimit {
@@ -35,6 +67,7 @@ impl SpeedLimit {
         Self {
             state: Mutex::new(Budget {
                 rate: 0,
+                generation: 0,
                 paid_until: Instant::now(),
             }),
             changed: watch::Sender::new(0),
@@ -50,6 +83,7 @@ impl SpeedLimit {
                 return;
             }
             budget.rate = rate;
+            budget.generation = budget.generation.wrapping_add(1);
             budget.paid_until = Instant::now();
         }
         self.changed.send_modify(|count| *count += 1);
@@ -69,12 +103,13 @@ impl SpeedLimit {
         self.lock().rate > 0
     }
 
-    /// Waits until `bytes` may move.
+    /// Waits until `bytes` may move. Cancelling while waiting refunds the
+    /// unspent portion of the reservation so other transfers do not stall.
     pub(super) async fn acquire(&self, bytes: usize) {
         let mut changes = self.changed.subscribe();
         loop {
             changes.borrow_and_update();
-            let due = {
+            let (due, cost, generation) = {
                 let mut budget = self.lock();
                 if budget.rate == 0 {
                     return;
@@ -82,11 +117,22 @@ impl SpeedLimit {
                 let cost = Duration::from_secs_f64(bytes as f64 / budget.rate as f64);
                 let start = budget.paid_until.max(Instant::now());
                 budget.paid_until = start + cost;
-                budget.paid_until
+                (budget.paid_until, cost, budget.generation)
+            };
+            let mut guard = RefundGuard {
+                limit: self,
+                generation,
+                cost,
+                due,
+                armed: true,
             };
             tokio::select! {
-                () = tokio::time::sleep_until(due) => return,
+                () = tokio::time::sleep_until(due) => {
+                    guard.armed = false;
+                    return;
+                }
                 changed = changes.changed() => {
+                    guard.armed = false;
                     if changed.is_err() {
                         return;
                     }
@@ -96,6 +142,30 @@ impl SpeedLimit {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Budget> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.state.lock_or_recover()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a5_5_cancelled_acquire_refunds_budget_for_next_transfer() {
+        let limit = SpeedLimit::new();
+        limit.set(10_000); // 10 KB/s
+
+        // Reserve 1 MiB (~104 s), then cancel immediately
+        let fut = limit.acquire(1_048_576);
+        let _ = tokio::time::timeout(Duration::from_millis(5), fut).await;
+
+        // Next small transfer (100 bytes = 10ms) must NOT wait 104 seconds!
+        let start = Instant::now();
+        limit.acquire(100).await;
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "next transfer stalled for cancelled reservation: {:?}",
+            start.elapsed()
+        );
     }
 }

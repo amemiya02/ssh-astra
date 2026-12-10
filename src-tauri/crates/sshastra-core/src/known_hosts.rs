@@ -7,9 +7,13 @@
 //! `@revoked` lines. `@cert-authority` lines are not host keys and are ignored.
 //! Accepting a host appends a plain (unhashed) line to the user's file.
 
+use crate::util::MutexExt;
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -110,12 +114,59 @@ pub enum KnownHostsError {
     InvalidKey(String),
 }
 
+/// Cached index of one `known_hosts` file, invalidated when file metadata changes.
+#[derive(Debug)]
+struct CachedFile {
+    stamp: FileStamp,
+    /// Exact lowercase host patterns -> line indices into `lines`.
+    exact: HashMap<String, Vec<usize>>,
+    /// Lines containing wildcards (`*`/`?`), negations (`!`), or hashed (`|1|`) patterns.
+    dynamic: Vec<usize>,
+    lines: Vec<RawLine>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime_sec: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+#[derive(Debug, Clone)]
+struct RawLine {
+    line_no: usize,
+    marker: Marker,
+    patterns: String,
+    algorithm: String,
+    blob: String,
+    key: Option<HostKey>,
+}
+
+fn file_stamp(meta: &fs::Metadata) -> FileStamp {
+    FileStamp {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        #[cfg(unix)]
+        ino: std::os::unix::fs::MetadataExt::ino(meta),
+        #[cfg(unix)]
+        ctime_sec: std::os::unix::fs::MetadataExt::ctime(meta),
+        #[cfg(unix)]
+        ctime_nsec: std::os::unix::fs::MetadataExt::ctime_nsec(meta),
+    }
+}
+
 /// The user's `known_hosts` file (read and appended to), plus any system-wide
 /// files (read only).
 #[derive(Debug, Clone)]
 pub struct KnownHosts {
     user_file: PathBuf,
     global_files: Vec<PathBuf>,
+    cache: Arc<Mutex<HashMap<PathBuf, CachedFile>>>,
 }
 
 impl KnownHosts {
@@ -123,6 +174,7 @@ impl KnownHosts {
         Self {
             user_file: user_file.into(),
             global_files: Vec::new(),
+            cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -179,30 +231,92 @@ impl KnownHosts {
 
     pub fn verify(&self, host: &str, port: u16, key: &HostKey) -> Result<Verdict, KnownHostsError> {
         let name = lookup_name(host, port);
+        let lower_name = name.to_ascii_lowercase();
         let mut mismatch = None;
         let mut matched = false;
 
+        let mut cache = self.cache.lock_or_recover();
         for path in std::iter::once(&self.user_file).chain(&self.global_files) {
-            let Some(contents) = read_optional(path)? else {
-                continue;
-            };
-            for (index, line) in contents.lines().enumerate() {
-                let Some(entry) = Entry::parse(line) else {
-                    continue;
-                };
-                if !entry.matches_host(&name) {
+            let meta = match fs::metadata(path) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    cache.remove(path);
                     continue;
                 }
-                match entry.marker {
+                Err(source) => {
+                    return Err(KnownHostsError::Io {
+                        path: path.clone(),
+                        source,
+                    })
+                }
+            };
+            let stamp = file_stamp(&meta);
+            let needs_reload = cache.get(path).is_none_or(|c| c.stamp != stamp);
+            if needs_reload {
+                let Some(contents) = read_optional(path)? else {
+                    cache.remove(path);
+                    continue;
+                };
+                cache.insert(path.clone(), build_cached_file(&contents, stamp));
+            }
+            let cached = cache.get_mut(path).expect("inserted above");
+
+            // Gather candidate line indices in file order: exact literal hits + dynamic (wildcard/hashed) lines.
+            let exact_slice = cached
+                .exact
+                .get(&lower_name)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let dyn_slice = cached.dynamic.as_slice();
+            let (mut ei, mut di) = (0, 0);
+            while ei < exact_slice.len() || di < dyn_slice.len() {
+                let idx = match (exact_slice.get(ei), dyn_slice.get(di)) {
+                    (Some(&a), Some(&b)) if a < b => {
+                        ei += 1;
+                        a
+                    }
+                    (Some(&a), Some(&b)) if a == b => {
+                        ei += 1;
+                        di += 1;
+                        a
+                    }
+                    (Some(_), Some(&b)) => {
+                        di += 1;
+                        b
+                    }
+                    (Some(&a), None) => {
+                        ei += 1;
+                        a
+                    }
+                    (None, Some(&b)) => {
+                        di += 1;
+                        b
+                    }
+                    (None, None) => break,
+                };
+                let raw = &mut cached.lines[idx];
+                if !patterns_match(&raw.patterns, &name) {
+                    continue;
+                }
+                if raw.key.is_none() {
+                    let Ok(parsed) =
+                        HostKey::from_openssh(&format!("{} {}", raw.algorithm, raw.blob))
+                    else {
+                        continue;
+                    };
+                    raw.key = Some(parsed);
+                }
+                let parsed = raw.key.as_ref().expect("populated above");
+                match raw.marker {
                     Marker::CertAuthority => {}
-                    Marker::Revoked if entry.key.same_key(key) => return Ok(Verdict::Revoked),
+                    Marker::Revoked if parsed.same_key(key) => return Ok(Verdict::Revoked),
                     Marker::Revoked => {}
-                    Marker::None if entry.key.same_key(key) => matched = true,
-                    Marker::None if entry.key.algorithm() == key.algorithm() => {
+                    Marker::None if parsed.same_key(key) => matched = true,
+                    Marker::None if parsed.algorithm() == key.algorithm() => {
                         mismatch.get_or_insert_with(|| KnownHost {
-                            fingerprint: entry.key.fingerprint(),
+                            fingerprint: parsed.fingerprint(),
                             path: path.clone(),
-                            line: index + 1,
+                            line: raw.line_no,
                         });
                     }
                     Marker::None => {}
@@ -252,7 +366,9 @@ impl KnownHosts {
             lookup_name(host, port),
             key.to_openssh()
         ));
-        file.write_all(line.as_bytes()).map_err(io_err)
+        file.write_all(line.as_bytes()).map_err(io_err)?;
+        self.cache.lock_or_recover().remove(path);
+        Ok(())
     }
 }
 
@@ -342,11 +458,91 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
     builder.create(dir)
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Marker {
     None,
     CertAuthority,
     Revoked,
+}
+
+fn tokenize_line(line: &str) -> Option<(Marker, &str, &str, &str)> {
+    let mut fields = line.split_whitespace();
+    let mut first = fields.next()?;
+    if first.starts_with('#') {
+        return None;
+    }
+    let marker = match first {
+        "@cert-authority" => Marker::CertAuthority,
+        "@revoked" => Marker::Revoked,
+        m if m.starts_with('@') => return None,
+        _ => Marker::None,
+    };
+    if marker != Marker::None {
+        first = fields.next()?;
+    }
+    let algorithm = fields.next()?;
+    let blob = fields.next()?;
+    Some((marker, first, algorithm, blob))
+}
+
+fn build_cached_file(contents: &str, stamp: FileStamp) -> CachedFile {
+    let mut exact: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut dynamic = Vec::new();
+    let mut lines = Vec::new();
+    for (index, line) in contents.lines().enumerate() {
+        let Some((marker, patterns, algorithm, blob)) = tokenize_line(line) else {
+            continue;
+        };
+        let id = lines.len();
+        let mut is_dynamic = false;
+        let mut literals = Vec::new();
+        for pat in patterns.split(',') {
+            if pat.starts_with("|1|") || pat.starts_with('!') || pat.contains(['*', '?']) {
+                is_dynamic = true;
+            } else if !pat.is_empty() {
+                literals.push(pat.to_ascii_lowercase());
+            }
+        }
+        if is_dynamic {
+            dynamic.push(id);
+        } else {
+            for lit in literals {
+                exact.entry(lit).or_default().push(id);
+            }
+        }
+        lines.push(RawLine {
+            line_no: index + 1,
+            marker,
+            patterns: patterns.to_owned(),
+            algorithm: algorithm.to_owned(),
+            blob: blob.to_owned(),
+            key: None,
+        });
+    }
+    CachedFile {
+        stamp,
+        exact,
+        dynamic,
+        lines,
+    }
+}
+
+fn patterns_match(patterns: &str, name: &str) -> bool {
+    let mut matched = false;
+    for pattern in patterns.split(',') {
+        if let Some(hashed) = pattern.strip_prefix("|1|") {
+            matched |= hashed_matches(hashed, name);
+        } else if let Some(negated) = pattern.strip_prefix('!') {
+            if glob_matches(negated, name) {
+                return false;
+            }
+        } else if pattern.eq_ignore_ascii_case(name) {
+            matched = true;
+        } else if pattern.contains(['*', '?']) || !pattern.is_ascii() || !name.is_ascii() {
+            matched |= glob_matches(pattern, name);
+        }
+    }
+    matched
 }
 
 struct Entry<'a> {
@@ -381,22 +577,6 @@ impl<'a> Entry<'a> {
             key,
         })
     }
-
-    fn matches_host(&self, name: &str) -> bool {
-        let mut matched = false;
-        for pattern in self.patterns.split(',') {
-            if let Some(hashed) = pattern.strip_prefix("|1|") {
-                matched |= hashed_matches(hashed, name);
-            } else if let Some(negated) = pattern.strip_prefix('!') {
-                if glob_matches(negated, name) {
-                    return false;
-                }
-            } else {
-                matched |= glob_matches(pattern, name);
-            }
-        }
-        matched
-    }
 }
 
 /// `salt|hash` (both base64): HMAC-SHA1 keyed with the salt over the name.
@@ -416,6 +596,5 @@ fn hashed_matches(salt_and_hash: &str, name: &str) -> bool {
 
 /// Case-insensitive glob with `*` (any run) and `?` (any one character).
 fn glob_matches(pattern: &str, name: &str) -> bool {
-    let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
-    crate::wildcard::matches(&pattern, &name.to_lowercase())
+    crate::wildcard::matches_str_ci(pattern, name)
 }

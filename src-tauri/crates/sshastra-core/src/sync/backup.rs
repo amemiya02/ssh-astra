@@ -4,7 +4,6 @@
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::container::{self, ContainerError, MAX_FILE_SIZE};
 use super::document::{DocumentError, SyncDocument};
@@ -47,9 +46,7 @@ pub fn read_from(path: &Path, passphrase: &str) -> Result<SyncDocument, BackupEr
 
 /// Milliseconds since the epoch, for `writtenAt` / `modifiedAt`.
 pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+    crate::util::now_ms()
 }
 
 /// This computer's name, for `writtenBy` / `modifiedBy`.

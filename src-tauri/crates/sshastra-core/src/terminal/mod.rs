@@ -6,7 +6,7 @@ mod command_history;
 mod encoding;
 mod flow;
 mod idle_keepalive;
-mod in_terminal_transfer;
+pub(crate) mod in_terminal_transfer;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod local_cwd;
 mod local_pty;

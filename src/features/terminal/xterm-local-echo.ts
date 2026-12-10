@@ -64,7 +64,8 @@ export function attachLocalEcho(xterm: Terminal, promptInput: ReturnType<typeof 
       erase();
       return;
     }
-    const key = `${cells.cursor}:${cells.cells.map((cell) => `${cell.column}${cell.char}`).join("")}`;
+    const row = xterm.buffer.active.baseY + xterm.buffer.active.cursorY;
+    const key = `${row}:${cells.cursor}:${cells.cells.map((cell) => `${cell.column}${cell.char}`).join("")}`;
     if (drawn?.key === key && !drawn.marker.isDisposed) return;
     erase();
     const marker = xterm.registerMarker(0);

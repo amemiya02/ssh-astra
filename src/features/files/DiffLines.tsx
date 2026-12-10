@@ -1,7 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
+import { useVirtualRows } from "@/lib/use-virtual-rows";
 import { cn } from "@/lib/utils";
-import { visibleRows } from "./fileList";
 import { visibleText, type DiffRow } from "./text-diff";
 
 /** Every row is this tall, so only the rows in view are drawn (a file may have 100,000+ lines). */
@@ -31,25 +31,13 @@ export function DiffLines({ rows, label, onExpand, className }: {
     }
     return { columns, digits: String(highest).length };
   }, [rows]);
-  const scroller = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewport, setViewport] = useState(0);
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    const measure = () => setViewport(element.clientHeight);
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    measure();
-    return () => observer.disconnect();
-  }, []);
-  const { start, end } = visibleRows({ scrollTop, viewport, rowHeight, count: rows.length, overscan });
+  const { scroller, start, end, onScroll } = useVirtualRows({ count: rows.length, rowHeight, overscan });
   const grid = { "--diff-number": `${digits + 1}ch` } as CSSProperties;
 
   return (
     <div ref={scroller} role="region" aria-label={label} tabIndex={0}
       className={cn("bg-surface focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto rounded-md border font-mono text-xs outline-none focus-visible:ring-[3px] [tab-size:4]", className)}
-      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
+      onScroll={onScroll}>
       <div className="relative min-w-full" style={{ ...grid, height: rows.length * rowHeight, width: `calc(${columns + 2}ch + var(--diff-number) * 2 + 1rem)` }}>
         {rows.slice(start, end).map((row, offset) => (
           <Row key={row.kind === "gap" ? `gap${row.from}` : `${start + offset}`} row={row} top={(start + offset) * rowHeight} onExpand={onExpand} />

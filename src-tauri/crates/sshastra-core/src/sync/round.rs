@@ -323,13 +323,8 @@ async fn attempt(
         notices: outcome.notices.clone(),
         ..RoundReport::default()
     };
-    if !applied.same_items(&here) {
-        if !local.apply(&applied, &generations)? {
-            return Ok(None);
-        }
-        report.applied = true;
-    }
-
+    // Publish to the remote target BEFORE mutating local stores so a lost
+    // write race or network error never leaves local disk ahead of `state.base()`.
     let mut revision = read.as_ref().map(|remote| remote.revision.clone());
     let unchanged = read.as_ref().is_some_and(|remote| {
         !remote.copies && written.same_items(&remote.main) && written.same_tombstones(&remote.main)
@@ -342,6 +337,41 @@ async fn attempt(
             Err(error) => return Err(error.into()),
         }
         report.wrote = true;
+    }
+
+    if !applied.same_items(&here) {
+        let apply_result = local.apply(&applied, &generations);
+        if !matches!(apply_result, Ok(true)) {
+            // If we already published `written` to the target but could not
+            // apply remote updates locally (concurrent local edit or disk error),
+            // advance `state.base()` ONLY for items where `here` already matched
+            // what we just published. That prevents our own published snapshot
+            // from colliding with the user's concurrent local edit on retry,
+            // while keeping unapplied remote items clean against the old base.
+            if report.wrote {
+                let mut partial = base.clone();
+                let published = Base::of(&written);
+                let local_base = Base::of(&here);
+                for (key, hash) in local_base.entries() {
+                    if published.get(key) == Some(hash) {
+                        partial.set(key.clone(), hash.to_owned());
+                    }
+                }
+                for (key, _) in base.entries() {
+                    if local_base.get(key).is_none() && published.get(key).is_none() {
+                        partial.remove(key);
+                    }
+                }
+                state.set_base(&partial);
+                state.revision = revision;
+            }
+            return match apply_result {
+                Ok(false) => Ok(None),
+                Err(error) => Err(error),
+                Ok(true) => unreachable!(),
+            };
+        }
+        report.applied = true;
     }
 
     // The base follows what was written, except where a conflict is still

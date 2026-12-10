@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { createListeners } from "@/lib/utils";
 
 /** Something the command palette can run ("New Local terminal", "Open Settings"). */
 export interface PaletteAction {
@@ -22,11 +23,11 @@ export interface ActionRegistry {
 
 export function createActionRegistry(): ActionRegistry {
   let entries: { action: PaletteAction; owner: symbol }[] = [];
-  const listeners = new Set<() => void>();
+  const { subscribe, notify } = createListeners();
   let snapshot: PaletteAction[] = [];
   const changed = () => {
     snapshot = entries.map((e) => e.action);
-    for (const listener of listeners) listener();
+    notify();
   };
 
   return {
@@ -45,10 +46,7 @@ export function createActionRegistry(): ActionRegistry {
       };
     },
     list: () => snapshot,
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribe,
   };
 }
 

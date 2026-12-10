@@ -1,6 +1,7 @@
 import type { Terminal } from "@xterm/xterm";
 import { commandMarkState, type CommandMarkColors } from "./command-decorations";
 import type { CommandMark, CommandMarks } from "./command-marks";
+import { createFrameScheduler, disposeAll, findLast } from "./xterm-helpers";
 
 /** A command taller than this many rows gets no range line: it would only run down the whole edge. */
 export const maxCommandRangeRows = 500;
@@ -15,10 +16,6 @@ interface Range {
   /** Normal-buffer lines, both included. */
   first: number;
   last: number;
-}
-
-function findLast<T>(items: readonly T[], matches: (item: T) => boolean): T | undefined {
-  for (let i = items.length - 1; i >= 0; i--) if (matches(items[i]!)) return items[i];
 }
 
 /**
@@ -39,7 +36,6 @@ export function attachCommandRange(
   const surface = options.parent ?? xterm.element?.querySelector<HTMLElement>(".xterm-screen");
   /** The pointer's height on the page while it is over the Terminal. */
   let pointerY: number | undefined;
-  let frame: number | undefined;
   let shown: { range: Range; top: number; height: number; color: string } | undefined;
 
   const element = document.createElement("div");
@@ -67,7 +63,6 @@ export function attachCommandRange(
   };
 
   const render = () => {
-    frame = undefined;
     if (!surface) return;
     const rect = surface.getBoundingClientRect();
     const rowHeight = rect.height / xterm.rows;
@@ -89,21 +84,19 @@ export function attachCommandRange(
   };
 
   // Moving the pointer or a burst of output asks many times a frame; look once.
-  const schedule = () => {
-    if (frame === undefined) frame = requestAnimationFrame(render);
-  };
+  const frames = createFrameScheduler(render);
   /** Only a line that is (or could be) drawn needs another look. */
   const scheduleWhileHovered = () => {
-    if (pointerY !== undefined || shown) schedule();
+    if (pointerY !== undefined || shown) frames.schedule();
   };
 
   const onMove = (event: MouseEvent) => {
     pointerY = event.clientY;
-    schedule();
+    frames.schedule();
   };
   const onLeave = () => {
     pointerY = undefined;
-    schedule();
+    frames.schedule();
   };
   surface?.addEventListener("mousemove", onMove);
   surface?.addEventListener("mouseleave", onLeave);
@@ -123,9 +116,9 @@ export function attachCommandRange(
       scheduleWhileHovered();
     },
     dispose() {
-      if (frame !== undefined) cancelAnimationFrame(frame);
+      frames.cancel();
       unsubscribe();
-      subscriptions.forEach((subscription) => subscription.dispose());
+      disposeAll(subscriptions);
       surface?.removeEventListener("mousemove", onMove);
       surface?.removeEventListener("mouseleave", onLeave);
       element.remove();

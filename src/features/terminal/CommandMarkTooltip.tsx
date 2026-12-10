@@ -27,7 +27,7 @@ export function CommandMarkTooltip({ mark, left, top }: { mark: CommandMark; lef
   return (
     <div
       role="tooltip"
-      className="pointer-events-none absolute z-10 w-fit max-w-[min(32rem,calc(100%-2rem))] rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm"
+      className="pointer-events-none absolute z-10 w-fit max-w-[min(32rem,calc(100%-2rem))] rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-overlay"
       style={{ left, top }}
     >
       {mark.commandLine && <div dir="ltr" className="truncate font-mono">{privacy.text(mark.commandLine)}</div>}

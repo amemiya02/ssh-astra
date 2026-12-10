@@ -3,9 +3,10 @@
 
 mod activity;
 mod backups;
-mod sensitive;
-mod write_preview;
+pub(crate) mod sensitive;
+pub(crate) mod write_preview;
 
+use crate::util::MutexExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -298,7 +299,7 @@ impl FileWritePublication {
 
     /// Notes the backup made of the file this write replaces.
     pub fn backed_up(&self, backup: BackupId) {
-        *self.backup.lock().unwrap_or_else(|p| p.into_inner()) = Some(backup);
+        *self.backup.lock_or_recover() = Some(backup);
     }
 
     /// The backup, once the write may have replaced the file.
@@ -306,10 +307,7 @@ impl FileWritePublication {
         if !self.has_started() {
             return None;
         }
-        self.backup
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        self.backup.lock_or_recover().clone()
     }
 
     pub fn interrupted(&self, before_publication: ReviewOutcome) -> ReviewOutcome {

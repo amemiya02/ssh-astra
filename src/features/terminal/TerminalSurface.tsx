@@ -91,6 +91,7 @@ import { RECONNECT_RESET } from "./reconnect-reset";
 import { coalesceResizes } from "./terminal-resize";
 import { notifyCommandFinished, notifyNewOutput, notifyTrigger, watchTerminalBell, watchTerminalNotifications } from "./terminal-notifications";
 import { watchTerminalProgress } from "./terminal-progress";
+import { isBracketedPaste } from "./xterm-helpers";
 import { TerminalCompletionList } from "./TerminalCompletionList";
 import { cursorCell, trackTerminalCompletion, type CellRect, type CompletionView } from "./terminal-completion";
 import { terminalSetting } from "./terminal-prefs";
@@ -325,8 +326,7 @@ export function TerminalSurface({
       const source = { id, generation };
       const allowed = await triggerSendApprovals.ask(trigger, { key: `host:${hostRef.current.id}`, label: labelRef.current });
       if (!allowed || !canTriggerSend() || id !== source.id || generation !== source.generation) return;
-      const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
-      const data = triggerSendInput(action, { bracketed, atShellPrompt: shellIntegration.canPasteAtPrompt(paneId) });
+      const data = triggerSendInput(action, { bracketed: isBracketedPaste(xterm), atShellPrompt: shellIntegration.canPasteAtPrompt(paneId) });
       await sendInput(source.id!, data, source.generation).catch(() => undefined);
     };
     let exited = false;
@@ -439,8 +439,7 @@ export function TerminalSurface({
       atPrompt: () => shellIntegration.canPasteAtPrompt(paneId),
       insert: (suffix) => {
         if (id === undefined || historyHost() === undefined) return false;
-        const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
-        void sendInput(id, terminalPasteInput(suffix, bracketed, false), generation).catch(() => undefined);
+        void sendInput(id, terminalPasteInput(suffix, isBracketedPaste(xterm), false), generation).catch(() => undefined);
         return true;
       },
     });
@@ -610,8 +609,7 @@ export function TerminalSurface({
             refuseBrowseInput();
             return;
           }
-          const bracketed = xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode;
-          await sendInput(opened, terminalPasteInput(text, bracketed, false), sourceGeneration);
+          await sendInput(opened, terminalPasteInput(text, isBracketedPaste(xterm), false), sourceGeneration);
         };
       }
     };

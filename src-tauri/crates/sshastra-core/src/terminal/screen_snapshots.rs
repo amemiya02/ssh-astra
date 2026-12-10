@@ -8,6 +8,7 @@
 //! size; the least recently used go first. Saved screens are local to this
 //! computer and never part of a Backup or Sync.
 
+use crate::util::MutexExt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -101,6 +102,7 @@ impl ScreenSnapshots {
     /// `pane`'s saved screen, if there is one. A file that cannot be read
     /// as one is deleted.
     pub fn load(&self, pane: &str) -> Option<ScreenSnapshot> {
+        let _writes = self.lock();
         let path = self.path(pane);
         let bytes = fs::read(&path).ok()?;
         match serde_json::from_slice::<File>(&bytes) {
@@ -112,7 +114,6 @@ impl ScreenSnapshots {
                 Some(file.snapshot)
             }
             _ => {
-                let _writes = self.lock();
                 let _ = fs::remove_file(&path);
                 None
             }
@@ -145,7 +146,7 @@ impl ScreenSnapshots {
 
     fn path(&self, pane: &str) -> PathBuf {
         let hash = Sha256::digest(pane.as_bytes());
-        let name: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
+        let name = crate::util::hex_lower(&hash[..16]);
         self.directory.join(format!("{name}.json"))
     }
 
@@ -195,9 +196,7 @@ impl ScreenSnapshots {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.writes
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.writes.lock_or_recover()
     }
 }
 

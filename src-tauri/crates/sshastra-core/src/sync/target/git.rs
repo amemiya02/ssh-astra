@@ -11,6 +11,7 @@
 //! Unix it runs without a controlling terminal) and each run gives up after
 //! [`TIMEOUT`].
 
+use crate::util::MutexExt;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
@@ -197,10 +198,10 @@ impl GitTarget {
             None => None,
         };
         let (Some(commit), Some((blob, size))) = (commit.clone(), blob) else {
-            *self.absent_at.lock().unwrap_or_else(|p| p.into_inner()) = commit;
+            *self.absent_at.lock_or_recover() = commit;
             return Ok(None);
         };
-        *self.absent_at.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.absent_at.lock_or_recover() = None;
         if size > MAX_FILE_SIZE {
             return Err(SyncTargetError::Io(io::Error::other(
                 "the sync file is larger than 16 MiB",
@@ -244,11 +245,7 @@ impl GitTarget {
         self.ensure_mirror().await?;
         let parent = match expected {
             Some(revision) => Some(revision.0.clone()),
-            None => self
-                .absent_at
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .clone(),
+            None => self.absent_at.lock_or_recover().clone(),
         };
         let blob = self
             .git_ok(

@@ -1,10 +1,9 @@
-import { FileInput, Plus, Search, Server, SquareTerminal, X } from "lucide-react";
+import { FileInput, Plus, Search, Server, SquareTerminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { IconButton } from "@/components/IconButton";
+import { SearchField } from "@/components/SearchField";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ConnectionDot } from "@/features/connect/ConnectionDot";
 import type { HostConnection } from "@/features/connect/hostConnection";
 import { usePastedSsh } from "@/features/connect/pasted-ssh";
@@ -34,7 +33,7 @@ import { cn } from "@/lib/utils";
 import { firstHost, homeSections, recentHostsOf } from "./homeSections";
 
 const recentLimit = 4;
-const cardGrid = "grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(15rem,1fr))]";
+const cardGrid = "grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(15rem,1fr))]";
 
 type HomeLayout = "cards" | "list";
 const homeLayoutSetting = defineSection<HomeLayout>("homeLayout", "cards", (raw) => raw === "list" ? "list" : "cards");
@@ -115,47 +114,31 @@ export function HomeView({ active, controller, connections, onOpenLocalTerminal,
 
   return (
     <div className="bg-surface h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-6xl flex-col gap-5 px-6 py-5">
+      <div className="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-6">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-56 flex-1">
-            <Search aria-hidden className="text-muted-foreground pointer-events-none absolute top-2.5 left-3 size-4" />
-            <Input
-              ref={search}
-              type="search"
-              aria-label={t("home.search")}
-              placeholder={t("home.search")}
-              className="bg-background h-9 pr-9 pl-9 [&::-webkit-search-cancel-button]:hidden"
-              value={query}
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return;
-                if (event.key === "Escape" && query) {
-                  event.preventDefault();
-                  setQuery("");
-                } else if (event.key === "Enter" && searching) {
-                  const first = exact ?? firstHost(sections);
-                  if (quick) {
-                    event.preventDefault();
-                    runQuickConnect(quick);
-                  } else if (fromCommand) {
-                    event.preventDefault();
-                    newHostFrom(fromCommand);
-                  } else if (first) {
-                    event.preventDefault();
-                    actions.open(first);
-                  }
-                }
-              }}
-            />
-            {query && (
-              <IconButton label={t("hosts.clearSearch")} className="absolute top-1.5 right-1.5" onClick={() => setQuery("")}>
-                <X />
-              </IconButton>
-            )}
-          </div>
+          <SearchField
+            inputRef={search}
+            size="md"
+            className="min-w-56 flex-1"
+            value={query}
+            onChange={setQuery}
+            label={t("home.search")}
+            clearLabel={t("hosts.clearSearch")}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || !searching) return;
+              const first = exact ?? firstHost(sections);
+              if (quick) {
+                event.preventDefault();
+                runQuickConnect(quick);
+              } else if (fromCommand) {
+                event.preventDefault();
+                newHostFrom(fromCommand);
+              } else if (first) {
+                event.preventDefault();
+                actions.open(first);
+              }
+            }}
+          />
           {!empty && <HostSortMenu order={sort} onChange={setSort} />}
           {!empty && (
             <SegmentedControl
@@ -166,15 +149,15 @@ export function HomeView({ active, controller, connections, onOpenLocalTerminal,
             />
           )}
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={controller.newHost}>
+            <Button onClick={controller.newHost}>
               <Plus aria-hidden />
               {t("hosts.new")}
             </Button>
-            <Button variant="outline" size="sm" onClick={onOpenLocalTerminal}>
+            <Button variant="outline" onClick={onOpenLocalTerminal}>
               <SquareTerminal aria-hidden />
               {t("tabs.localTerminal")}
             </Button>
-            <Button variant="outline" size="sm" onClick={controller.openImport}>
+            <Button variant="outline" onClick={controller.openImport}>
               <FileInput aria-hidden />
               {t("hosts.import.action")}
             </Button>
@@ -209,22 +192,26 @@ export function HomeView({ active, controller, connections, onOpenLocalTerminal,
           </p>
         ) : empty && !filtering ? (
           status === "ready" && (
-            <div className="flex flex-col items-start gap-2 py-8">
-              <Server className="text-muted-foreground size-6" aria-hidden />
+            <div className="flex flex-col items-start gap-2.5 py-10">
+              <div className="bg-muted surface-specular flex size-10 items-center justify-center rounded-xl border border-[var(--border-subtle)]">
+                <Server className="text-muted-foreground size-5" aria-hidden />
+              </div>
               <h2 className="text-base font-semibold">{t("home.emptyTitle")}</h2>
               <p className="text-muted-foreground max-w-prose text-pretty">{t("home.emptyBody")}</p>
             </div>
           )
         ) : sections.length === 0 && !quick && !exact && pasted.kind === "none" ? (
-          <div className="flex flex-col items-start gap-2 py-8">
-            <Search className="text-muted-foreground size-5" aria-hidden />
+          <div className="flex flex-col items-start gap-2.5 py-10">
+            <div className="bg-muted surface-specular flex size-10 items-center justify-center rounded-xl border border-[var(--border-subtle)]">
+              <Search className="text-muted-foreground size-5" aria-hidden />
+            </div>
             <h2 className="font-semibold">{t("hosts.noResultsTitle")}</h2>
             <p className="text-muted-foreground text-pretty">{t("hosts.noResultsBody")}</p>
           </div>
         ) : (
           <>
             {!filtering && recents.length > 0 && (
-              <section aria-labelledby="home-recent" className="flex flex-col gap-2">
+              <section aria-labelledby="home-recent" className="flex flex-col gap-2.5">
                 <h2 id="home-recent" className="text-sm font-semibold">
                   {t("home.recent")}
                 </h2>
@@ -238,10 +225,12 @@ export function HomeView({ active, controller, connections, onOpenLocalTerminal,
               </section>
             )}
             {sections.map((section) => (
-              <section key={section.id} aria-labelledby={`home-group-${section.id}`} className="flex flex-col gap-2">
-                <h2 id={`home-group-${section.id}`} className="text-sm font-semibold">
-                  {section.title ?? t(tree.groups.length > 0 ? "home.ungrouped" : "home.hosts")}
-                  <span className="text-muted-foreground ml-1.5 text-xs font-normal tabular-nums">{section.hosts.length}</span>
+              <section key={section.id} aria-labelledby={`home-group-${section.id}`} className="flex flex-col gap-2.5">
+                <h2 id={`home-group-${section.id}`} className="flex items-center gap-2 text-sm font-semibold">
+                  <span>{section.title ?? t(tree.groups.length > 0 ? "home.ungrouped" : "home.hosts")}</span>
+                  <span className="bg-muted text-muted-foreground rounded-full border border-[var(--border-subtle)] px-1.5 py-0.5 text-[11px] leading-none font-medium tabular-nums">
+                    {section.hosts.length}
+                  </span>
                 </h2>
                 <ul className={hostLayout}>
                   {section.hosts.map(({ host, matches }) => (
@@ -286,18 +275,21 @@ function HomeHost({
         <button
           type="button"
           className={cn(
-            "bg-background hover:bg-accent active:bg-accent/70 focus-visible:ring-ring/50 relative flex w-full min-w-0 items-center gap-3 rounded-lg border px-3 pr-9 text-left transition-colors outline-none focus-visible:ring-[3px]",
+            "bg-background surface-specular hover:bg-accent hover:border-[var(--border-strong)] focus-visible:ring-ring/50 relative flex w-full min-w-0 items-center gap-3 rounded-lg border px-3 pr-9 text-left transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-[var(--ease-out)] active:scale-[0.985] outline-none focus-visible:ring-[3px]",
+            connection === "connected" && "border-success/35",
             listView ? "min-h-12 py-2" : "h-14",
           )}
           title={notes}
           onClick={() => actions.open(host)}
         >
-          {listView && (
-            <span
-              aria-hidden
-              className={cn("absolute inset-y-2 left-0 w-0.5 rounded-full", hueClasses[hostHue(host)].line)}
-            />
-          )}
+          <span
+            aria-hidden
+            className={cn(
+              "absolute inset-y-2 left-0 w-0.5 rounded-full transition-opacity duration-150",
+              hueClasses[hostHue(host)].line,
+              listView ? "opacity-80 group-hover/card:opacity-100" : "opacity-45 group-hover/card:opacity-100",
+            )}
+          />
           <HostMonogram host={host} size={listView ? "sm" : "md"}>
             {connection && !listView && <ConnectionDot state={connection} className="ring-background absolute -right-0.5 -bottom-0.5 size-2 ring-2" />}
           </HostMonogram>
@@ -338,7 +330,7 @@ function HomeHost({
           entries={entries}
           label={t("hosts.moreActions")}
           align="end"
-          className="absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+          className="absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 transition-opacity duration-120 group-hover/card:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
         />
       </div>
     </RowContextMenu>

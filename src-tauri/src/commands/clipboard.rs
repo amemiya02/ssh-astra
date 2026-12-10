@@ -1,5 +1,6 @@
 //! Explicit Terminal paste is the only entry point for clipboard image reads.
 
+use sshastra_core::util::MutexExt;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -28,11 +29,7 @@ pub struct ClipboardImages {
 
 impl ClipboardImages {
     pub fn close(&self) {
-        let directory = self
-            .directory
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take();
+        let directory = self.directory.lock_or_recover().take();
         drop(directory);
     }
 }

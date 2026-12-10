@@ -102,8 +102,7 @@ fn new_marker() -> String {
     // A predictable marker only lets a Host that already runs our sudo
     // mislead its own prompt; still, use the system's randomness.
     let _ = getrandom::fill(&mut bytes);
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!("SSHASTRA-SUDO-{hex}:")
+    format!("SSHASTRA-SUDO-{}:", crate::util::hex_lower(&bytes))
 }
 
 /// Where the next marker starts in `stderr` at or after `from`, and the

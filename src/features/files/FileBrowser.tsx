@@ -71,6 +71,7 @@ import { copyTextWithToast } from "@/features/toasts/copyFeedback";
 import { showToast } from "@/features/toasts/toastStore";
 import { privacyModeSetting } from "@/features/workspace/privacy-mode";
 import { useSetting } from "@/lib/storage";
+import { useVirtualRows } from "@/lib/use-virtual-rows";
 import { cn } from "@/lib/utils";
 import type { FileBrowserStore } from "./fileBrowsers";
 import { FilePreviewPane } from "./FilePreviewPane";
@@ -97,7 +98,6 @@ import {
   matchingEntries,
   nameProblem,
   shownEntries,
-  visibleRows,
   type SortKey,
 } from "./fileList";
 
@@ -407,8 +407,8 @@ function PathBar({ store, focusPanel, onOperation, searchOpen, onToggleSearch, b
           <ArrowUp />
         </IconButton>
       </div>
-      <div className={cn("bg-muted flex h-7 min-w-0 flex-1 items-center rounded-lg px-0.5",
-        editing && "focus-within:ring-ring/50 focus-within:ring-[3px]")}
+      <div className={cn("bg-muted/75 hover:border-border flex h-7 min-w-0 flex-1 items-center rounded-lg border border-[var(--border-subtle)] px-0.5 transition-[background-color,border-color,box-shadow] duration-150",
+        editing && "border-ring bg-background focus-within:ring-ring/50 focus-within:ring-[3px]")}
         onBlur={(event) => {
           if (editing && !event.currentTarget.contains(event.relatedTarget)) setDraft(null);
         }}
@@ -588,19 +588,13 @@ function FileTable({
   );
 
   const grid = useRef<HTMLDivElement>(null);
-  const scroller = useRef<HTMLDivElement>(null);
   const header = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewport, setViewport] = useState(0);
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    const measure = () => setViewport(Math.max(0, element.clientHeight - (header.current?.offsetHeight ?? 0)));
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    measure();
-    return () => observer.disconnect();
-  }, []);
+  const { scroller, start, end, viewport, onScroll, resetScroll, scrollToRow } = useVirtualRows({
+    count: rows.length,
+    rowHeight,
+    overscan,
+    headerRef: header,
+  });
   const [focused, setFocused] = useState<string | null>(null);
   const [rename, setRename] = useState<{
     name: string;
@@ -608,24 +602,24 @@ function FileTable({
     busy: boolean;
     failure: CommandError | null;
   } | null>(null);
+  const orderIndex = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < order.length; i++) map.set(order[i]!, i);
+    return map;
+  }, [order]);
   const focusName = focused ?? revealed;
-  const focusIndex = focusName === null ? -1 : order.indexOf(focusName);
-  const revealedIndex = revealed === null ? -1 : order.indexOf(revealed);
+  const focusIndex = focusName === null ? -1 : (orderIndex.get(focusName) ?? -1);
+  const revealedIndex = revealed === null ? -1 : (orderIndex.get(revealed) ?? -1);
   useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element || revealedIndex < 0) return;
-    const top = revealedIndex * rowHeight;
-    const height = element.clientHeight - (header.current?.offsetHeight ?? 0);
-    if (top < element.scrollTop || top + rowHeight > element.scrollTop + height) {
-      element.scrollTop = top;
-    }
+    if (revealedIndex < 0) return;
+    scrollToRow(revealedIndex, "top");
     grid.current?.focus({ preventScroll: true });
-  }, [revealedIndex, revealed]);
-  const { start, end } = visibleRows({ scrollTop, viewport, rowHeight, count: rows.length, overscan });
+  }, [revealedIndex, revealed, scrollToRow]);
   const baseId = useId();
   const rowId = (index: number) => `${baseId}-row-${index}`;
   const renameErrorId = `${baseId}-rename-error`;
-  const renameProblem = rename && nameProblem(rename.value, entries.map((entry) => entry.name), rename.name);
+  const entryNames = useMemo(() => entries.map((entry) => entry.name), [entries]);
+  const renameProblem = rename && nameProblem(rename.value, entryNames, rename.name);
   const renameError = rename?.failure
     ? operationErrorText(t, rename.failure)
     : rename && renameProblem && renameProblem !== "empty"
@@ -633,7 +627,7 @@ function FileTable({
       : null;
 
   // Keep the focused input mounted when scrolling moves its row outside the virtual window.
-  const renameIndex = rename ? order.indexOf(rename.name) : -1;
+  const renameIndex = rename ? (orderIndex.get(rename.name) ?? -1) : -1;
   const visibleIndexes = Array.from({ length: end - start }, (_, offset) => start + offset);
   if (renameIndex >= 0 && renameIndex < start) visibleIndexes.unshift(renameIndex);
   if (renameIndex >= end) visibleIndexes.push(renameIndex);
@@ -642,14 +636,7 @@ function FileTable({
     setFocused(name);
     store.getState().select(name, mode, order);
   };
-  const reveal = (index: number) => {
-    const element = scroller.current;
-    if (!element) return;
-    const top = index * rowHeight;
-    if (top < element.scrollTop) element.scrollTop = top;
-    else if (top + rowHeight > element.scrollTop + viewport)
-      element.scrollTop = top + rowHeight - viewport;
-  };
+  const reveal = (index: number) => scrollToRow(index, "nearest");
   const beginRename = (name: string, index: number) => {
     if (rename?.busy || !capabilities.rename) return;
     setFocused(name);
@@ -695,7 +682,22 @@ function FileTable({
    */
   const selected = useMemo(() => shown.filter(({ name }) => selection.has(name)).map(({ name }) => name), [shown, selection]);
   const hiddenSelected = selection.size - selected.length;
-  const filteredSelected = selected.filter((name) => !order.includes(name)).length;
+  const filteredSelected = useMemo(() => {
+    let count = 0;
+    for (let i = 0; i < selected.length; i++) {
+      if (!orderIndex.has(selected[i]!)) count++;
+    }
+    return count;
+  }, [selected, orderIndex]);
+  const selectedCopyPaths = useMemo(
+    () => (exchange?.copy ? selected.map((name) => childPath(path, name)) : undefined),
+    [exchange?.copy, selected, path],
+  );
+  const shownByName = useMemo(() => {
+    const map = new Map<string, FileEntry>();
+    for (let i = 0; i < shown.length; i++) map.set(shown[i]!.name, shown[i]!);
+    return map;
+  }, [shown]);
   const cutNames = useMemo(() => new Set(cut?.directory === path ? cut.names : []), [cut, path]);
   /** The selection's paths, typed into the Terminal: the selection, not what the filter shows. */
   const insertPaths = terminal && ((names: string[]) => {
@@ -716,7 +718,7 @@ function FileTable({
       };
     };
     if (names.length === 2) {
-      const pair = names.map((name) => shown.find((candidate) => candidate.name === name));
+      const pair = names.map((name) => shownByName.get(name));
       if (!pair.every((file) => file && isFileLike(file))) return undefined;
       return { pair: () => fileCompare.getState().compare(compareFile(pair[0]!), compareFile(pair[1]!)) };
     }
@@ -746,8 +748,7 @@ function FileTable({
 
   const changeFilter = (next: string) => {
     store.getState().setFilter(next);
-    setScrollTop(0);
-    if (scroller.current) scroller.current.scrollTop = 0;
+    resetScroll();
   };
   /** Printable text with no command modifier (AltGr characters count as text). */
   const typedText = (event: KeyboardEvent) =>
@@ -876,11 +877,11 @@ function FileTable({
             <div
               ref={scroller}
               className="min-h-0 flex-1 overflow-auto"
-              onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+              onScroll={onScroll}
             >
               <div style={{ minWidth: `${minWidth}rem`, "--file-columns": gridTemplate } as CSSProperties}>
                 <div ref={header} role="row" aria-rowindex={1}
-                  className={cn(columnGrid, "bg-surface sticky top-0 z-10 h-6 items-center px-3 pb-1")}
+                  className={cn(columnGrid, "bg-surface sticky top-0 z-10 h-6.5 items-center border-b border-[var(--border-subtle)] px-3 pb-1")}
                 >
                   {columns.map((key) => (
                     <HeaderCell key={key} label={t(`files.columns.${key}`)} sortKey={key}
@@ -894,8 +895,9 @@ function FileTable({
                     <div role="rowgroup" className="relative" style={{ height: rows.length * rowHeight }}>
                       {visibleIndexes.map((index) => {
                         const entry = rows[index]!;
-                        const names = selection.has(entry.name) ? selected : [entry.name];
-                        const paths = exchange?.copy ? names.map((name) => childPath(path, name)) : undefined;
+                        const isSelected = selection.has(entry.name);
+                        const names = isSelected ? selected : [entry.name];
+                        const paths = exchange?.copy ? (isSelected ? selectedCopyPaths : [childPath(path, entry.name)]) : undefined;
                         return (
                           <FileRow
                             key={entry.name}

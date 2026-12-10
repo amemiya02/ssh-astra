@@ -25,12 +25,10 @@ import {
   type TriggerScopeType,
 } from "@/features/terminal/triggers";
 import { getSetting, setSetting, useSetting } from "@/lib/storage";
-import { ansiHues } from "@/theme/monogram-ink";
-import { SettingRow } from "./SettingRow";
+import { AnsiHueSelect, PatternKindSelect, SettingRow } from "./SettingRow";
 import { settingRows } from "./setting-rows";
-import { useSettingRowVisible } from "./settings-view";
+import { settingsSelectClass, useSettingRowVisible } from "./settings-view";
 
-const selectClass = "h-8 min-w-0 rounded-md border border-input bg-surface px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const scopeTypes = ["all", "tags", "hosts"] as const satisfies readonly TriggerScopeType[];
 
 function saveRules(change: (rules: Trigger[]) => Trigger[]) {
@@ -113,11 +111,7 @@ function TriggerEditor({ trigger, isNew, onSave, onCancel }: {
               aria-describedby={draft.pattern !== "" && problem ? ids.problem : undefined}
               onChange={(event) => update({ pattern: event.target.value })}
               className="h-8 min-w-40 flex-1 font-mono" spellCheck={false} autoComplete="off" />
-            <select aria-label={t("settings.triggers.kind")} className={selectClass} value={draft.kind}
-              onChange={(event) => update({ kind: event.target.value === "regex" ? "regex" : "text" })}>
-              <option value="text">{t("settings.terminal.highlighting.text")}</option>
-              <option value="regex">{t("settings.terminal.highlighting.regex")}</option>
-            </select>
+            <PatternKindSelect label={t("settings.triggers.kind")} value={draft.kind} onChange={(kind) => update({ kind })} />
           </div>
           {draft.pattern !== "" && problem && (
             <p id={ids.problem} role="status" className="text-destructive text-xs">
@@ -128,7 +122,7 @@ function TriggerEditor({ trigger, isNew, onSave, onCancel }: {
         <div className="grid gap-1.5">
           <span className="font-medium">{t("settings.triggers.action")}</span>
           <div className="flex flex-wrap gap-2">
-            <select aria-label={t("settings.triggers.action")} className={selectClass} value={action.type} onChange={(event) => {
+            <select aria-label={t("settings.triggers.action")} className={settingsSelectClass} value={action.type} onChange={(event) => {
               const type = triggerActionTypes.find((value) => value === event.target.value);
               if (type === "highlight") update({ action: { type, hue: "yellow" } });
               else if (type === "hint") update({ action: { type, text: "" } });
@@ -138,15 +132,7 @@ function TriggerEditor({ trigger, isNew, onSave, onCancel }: {
               {triggerActionTypes.map((type) => <option key={type} value={type}>{t(`settings.triggers.actions.${type}`)}</option>)}
             </select>
             {action.type === "highlight" && (
-              <div className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full" style={{ backgroundColor: `var(--ansi-${action.hue})` }} />
-                <select aria-label={t("settings.terminal.highlighting.color")} className={selectClass} value={action.hue} onChange={(event) => {
-                  const hue = ansiHues.find((value) => value === event.target.value);
-                  if (hue) update({ action: { type: "highlight", hue } });
-                }}>
-                  {ansiHues.map((hue) => <option key={hue} value={hue}>{t(`settings.terminal.highlighting.colors.${hue}`)}</option>)}
-                </select>
-              </div>
+              <AnsiHueSelect value={action.hue} onChange={(hue) => update({ action: { type: "highlight", hue } })} />
             )}
           </div>
           {action.type === "hint" && (
@@ -169,7 +155,7 @@ function TriggerEditor({ trigger, isNew, onSave, onCancel }: {
         </div>
         <div className="grid gap-1.5">
           <span className="font-medium">{t("settings.triggers.scope")}</span>
-          <select aria-label={t("settings.triggers.scope")} className={`${selectClass} justify-self-start`} value={scope.type} onChange={(event) => {
+          <select aria-label={t("settings.triggers.scope")} className={`${settingsSelectClass} justify-self-start`} value={scope.type} onChange={(event) => {
             const type = scopeTypes.find((value) => value === event.target.value);
             if (type === "tags") update({ scope: { type, tags: [] } });
             else if (type === "hosts") update({ scope: { type, hostIds: [] } });

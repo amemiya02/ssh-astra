@@ -2,9 +2,9 @@ import { ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
+import { StatusNotice } from "@/components/DialogParts";
 import { IconButton } from "@/components/IconButton";
 import { SafeMarkdown } from "@/components/SafeMarkdown";
-import { cn } from "@/lib/utils";
 import type { FileBrowserStore } from "./fileBrowsers";
 import { errorText } from "./fileErrors";
 import { formatSize } from "./fileList";
@@ -63,12 +63,7 @@ function Loading() {
 }
 
 function Notice({ children, alert = false }: { children: ReactNode; alert?: boolean }) {
-  return (
-    <p role={alert ? "alert" : undefined}
-      className={cn(alert ? "text-destructive" : "text-muted-foreground", "flex items-center justify-center gap-2 p-3 text-center text-xs")}>
-      {children}
-    </p>
-  );
+  return <StatusNotice alert={alert} compact>{children}</StatusNotice>;
 }
 
 /** Draws image bytes through an object URL, released when the image changes or the pane goes. */
@@ -151,7 +146,7 @@ function PdfPreview({ bytes }: { bytes: Uint8Array }) {
         </IconButton>
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
-        <canvas ref={canvas} aria-label={label} className="h-auto w-full shadow-sm" />
+        <canvas ref={canvas} aria-label={label} className="shadow-panel h-auto w-full" />
       </div>
     </div>
   );

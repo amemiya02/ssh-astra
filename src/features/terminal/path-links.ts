@@ -15,15 +15,16 @@ export const maxPathLinksPerLine = 10;
 // A run of path characters, optionally after a Windows drive.
 const candidates = /(?:[A-Za-z]:[\\/])?[^\s"'`()<>[\]{}|;,:=*?]+/gu;
 
-/** Line and column written after a path. `underline` says whether they are part of the link. */
-const positions: { pattern: RegExp; underline: boolean }[] = [
-  { pattern: /^:(\d+)(?::(\d+))?/, underline: true }, // gcc, rustc, go, grep -n, rg --vimgrep, Node, Ruby
-  { pattern: /^\((\d+)(?:,\s*(\d+))?\)/, underline: true }, // tsc, MSBuild
-  { pattern: /^", line (\d+)/, underline: false }, // Python traceback
-  { pattern: /^ line (\d+)/, underline: false }, // Perl
+/** Line and column written after a path (sticky `/y` avoids O(N²) `text.slice(end)`). `underline` says whether they are part of the link. */
+const positions: readonly { pattern: RegExp; firstChar: number; underline: boolean }[] = [
+  { pattern: /:(\d+)(?::(\d+))?/y, firstChar: 58, underline: true }, // gcc, rustc, go, grep -n, rg --vimgrep, Node, Ruby
+  { pattern: /\((\d+)(?:,\s*(\d+))?\)/y, firstChar: 40, underline: true }, // tsc, MSBuild
+  { pattern: /", line (\d+)/y, firstChar: 34, underline: false }, // Python traceback
+  { pattern: / line (\d+)/y, firstChar: 32, underline: false }, // Perl
 ];
 
-const diffHeader = /^(?:--- |\+\+\+ |diff --git )/;
+const hasLetter = /\p{L}/u;
+const hasPathContent = /[^/\\.~]/;
 
 /**
  * Every file path in one logical line of output, in order, at most
@@ -34,22 +35,42 @@ const diffHeader = /^(?:--- |\+\+\+ |diff --git )/;
  */
 export function findPathLinks(text: string): PathLink[] {
   const links: PathLink[] = [];
-  const diff = diffHeader.test(text);
-  for (const match of text.matchAll(candidates)) {
+  const diff = text.startsWith("--- ") || text.startsWith("+++ ") || text.startsWith("diff --git ");
+  candidates.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = candidates.exec(text)) !== null) {
     if (links.length >= maxPathLinksPerLine) break;
+    const raw = match[0];
+    const hasDirectory = raw.includes("/") || raw.includes("\\");
+    if (!hasDirectory && !raw.includes(".")) continue;
+
     const start = match.index;
-    let written = match[0].replace(/\.+$/, "");
-    let end = start + written.length;
+    let end = start + raw.length;
+    while (end > start && text.charCodeAt(end - 1) === 46) end--;
+    let written = end === start + raw.length ? raw : text.slice(start, end);
     // A URL's `//host/…` or a `host:/path` remote spec.
-    if (written.startsWith("//") || text[start - 1] === ":") continue;
-    const after = text.slice(end);
-    const position = written.length === match[0].length ? positions.find(({ pattern }) => pattern.test(after)) : undefined;
-    const numbers = position && after.match(position.pattern);
-    if (diff && /^[ab]\//.test(written)) written = written.slice(2);
-    const hasDirectory = /[/\\]/.test(written);
-    if (!/\p{L}/u.test(written) || !/[^/\\.~]/.test(written)) continue;
+    if (written.startsWith("//") || (start > 0 && text.charCodeAt(start - 1) === 58)) continue;
+
+    let numbers: RegExpExecArray | null = null;
+    let underline = false;
+    if (written.length === raw.length && end < text.length) {
+      const nextChar = text.charCodeAt(end);
+      for (let i = 0; i < positions.length; i++) {
+        const spec = positions[i]!;
+        if (spec.firstChar !== nextChar) continue;
+        spec.pattern.lastIndex = end;
+        const hit = spec.pattern.exec(text);
+        if (hit) {
+          numbers = hit;
+          underline = spec.underline;
+          break;
+        }
+      }
+    }
+    if (diff && (written.startsWith("a/") || written.startsWith("b/"))) written = written.slice(2);
     if (!hasDirectory && !(numbers && written.includes("."))) continue;
-    if (numbers && position.underline) end += numbers[0].length;
+    if (!hasLetter.test(written) || !hasPathContent.test(written)) continue;
+    if (numbers && underline) end += numbers[0].length;
     links.push({
       start,
       end,

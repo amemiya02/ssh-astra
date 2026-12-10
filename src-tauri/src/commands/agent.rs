@@ -3,6 +3,7 @@
 
 pub(crate) mod review;
 
+use sshastra_core::util::MutexExt;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -498,7 +499,7 @@ impl PendingScreens {
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<u64, PendingScreen>> {
-        self.requests.lock().unwrap_or_else(|p| p.into_inner())
+        self.requests.lock_or_recover()
     }
 
     fn answer(&self, webview: &str, id: u64, snapshot: TerminalScreen) {
