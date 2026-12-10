@@ -11,7 +11,6 @@ use crate::agent::write_preview::{sha256_hex, PreviewBody, WritePreview};
 use crate::files::{
     copy_entry, DiskFs, ExcludeRules, FsCapabilities, FsError, LiveHostFs, LocalFs, RemoteFs,
 };
-use crate::run_folder::RunFolder;
 use crate::ssh::durable::{self, DurableId, DurableUnavailable};
 use crate::ssh::remote_listen::owner as route_owner;
 use crate::sync::target::{FolderTarget, Revision, SyncTarget, SyncTargetError};
@@ -332,6 +331,7 @@ fn prop_71cbfde2_agent_write_review_hashes_exact_bytes() {
 #[cfg(unix)]
 #[test]
 fn prop_5808a5f7_run_folder_is_private_and_refuses_symlinks() {
+    use crate::run_folder::RunFolder;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     let mut rng = Rng::new(0x5808_a5f7);
