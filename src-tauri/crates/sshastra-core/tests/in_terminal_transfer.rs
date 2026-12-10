@@ -421,7 +421,7 @@ async fn ctrl_c_stops_a_download_and_the_terminal_goes_on() {
         .wait_for(|text| text.contains("big.bin") && text.contains('%'))
         .await;
     shell.press(b"\x03");
-    shell.wait_for(|text| text.contains("Stopped")).await;
+    shell.wait_for(|text| prompt_after(text, "Stopped")).await;
     shell.type_line("echo after-$((40+2))");
     shell.wait_for(|text| text.contains("after-42")).await;
 
@@ -449,7 +449,7 @@ async fn declining_the_folder_cancels_without_writing() {
     let mut shell = Shell::open(&sshd, end.clone()).await;
 
     shell.type_line(&format!("tsz {dir}/numbers.txt"));
-    shell.wait_for(|text| text.contains("Cancelled")).await;
+    shell.wait_for(|text| prompt_after(text, "Cancelled")).await;
     shell.type_line("echo after-$((40+2))");
     shell.wait_for(|text| text.contains("after-42")).await;
 
@@ -477,7 +477,7 @@ async fn a_download_not_accepted_writes_nothing_and_asks_for_no_folder() {
     ));
 
     shell.type_line(&format!("tsz {dir}/numbers.txt"));
-    shell.wait_for(|text| text.contains("Cancelled")).await;
+    shell.wait_for(|text| prompt_after(text, "Cancelled")).await;
     assert_no_protocol("the screen", &shell.text());
     // Nothing reads the answer to a shown file's trigger: the shell takes
     // it as a comment line.
@@ -511,7 +511,7 @@ async fn a_host_whose_downloads_are_declined_says_so() {
 
     shell.type_line(&format!("tsz {dir}/numbers.txt"));
     shell
-        .wait_for(|text| text.contains("Not saved: downloads from this Host are declined"))
+        .wait_for(|text| prompt_after(text, "Not saved: downloads from this Host are declined"))
         .await;
     shell.type_line("echo after-$((40+2))");
     shell.wait_for(|text| text.contains("after-42")).await;
@@ -726,7 +726,7 @@ async fn no_transfer_starts_while_broadcast_types_into_the_terminal() {
 
     shell.registry.set_broadcasting(shell.id, true).unwrap();
     shell.type_line(&format!("tsz {dir}/numbers.txt"));
-    shell.wait_for(|text| text.contains("Broadcast")).await;
+    shell.wait_for(|text| prompt_after(text, "Broadcast")).await;
     shell.type_line("echo after-$((40+2))");
     shell.wait_for(|text| text.contains("after-42")).await;
     assert_eq!(end.asked.load(Ordering::SeqCst), 0);
@@ -769,7 +769,7 @@ async fn ctrl_c_stops_an_upload_and_the_terminal_goes_on() {
         .wait_for(|text| text.contains("big.bin") && text.contains('%'))
         .await;
     shell.press(b"\x03");
-    shell.wait_for(|text| text.contains("Stopped")).await;
+    shell.wait_for(|text| prompt_after(text, "Stopped")).await;
     shell.type_line("echo after-$((40+2))");
     shell.wait_for(|text| text.contains("after-42")).await;
     assert_no_protocol("the screen", &shell.text());
