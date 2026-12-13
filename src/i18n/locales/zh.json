@@ -3191,7 +3191,7 @@
       },
       "checkOnStartup": {
         "label": "启动时检查更新",
-        "description": "有新版本时，状态栏会提示安装。在你选择更新之前不会下载任何内容。"
+        "description": "有新版本时会提示安装。在你选择更新之前不会下载任何内容。"
       }
     },
     "triggers": {
@@ -3340,11 +3340,23 @@
     "upToDate": "SSH Astra 已是最新版本",
     "checkFailed": "无法检查更新：{{reason}}",
     "available": "SSH Astra {{version}} 已发布",
+    "availableHint": "SSH Astra {{version}} 已发布 — 点击查看并更新",
+    "statusAction": "更新至 {{version}}",
+    "statusRetry": "更新失败 · 重试",
+    "bannerDescription": "查看发布说明，随时更新到新版本。",
+    "reviewAction": "查看并更新",
+    "dismissBanner": "收起更新提示",
+    "installAction": "立即更新",
+    "versionChange": "当前版本 {{current}} → {{next}}",
     "install": "更新并重启",
     "downloading": "正在下载更新…",
+    "downloadingVersion": "正在下载 SSH Astra {{version}}…",
     "downloadingPercent": "正在下载更新… {{percent}}%",
     "restarting": "正在重启到新版本…",
     "installFailed": "更新失败：{{reason}}",
+    "retry": "重试更新",
+    "retryCheck": "重试",
+    "paletteAction": "更新到 SSH Astra {{version}}…",
     "releaseNotes": "发布说明",
     "noReleaseNotes": "此版本暂无发布说明。",
     "interruptions": "重启将中断以下活动。",

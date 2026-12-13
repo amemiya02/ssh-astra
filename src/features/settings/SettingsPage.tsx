@@ -21,6 +21,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { hasActionableUpdate, useUpdates } from "@/features/updates/updatesStore";
 import { currentPlatform } from "@/features/workspace/shortcuts";
 import { cn } from "@/lib/utils";
 import { settingsPageSections } from "./sections";
@@ -61,6 +62,7 @@ export function SettingsPage() {
   const contentRef = useRef<HTMLDivElement>(null);
   const [category, setCategory] = useState<SettingsCategory>("appearance");
   const [query, setQuery] = useState("");
+  const hasUpdate = useUpdates((s) => hasActionableUpdate(s.status));
   const searching = query.trim().length > 0;
   const rows = useMemo(() => availableRows(), []);
   const visibleRows = useMemo(() => new Set(
@@ -136,6 +138,9 @@ export function SettingsPage() {
               >
                 <Icon aria-hidden className={cn("size-3.5 shrink-0", current ? "text-primary" : "opacity-75")} />
                 {t(`settings.sections.${id}`)}
+                {id === "updates" && hasUpdate && (
+                  <span aria-hidden data-update-dot className="bg-primary ml-auto size-2 shrink-0 rounded-full" />
+                )}
               </Button>
             );
           })}

@@ -376,7 +376,8 @@ afterEach(async () => {
   vi.mocked(check).mockReset();
   vi.mocked(openUrl).mockClear();
   vi.mocked(relaunch).mockReset();
-  updatesStore.setState({ status: { type: "idle" } });
+  updatesStore.setState({ status: { type: "idle" }, reviewOpen: false, bannerOpen: false });
+  for (let toast; (toast = toastStore.getState().visible[0]);) toastStore.getState().dismiss(toast.id);
   panelListings.clear();
   remoteOpenFixtures.clear();
   localShellPrograms.clear();
@@ -850,17 +851,26 @@ function offerUpdate(body?: string) {
 
 async function showUpdateNotice(...actions: TabsAction[]) {
   await render(workspace(...actions));
-  await act(async () => updatesStore.getState().check("manual"));
+  await act(async () => updatesStore.getState().check("automatic"));
 }
 
 it("opens the update dialog from the status bar and keeps the offer after Later", async () => {
   const downloadAndInstall = offerUpdate();
   await showUpdateNotice();
-  const notice = "SSH Astra 1.2.3 is available";
+  const statusButton = "Update to 1.2.3";
+  const dialogTitle = "SSH Astra 1.2.3 is available";
 
   expect(dialog()).toBeNull();
-  await clickButton(notice);
-  expect(dialog()?.querySelector("h2")?.textContent).toBe(notice);
+  const banner = document.querySelector("[data-update-banner]")!;
+  expect(banner).not.toBeNull();
+  expect(banner.textContent).toContain(dialogTitle);
+  expect(document.querySelector("nav [data-update-dot]")).not.toBeNull();
+
+  await clickButton("Later", banner);
+  expect(document.querySelector("[data-update-banner]")).toBeNull();
+
+  await clickButton(statusButton);
+  expect(dialog()?.querySelector("h2")?.textContent).toBe(dialogTitle);
   expect(dialog()?.textContent).toContain("No release notes are available for this version.");
   expect(document.activeElement?.textContent).toBe("Later");
   expect(downloadAndInstall).not.toHaveBeenCalled();
@@ -869,7 +879,7 @@ it("opens the update dialog from the status bar and keeps the offer after Later"
   expect(dialog()).toBeNull();
   expect(downloadAndInstall).not.toHaveBeenCalled();
 
-  await clickButton(notice);
+  await clickButton(statusButton);
   await act(async () => i18n.changeLanguage("zh"));
   expect(dialog()?.querySelector("h2")?.textContent).toBe("SSH Astra 1.2.3 已发布");
   expect(dialog()?.textContent).toContain("0 个连接");
@@ -879,12 +889,58 @@ it("opens the update dialog from the status bar and keeps the offer after Later"
   expect(relaunch).toHaveBeenCalledTimes(1);
 });
 
+it("opens the update dialog immediately on a manual check, and opens from the floating banner too", async () => {
+  offerUpdate("## New\n\n- Clear update prompt");
+  await render(workspace());
+
+  await act(async () => updatesStore.getState().check("manual"));
+  expect(dialog()?.querySelector("h2")?.textContent).toBe("SSH Astra 1.2.3 is available");
+  expect(document.querySelector("[data-update-banner]")).toBeNull();
+  expect(document.activeElement?.textContent).toBe("Later");
+
+  await clickButton("Later", dialog()!);
+  expect(dialog()).toBeNull();
+  expect(document.querySelector('[data-update-notice="available"]')?.textContent).toContain("Update to 1.2.3");
+
+  // Re-running an automatic offer shows the floating banner whose View update button opens the dialog.
+  await act(async () => updatesStore.getState().check("automatic"));
+  const banner = document.querySelector("[data-update-banner]")!;
+  expect(banner).not.toBeNull();
+  await clickButton("View update", banner);
+  expect(document.querySelector("[data-update-banner]")).toBeNull();
+  expect(dialog()?.querySelector("h2")?.textContent).toBe("SSH Astra 1.2.3 is available");
+});
+
+it("shows toasts for manual up-to-date, failed checks, and failed installs with a retry button in the status bar", async () => {
+  await render(workspace());
+
+  vi.mocked(check).mockResolvedValueOnce(null);
+  await act(async () => updatesStore.getState().check("manual"));
+  expect(document.body.textContent).toContain("SSH Astra is up to date");
+  expect(document.querySelector("[data-update-notice]")).toBeNull();
+
+  vi.mocked(check).mockRejectedValueOnce(new Error("network unreachable"));
+  await act(async () => updatesStore.getState().check("manual"));
+  expect(document.body.textContent).toContain("Could not check for updates: network unreachable");
+
+  const update = new Update({ rid: 2, currentVersion: "1.2.2", version: "1.2.3", body: "", rawJson: {} });
+  vi.spyOn(update, "downloadAndInstall").mockRejectedValueOnce("signature mismatch");
+  vi.mocked(check).mockResolvedValueOnce(update);
+  await act(async () => updatesStore.getState().check("manual"));
+  await clickButton("Update and restart", dialog()!);
+  expect(dialog()).toBeNull();
+  expect(document.body.textContent).toContain("The update failed: signature mismatch");
+
+  await clickButton("Update failed · Retry");
+  expect(dialog()?.textContent).toContain("The update failed: signature mismatch");
+});
+
 it("counts Connections in other Windows before restarting", async () => {
   enableDesktopWindow();
   liveConnectionCount = 2;
   offerUpdate();
   await showUpdateNotice();
-  await clickButton("SSH Astra 1.2.3 is available");
+  await clickButton("Update to 1.2.3");
   expect(dialog()?.textContent).toContain("2 Connections");
 });
 
@@ -922,7 +978,7 @@ it("counts live Connections, unfinished transfers, and running Port forwards bef
   );
   await sendTerminalMessage({ connection: { state: "connected" } });
   await sendTerminalMessage({ connection: { state: "connected" } }, "remote_terminal_open", 1);
-  await clickButton("SSH Astra 1.2.3 is available");
+  await clickButton("Update to 1.2.3");
   const activity = () => [...dialog()!.querySelectorAll("li")].map((item) => item.textContent);
   expect(activity()).toEqual(["3 Connections", "3 transfers", "2 Port forwards"]);
 
@@ -963,7 +1019,7 @@ it("renders release notes as Markdown with HTML, scripts, images, and unsafe lin
     "[Relative](./readme) [No scheme](//example.invalid/path)",
   ].join("\n"));
   await showUpdateNotice();
-  await clickButton("SSH Astra 1.2.3 is available");
+  await clickButton("Update to 1.2.3");
 
   const update = dialog()!;
   expect([...update.querySelectorAll("h2")].map((heading) => heading.textContent)).toContain("Improvements");

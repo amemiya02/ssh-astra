@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AvailableUpdate, DownloadProgress } from "@/lib/ipc/updates";
-import { checkOnStartup, createUpdatesStore, type UpdatesApi } from "./updatesStore";
+import { checkOnStartup, createUpdatesStore, downloadPercent, hasActionableUpdate, type UpdatesApi } from "./updatesStore";
 
 function update(version = "0.2.0", install: AvailableUpdate["install"] = vi.fn(() => Promise.resolve())) {
   return { version, install } satisfies AvailableUpdate;
@@ -132,6 +132,54 @@ describe("updates store", () => {
     await store.getState().check("automatic");
     store.getState().dismiss();
     expect(store.getState().status).toEqual({ type: "idle" });
+    expect(store.getState().reviewOpen).toBe(false);
+    expect(store.getState().bannerOpen).toBe(false);
+  });
+
+  it("shows the non-blocking banner on automatic check and opens the dialog on manual check", async () => {
+    const { store } = setup(() => Promise.resolve(update("0.4.0")));
+    await store.getState().check("automatic");
+    expect(store.getState().bannerOpen).toBe(true);
+    expect(store.getState().reviewOpen).toBe(false);
+
+    store.getState().dismissBanner();
+    expect(store.getState().bannerOpen).toBe(false);
+    expect(store.getState().status).toEqual({ type: "available", version: "0.4.0" });
+
+    store.getState().openReview();
+    expect(store.getState().reviewOpen).toBe(true);
+    store.getState().closeReview();
+    expect(store.getState().reviewOpen).toBe(false);
+    expect(store.getState().status).toEqual({ type: "available", version: "0.4.0" });
+
+    await store.getState().check("manual");
+    expect(store.getState().reviewOpen).toBe(true);
+    expect(store.getState().bannerOpen).toBe(false);
+  });
+
+  it("opens the dialog when a manual check joins an in-flight automatic check", async () => {
+    let resolve: (value: AvailableUpdate | null) => void = () => {};
+    const { store } = setup(() => new Promise((r) => (resolve = r)));
+    const first = store.getState().check("automatic");
+    const second = store.getState().check("manual");
+    resolve(update("0.5.0"));
+    await Promise.all([first, second]);
+    expect(store.getState().reviewOpen).toBe(true);
+    expect(store.getState().bannerOpen).toBe(false);
+  });
+
+  it("ignores openReview when no update is actionable and computes download progress safely", async () => {
+    const { store } = setup(() => Promise.resolve(null));
+    store.getState().openReview();
+    expect(store.getState().reviewOpen).toBe(false);
+    expect(hasActionableUpdate({ type: "idle" })).toBe(false);
+    expect(hasActionableUpdate({ type: "upToDate" })).toBe(false);
+    expect(hasActionableUpdate({ type: "available", version: "1.0.0" })).toBe(true);
+    expect(hasActionableUpdate({ type: "installFailed", version: "1.0.0", reason: "err" })).toBe(true);
+    expect(downloadPercent(50, undefined)).toBeNull();
+    expect(downloadPercent(50, 0)).toBeNull();
+    expect(downloadPercent(25, 100)).toBe(25);
+    expect(downloadPercent(150, 100)).toBe(100);
   });
 });
 

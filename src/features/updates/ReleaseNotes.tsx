@@ -1,8 +1,12 @@
 import { memo, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { SafeMarkdown } from "@/components/SafeMarkdown";
+import { cn } from "@/lib/utils";
 
-export const ReleaseNotes = memo(function ReleaseNotes({ notes }: { notes?: string }) {
+export const ReleaseNotes = memo(function ReleaseNotes({ notes, contentClassName }: {
+  notes?: string;
+  contentClassName?: string;
+}) {
   const { t } = useTranslation();
   const heading = useId();
   return (
@@ -14,7 +18,7 @@ export const ReleaseNotes = memo(function ReleaseNotes({ notes }: { notes?: stri
           tabIndex={0}
           aria-labelledby={heading}
           role="region"
-          className="max-h-[min(18rem,35vh)] overflow-auto rounded-lg border p-3"
+          className={cn("max-h-[min(18rem,35vh)] overflow-auto rounded-lg border p-3", contentClassName)}
         />
       ) : (
         <p className="text-muted-foreground">{t("updates.noReleaseNotes")}</p>

@@ -645,9 +645,11 @@ Settings → Appearance has an independent Confirm app quit control that default
 
 ### Update dialog
 
-Select the available version in the status bar to see its version number and scroll through the release notes. Render Markdown as formatted text, omit embedded HTML and images, and open HTTP and HTTPS links in the system browser. The updater manifest carries the draft release’s notes at build time.
+When an automatic startup check finds a newer version, show a non-blocking floating offer card in the bottom-right toast stack (popover surface, `primary/35` border, `shadow-overlay`) with View update and Later, highlight the status bar (and Focus mode pill) entry as a compact `primary` button ("Update to …"), show an inline update card in Settings → Updates with release notes and a primary Update now button, and mark the Settings rail item and Updates category with a `primary` dot. Manual checks (Settings → Updates, command palette, macOS menu) open the update dialog immediately when a newer version is found, and report up-to-date or failed checks inline in Settings → Updates and as a toast.
 
-Show live counts for Connections, unfinished transfers (including paused transfers) and running Port forwards. Focus Later when the dialog opens. Later closes it and keeps the offer in the status bar. Update and restart is the primary action. The status bar shows download and restart progress.
+Selecting the update entry opens the update dialog to see its version number and scroll through the release notes. Render Markdown as formatted text, omit embedded HTML and images, and open HTTP and HTTPS links in the system browser. The updater manifest carries the draft release’s notes at build time.
+
+Show live counts for Connections, unfinished transfers (including paused transfers) and running Port forwards. Focus Later when the dialog opens. Later closes it and keeps the offer in the status bar and Settings → Updates. Update and restart is the primary action. Both the status bar and Settings → Updates show download and restart progress, and a failed install highlights a retry entry.
 
 ### Host editor
 - **Basic information** is always visible and includes the name, address, port, user, authentication, Group, Tags, and Jump host. New Hosts start with Automatic authentication. The private key field appears when Private key is selected. Group shows the current location or the selected destination for a new Host. Use the Host list's move action to change a saved Host's Group.

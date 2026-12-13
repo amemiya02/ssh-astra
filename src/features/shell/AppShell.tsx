@@ -38,6 +38,8 @@ export interface AppShellProps {
   fullWorkspace?: boolean;
   movingTab?: boolean;
   onOpenTransfers(): void;
+  /** Non-blocking update offer card stacked alongside toasts. */
+  updateBanner?: ReactNode;
   /** What the status bar reports. */
   status?: StatusInfo;
 }
@@ -60,7 +62,7 @@ const sidebarSize = "248px";
  * Panel sizes, collapsed panels and the dock position persist across restarts. Focus mode hides
  * all but the tab strip and the workspace; like the Home rule below, it saves no sizes.
  */
-export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspace, onOpenTransfers, status, movingTab }: AppShellProps) {
+export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspace, onOpenTransfers, updateBanner, status, movingTab }: AppShellProps) {
   const { t } = useTranslation();
   const { layout, saveGroup, setDock, setSidebarView } = useShellLayout();
   const { dock, sidebarView, focusMode } = layout;
@@ -402,7 +404,7 @@ export function AppShell({ sidebar, nav, tabs, workspace, filePanel, fullWorkspa
             </div>
           </ResizablePanel>
         </ResizablePanelGroup>
-        <ToastRegion />
+        <ToastRegion banner={updateBanner} />
       </div>
       {!focusMode && (
         <StatusBar

@@ -3191,7 +3191,7 @@
       },
       "checkOnStartup": {
         "label": "Check for updates on startup",
-        "description": "When a newer version is out, the status bar offers to install it. Nothing is downloaded until you choose to."
+        "description": "When a newer version is out, SSH Astra prompts you to install it. Nothing is downloaded until you choose to."
       }
     },
     "triggers": {
@@ -3340,11 +3340,23 @@
     "upToDate": "SSH Astra is up to date",
     "checkFailed": "Could not check for updates: {{reason}}",
     "available": "SSH Astra {{version}} is available",
+    "availableHint": "SSH Astra {{version}} is available — click to review and update",
+    "statusAction": "Update to {{version}}",
+    "statusRetry": "Update failed · Retry",
+    "bannerDescription": "Review the release notes and install when you’re ready.",
+    "reviewAction": "View update",
+    "dismissBanner": "Hide update notification",
+    "installAction": "Update now",
+    "versionChange": "Current {{current}} → {{next}}",
     "install": "Update and restart",
     "downloading": "Downloading the update…",
+    "downloadingVersion": "Downloading SSH Astra {{version}}…",
     "downloadingPercent": "Downloading the update… {{percent}}%",
     "restarting": "Restarting into the new version…",
     "installFailed": "The update failed: {{reason}}",
+    "retry": "Retry update",
+    "retryCheck": "Retry",
+    "paletteAction": "Update to SSH Astra {{version}}…",
     "releaseNotes": "Release notes",
     "noReleaseNotes": "No release notes are available for this version.",
     "interruptions": "Restarting will interrupt the following activity.",

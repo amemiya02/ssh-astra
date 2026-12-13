@@ -24,8 +24,10 @@ import { rememberHostOpened, useRecordHostConnections } from "@/features/hosts/h
 import { OpenSshStartupOffer } from "@/features/hosts/openSshSync";
 import { hostsStore, useHosts } from "@/features/hosts/hostsStore";
 import { updateSetting } from "@/features/updates/update-settings";
+import { UpdateBanner } from "@/features/updates/UpdateBanner";
+import { UpdateDialogHost } from "@/features/updates/UpdateDialog";
 import { UpdateNotice } from "@/features/updates/UpdateNotice";
-import { checkOnStartup, updatesStore } from "@/features/updates/updatesStore";
+import { checkOnStartup, hasActionableUpdate, updatesStore, useUpdates } from "@/features/updates/updatesStore";
 import { HostsPanel } from "@/features/hosts/HostsPanel";
 import { useHostsController } from "@/features/hosts/useHostsController";
 import { CommandPalette, type PaletteTab } from "@/features/palette/CommandPalette";
@@ -491,6 +493,8 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
   const openSettings = useCallback(() => openTab({ kind: "settings" }), [openTab]);
   const openTransfers = useCallback(() => openTab({ kind: "transfers" }), [openTab]);
   const openForwards = useCallback((host: Host) => openTab({ kind: "port-forwards", host }), [openTab]);
+  const updateStatus = useUpdates((s) => s.status);
+  const actionableUpdate = hasActionableUpdate(updateStatus) ? updateStatus : null;
   // Port forward states, transfers and the sync status are pushed by the backend for the app's lifetime.
   useEffect(() => {
     void forwardsStore.getState().watch();
@@ -611,6 +615,16 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
           shortcut: shortcutLabel("settings", shortcuts),
           run: openSettings,
         },
+        ...(actionableUpdate
+          ? [
+              {
+                id: "updates.review",
+                title: t("updates.paletteAction", { version: actionableUpdate.version }),
+                keywords: [t("updates.keywords")],
+                run: () => updatesStore.getState().openReview(),
+              },
+            ]
+          : []),
         ...(updatable
           ? [
               {
@@ -622,7 +636,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
             ]
           : []),
       ],
-      [t, canReopenTab, reopenClosedTab, openLocalTerminal, openWindow, openHome, openSettings, openTransfers, pickSftpHost, canSplitFocused, privacyMode, shortcuts, focusedOutput, focusedPaneId],
+      [t, canReopenTab, reopenClosedTab, openLocalTerminal, openWindow, openHome, openSettings, openTransfers, pickSftpHost, canSplitFocused, privacyMode, shortcuts, focusedOutput, focusedPaneId, actionableUpdate],
     ),
   );
 
@@ -853,6 +867,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
             onSftp: pickSftpHost,
             onLocalTerminal: openLocalTerminal,
             onSettings: openSettings,
+            hasUpdate: actionableUpdate !== null,
           }}
           tabs={
             <TabStrip
@@ -948,13 +963,14 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
             </TerminalDock>
           ) : <FilePanelContent />}
           onOpenTransfers={openTransfers}
+          updateBanner={<UpdateBanner />}
           status={{
             connected,
             reconnecting,
             forwards,
             waitingForwards: waiting,
             transfers,
-            updateNotice: <UpdateNotice interruptions={interruptions} />,
+            updateNotice: <UpdateNotice />,
             activeRemote: focusedPane?.kind === "remote-terminal" ? focusedPane.host : null,
             activeTerminal: !moving && focusedPane?.kind === "remote-terminal"
               && focusedPane.status === "connected" && focusedPane.terminalId !== undefined
@@ -1068,6 +1084,7 @@ export function App({ initialTabs, initialBroadcastGroups, startupTabsAcrossWind
         onFocusPane={focusPane}
       />
       <AgentReviewDialog />
+      <UpdateDialogHost interruptions={interruptions} />
       <QuitConfirmation interruptions={interruptions} onWindowClosed={broadcast.stop} />
       <QueueQuitDialog forwards={running.length} />
       {isTauri() && <ForwardPrompts />}

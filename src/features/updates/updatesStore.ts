@@ -28,10 +28,20 @@ export type CheckTrigger = "automatic" | "manual";
 
 export interface UpdatesState {
   status: UpdateStatus;
+  /** Whether the update review dialog (release notes & restart confirmation) is open. */
+  reviewOpen: boolean;
+  /** Whether the floating non-blocking update offer card is shown. */
+  bannerOpen: boolean;
   /** Asks the update server for a newer version. Never rejects. */
   check(trigger: CheckTrigger): Promise<void>;
+  /** Opens the update review dialog for an available (or retryable) update. */
+  openReview(): void;
+  /** Closes the update review dialog while keeping the update available. */
+  closeReview(): void;
   /** Downloads and installs the update found, then restarts into it. Never rejects. */
   install(): Promise<void>;
+  /** Hides only the floating offer card while keeping the status bar and Settings entry. */
+  dismissBanner(): void;
   /** Hides the notice; a later check offers the update again. */
   dismiss(): void;
 }
@@ -42,6 +52,19 @@ export function errorMessage(error: unknown): string {
   return String(error);
 }
 
+/** Whether the current status holds an update the user can review and install (or retry). */
+export function hasActionableUpdate(
+  status: UpdateStatus,
+): status is Extract<UpdateStatus, { type: "available" | "installFailed" }> {
+  return status.type === "available" || status.type === "installFailed";
+}
+
+/** Whole-percent download progress, or `null` when the total length is unknown. */
+export function downloadPercent(downloaded: number, total?: number): number | null {
+  if (!total || total <= 0) return null;
+  return Math.max(0, Math.min(100, Math.floor((downloaded / total) * 100)));
+}
+
 const installing = (status: UpdateStatus) => status.type === "downloading" || status.type === "restarting";
 
 export function createUpdatesStore(api: UpdatesApi): StoreApi<UpdatesState> {
@@ -50,6 +73,8 @@ export function createUpdatesStore(api: UpdatesApi): StoreApi<UpdatesState> {
 
   return createStore<UpdatesState>()((set, get) => ({
     status: { type: "idle" },
+    reviewOpen: false,
+    bannerOpen: false,
 
     async check(trigger) {
       if (installing(get().status)) return;
@@ -58,7 +83,7 @@ export function createUpdatesStore(api: UpdatesApi): StoreApi<UpdatesState> {
         const request = running;
         if (manual && !request.manual) {
           request.manual = true;
-          set({ status: { type: "checking" } });
+          set({ status: { type: "checking" }, bannerOpen: false });
         }
         return request.done;
       }
@@ -67,15 +92,22 @@ export function createUpdatesStore(api: UpdatesApi): StoreApi<UpdatesState> {
       const response = new Promise<AvailableUpdate | null>((resolve) => resolve(api.checkForUpdate()));
       const request = { manual, done: finishCheck() };
       running = request;
-      if (manual) set({ status: { type: "checking" } });
+      if (manual) set({ status: { type: "checking" }, bannerOpen: false });
       return request.done;
 
       async function finishCheck() {
         let status: UpdateStatus;
+        let reviewOpen = false;
+        let bannerOpen = false;
         try {
           found = await response;
-          if (found) status = { type: "available", version: found.version, notes: found.notes };
-          else status = request.manual ? { type: "upToDate" } : { type: "idle" };
+          if (found) {
+            status = { type: "available", version: found.version, notes: found.notes };
+            reviewOpen = request.manual;
+            bannerOpen = !request.manual;
+          } else {
+            status = request.manual ? { type: "upToDate" } : { type: "idle" };
+          }
         } catch (error) {
           const reason = errorMessage(error);
           if (!request.manual) status = { type: "idle" };
@@ -83,21 +115,33 @@ export function createUpdatesStore(api: UpdatesApi): StoreApi<UpdatesState> {
           else status = { type: "checkFailed", reason };
         }
         running = null;
-        set({ status });
+        set({ status, reviewOpen, bannerOpen });
       }
+    },
+
+    openReview() {
+      if (hasActionableUpdate(get().status)) set({ reviewOpen: true, bannerOpen: false });
+    },
+
+    closeReview() {
+      set({ reviewOpen: false });
     },
 
     async install() {
       const update = found;
       if (!update || installing(get().status)) return;
       const { version, notes } = update;
-      set({ status: { type: "downloading", version, downloaded: 0 } });
+      set({ status: { type: "downloading", version, downloaded: 0 }, reviewOpen: false, bannerOpen: false });
       try {
         await update.install(({ downloaded, total }) =>
           set({ status: { type: "downloading", version, downloaded, total } }),
         );
       } catch (error) {
-        set({ status: { type: "installFailed", version, notes, reason: errorMessage(error) } });
+        set({
+          status: { type: "installFailed", version, notes, reason: errorMessage(error) },
+          reviewOpen: false,
+          bannerOpen: false,
+        });
         return;
       }
       set({ status: { type: "restarting", version } });
@@ -105,12 +149,20 @@ export function createUpdatesStore(api: UpdatesApi): StoreApi<UpdatesState> {
         await api.relaunchApp();
       } catch (error) {
         // Installed but not restarted: the new version starts next time.
-        set({ status: { type: "installFailed", version, notes, reason: errorMessage(error) } });
+        set({
+          status: { type: "installFailed", version, notes, reason: errorMessage(error) },
+          reviewOpen: false,
+          bannerOpen: false,
+        });
       }
     },
 
+    dismissBanner() {
+      set({ bannerOpen: false });
+    },
+
     dismiss() {
-      if (!installing(get().status)) set({ status: { type: "idle" } });
+      if (!installing(get().status)) set({ status: { type: "idle" }, reviewOpen: false, bannerOpen: false });
     },
   }));
 }

@@ -20,6 +20,8 @@ export interface NavRailProps {
   onSftp(): void;
   onLocalTerminal(): void;
   onSettings(): void;
+  /** Marks the Settings icon with a dot when an app update is waiting. */
+  hasUpdate?: boolean;
 }
 
 /** The 48px activity rail: places to go (Home, the sidebar's views, SFTP) on top, Local terminal and Settings below. */
@@ -32,6 +34,7 @@ export function NavRail({
   onSftp,
   onLocalTerminal,
   onSettings,
+  hasUpdate,
 }: NavRailProps) {
   const { t } = useTranslation();
   const shortcuts = useResolvedShortcuts();
@@ -82,6 +85,7 @@ export function NavRail({
           label={t("settings.open")}
           shortcut={shortcutLabel("settings", shortcuts)}
           active={activeKind === "settings"}
+          badge={hasUpdate}
           onClick={onSettings}
         >
           <Settings />
@@ -102,6 +106,7 @@ function RailButton({
   shortcut,
   active,
   pressed,
+  badge,
   onClick,
   children,
 }: {
@@ -109,6 +114,7 @@ function RailButton({
   shortcut?: string;
   active?: boolean;
   pressed?: boolean;
+  badge?: boolean;
   onClick(): void;
   children: ReactNode;
 }) {
@@ -137,6 +143,13 @@ function RailButton({
       >
         {children}
       </IconButton>
+      {badge && (
+        <span
+          aria-hidden
+          data-update-dot
+          className="bg-primary ring-sidebar pointer-events-none absolute top-1.5 right-2.5 size-2 rounded-full ring-2"
+        />
+      )}
     </div>
   );
 }
