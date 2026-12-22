@@ -138,6 +138,13 @@ async fn changing_the_interval_reschedules_from_the_previous_request() {
     assert_eq!(elapsed, Duration::from_millis(2500));
 }
 
+/// A checkout on Windows may give the script files CRLF line endings, which a
+/// Host's shell refuses. `.gitattributes` keeps them at LF.
+#[test]
+fn the_sampler_has_unix_line_endings_on_every_system() {
+    assert!(!SAMPLER.contains('\r'));
+}
+
 #[test]
 fn uses_the_detected_system_and_leaves_the_rest_to_the_sampler() {
     for os in [DetectedOs::Linux, DetectedOs::Debian, DetectedOs::Nixos] {

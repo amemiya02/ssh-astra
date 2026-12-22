@@ -1,3 +1,7 @@
+# Run by a Unix shell, some of them embedded in the app and sent to Hosts: a
+# Windows checkout must not give them CRLF line endings.
+*.sh text eol=lf
+
 # Copied into a Linux container: must keep LF line endings on every OS.
 src-tauri/crates/sshastra-core/tests/sshd/** text eol=lf
 
