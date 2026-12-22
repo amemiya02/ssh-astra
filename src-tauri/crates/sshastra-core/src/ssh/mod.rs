@@ -32,6 +32,7 @@ mod health;
 mod held;
 mod host_keys;
 pub mod host_run;
+pub mod key_setup;
 mod link;
 mod os_detection;
 mod outbound_proxy;
@@ -44,6 +45,7 @@ mod remote_terminal;
 mod shell;
 
 pub use algorithms::AlgorithmKind;
+pub(crate) use auth::public_key_in;
 pub use auth::Agent;
 pub use elevated::Visudo;
 pub(crate) use exec::ExecChannel;
@@ -68,7 +70,7 @@ use remote_listen::Routes;
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::{Ipv6Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -515,6 +517,9 @@ enum ConnectionPurpose<'a> {
     Shared,
     Temporary(&'a Arc<HostKeys>),
     Test,
+    /// Tries the target's selected key and nothing else, over the shared
+    /// Connections of its Jump hosts (`auth::AuthSources::key_check`).
+    KeyCheck(&'a AtomicBool),
 }
 
 impl ConnectionManager {
@@ -558,6 +563,11 @@ impl ConnectionManager {
     pub fn with_home_dir(mut self, home_dir: impl Into<PathBuf>) -> Self {
         self.home_dir = Some(home_dir.into());
         self
+    }
+
+    /// The directory `~/` in private key paths stands for.
+    pub fn home_dir(&self) -> Option<&Path> {
+        self.home_dir.as_deref()
     }
 
     /// Uses the passwords and key passphrases saved in `vault`, and saves
@@ -759,8 +769,14 @@ impl ConnectionManager {
         purpose: ConnectionPurpose<'_>,
     ) -> Result<Arc<Connection>, ConnectError> {
         let mut via = None;
+        let jump_purpose = match purpose {
+            ConnectionPurpose::KeyCheck(_) => ConnectionPurpose::Shared,
+            other => other,
+        };
         for jump in jump_hosts {
-            let hop = self.hop(jump, via, prompter.clone(), true, purpose).await;
+            let hop = self
+                .hop(jump, via, prompter.clone(), true, jump_purpose)
+                .await;
             let hop = hop.map_err(|e| ConnectError::JumpHost {
                 name: jump.name.clone(),
                 source: Box::new(e),
@@ -798,11 +814,14 @@ impl ConnectionManager {
             match via {
                 None => {
                     log::info!("connection hop={} step=tcp result=starting", host.id);
+                    // Read once: the global proxy may change before the
+                    // Connection is up.
+                    let proxy = self.first_hop_proxy(host);
                     let stream = self
-                        .open_first_hop(progress, host, prompter.as_ref(), purpose)
+                        .open_first_hop(progress, host, &proxy, prompter.as_ref(), purpose)
                         .await;
                     log_hop(&host.id, "tcp", &stream);
-                    match stream? {
+                    let opened = match stream? {
                         FirstHop::Socket(stream) => {
                             self.establish(progress, stream, prompter.clone(), None, purpose)
                                 .await
@@ -823,7 +842,11 @@ impl ConnectionManager {
                                 Err(error) => Err(process.connect_error(error).await),
                             }
                         }
-                    }
+                    };
+                    opened.map(|mut connection| {
+                        connection.proxy = Some(proxy);
+                        connection
+                    })
                 }
                 Some((jump, name)) => {
                     log::info!(
@@ -849,26 +872,65 @@ impl ConnectionManager {
             ConnectionPurpose::Shared | ConnectionPurpose::Temporary(_) => {
                 self.shared(progress, open).await
             }
-            ConnectionPurpose::Test => open().await.map(Arc::new).inspect(Connection::watch_over),
+            ConnectionPurpose::Test | ConnectionPurpose::KeyCheck(_) => {
+                open().await.map(Arc::new).inspect(Connection::watch_over)
+            }
         };
         log_hop(&host.id, "connect", &result);
         result
     }
 
+    /// How this computer dials `host` as a first hop: the Host's own choice,
+    /// else the one for every Host.
+    fn first_hop_proxy(&self, host: &Host) -> HostProxy {
+        match &host.proxy {
+            HostProxy::Inherit => {
+                let proxy = self.proxy.lock_or_recover().clone();
+                proxy.map_or(HostProxy::Direct, HostProxy::Override)
+            }
+            chosen => chosen.clone(),
+        }
+    }
+
+    /// The hop on `connection`'s route whose open Connection does not lead
+    /// where that Host does now, through the same Jump hosts and proxy. A
+    /// shared Connection outlives an edit of its Host.
+    fn outdated_hop<'h>(
+        &self,
+        connection: &Connection,
+        jump_hosts: &'h [Host],
+        host: &'h Host,
+    ) -> Option<&'h Host> {
+        let endpoint = &connection.endpoint;
+        if endpoint.address != host.address
+            || endpoint.port != host.port
+            || connection.authenticated_user != host.user
+        {
+            return Some(host);
+        }
+        match (jump_hosts.split_last(), &connection.via) {
+            (None, None) => (connection.proxy != Some(self.first_hop_proxy(host))).then_some(host),
+            (Some((jump, before)), Some(via)) if via.endpoint.id == jump.id => {
+                self.outdated_hop(via, before, jump)
+            }
+            _ => Some(host),
+        }
+    }
+
     /// Opens the first hop's stream, reporting each step: through the
-    /// ProxyCommand or the proxy one `reach` step; directly `resolve`, then
+    /// ProxyCommand or the `proxy` one `reach` step; directly `resolve`, then
     /// `knock` when the Host has a sequence, then `reach`.
     async fn open_first_hop(
         &self,
         progress: HopProgress<'_>,
         host: &Host,
+        proxy: &HostProxy,
         prompter: &dyn Prompter,
         purpose: ConnectionPurpose<'_>,
     ) -> Result<FirstHop, ConnectError> {
-        let (proxy, owner) = match &host.proxy {
-            HostProxy::Inherit => (self.proxy.lock_or_recover().clone(), None),
-            HostProxy::Direct => (None, None),
-            HostProxy::Override(config) => (Some(config.clone()), Some(&host.id)),
+        let proxy = match proxy {
+            HostProxy::Inherit | HostProxy::Direct => None,
+            HostProxy::Override(config) => Some(config.clone()),
             HostProxy::ProxyCommand(command) => {
                 let reach = progress.start_from(ConnectStage::Reach, ReachFrom::ProxyCommand);
                 let (stream, process) = reach.finish(proxy_command::start(command, host))?;
@@ -878,6 +940,8 @@ impl ConnectionManager {
         if let Some(config) = proxy {
             let reach = progress.start_from(ConnectStage::Reach, ReachFrom::Proxy);
             let can_save = matches!(purpose, ConnectionPurpose::Shared);
+            // The global proxy's password belongs to no Host.
+            let owner = (!host.proxy.is_inherit()).then_some(&host.id);
             let credentials = outbound_proxy::ProxyCredentials::new(&self.vault, owner, can_save);
             let dialed = outbound_proxy::dial(config, host, credentials, prompter).await;
             return reach.finish(dialed).map(FirstHop::Socket);
@@ -1158,7 +1222,13 @@ impl ConnectionManager {
         let mut login = progress.start(ConnectStage::Authenticate);
         let vault: Arc<dyn CredentialVault> = match purpose {
             ConnectionPurpose::Shared => Arc::clone(&self.vault),
-            ConnectionPurpose::Temporary(_) | ConnectionPurpose::Test => Arc::new(NoVault),
+            ConnectionPurpose::Temporary(_)
+            | ConnectionPurpose::Test
+            | ConnectionPurpose::KeyCheck(_) => Arc::new(NoVault),
+        };
+        let key_check = match purpose {
+            ConnectionPurpose::KeyCheck(more_wanted) => Some(more_wanted),
+            _ => None,
         };
         let authenticated = auth::authenticate(
             &mut handle,
@@ -1167,6 +1237,7 @@ impl ConnectionManager {
                 agent: &agent,
                 home_dir: self.home_dir.as_deref(),
                 vault: &vault,
+                key_check,
                 parting: &parting,
             },
             prompter.as_ref(),
@@ -1203,17 +1274,19 @@ impl ConnectionManager {
             durable: Default::default(),
             archive_tools: Default::default(),
             _proxy_command: None,
-            _via: via,
+            proxy: None,
+            via,
         })
     }
 }
 
 async fn disconnect_route(mut connection: Arc<Connection>) {
     // Private connections have one owner: the next hop, or the test itself.
+    // A shared Jump host stays up for its other holders.
     while let Some(Connection {
         handle,
         _proxy_command: command,
-        _via: via,
+        via,
         ..
     }) = Arc::into_inner(connection)
     {
@@ -1330,8 +1403,10 @@ pub struct Connection {
     archive_tools: tokio::sync::OnceCell<crate::files::ArchiveTools>,
     /// The Jump host's Connection this one is tunnelled through, kept open
     /// for as long as this one is.
-    _via: Option<Arc<Connection>>,
+    via: Option<Arc<Connection>>,
     _proxy_command: Option<proxy_command::Process>,
+    /// How this computer dialed it; `None` behind a Jump host.
+    proxy: Option<HostProxy>,
 }
 
 impl std::fmt::Debug for Connection {

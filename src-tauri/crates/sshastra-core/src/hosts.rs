@@ -604,6 +604,8 @@ pub enum HostStoreError {
     JumpHostCycle(Vec<String>),
     #[error("this host is the jump host of {by}")]
     InUseAsJumpHost { by: String },
+    #[error("the Host's address, user, Jump host, proxy or sign-in was changed meanwhile")]
+    ChangedMeanwhile,
 }
 
 impl HostStoreError {
@@ -1063,6 +1065,33 @@ impl HostStore {
     pub fn allow_legacy_algorithms(&mut self, id: &HostId) -> Result<(), HostStoreError> {
         let mut library = self.library.clone();
         library.host_mut(id)?.allow_legacy_algorithms = true;
+        self.save(library)
+    }
+
+    /// Signs in to Host `id` with this key file and no other key, once Key
+    /// sign-in setup found that the server accepts it (`ssh::key_setup`).
+    /// `checked` is the [`Self::jump_chain`] that was tried: a Host that leads
+    /// elsewhere by now, or signs in another way, is left alone.
+    pub fn use_key_file(
+        &mut self,
+        id: &HostId,
+        identity_file: PathBuf,
+        checked: &[Host],
+    ) -> Result<(), HostStoreError> {
+        let now = self.jump_chain(id)?;
+        let hop = |host: &Host| {
+            let Host { address, user, .. } = host.clone();
+            (address, host.port, user, host.proxy.clone())
+        };
+        if !now.iter().map(hop).eq(checked.iter().map(hop))
+            || now.last().map(|host| &host.auth) != checked.last().map(|host| &host.auth)
+        {
+            return Err(HostStoreError::ChangedMeanwhile);
+        }
+        let mut library = self.library.clone();
+        let host = library.host_mut(id)?;
+        host.auth = HostAuth::Key { identity_file };
+        host.identities_only = true;
         self.save(library)
     }
 

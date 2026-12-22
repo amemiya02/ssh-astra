@@ -52,6 +52,14 @@ _Avoid_: Keepalive (that is the Connection's own SSH keepalive), anti-idle
 The timed record of a remote Terminal's current Connection: each step of each hop with its result, the questions asked and how they were answered (never what was typed), state changes and the final error. Kept in memory only and started over when the Connection drops; addresses show their stand-ins in privacy mode.
 _Avoid_: Connection log, debug log
 
+**SSH key**:
+A private key file in this computer's `~/.ssh` and its public half. The app can create one and copy or install the public half; the private half never leaves the file.
+_Avoid_: Identity, certificate (that is an OpenSSH user certificate)
+
+**Key sign-in setup**:
+Adding an SSH key's public half to a Host's `authorized_keys`, checking on a separate Connection that the server accepts that key alone, and only then switching the Host to it. If the server refuses the key, the Host's settings stay as they were.
+_Avoid_: ssh-copy-id, key deployment, passwordless login
+
 **Known host**:
 A server identity (host key fingerprint) the user has accepted, shared with the system's OpenSSH `known_hosts`.
 _Avoid_: Trusted host, fingerprint cache

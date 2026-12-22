@@ -46,6 +46,8 @@ export interface HostListActions {
   durableTerminals(host: Host): void;
   /** Shows what SSH Astra keeps on the Host and offers to clear it. */
   clearAppFiles(host: Host): void;
+  /** Puts an SSH key on the Host and, once the server accepts it, signs in with it (saved Hosts only). */
+  setUpKeySignIn(host: Host): void;
   /** Opens the Host editor, at `focus` when given. */
   edit(host: Host, focus?: HostEditorFocus): void;
   duplicate(host: Host): void;

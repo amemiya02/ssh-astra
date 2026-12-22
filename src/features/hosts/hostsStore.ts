@@ -5,12 +5,13 @@ import * as forwardsIpc from "@/lib/ipc/forwards";
 import type { ForwardDraft, ForwardId, PortForward } from "@/lib/ipc/forwards";
 import * as hostsIpc from "@/lib/ipc/hosts";
 import type { Bookmark, Group, GroupDefaults, GroupId, Host, HostBatchEdit, HostDraft, HostId, HostOsChange, HostTree, HostTreeChange, ImportChoices, ImportReport, ImportSummary } from "@/lib/ipc/hosts";
+import * as sshKeysIpc from "@/lib/ipc/ssh-keys";
 import { createSnapshotWatch } from "@/lib/ipc/watchSnapshot";
 import type { MoveOp } from "./hostTree";
 
-const ipc = { ...hostsIpc, ...forwardsIpc };
+const ipc = { ...hostsIpc, ...forwardsIpc, ...sshKeysIpc };
 
-/** The HostStore commands the hosts store uses (`@/lib/ipc/hosts`, `@/lib/ipc/forwards`); a fake in tests. */
+/** The HostStore commands the hosts store uses (`@/lib/ipc/hosts`, `@/lib/ipc/forwards`, `@/lib/ipc/ssh-keys`); a fake in tests. */
 export type HostsApi = Pick<
   typeof ipc,
   | "loadHostTree"
@@ -23,6 +24,7 @@ export type HostsApi = Pick<
   | "deleteBookmark"
   | "duplicateHost"
   | "allowLegacyAlgorithms"
+  | "setUpKeySignIn"
   | "moveHost"
   | "moveGroup"
   | "createGroup"
@@ -52,6 +54,8 @@ export interface HostsState {
   editHosts(ids: readonly HostId[], edit: HostBatchEdit): Promise<void>;
   /** Offers legacy algorithms to saved Host `id` from its next connect (a connect error's fix). */
   allowLegacyAlgorithms(id: HostId): Promise<Host>;
+  /** Key sign-in setup with the SSH key `keyName`; the Host shows its new sign-in if the server took the key. */
+  setUpKeySignIn: typeof sshKeysIpc.setUpKeySignIn;
   /** Saves a copy as `name` right after the original. */
   duplicateHost(id: HostId, name: string): Promise<Host>;
   /** Moves a Host or Group (drag and drop, "Move to"). */
@@ -207,6 +211,12 @@ export function createHostsStore(api: HostsApi): StoreApi<HostsState> {
 
       async allowLegacyAlgorithms(id) {
         return publishHost(await api.allowLegacyAlgorithms(id));
+      },
+
+      async setUpKeySignIn(...args) {
+        const outcome = await api.setUpKeySignIn(...args);
+        if (outcome.host) publishHost(outcome.host);
+        return outcome;
       },
 
       async duplicateHost(id, name) {

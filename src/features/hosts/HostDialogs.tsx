@@ -27,10 +27,12 @@ import { readCommandError, refusal, type CommandError, type ConnectPrompt, type 
 import type { testHostConnection } from "@/lib/ipc/connections";
 import type { ForwardDraft } from "@/lib/ipc/forwards";
 import { agentPermissions, hostIcons, inTerminalDownloadAnswers, isTemporaryHost, type DetectedOs, type DurableSupport, type Group, type GroupId, type Host, type HostDefaultField, type HostDraft, type HostId, type TerminalBackspace, type TerminalCharset } from "@/lib/ipc/hosts";
+import type { listSshKeys } from "@/lib/ipc/ssh-keys";
 import { cn } from "@/lib/utils";
 import { ansiHues } from "@/theme/monogram-ink";
 import { TerminalSchemeSelect } from "@/features/terminal/TerminalSchemeSelect";
 import { useTerminalPrefs } from "@/features/terminal/terminal-prefs-context";
+import { KeyFileMenu } from "@/features/ssh-keys/KeyFileMenu";
 import { isTerminalColorScheme } from "@/theme/terminal-themes";
 import { ClearCredentialsButton } from "./ClearCredentialsButton";
 import { HostMonogram } from "./HostMonogram";
@@ -147,6 +149,7 @@ export function HostFormDialogContent({
   testConnection,
   redetectOs,
   durableSupport,
+  listKeys,
   onSaved,
   onCancel,
   focus,
@@ -167,6 +170,8 @@ export function HostFormDialogContent({
   redetectOs: (id: HostId) => Promise<void>;
   /** Whether this Host can have Durable Terminals; absent offers them unchecked. */
   durableSupport?: (id?: HostId) => Promise<DurableSupport>;
+  /** The SSH keys to pick the key file from; absent leaves only typing it. */
+  listKeys?: typeof listSshKeys;
   onSaved: (host: Host) => void;
   onCancel: () => void;
   /** Open at this field (a connect error's fix) instead of the name. */
@@ -447,19 +452,24 @@ export function HostFormDialogContent({
               <Label htmlFor="host-form-identityFile" className="text-xs">
                 {t("hosts.fields.identityFile")}
               </Label>
-              <Input
-                id="host-form-identityFile"
-                className="h-8 font-mono"
-                autoFocus={focus === "key"}
-                value={values.identityFile}
-                placeholder="~/.ssh/id_ed25519"
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                aria-invalid={errors.identityFile ? true : undefined}
-                aria-describedby={errors.identityFile ? "host-form-identityFile-error" : undefined}
-                onChange={(event) => setValues((v) => ({ ...v, identityFile: event.target.value }))}
-              />
+              <div className="flex items-center gap-1.5">
+                <Input
+                  id="host-form-identityFile"
+                  className="h-8 font-mono"
+                  autoFocus={focus === "key"}
+                  value={values.identityFile}
+                  placeholder="~/.ssh/id_ed25519"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-invalid={errors.identityFile ? true : undefined}
+                  aria-describedby={errors.identityFile ? "host-form-identityFile-error" : undefined}
+                  onChange={(event) => setValues((v) => ({ ...v, identityFile: event.target.value }))}
+                />
+                {listKeys && (
+                  <KeyFileMenu list={listKeys} onPick={(identityFile) => setValues((v) => ({ ...v, identityFile }))} />
+                )}
+              </div>
               {errors.identityFile && (
                 <p id="host-form-identityFile-error" className="text-destructive text-xs">
                   {t(`hosts.errors.${errors.identityFile}`)}

@@ -130,7 +130,7 @@ pub fn host_redetect_os(
     Ok(())
 }
 
-fn configured_connections(app: &AppHandle) -> State<'_, ConnectionManager> {
+pub(super) fn configured_connections(app: &AppHandle) -> State<'_, ConnectionManager> {
     let connections = app.state::<ConnectionManager>();
     // Applies to the Connections this opens; open ones keep theirs.
     let _ = app.state::<SettingsState>().with(|store| {

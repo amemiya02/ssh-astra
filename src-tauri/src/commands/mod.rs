@@ -25,6 +25,7 @@ pub mod screens;
 pub mod settings;
 pub mod snippets;
 pub mod ssh_config_export;
+pub mod ssh_keys;
 pub mod sync;
 pub mod terminal;
 pub mod text_file;

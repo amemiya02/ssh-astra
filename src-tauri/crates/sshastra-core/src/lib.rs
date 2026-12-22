@@ -19,12 +19,15 @@ pub mod snippets;
 pub mod ssh;
 pub mod ssh_config;
 pub mod ssh_config_export;
+pub mod ssh_keys;
 pub mod sync;
 pub mod terminal;
 pub mod text_diff;
 pub mod text_file;
 pub mod util;
 mod wildcard;
+#[cfg(windows)]
+pub mod windows_access;
 
 #[cfg(test)]
 mod implicit_assumptions_tests;

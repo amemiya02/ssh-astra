@@ -10,8 +10,10 @@ use sshastra_core::monitor::SignalError;
 use sshastra_core::settings::SettingsError;
 use sshastra_core::snippets::SnippetStoreError;
 use sshastra_core::ssh::durable::DurableUnavailable;
+use sshastra_core::ssh::key_setup::KeySetupError;
 use sshastra_core::ssh::{ConnectError, ExecError, HostKeyRecord};
 use sshastra_core::ssh_config_export::ExportError;
+use sshastra_core::ssh_keys::KeyFolderError;
 use sshastra_core::terminal::TerminalError;
 
 /// The error every command returns. Serialized to the front end as
@@ -37,6 +39,11 @@ impl CommandError {
     /// A File panel id that is not (or no longer) open.
     pub fn not_open() -> Self {
         Self::new("notOpen", "the File panel's SFTP session is closed")
+    }
+
+    /// Key sign-in setup whose key works, but not saved with the Host.
+    pub fn key_setup_not_saved(err: Self) -> Self {
+        Self::new("keySetupNotSaved", err.message)
     }
 
     /// A Backup restore whose opened file was discarded or already restored.
@@ -189,6 +196,7 @@ impl From<HostStoreError> for CommandError {
             InUseAsJumpHost { by } => {
                 Self::new("inUseAsJumpHost", &err).with_details(json!({ "by": by }))
             }
+            ChangedMeanwhile => Self::new("hostChanged", &err),
         }
     }
 }
@@ -347,6 +355,35 @@ impl From<SignalError> for CommandError {
     }
 }
 
+impl From<KeyFolderError> for CommandError {
+    fn from(err: KeyFolderError) -> Self {
+        let kind = match &err {
+            KeyFolderError::NameInvalid => "keyNameInvalid",
+            KeyFolderError::Exists(_) => "keyExists",
+            KeyFolderError::NotFound(_) => "keyNotFound",
+            KeyFolderError::Io(_) => "io",
+        };
+        Self::new(kind, err)
+    }
+}
+
+impl From<KeySetupError> for CommandError {
+    fn from(err: KeySetupError) -> Self {
+        match err {
+            KeySetupError::Exec(err) => Self::new("keySetupInterrupted", err),
+            KeySetupError::InvalidKey => Self::new("keyPublicUnknown", err),
+            KeySetupError::Unsupported => Self::new("keySetupUnsupported", err),
+            KeySetupError::OtherTarget { ref host } => {
+                Self::new("keySetupOtherTarget", &err).with_details(json!({ "host": host }))
+            }
+            KeySetupError::Limited => Self::new("keySetupLimited", err),
+            KeySetupError::Failed { ref output } => {
+                Self::new("keySetupFailed", &err).with_details(json!({ "output": output }))
+            }
+        }
+    }
+}
+
 impl From<ConnectError> for CommandError {
     fn from(err: ConnectError) -> Self {
         use ConnectError::*;
@@ -462,6 +499,43 @@ mod tests {
         assert_eq!(json["kind"], "remoteRefused");
         assert_eq!(json["details"]["address"], "localhost");
         assert_eq!(json["details"]["port"], 9000);
+    }
+
+    #[test]
+    fn key_setup_failures_have_their_own_kinds_and_the_hosts_output() {
+        let failed = KeySetupError::Failed {
+            output: "mkdir: read-only file system".into(),
+        };
+        let json = serde_json::to_value(CommandError::from(failed)).unwrap();
+        assert_eq!(json["kind"], "keySetupFailed");
+        assert_eq!(json["details"]["output"], "mkdir: read-only file system");
+
+        let elsewhere = KeySetupError::OtherTarget {
+            host: "bastion".into(),
+        };
+        let json = serde_json::to_value(CommandError::from(elsewhere)).unwrap();
+        assert_eq!(json["kind"], "keySetupOtherTarget");
+        assert_eq!(json["details"]["host"], "bastion");
+
+        for (err, kind) in [
+            (KeySetupError::InvalidKey.into(), "keyPublicUnknown"),
+            (KeySetupError::Unsupported.into(), "keySetupUnsupported"),
+            (
+                KeySetupError::Exec(ExecError::TimedOut).into(),
+                "keySetupInterrupted",
+            ),
+            (KeySetupError::Limited.into(), "keySetupLimited"),
+            (
+                CommandError::key_setup_not_saved(HostStoreError::ChangedMeanwhile.into()),
+                "keySetupNotSaved",
+            ),
+            (KeyFolderError::NameInvalid.into(), "keyNameInvalid"),
+            (KeyFolderError::Exists("id".into()).into(), "keyExists"),
+            (KeyFolderError::NotFound("id".into()).into(), "keyNotFound"),
+        ] {
+            let json = serde_json::to_value::<CommandError>(err).unwrap();
+            assert_eq!(json["kind"], kind);
+        }
     }
 
     #[test]

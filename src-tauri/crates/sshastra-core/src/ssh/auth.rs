@@ -16,6 +16,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse};
@@ -196,12 +197,19 @@ struct AuthAttempt<'a, 'step, H: client::Handler> {
     allowed: MethodSet,
     /// Keys from ssh-agent offered to the server.
     agent_keys: usize,
+    /// Whether a key's certificate is tried too. It says nothing about the
+    /// key itself, so a key check leaves it out.
+    certificates: bool,
 }
 
 pub(super) struct AuthSources<'a> {
     pub(super) agent: &'a Agent,
     pub(super) home_dir: Option<&'a Path>,
     pub(super) vault: &'a Arc<dyn CredentialVault>,
+    /// Set to check the Host's selected key: only that key (its copy in the
+    /// agent, then its file) is tried, and the flag is raised when the server
+    /// accepts it but wants another method too.
+    pub(super) key_check: Option<&'a AtomicBool>,
     /// Set once the server ends the Connection with a disconnect message.
     pub(super) parting: &'a watch::Receiver<Option<ServerParting>>,
 }
@@ -222,17 +230,23 @@ pub(super) async fn authenticate<H: client::Handler>(
         agent,
         home_dir,
         vault,
+        key_check,
         parting,
     } = sources;
-    progress.method(AuthMethod::None);
-    log_auth(&host.id, "none", "attempting");
-    let none = handle.authenticate_none(&host.user).await;
-    log_auth(&host.id, "none", auth_result(&none));
-    let allowed = match none? {
-        AuthResult::Success => return Ok(()),
-        AuthResult::Failure {
-            remaining_methods, ..
-        } => remaining_methods,
+    let allowed = if key_check.is_some() {
+        // A server that lets anyone in would say nothing about the key.
+        MethodSet::from([MethodKind::PublicKey].as_slice())
+    } else {
+        progress.method(AuthMethod::None);
+        log_auth(&host.id, "none", "attempting");
+        let none = handle.authenticate_none(&host.user).await;
+        log_auth(&host.id, "none", auth_result(&none));
+        match none? {
+            AuthResult::Success => return Ok(()),
+            AuthResult::Failure {
+                remaining_methods, ..
+            } => remaining_methods,
+        }
     };
     let mut attempt = AuthAttempt {
         progress,
@@ -246,8 +260,9 @@ pub(super) async fn authenticate<H: client::Handler>(
         },
         allowed,
         agent_keys: 0,
+        certificates: key_check.is_none(),
     };
-    let result = attempt.run(agent, home_dir).await;
+    let result = attempt.run(agent, home_dir, key_check).await;
     let agent_keys = attempt.agent_keys;
     match result {
         Err(ConnectError::Cancelled | ConnectError::TimedOut) | Ok(()) => result,
@@ -282,15 +297,27 @@ async fn server_parted(closed: bool, parting: &watch::Receiver<Option<ServerPart
 }
 
 impl<H: client::Handler> AuthAttempt<'_, '_, H> {
-    async fn run(&mut self, agent: &Agent, home_dir: Option<&Path>) -> Result<(), ConnectError> {
+    async fn run(
+        &mut self,
+        agent: &Agent,
+        home_dir: Option<&Path>,
+        key_check: Option<&AtomicBool>,
+    ) -> Result<(), ConnectError> {
         let host = self.host;
         let mut failure = None;
-        for method in [
+        let methods = [
             Method::Agent,
             Method::KeyFile,
             Method::Password,
             Method::KeyboardInteractive,
-        ] {
+        ];
+        // A key check stops before the methods that use no key.
+        let tried = if key_check.is_some() {
+            &methods[..2]
+        } else {
+            &methods[..]
+        };
+        for &method in tried {
             let (name, step) = match method {
                 Method::Agent => ("agent", self.agent(agent, home_dir).await),
                 Method::KeyFile => ("key-file", self.key_files(home_dir).await),
@@ -304,7 +331,13 @@ impl<H: client::Handler> AuthAttempt<'_, '_, H> {
             }
             match step? {
                 Step::Done => return Ok(()),
-                Step::Partial => failure = None,
+                Step::Partial => {
+                    failure = None;
+                    if let Some(more_wanted) = key_check {
+                        more_wanted.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
                 Step::Failed(e) => failure = Some(e),
                 Step::Skipped => {}
             }
@@ -389,22 +422,7 @@ impl<H: client::Handler> AuthAttempt<'_, '_, H> {
             _ => None,
         };
         let mut identities = client.request_identities().await.unwrap_or_default();
-        identities.retain(|identity| {
-            let key_data = match identity {
-                AgentIdentity::PublicKey { key, .. } => key.key_data(),
-                AgentIdentity::Certificate { certificate, .. }
-                    if certificate.cert_type().is_user() =>
-                {
-                    certificate.public_key()
-                }
-                AgentIdentity::Certificate { .. } => return false,
-            };
-            // Certificates and plain keys can represent the same selected key.
-            // Compare the key data because the comments can differ.
-            selected
-                .as_ref()
-                .is_none_or(|selected| selected.key_data() == key_data)
-        });
+        identities.retain(|identity| offers(identity, selected.as_ref(), self.certificates));
         if identities.is_empty() {
             return Ok(Step::Skipped);
         }
@@ -508,7 +526,11 @@ impl<H: client::Handler> AuthAttempt<'_, '_, H> {
         };
         let rsa_hash = self.rsa_hash().await?;
         let key = Arc::new(key);
-        if let Some(certificate) = matching_user_certificate(&path, key.public_key()) {
+        let certificate = self
+            .certificates
+            .then(|| matching_user_certificate(&path, key.public_key()))
+            .flatten();
+        if let Some(certificate) = certificate {
             log_auth(&self.host.id, "key-certificate", "attempting");
             let result = if let Some(rsa_key) = key.key_data().rsa() {
                 // The direct file certificate API cannot select an RSA hash.
@@ -827,7 +849,12 @@ fn is_wrong_passphrase(error: &russh::keys::Error) -> bool {
 
 /// Reads the identity without prompting for or retrieving a passphrase.
 fn identity_public_key(path: &Path) -> Option<PublicKey> {
-    let text = fs::read_to_string(path).ok()?;
+    public_key_in(&fs::read_to_string(path).ok()?)
+}
+
+/// The public key in the text of a key file, public or private, as far as it
+/// is readable without a passphrase.
+pub(crate) fn public_key_in(text: &str) -> Option<PublicKey> {
     let text = text.trim();
     if let Ok(key) = PublicKey::from_openssh(text) {
         return Some(key);
@@ -861,6 +888,23 @@ fn identity_public_key(path: &Path) -> Option<PublicKey> {
         }
         _ => None,
     }
+}
+
+/// Whether an agent identity is tried: a key, or a user certificate if
+/// `certificates`, that belongs to the `selected` key if there is one.
+fn offers(identity: &AgentIdentity, selected: Option<&PublicKey>, certificates: bool) -> bool {
+    let key_data = match identity {
+        AgentIdentity::PublicKey { key, .. } => key.key_data(),
+        AgentIdentity::Certificate { certificate, .. }
+            if certificates && certificate.cert_type().is_user() =>
+        {
+            certificate.public_key()
+        }
+        AgentIdentity::Certificate { .. } => return false,
+    };
+    // Certificates and plain keys can represent the same selected key.
+    // Compare the key data because the comments can differ.
+    selected.is_none_or(|selected| selected.key_data() == key_data)
 }
 
 /// OpenSSH appends the certificate suffix to the full file name.
@@ -899,5 +943,42 @@ fn expand_home(path: &Path, home_dir: Option<&Path>) -> PathBuf {
     match (home_dir, path.strip_prefix("~")) {
         (Some(home_dir), Ok(rest)) => home_dir.join(rest),
         _ => path.to_path_buf(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_check_takes_the_agents_key_but_not_its_certificate() {
+        let keys = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sshd/keys");
+        let public = |name: &str| {
+            let text = fs::read_to_string(keys.join(name)).unwrap();
+            PublicKey::from_openssh(text.trim()).unwrap()
+        };
+        let key = public("id_ed25519_certificate.pub");
+        let other = public("id_ed25519.pub");
+        let certificate = AgentIdentity::Certificate {
+            certificate: load_openssh_certificate(keys.join("id_ed25519_certificate-cert.pub"))
+                .unwrap(),
+            comment: String::new(),
+        };
+        let plain = AgentIdentity::PublicKey {
+            key: key.clone(),
+            comment: String::new(),
+        };
+        for (selected, certificates, takes_plain, takes_certificate) in [
+            (None, true, true, true),
+            (Some(&key), true, true, true),
+            (Some(&key), false, true, false),
+            (Some(&other), true, false, false),
+        ] {
+            assert_eq!(offers(&plain, selected, certificates), takes_plain);
+            assert_eq!(
+                offers(&certificate, selected, certificates),
+                takes_certificate
+            );
+        }
     }
 }

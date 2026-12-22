@@ -29,6 +29,7 @@ function fakeApi(initial: HostTree, overrides: Partial<HostsApi> = {}): HostsApi
     editHosts: vi.fn(() => Promise.resolve(initial)),
     allowLegacyAlgorithms: vi.fn((id: string) =>
       Promise.resolve({ ...initial.hosts.find((h) => h.id === id)!, allowLegacyAlgorithms: true })),
+    setUpKeySignIn: vi.fn(() => Promise.resolve({ installed: "added" as const, signIn: "refused" as const, error: null, host: null })),
     duplicateHost: vi.fn((id: string, name: string) =>
       Promise.resolve({ ...initial.hosts.find((h) => h.id === id)!, id: "copy", name }),
     ),
@@ -65,6 +66,22 @@ describe("hosts store", () => {
     expect(api.allowLegacyAlgorithms).toHaveBeenCalledWith("b");
     expect(saved.allowLegacyAlgorithms).toBe(true);
     expect(store.getState().tree.hosts.map((h) => h.allowLegacyAlgorithms ?? false)).toEqual([false, true]);
+  });
+
+  it("shows a Host with its key once key sign-in setup saved it, and leaves it alone otherwise", async () => {
+    const saved: Host = { ...host("a"), auth: { type: "key", identityFile: "~/.ssh/work" }, identitiesOnly: true };
+    const setUpKeySignIn = vi.fn<HostsApi["setUpKeySignIn"]>()
+      .mockResolvedValueOnce({ installed: "added", signIn: "refused", error: null, host: null })
+      .mockResolvedValueOnce({ installed: "alreadyPresent", signIn: "accepted", error: null, host: saved });
+    const { store } = await loaded({ groups: [], hosts: [host("a"), host("b")] }, { setUpKeySignIn });
+    const ask = vi.fn();
+
+    expect((await store.getState().setUpKeySignIn("a", "work", ask)).signIn).toBe("refused");
+    expect(store.getState().tree.hosts).toEqual([host("a"), host("b")]);
+
+    expect((await store.getState().setUpKeySignIn("a", "work", ask)).signIn).toBe("accepted");
+    expect(setUpKeySignIn).toHaveBeenLastCalledWith("a", "work", ask);
+    expect(store.getState().tree.hosts).toEqual([saved, host("b")]);
   });
 
   it("loads the Host tree", async () => {

@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { ArrowRightLeft, Copy, Eraser, FolderInput, Infinity as DurableIcon, Pencil, PlugZap, SquareTerminal, Trash2, Unplug } from "lucide-react";
+import { ArrowRightLeft, Copy, Eraser, FolderInput, Infinity as DurableIcon, KeyRound, Pencil, PlugZap, SquareTerminal, Trash2, Unplug } from "lucide-react";
 import { isTemporaryHost, type Host } from "@/lib/ipc/hosts";
 import type { HostListActions } from "./HostList";
 import type { MenuEntry } from "./RowMenu";
@@ -24,6 +24,9 @@ export function hostMenuEntries(
     ...(host.durableTerminal && !isTemporaryHost(host) ? [{
       type: "item", label: t("hosts.durableTerminals.action"), icon: <DurableIcon />, onSelect: () => actions.durableTerminals(host),
     } satisfies MenuEntry] : []),
+    ...(isTemporaryHost(host) ? [] : [{
+      type: "item", label: t("sshKeys.setup.action"), icon: <KeyRound />, onSelect: () => actions.setUpKeySignIn(host),
+    } satisfies MenuEntry]),
     { type: "item", label: t("hosts.edit"), icon: <Pencil />, onSelect: () => actions.edit(host) },
     { type: "item", label: t("hosts.duplicate"), icon: <Copy />, onSelect: () => actions.duplicate(host) },
     ...(moveTo ? [{ type: "sub", label: t("hosts.moveTo"), icon: <FolderInput />, entries: moveTo } satisfies MenuEntry] : []),

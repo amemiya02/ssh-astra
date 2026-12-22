@@ -2437,6 +2437,7 @@
       "connection": "連線",
       "transfers": "傳輸",
       "shortcuts": "快速鍵",
+      "sshKeys": "SSH 金鑰",
       "knownHosts": "已知主機",
       "notifications": "通知",
       "updates": "更新",
@@ -3153,6 +3154,10 @@
         "description": "允許 終端機中的程式在視窗處於背景時傳送通知。"
       }
     },
+    "sshKeys": {
+      "label": "本機的金鑰",
+      "description": "~/.ssh 中的私鑰，Host 可以用它們登入。複製的只有公鑰。"
+    },
     "knownHosts": {
       "label": "OpenSSH 主機金鑰檔案",
       "description": "查看使用者檔案中的主機金鑰。此頁面為唯讀。",
@@ -3447,6 +3452,124 @@
     "newHost": "用這條命令新增 Host",
     "paletteNewHost": "用 ssh 命令新增 Host：{{target}}",
     "leavesOut": "略去 {{list}}"
+  },
+  "sshKeys": {
+    "copyPublicKey": "複製公鑰",
+    "copyPublicKeyOf": "複製 {{name}} 的公鑰",
+    "copied": "已複製公鑰。",
+    "copyFailed": "無法複製公鑰。",
+    "publicKeyUnknown": "公鑰不明",
+    "algorithmUnknown": "類型不明",
+    "encrypted": "有密碼片語",
+    "notEncrypted": "無密碼片語",
+    "refresh": "重新整理",
+    "reveal": "在檔案管理員中顯示",
+    "revealFailed": "無法在檔案管理員中顯示金鑰資料夾。",
+    "loading": "正在讀取 SSH 金鑰…",
+    "loadFailed": "無法讀取 SSH 金鑰：{{message}}",
+    "empty": "~/.ssh 中還沒有 SSH 金鑰。",
+    "private": "隱私模式會隱藏資料夾路徑、註解、指紋和複製操作。",
+    "created": "已建立 SSH 金鑰 {{name}}。",
+    "cancel": "取消",
+    "close": "關閉",
+    "new": {
+      "action": "新增金鑰…",
+      "paletteAction": "新增 SSH 金鑰…",
+      "keywords": "建立 產生 ssh-keygen 金鑰對 公鑰 私鑰 ed25519 rsa",
+      "title": "新增 SSH 金鑰",
+      "description": "在本機的 ~/.ssh 中建立一把私鑰及其公鑰。不會取代既有的檔案。",
+      "name": "檔案名稱",
+      "nameProblems": {
+        "empty": "請輸入檔案名稱。",
+        "tooLong": "最多 64 個字元。",
+        "characters": "只能使用英文字母、數字、句點、連字號和底線。",
+        "start": "檔案名稱不能以句點或連字號開頭。",
+        "publicKey": "檔案名稱不能以 .pub 結尾，這是公鑰檔案的副檔名。",
+        "endDot": "檔案名稱不能以句點結尾。",
+        "openSsh": "OpenSSH 已將此名稱用於其他檔案。",
+        "windowsDevice": "此名稱是 Windows 的保留名稱。",
+        "taken": "~/.ssh 中已有同名檔案。",
+        "refused": "不能使用此檔案名稱。"
+      },
+      "kind": "類型",
+      "kinds": {
+        "ed25519": "Ed25519（建議）",
+        "rsa4096": "RSA 4096"
+      },
+      "kindHints": {
+        "ed25519": "短小、快速，目前的伺服器都支援。",
+        "rsa4096": "用於不支援 Ed25519 的舊伺服器。"
+      },
+      "comment": "註解",
+      "commentHint": "儲存在公鑰中，方便你在伺服器上認出這把金鑰。",
+      "protect": "用密碼片語保護金鑰",
+      "noPassphrase": "不設密碼片語時，任何能讀取金鑰檔案的人都可以使用這把金鑰。",
+      "passphrase": "密碼片語",
+      "passphraseHint": "使用金鑰時需要輸入。SSH Astra 無法找回密碼片語。",
+      "passphraseEmpty": "請輸入密碼片語，或取消勾選上方的選項。",
+      "confirm": "再輸入一次密碼片語",
+      "passphraseMismatch": "兩次輸入的密碼片語不一致。",
+      "submit": "建立金鑰",
+      "creating": {
+        "ed25519": "正在建立金鑰…",
+        "rsa4096": "正在建立金鑰… RSA 4096 可能需要一些時間。"
+      },
+      "failed": "無法建立金鑰：{{message}}"
+    },
+    "setup": {
+      "action": "設定金鑰登入…",
+      "title": "為 {{host}} 設定金鑰登入",
+      "description": "把公鑰加入你在這台 Host 上的帳號，並確認伺服器接受它，然後才會將 Host 改為用這把金鑰登入。",
+      "key": "SSH 金鑰",
+      "newKey": "建立新金鑰",
+      "asksPassphrase": "檢查登入時可能會詢問這把金鑰的密碼片語。",
+      "createdKept": "剛剛已建立 {{key}}。設定時會使用它，不會再建立新的金鑰。",
+      "submit": "開始設定",
+      "createAndSubmit": "建立金鑰並設定",
+      "tryAgain": "重試",
+      "steps": "步驟",
+      "running": "正在把 {{key}} 加入 {{host}}，並檢查能否登入…",
+      "created": "已建立 {{key}}",
+      "installed": {
+        "added": "已把 {{key}} 加入 {{host}}",
+        "alreadyPresent": "{{key}} 早已在 {{host}} 上"
+      },
+      "checked": {
+        "accepted": "伺服器接受這把金鑰",
+        "acceptedWithMore": "伺服器接受這把金鑰，但還要求再驗證一步",
+        "refused": "伺服器沒有接受這把金鑰",
+        "unchecked": "登入檢查沒有完成"
+      },
+      "result": {
+        "accepted": "{{host}} 現在用這把金鑰登入。",
+        "acceptedWithMore": "{{host}} 現在用這把金鑰登入。通過金鑰後，伺服器還會要求其他驗證，例如密碼或驗證碼。",
+        "refused": "金鑰已在 {{host}} 上，但伺服器沒有接受它。Host 的設定沒有變更。",
+        "unchecked": "金鑰已在 {{host}} 上，但還不確定伺服器是否接受它。Host 的設定沒有變更。"
+      },
+      "causes": {
+        "title": "常見原因：",
+        "turnedOff": "伺服器關閉了公鑰登入（sshd_config 中的 PubkeyAuthentication）。",
+        "permissions": "伺服器上其他使用者可以寫入你的家目錄、~/.ssh 或 ~/.ssh/authorized_keys，伺服器因此忽略了該檔案。"
+      },
+      "errors": {
+        "unsupported": "無法自動把金鑰加入這台 Host。請複製公鑰，自行加入你在伺服器上的帳號，然後在 Host 編輯器中選擇這把金鑰。",
+        "failed": "無法把金鑰加入 Host。",
+        "notFound": "金鑰檔案已不在 ~/.ssh 中。請選擇另一把金鑰。",
+        "publicUnknown": "不知道這個金鑰檔案的公鑰，因此無法加入。請選擇另一把金鑰。",
+        "otherTarget": "{{host}} 仍以先前的位址、使用者、跳板主機或代理伺服器保持連線，因此沒有加入金鑰。請先中斷它和經由它連線的 Host（關閉終端機和 SFTP 分頁，並停止連接埠轉送），然後重試。",
+        "limited": "Host 的 authorized_keys 中已有這把金鑰，並帶有單獨的選項（例如固定指令），因此沒有做任何變更。如果這些選項合適，請在 Host 編輯器中選擇這把金鑰；否則請換一把金鑰，或在 Host 上修改那一行。",
+        "interrupted": "Host 沒有完成加入金鑰的操作，金鑰可能已經在上面。重試不會重複加入。",
+        "notSaved": "伺服器接受這把金鑰，但未能將 Host 改為用它登入。"
+      },
+      "closedAccepted": "{{host}} 現在用 {{key}} 登入。",
+      "closedFailed": "未能完成 {{host}} 的金鑰登入設定：{{message}}"
+    },
+    "file": {
+      "choose": "選擇金鑰檔案",
+      "browse": "瀏覽…",
+      "browseFailed": "無法開啟檔案選擇視窗。",
+      "listFailed": "無法列出 ~/.ssh 中的金鑰。"
+    }
   },
   "quickConnect": {
     "connectTo": "連線到 {{target}}",

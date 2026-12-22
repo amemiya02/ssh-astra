@@ -3,15 +3,19 @@ import { useTranslation } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
 import { ConnectPromptDialog } from "@/features/connect/ConnectPromptDialog";
 import { connectionsStore, useConnections } from "@/features/connect/connectionsStore";
+import { useConnectPromptQueue } from "@/features/connect/use-connect-prompt-queue";
 import type { SshCommandHost } from "@/features/connect/ssh-command";
 import { usePaletteActions } from "@/features/palette/palette-actions";
+import { KeySetupDialogContent } from "@/features/ssh-keys/KeySetupDialog";
+import { NewSshKeyDialogContent } from "@/features/ssh-keys/NewSshKeyDialog";
 import { showToast } from "@/features/toasts/toastStore";
 import { usePrivacy } from "@/features/workspace/privacy-mode";
-import { readCommandError, refusal, type ConnectPrompt, type PromptAnswer } from "@/lib/ipc/connect";
+import { readCommandError } from "@/lib/ipc/connect";
 import { testHostConnection } from "@/lib/ipc/connections";
 import { clearHostAppFiles, endDurableTerminal, hostAppFiles, listDurableTerminals } from "@/lib/ipc/durable";
 import type { ForwardDraft } from "@/lib/ipc/forwards";
 import { durableTerminalSupport, isTemporaryHost, redetectHostOs, type Group, type GroupId, type Host, type HostDraft, type HostId, type HostImportSource, type ImportChoices, type ImportFormat, type ImportPreview, type TemporaryHost, cancelHostImport, previewHostImport } from "@/lib/ipc/hosts";
+import { createSshKey, listSshKeys } from "@/lib/ipc/ssh-keys";
 import { pickOpenPath, pickSavePath } from "@/lib/ipc/system";
 import { HostBatchDialogContent, type BatchQuestion } from "./HostBatchDialog";
 import { DurableTerminalsDialogContent, HostAppFilesDialogContent } from "./DurableDialogs";
@@ -95,21 +99,14 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
   const [defaultsGroup, setDefaultsGroup] = useState<Group | null>(null);
   /** The Durable Terminal list or the app files of a Host, while open. */
   const [durableDialog, setDurableDialog] = useState<{ kind: "terminals" | "files"; host: Host } | null>(null);
+  /** The Host whose Key sign-in setup is open. */
+  const [keySetupHost, setKeySetupHost] = useState<Host | null>(null);
+  const [newKeyOpen, setNewKeyOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const held = useConnections((s) => s.held);
   const connecting = useConnections((s) => s.connecting);
-  /** A "Connect only" question waiting for the user. */
-  const [pending, setPending] = useState<{ prompt: ConnectPrompt; resolve(answer: PromptAnswer): void } | null>(null);
-  const pendingRef = useRef(pending);
-  const ask = useCallback(
-    (prompt: ConnectPrompt) =>
-      new Promise<PromptAnswer>((resolve) => {
-        const next = { prompt, resolve };
-        pendingRef.current = next;
-        setPending(next);
-      }),
-    [],
-  );
+  /** Connect questions ("Connect only", Durable Terminals, Key sign-in setup), one at a time. */
+  const { current: question, ask, answer, cancelAll } = useConnectPromptQueue();
   const [importDialog, setImportDialog] = useState<"source" | { preview: ImportPreview; source: HostImportSource } | null>(null);
   /** Counts the times the import dialog opened or closed, so a source read after it closed is dropped. */
   const importVisit = useRef(0);
@@ -118,12 +115,9 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
 
   useEffect(() => {
     void connectionsStore.getState().watch();
-    // Unmounting mid-connect refuses the open question so the backend stops waiting.
-    return () => {
-      const open = pendingRef.current;
-      if (open) open.resolve(refusal(open.prompt));
-    };
-  }, []);
+    // Unmounting mid-connect refuses the open questions so the backend stops waiting.
+    return cancelAll;
+  }, [cancelAll]);
 
   const store = hostsStore.getState;
 
@@ -220,6 +214,12 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
           keywords: t("hosts.import.keywords").split(" "),
           run: openImport,
         },
+        {
+          id: "sshKeys.new",
+          title: t("sshKeys.new.paletteAction"),
+          keywords: t("sshKeys.new.keywords").split(" "),
+          run: () => setNewKeyOpen(true),
+        },
       ],
       [t, transfer, openImport],
     ),
@@ -256,6 +256,7 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
     isHeld: (host) => held.includes(host.id) || connecting.includes(host.id),
     durableTerminals: (host) => setDurableDialog({ kind: "terminals", host }),
     clearAppFiles: (host) => setDurableDialog({ kind: "files", host }),
+    setUpKeySignIn: setKeySetupHost,
     edit: (host, focus) => {
       setEditFocus(focus);
       setEditing(host);
@@ -352,6 +353,7 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
             testConnection={testHostConnection}
             redetectOs={redetectHostOs}
             durableSupport={durableTerminalSupport}
+            listKeys={listSshKeys}
             focus={editing === "new" ? undefined : editFocus}
             onCancel={closeEditor}
             onSaved={(host) => {
@@ -362,17 +364,7 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
           />
         )}
       </Dialog>
-      {pending && (
-        <ConnectPromptDialog
-          prompt={pending.prompt}
-          open
-          onAnswer={(answer) => {
-            pendingRef.current = null;
-            setPending(null);
-            pending.resolve(answer);
-          }}
-        />
-      )}
+      {question && <ConnectPromptDialog prompt={question} open onAnswer={answer} />}
       <Dialog open={durableDialog !== null} onOpenChange={(open) => !open && setDurableDialog(null)}>
         {durableDialog?.kind === "terminals" && (
           <DurableTerminalsDialogContent
@@ -397,6 +389,23 @@ export function useHostsController(openers: HostOpeners, onTemporaryHostSaved: (
             }}
             onClose={() => setDurableDialog(null)}
           />
+        )}
+      </Dialog>
+      <Dialog open={keySetupHost !== null} onOpenChange={(open) => !open && setKeySetupHost(null)}>
+        {keySetupHost && (
+          <KeySetupDialogContent
+            key={keySetupHost.id}
+            host={keySetupHost}
+            list={listSshKeys}
+            create={createSshKey}
+            setUp={(keyName, closed) => store().setUpKeySignIn(keySetupHost.id, keyName, (prompt) => ask(prompt, closed))}
+            onClose={() => setKeySetupHost(null)}
+          />
+        )}
+      </Dialog>
+      <Dialog open={newKeyOpen} onOpenChange={setNewKeyOpen}>
+        {newKeyOpen && (
+          <NewSshKeyDialogContent list={listSshKeys} create={createSshKey} onClose={() => setNewKeyOpen(false)} />
         )}
       </Dialog>
       <Dialog open={importDialog !== null} onOpenChange={(open) => !open && closeImport(importDialog !== "source")}>

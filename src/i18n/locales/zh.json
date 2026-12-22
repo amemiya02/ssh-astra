@@ -2437,6 +2437,7 @@
       "connection": "连接",
       "transfers": "传输",
       "shortcuts": "快捷键",
+      "sshKeys": "SSH 密钥",
       "knownHosts": "已知主机",
       "notifications": "通知",
       "updates": "更新",
@@ -3153,6 +3154,10 @@
         "description": "允许 Terminal 中的程序在窗口处于后台时发送通知。"
       }
     },
+    "sshKeys": {
+      "label": "本机的密钥",
+      "description": "~/.ssh 中的私钥，Host 可以用它们登录。复制的只有公钥。"
+    },
     "knownHosts": {
       "label": "OpenSSH 主机密钥文件",
       "description": "查看用户文件中的主机密钥。此页面为只读。",
@@ -3447,6 +3452,124 @@
     "newHost": "用这条命令新建 Host",
     "paletteNewHost": "用 ssh 命令新建 Host：{{target}}",
     "leavesOut": "略去 {{list}}"
+  },
+  "sshKeys": {
+    "copyPublicKey": "复制公钥",
+    "copyPublicKeyOf": "复制 {{name}} 的公钥",
+    "copied": "已复制公钥。",
+    "copyFailed": "无法复制公钥。",
+    "publicKeyUnknown": "公钥未知",
+    "algorithmUnknown": "类型未知",
+    "encrypted": "有口令",
+    "notEncrypted": "无口令",
+    "refresh": "刷新",
+    "reveal": "在文件管理器中显示",
+    "revealFailed": "无法在文件管理器中显示密钥文件夹。",
+    "loading": "正在读取 SSH 密钥…",
+    "loadFailed": "无法读取 SSH 密钥：{{message}}",
+    "empty": "~/.ssh 中还没有 SSH 密钥。",
+    "private": "隐私模式会隐藏文件夹路径、注释、指纹和复制操作。",
+    "created": "已创建 SSH 密钥 {{name}}。",
+    "cancel": "取消",
+    "close": "关闭",
+    "new": {
+      "action": "新建密钥…",
+      "paletteAction": "新建 SSH 密钥…",
+      "keywords": "创建 生成 ssh-keygen 密钥对 公钥 私钥 ed25519 rsa",
+      "title": "新建 SSH 密钥",
+      "description": "在本机的 ~/.ssh 中创建一把私钥及其公钥。不会替换已有的文件。",
+      "name": "文件名",
+      "nameProblems": {
+        "empty": "请输入文件名。",
+        "tooLong": "最多 64 个字符。",
+        "characters": "只能使用英文字母、数字、点、连字符和下划线。",
+        "start": "文件名不能以点或连字符开头。",
+        "publicKey": "文件名不能以 .pub 结尾，这是公钥文件的后缀。",
+        "endDot": "文件名不能以点结尾。",
+        "openSsh": "OpenSSH 已将此名称用于其他文件。",
+        "windowsDevice": "此名称是 Windows 的保留名称。",
+        "taken": "~/.ssh 中已有同名文件。",
+        "refused": "不能使用此文件名。"
+      },
+      "kind": "类型",
+      "kinds": {
+        "ed25519": "Ed25519（推荐）",
+        "rsa4096": "RSA 4096"
+      },
+      "kindHints": {
+        "ed25519": "短小、快速，目前的服务器都支持。",
+        "rsa4096": "用于不支持 Ed25519 的旧服务器。"
+      },
+      "comment": "注释",
+      "commentHint": "保存在公钥中，方便你在服务器上认出这把密钥。",
+      "protect": "用口令保护密钥",
+      "noPassphrase": "不设口令时，任何能读取密钥文件的人都可以使用这把密钥。",
+      "passphrase": "口令",
+      "passphraseHint": "使用密钥时需要输入。SSH Astra 无法找回口令。",
+      "passphraseEmpty": "请输入口令，或取消勾选上面的选项。",
+      "confirm": "再输入一次口令",
+      "passphraseMismatch": "两次输入的口令不一致。",
+      "submit": "创建密钥",
+      "creating": {
+        "ed25519": "正在创建密钥…",
+        "rsa4096": "正在创建密钥… RSA 4096 可能需要一些时间。"
+      },
+      "failed": "无法创建密钥：{{message}}"
+    },
+    "setup": {
+      "action": "设置密钥登录…",
+      "title": "为 {{host}} 设置密钥登录",
+      "description": "把公钥添加到你在这台 Host 上的账号，并确认服务器接受它，然后才会把 Host 改为用这把密钥登录。",
+      "key": "SSH 密钥",
+      "newKey": "创建新密钥",
+      "asksPassphrase": "检查登录时可能会询问这把密钥的口令。",
+      "createdKept": "刚刚已创建 {{key}}。设置时会使用它，不会再创建新的密钥。",
+      "submit": "开始设置",
+      "createAndSubmit": "创建密钥并设置",
+      "tryAgain": "重试",
+      "steps": "步骤",
+      "running": "正在把 {{key}} 添加到 {{host}}，并检查能否登录…",
+      "created": "已创建 {{key}}",
+      "installed": {
+        "added": "已把 {{key}} 添加到 {{host}}",
+        "alreadyPresent": "{{key}} 早已在 {{host}} 上"
+      },
+      "checked": {
+        "accepted": "服务器接受这把密钥",
+        "acceptedWithMore": "服务器接受这把密钥，但还要求再验证一步",
+        "refused": "服务器没有接受这把密钥",
+        "unchecked": "登录检查没有完成"
+      },
+      "result": {
+        "accepted": "{{host}} 现在用这把密钥登录。",
+        "acceptedWithMore": "{{host}} 现在用这把密钥登录。通过密钥后，服务器还会要求其他验证，例如密码或验证码。",
+        "refused": "密钥已在 {{host}} 上，但服务器没有接受它。Host 的设置没有改动。",
+        "unchecked": "密钥已在 {{host}} 上，但还不确定服务器是否接受它。Host 的设置没有改动。"
+      },
+      "causes": {
+        "title": "常见原因：",
+        "turnedOff": "服务器关闭了公钥登录（sshd_config 中的 PubkeyAuthentication）。",
+        "permissions": "服务器上其他用户可以写入你的主目录、~/.ssh 或 ~/.ssh/authorized_keys，服务器因此忽略了该文件。"
+      },
+      "errors": {
+        "unsupported": "无法自动把密钥添加到这台 Host。请复制公钥，自行添加到你在服务器上的账号，然后在 Host 编辑器中选择这把密钥。",
+        "failed": "无法把密钥添加到 Host。",
+        "notFound": "密钥文件已不在 ~/.ssh 中。请选择另一把密钥。",
+        "publicUnknown": "不知道这个密钥文件的公钥，因此无法添加。请选择另一把密钥。",
+        "otherTarget": "{{host}} 仍以之前的地址、用户、跳板机或代理保持连接，因此没有添加密钥。请先断开它和经由它连接的 Host（关闭终端和 SFTP 标签页，并停止端口转发），然后重试。",
+        "limited": "Host 的 authorized_keys 中已有这把密钥，并带有单独的选项（例如固定命令），因此没有做任何更改。如果这些选项合适，请在 Host 编辑器中选择这把密钥；否则请换一把密钥，或在 Host 上修改那一行。",
+        "interrupted": "Host 没有完成添加密钥的操作，密钥可能已经在上面。重试不会重复添加。",
+        "notSaved": "服务器接受这把密钥，但未能把 Host 改为用它登录。"
+      },
+      "closedAccepted": "{{host}} 现在用 {{key}} 登录。",
+      "closedFailed": "未能完成 {{host}} 的密钥登录设置：{{message}}"
+    },
+    "file": {
+      "choose": "选择密钥文件",
+      "browse": "浏览…",
+      "browseFailed": "无法打开文件选择窗口。",
+      "listFailed": "无法列出 ~/.ssh 中的密钥。"
+    }
   },
   "quickConnect": {
     "connectTo": "连接到 {{target}}",

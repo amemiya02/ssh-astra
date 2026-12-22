@@ -10,6 +10,7 @@ import { KnownHostsSection } from "./known-hosts-section";
 import { NotificationsSection } from "./notifications-section";
 import type { SettingsCategory } from "./setting-rows";
 import { ShortcutsSection } from "./shortcuts-section";
+import { SshKeysSection } from "./ssh-keys-section";
 import { TerminalSection } from "./terminal-section";
 import { TransfersSection } from "./transfers-section";
 import { TriggersSection } from "./triggers-section";
@@ -26,6 +27,7 @@ export const settingsPageSections: readonly { id: SettingsCategory; Component: C
   { id: "shortcuts", Component: ShortcutsSection },
   ...(isTauri() ? [
     { id: "backup", Component: BackupSection },
+    { id: "sshKeys", Component: SshKeysSection },
     { id: "knownHosts", Component: KnownHostsSection },
     { id: "notifications", Component: NotificationsSection },
     { id: "updates", Component: UpdatesSection },

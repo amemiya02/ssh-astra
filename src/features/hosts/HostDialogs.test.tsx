@@ -5,10 +5,17 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Dialog } from "@/components/ui/dialog";
 import { startI18n } from "@/i18n";
 import type { Group, Host } from "@/lib/ipc/hosts";
+import type { LocalSshKey } from "@/lib/ipc/ssh-keys";
+import { pickOpenPath } from "@/lib/ipc/system";
 import { parseSshCommand, sshCommandHost } from "@/features/connect/ssh-command";
 import { terminalSetting } from "@/features/terminal/terminal-prefs";
 import { getSetting, setSetting } from "@/lib/storage";
 import { HostFormDialogContent } from "./HostDialogs";
+
+vi.mock("@/lib/ipc/system", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/ipc/system")>(),
+  pickOpenPath: vi.fn(),
+}));
 
 type EditorProps = ComponentProps<typeof HostFormDialogContent>;
 
@@ -95,6 +102,59 @@ describe("Host editor", () => {
       expect.objectContaining({ auth: { type: "key", identityFile: "~/.ssh/work" }, identitiesOnly: true }),
       host.id,
     );
+  });
+
+  describe("the key file menu", () => {
+    const work: LocalSshKey = {
+      name: "work", path: "~/.ssh/work", algorithm: "ssh-ed25519", fingerprint: "SHA256:x", comment: "", encrypted: false, publicKey: "ssh-ed25519 AAAA",
+    };
+    const openMenu = () => act(async () => {
+      document.querySelector('button[aria-label="Choose a key file"]')!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const keyFile = () => (field("Private key file") as HTMLInputElement).value;
+
+    it("lists the SSH keys once opened and fills in the chosen one's path", async () => {
+      const listKeys = vi.fn(async () => ({ dir: "/home/me/.ssh", suggestedComment: "", keys: [work] }));
+      await renderEditor({ focus: "key", listKeys });
+      expect(listKeys).not.toHaveBeenCalled();
+
+      await openMenu();
+      expect(items().map((item) => item.textContent)).toEqual(["workssh-ed25519", "Browse…"]);
+      await act(async () => items()[0]!.click());
+      expect(keyFile()).toBe("~/.ssh/work");
+    });
+
+    it("still browses for a file, starting in ~/.ssh, and keeps the field when that is cancelled", async () => {
+      vi.mocked(pickOpenPath).mockResolvedValueOnce("/keys/deploy").mockResolvedValueOnce(null);
+      await renderEditor({ focus: "key", listKeys: async () => ({ dir: "/home/me/.ssh", suggestedComment: "", keys: [] }) });
+      await openMenu();
+      await act(async () => items()[0]!.click());
+      expect(pickOpenPath).toHaveBeenCalledWith({ title: "Choose a key file", defaultPath: "/home/me/.ssh" });
+      expect(keyFile()).toBe("/keys/deploy");
+
+      await openMenu();
+      await act(async () => items()[0]!.click());
+      expect(keyFile()).toBe("/keys/deploy");
+    });
+
+    it("says when the keys cannot be listed, and typing still works", async () => {
+      const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+      await renderEditor({ focus: "key", save, listKeys: () => Promise.reject({ kind: "homeUnavailable", message: "no home folder" }) });
+      await openMenu();
+      expect(document.querySelector('[role="menu"]')?.textContent).toContain("Could not list the keys in ~/.ssh.");
+      expect(items().map((item) => item.textContent)).toEqual(["Browse…"]);
+      await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+
+      act(() => {
+        const input = field("Private key file");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "~/.ssh/typed");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => button("Save").click());
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ auth: { type: "key", identityFile: "~/.ssh/typed" } }), host.id);
+    });
   });
 
   it("requests OS re-detection for the saved Host without saving edits", async () => {

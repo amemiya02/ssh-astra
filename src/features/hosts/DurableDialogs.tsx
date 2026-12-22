@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -7,30 +7,7 @@ import { usePrivacy } from "@/features/workspace/privacy-mode";
 import { readCommandError } from "@/lib/ipc/connect";
 import type { HostFiles, RunningDurable } from "@/lib/ipc/durable";
 import type { Host } from "@/lib/ipc/hosts";
-
-/** Loading, the loaded value, or why loading failed. */
-type Loaded<T> = { state: "loading" } | { state: "loaded"; value: T } | { state: "failed"; message: string };
-
-/** Runs `load` on mount and on `reload()`. */
-function useLoaded<T>(load: () => Promise<T>) {
-  const [loaded, setLoaded] = useState<Loaded<T>>({ state: "loading" });
-  const loadRef = useRef(load);
-  useEffect(() => {
-    loadRef.current = load;
-  });
-  const reload = useCallback(async () => {
-    try {
-      const value = await loadRef.current();
-      setLoaded({ state: "loaded", value });
-    } catch (e) {
-      setLoaded({ state: "failed", message: readCommandError(e).message });
-    }
-  }, []);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-  return [loaded, reload] as const;
-}
+import { useLoaded } from "@/lib/use-loaded";
 
 /**
  * The Durable Terminals running on a Host (Host menu, ADR 0004): attach to one in a tab, or end it.

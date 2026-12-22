@@ -1,24 +1,16 @@
 use std::io;
-use std::mem::{size_of, size_of_val};
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::ptr::null_mut;
+use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
 use std::time::Duration;
 
+use sshastra_core::windows_access::{current_user_sid, user_sid, SecurityDescriptor};
 use tokio::net::windows::named_pipe::{
     ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
 };
-use windows_sys::Win32::Foundation::{LocalFree, ERROR_PIPE_BUSY, HANDLE, HLOCAL};
-use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-};
-use windows_sys::Win32::Security::{
-    GetTokenInformation, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
-};
+use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
-use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-};
+use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
 use super::super::MAX_CLIENTS;
 
@@ -30,8 +22,7 @@ pub struct Endpoint {
 
 impl Endpoint {
     pub fn current_user() -> io::Result<Self> {
-        // This pseudo-handle is valid in this process and is not closed.
-        let sid = user_sid(unsafe { GetCurrentProcess() })?;
+        let sid = current_user_sid()?;
         Ok(Self {
             name: format!(r"\\.\pipe\sshastra-agent-{sid}"),
             sid,
@@ -67,26 +58,8 @@ impl Endpoint {
     }
 
     fn create(&self, first: bool) -> io::Result<NamedPipeServer> {
-        let sddl: Vec<u16> = format!("D:P(A;;GA;;;{})", self.sid)
-            .encode_utf16()
-            .chain([0])
-            .collect();
-        let mut descriptor = null_mut();
-        // Convert copies the SDDL into its own allocation.
-        check(unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl.as_ptr(),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                null_mut(),
-            )
-        })?;
-        let descriptor = LocalAllocation(descriptor);
-        let mut attributes = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor.0,
-            bInheritHandle: 0,
-        };
+        let access = SecurityDescriptor::from_sddl(&format!("D:P(A;;GA;;;{})", self.sid))?;
+        let mut attributes = access.attributes();
         // Both the attributes and descriptor live through CreateNamedPipeW.
         unsafe {
             ServerOptions::new()
@@ -140,65 +113,13 @@ fn verify_server(client: &NamedPipeClient, sid: &str) -> io::Result<()> {
     }
     // OpenProcess returned an owned handle.
     let process = unsafe { OwnedHandle::from_raw_handle(process) };
-    if user_sid(process.as_raw_handle())? != sid {
+    if user_sid(process.as_handle())? != sid {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "Agent access pipe belongs to another user",
         ));
     }
     Ok(())
-}
-
-struct LocalAllocation(HLOCAL);
-
-impl Drop for LocalAllocation {
-    fn drop(&mut self) {
-        // The Windows conversion APIs allocate with LocalAlloc.
-        unsafe { LocalFree(self.0) };
-    }
-}
-
-fn user_sid(process: HANDLE) -> io::Result<String> {
-    let mut token = null_mut();
-    // OpenProcessToken returns an owned handle when successful.
-    check(unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) })?;
-    let token = unsafe { OwnedHandle::from_raw_handle(token) };
-    let mut len = 0;
-    unsafe { GetTokenInformation(token.as_raw_handle(), TokenUser, null_mut(), 0, &mut len) };
-    if len < size_of::<TOKEN_USER>() as u32 {
-        return Err(io::Error::last_os_error());
-    }
-    // Allocate enough aligned storage for TOKEN_USER and its SID.
-    let mut data = vec![0usize; (len as usize).div_ceil(size_of::<usize>())];
-    check(unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            TokenUser,
-            data.as_mut_ptr().cast(),
-            size_of_val(data.as_slice()) as u32,
-            &mut len,
-        )
-    })?;
-    let mut string = null_mut();
-    // The successful TokenUser query filled the aligned buffer and its SID.
-    check(unsafe {
-        let user = &*data.as_ptr().cast::<TOKEN_USER>();
-        ConvertSidToStringSidW(user.User.Sid, &mut string)
-    })?;
-    let allocation = LocalAllocation(string.cast());
-    // ConvertSidToStringSidW returned an allocated, NUL-terminated string.
-    let mut end = string;
-    unsafe {
-        while *end != 0 {
-            end = end.add(1);
-        }
-        let text = String::from_utf16_lossy(std::slice::from_raw_parts(
-            string,
-            end.offset_from(string) as usize,
-        ));
-        drop(allocation);
-        Ok(text)
-    }
 }
 
 fn check(success: i32) -> io::Result<()> {

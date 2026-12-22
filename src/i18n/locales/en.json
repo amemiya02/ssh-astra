@@ -2437,6 +2437,7 @@
       "connection": "Connection",
       "transfers": "Transfers",
       "shortcuts": "Shortcuts",
+      "sshKeys": "SSH keys",
       "knownHosts": "Known hosts",
       "notifications": "Notifications",
       "updates": "Updates",
@@ -3153,6 +3154,10 @@
         "description": "Allow programs in a Terminal to send a notification while the window is in the background."
       }
     },
+    "sshKeys": {
+      "label": "Keys on this computer",
+      "description": "The private keys in ~/.ssh that Hosts can sign in with. Copying gives only the public key."
+    },
     "knownHosts": {
       "label": "OpenSSH host key file",
       "description": "View the host keys in your user file. This page is read-only.",
@@ -3447,6 +3452,124 @@
     "newHost": "New Host from this command",
     "paletteNewHost": "New Host from ssh command: {{target}}",
     "leavesOut": "leaves out {{list}}"
+  },
+  "sshKeys": {
+    "copyPublicKey": "Copy public key",
+    "copyPublicKeyOf": "Copy public key of {{name}}",
+    "copied": "Public key copied.",
+    "copyFailed": "Could not copy the public key.",
+    "publicKeyUnknown": "Public key unknown",
+    "algorithmUnknown": "Type unknown",
+    "encrypted": "With a passphrase",
+    "notEncrypted": "No passphrase",
+    "refresh": "Refresh",
+    "reveal": "Show in file manager",
+    "revealFailed": "Could not show the key folder.",
+    "loading": "Reading the SSH keys…",
+    "loadFailed": "Could not read the SSH keys: {{message}}",
+    "empty": "There are no SSH keys in ~/.ssh yet.",
+    "private": "Privacy mode hides the folder path, comments, fingerprints and the copy actions.",
+    "created": "Created the SSH key {{name}}.",
+    "cancel": "Cancel",
+    "close": "Close",
+    "new": {
+      "action": "New key…",
+      "paletteAction": "New SSH key…",
+      "keywords": "create generate ssh-keygen key pair ed25519 rsa",
+      "title": "New SSH key",
+      "description": "Creates a private key and its public key in ~/.ssh on this computer. An existing file is never replaced.",
+      "name": "File name",
+      "nameProblems": {
+        "empty": "Enter a file name.",
+        "tooLong": "Use at most 64 characters.",
+        "characters": "Use only letters, digits, dots, hyphens and underscores.",
+        "start": "The name cannot start with a dot or a hyphen.",
+        "publicKey": "The name cannot end in .pub, which is for the public key.",
+        "endDot": "The name cannot end with a dot.",
+        "openSsh": "OpenSSH uses this name for another file.",
+        "windowsDevice": "Windows reserves this name.",
+        "taken": "~/.ssh already has a file with this name.",
+        "refused": "This name cannot be used."
+      },
+      "kind": "Type",
+      "kinds": {
+        "ed25519": "Ed25519 (recommended)",
+        "rsa4096": "RSA 4096"
+      },
+      "kindHints": {
+        "ed25519": "Short, fast and accepted by every current server.",
+        "rsa4096": "For old servers that do not accept Ed25519."
+      },
+      "comment": "Comment",
+      "commentHint": "Saved in the public key, so you can recognize it on a server.",
+      "protect": "Protect the key with a passphrase",
+      "noPassphrase": "Without a passphrase, anyone who can read the key file can use the key.",
+      "passphrase": "Passphrase",
+      "passphraseHint": "You need it to use the key. SSH Astra cannot recover it.",
+      "passphraseEmpty": "Enter a passphrase, or clear the checkbox above.",
+      "confirm": "Type the passphrase again",
+      "passphraseMismatch": "The two passphrases don’t match.",
+      "submit": "Create key",
+      "creating": {
+        "ed25519": "Creating the key…",
+        "rsa4096": "Creating the key… RSA 4096 can take a while."
+      },
+      "failed": "Could not create the key: {{message}}"
+    },
+    "setup": {
+      "action": "Set up key sign-in…",
+      "title": "Key sign-in for {{host}}",
+      "description": "Adds a public key to your account on this Host and checks that the server accepts it. Only then does the Host switch to that key.",
+      "key": "SSH key",
+      "newKey": "Create a new key",
+      "asksPassphrase": "You may be asked for this key’s passphrase during the check.",
+      "createdKept": "{{key}} was just created. Setting up uses it; no other key is made.",
+      "submit": "Set up",
+      "createAndSubmit": "Create key and set up",
+      "tryAgain": "Try again",
+      "steps": "Steps",
+      "running": "Adding {{key}} to {{host}} and checking that it signs in…",
+      "created": "Created {{key}}",
+      "installed": {
+        "added": "Added {{key}} to {{host}}",
+        "alreadyPresent": "{{key}} was already on {{host}}"
+      },
+      "checked": {
+        "accepted": "The server accepts the key",
+        "acceptedWithMore": "The server accepts the key and asks for one more step",
+        "refused": "The server did not accept the key",
+        "unchecked": "The sign-in check did not finish"
+      },
+      "result": {
+        "accepted": "{{host}} now signs in with this key.",
+        "acceptedWithMore": "{{host}} now signs in with this key. After the key, the server still asks for something else, such as a password or a code.",
+        "refused": "The key is on {{host}}, but the server did not accept it. The Host’s settings are unchanged.",
+        "unchecked": "The key is on {{host}}, but it is not known yet whether the server accepts it. The Host’s settings are unchanged."
+      },
+      "causes": {
+        "title": "The usual causes:",
+        "turnedOff": "Public key sign-in is turned off on the server (PubkeyAuthentication in sshd_config).",
+        "permissions": "Other users may write to your home folder, ~/.ssh or ~/.ssh/authorized_keys on the server, so it ignores the file."
+      },
+      "errors": {
+        "unsupported": "The key cannot be added to this Host automatically. Copy the public key, add it to your account on the server yourself, then choose the key in the Host editor.",
+        "failed": "Could not add the key to the Host.",
+        "notFound": "The key file is no longer in ~/.ssh. Choose another key.",
+        "publicUnknown": "The public key of this key file is unknown, so it cannot be added. Choose another key.",
+        "otherTarget": "{{host}} is still connected with its earlier address, user, Jump host or proxy, so nothing was added. Disconnect it and the Hosts that go through it (close their Terminals and SFTP tabs and stop their Port forwards), then try again.",
+        "limited": "The Host’s authorized_keys already lists this key with options of its own, such as a fixed command, so nothing was changed. If they suit you, choose the key in the Host editor. Otherwise use another key, or edit that line on the Host.",
+        "interrupted": "The Host did not finish adding the key, so it may be there already. Trying again does not add it twice.",
+        "notSaved": "The server accepts the key, but the Host could not be switched to it."
+      },
+      "closedAccepted": "{{host}} now signs in with {{key}}.",
+      "closedFailed": "Could not finish key sign-in for {{host}}: {{message}}"
+    },
+    "file": {
+      "choose": "Choose a key file",
+      "browse": "Browse…",
+      "browseFailed": "Could not open the file picker.",
+      "listFailed": "Could not list the keys in ~/.ssh."
+    }
   },
   "quickConnect": {
     "connectTo": "Connect to {{target}}",
