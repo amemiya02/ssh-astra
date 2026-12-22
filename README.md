@@ -75,7 +75,7 @@ SSH Astra uses xterm.js 6.0.0.
 
 ## Install
 
-Download from [Releases](https://github.com/amemiya02/ssh-astra/releases): `.msi` (Windows), universal `.dmg` (macOS), `.AppImage` / `.deb` (Linux).
+Download from [Releases](https://github.com/amemiya02/ssh-astra/releases): `.msi` (Windows, x64 or arm64), universal `.dmg` (macOS), `.AppImage` / `.deb` (Linux, x64 or arm64).
 
 > [!NOTE]
 > The installers are not code-signed yet.
