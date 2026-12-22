@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ubuntu-22.04, macos-latest, windows-latest]
+        platform: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -96,30 +96,41 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm tauri build --debug --no-bundle
 
-  # Builds the arm64 installers with the bundler release.yml uses, so that a
-  # build or bundling break shows before a release. They carry no Durable
-  # Terminal helpers and are not opened here; only release.yml checks that.
+  # Builds the arm64 installers with the bundler and, for Linux, the container
+  # release.yml uses, so that a build or bundling break shows before a release.
+  # They carry no Durable Terminal helpers and are not opened here; only
+  # release.yml checks that.
   arm64:
     name: Installers (${{ matrix.platform }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: ubuntu-22.04-arm
+          - platform: ubuntu-24.04-arm
+            container: ubuntu:22.04
             bundles: appimage,deb
           - platform: windows-11-arm
             bundles: msi
     runs-on: ${{ matrix.platform }}
+    # Empty for Windows, which then runs without a container.
+    container: ${{ matrix.container }}
     steps:
-      - uses: actions/checkout@v4
-
+      # The packages and the steps up to pnpm are explained in release.yml.
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update
-          # xdg-utils is in Tauri's package list for this runner.
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl file git zstd \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
 
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -136,8 +147,8 @@ jobs:
         run: pnpm tauri build --no-sign --bundles "${{ matrix.bundles }}"
 
   e2e:
-    name: E2E smoke (ubuntu-22.04)
-    runs-on: ubuntu-22.04
+    name: E2E smoke (ubuntu-24.04)
+    runs-on: ubuntu-24.04
     env:
       # Its own Compose project, so it never shares containers with `check`.
       SSHASTRA_IT_PROJECT: sshastra-it-e2e

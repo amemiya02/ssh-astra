@@ -23,7 +23,7 @@ env:
 jobs:
   draft:
     name: Check versions and create the draft release
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     outputs:
       release-id: ${{ steps.draft.outputs.result }}
       release-body: ${{ steps.draft.outputs.body }}
@@ -71,7 +71,7 @@ jobs:
   # carries the very same bytes, and the core embeds them with their SHA-256.
   helpers:
     name: Build the Durable Terminal helpers
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -109,25 +109,42 @@ jobs:
             platform: macos-latest
             # The updater bundle (.app.tar.gz) is made from the .app.
             args: --target universal-apple-darwin --bundles app,dmg
-          # The oldest Ubuntu with WebKitGTK 4.1: a newer one would raise the
-          # glibc version the app needs.
+          # Built in a container of the oldest Ubuntu with WebKitGTK 4.1: a newer
+          # one would raise the glibc version the app needs. The runner is newer
+          # because GitHub retires its own 22.04 runners in April 2027.
           - name: Linux x64
-            platform: ubuntu-22.04
+            platform: ubuntu-24.04
+            container: ubuntu:22.04
             args: --bundles appimage,deb
           - name: Linux arm64
-            platform: ubuntu-22.04-arm
+            platform: ubuntu-24.04-arm
+            container: ubuntu:22.04
             args: --bundles appimage,deb
     runs-on: ${{ matrix.platform }}
+    # Empty for Windows and macOS, which then run without a container.
+    container: ${{ matrix.container }}
     steps:
-      - uses: actions/checkout@v4
-
+      # Before the checkout, which needs git. The first line of packages is what
+      # the bare container lacks of GitHub's runner image (zstd is for the
+      # caches), the second is Tauri's list. No recommended packages: they would
+      # bring gvfs, and the AppImage takes in every GIO module installed.
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update
-          # xdg-utils is in Tauri's package list for the arm64 runner.
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl file git zstd \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
 
+      - uses: actions/checkout@v4
+
+      # Twice: installing pnpm runs node, which the bare container lacks, and
+      # the pnpm cache needs pnpm.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -173,6 +190,7 @@ jobs:
       # macOS executable separately).
       - name: Check the installers carry the Durable Terminal helpers (Linux)
         if: runner.os == 'Linux'
+        shell: bash # A container's default is sh.
         run: |
           set -euo pipefail
           bundle=src-tauri/target/release/bundle
@@ -184,6 +202,17 @@ jobs:
           (cd "$out/appimage" && "$appimage" --appimage-extract > /dev/null)
           node scripts/release-check.ts helpers src-tauri/crates/sshastra-terminal-helper/dist \
             "$out/deb/usr/bin/sshastra" "$out/appimage/squashfs-root/usr/bin/sshastra"
+      # In the app and in the libraries the AppImage brings along. objdump fails
+      # on the files that are not programs or libraries; those need no glibc.
+      - name: Check that the Linux installers still run on glibc 2.35 (Ubuntu 22.04)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          needed=$({ find "$RUNNER_TEMP/installers" -type f -exec objdump -T {} + 2> /dev/null || true; } |
+            grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -n 1)
+          echo "Newest glibc version needed: $needed"
+          test "$(printf '%s\n' "$needed" GLIBC_2.35 | sort -V | tail -n 1)" = GLIBC_2.35
       - name: Check the installers carry the Durable Terminal helpers (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -211,7 +240,7 @@ jobs:
   verify:
     name: Check the draft installers and signature versions
     needs: [draft, build]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
