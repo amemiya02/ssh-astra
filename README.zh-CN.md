@@ -23,14 +23,35 @@
 
 ## 功能
 
-- **Host 管理**：分组、搜索，导入 `~/.ssh/config`、CSV、PuTTY 注册表导出文件和 MobaXterm 会话导出文件，跳板机
-- **终端**：多标签 + 分屏，xterm.js WebGL 渲染
-- **SFTP 文件面板**：跟随终端 `cd`；传输队列、拖拽上传；远程编辑，保存后自动传回
-- **端口转发**支持本地、远程、SOCKS5 和 HTTP CONNECT，可随连接自动启动。
-- **安全**：ssh-agent、私钥、OpenSSH 用户证书、密码和二次验证；凭据存系统钥匙串；与 OpenSSH 共用 `known_hosts`
-- **断线自动重连**
-- **系统通知**会在窗口处于后台时提示批量传输结束、重连失败和 Terminal 程序发出的通知。可在**设置 → 通知**中按类别开关。
-- **体验**：⌘K 命令面板，深色 / 浅色主题，支持英文、简体中文和繁體中文，应用内更新
+**连接**
+
+- Host 可放进多级分组并共用分组默认设置，支持标签、备注和搜索。可从 `~/.ssh/config`、CSV、PuTTY、MobaXterm、Xshell、SecureCRT、FinalShell、WindTerm 和 electerm 导入，也可直接粘贴 `ssh` 命令。
+- 支持 ssh-agent、私钥（OpenSSH、PEM、PPK）、OpenSSH 用户证书、密码和一次性验证码登录。密码和密钥口令只存在系统钥匙串里，`known_hosts` 与 OpenSSH 共用。
+- 可创建 SSH 密钥，并为 Host **设置密钥登录**：应用会添加公钥，确认服务器接受该密钥，再将 Host 切换为用它登录。
+- 支持多级跳板机、SOCKS5 和 HTTP 代理、ProxyCommand、端口敲门和 agent 转发。
+- 端口转发支持本地、远程、SOCKS5 和 HTTP CONNECT，可随连接启动，也可在程序首次使用时启动；还会列出服务器正在监听的端口。
+
+**终端**
+
+- 多标签、分屏、多窗口，重启后自动恢复；WebGL 渲染，支持连字和行内图片。
+- 断线自动重连。**Durable Terminal** 可让 shell 在 Linux 主机上一直运行，断网或退出应用后仍能接着用。
+- **tmux 视图**：`tmux -CC` 的窗口和窗格会变成应用自己的标签和分屏。
+- 命令标记会显示每条命令的退出码和耗时；可在命令之间跳转、折叠输出、复制输出或重新运行。
+- 历史命令建议、补全、带变量的命令片段、输出触发器，以及同时向多个终端广播输入。要发送的文本含有 `rm -rf` 这类命令时，应用会先询问。
+
+**文件**
+
+- 文件面板跟随终端的 `cd`。双栏 SFTP 标签可比较并同步文件夹。
+- 传输队列支持断点续传、限速和冲突规则；含大量小文件的文件夹会打包成一条数据流传输。
+- 用你自己的编辑器修改远程文件，保存后自动传回，需要时可用 `sudo`。可预览文本、Markdown、图片和 PDF。
+- 服务器没有 SFTP 时也能使用；终端中支持 `trz` / `tsz` 和 `rz` / `sz`。
+
+**其他**
+
+- 资源面板显示 CPU、内存、磁盘、网络、进程、Docker 容器和 NVIDIA 显卡。
+- 加密备份，并可通过你自己的文件夹、WebDAV 或 git 仓库同步，无需账号。
+- [代理访问](docs/adr/0002-local-agent-access.md)：让本机的 MCP 客户端读取你选定的终端，每条命令和每次文件写入都由你审核。默认关闭。
+- ⌘K 命令面板、13 套主题、自定义快捷键、隐藏地址的隐私模式、应用内更新。支持英文、简体中文和繁體中文。
 
 <table>
   <tr>
@@ -57,7 +78,7 @@
 
 可从标签菜单或命令面板开始或停止记录终端日志。只要标签中有一个分屏正在记录，标签上就会显示标记。在**设置 → 终端**中可选择保存文件夹，也可为每个新开的终端启用自动记录。自动记录默认关闭。
 
-文件以 Host 名称（本地终端为 `Local`）和 UTC 开始时间命名，使用 UTF-8 编码。远程终端重连后继续写入同一文件。日志保留纯文本输出，包括 shell 回显的命令。默认日志保存在 SSH Astra 数据目录下的 `terminal-logs` 文件夹中。
+文件以 Host 名称（本地终端为 `Local`）和本地开始时间命名，使用 UTF-8 编码；可在**设置 → 终端**中更改命名、为每行加上时间，以及自动删除旧日志。远程终端重连后继续写入同一文件。日志保留纯文本输出，包括 shell 回显的命令。默认日志保存在 SSH Astra 数据目录下的 `terminal-logs` 文件夹中。
 
 ### 终端录制
 
@@ -72,6 +93,16 @@ SSH Astra 使用 xterm.js 6.0.0。
 - **同步刷新（DECSET 2026）**已支持。xterm.js 会积累屏幕重绘请求，等程序复位该模式后一次刷新。如果程序没有复位，xterm.js 会在一秒后恢复刷新。[6.0.0 发布说明](https://github.com/xtermjs/xterm.js/releases/tag/6.0.0) · [6.0.0 渲染服务源码](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/browser/services/RenderService.ts#L320-L352)
 - **Kitty 键盘协议**在 6.0.0 中尚不支持。该版本的 CSI 处理器缺少 Kitty 键盘协议协商，键盘编码器使用传统转义序列。[6.0.0 CSI 处理器源码](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/InputHandler.ts#L219-L268) · [6.0.0 键盘编码器源码](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/input/Keyboard.ts)
 - **Terminal 程序通知**支持 iTerm2 的 OSC 9 和 rxvt 的 OSC 777 `notify`。每个 Terminal 每秒最多发送一条。[转义序列格式](https://github.com/wezterm/wezterm/blob/main/docs/escape-sequences.md)
+
+## 命令行
+
+```text
+sshastra open <host>                         在已保存的 Host（名称或 id）上打开终端
+sshastra connect [user@]address[:port]       连接到某个地址（需先在窗口中确认）
+sshastra snippet <snippet> [--host <host>]   运行已保存的命令片段（需先在窗口中确认）
+```
+
+`ssh://` 链接会打开同样的确认窗口。参数中不接受密码或命令文本。
 
 ## 安装
 
