@@ -21,6 +21,7 @@ fn host(name: &str) -> ConfigHost {
         identity_file: None,
         identities_only: false,
         forward_agent: false,
+        forward_x11: false,
         keepalive_seconds: None,
         jump_host: None,
         proxy_command: None,

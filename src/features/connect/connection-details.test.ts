@@ -162,6 +162,22 @@ it("lists the environment variables the server refused for the shell", () => {
   }
 });
 
+it("says why X11 programs cannot show their windows, with a stand-in for a remote X server in privacy mode", () => {
+  const details: ConnectionDetail[] = [
+    { at: at(7), type: "x11Unavailable", problem: { reason: "refused" } },
+    { at: at(8), type: "x11Unavailable", problem: { reason: "noDisplay" } },
+    { at: at(9), type: "x11Unavailable", problem: { reason: "noServer", display: "10.0.0.5:6000" } },
+  ];
+  const lines = (privacyMode: boolean) => formatConnectionDetails(details, { host, privacyMode, t: i18n.t }).split("\n").slice(3);
+  expect(lines(false)).toEqual([
+    "10:00:07.000  X11 forwarding refused by the server. Its SSH server must allow X11Forwarding and have xauth installed.",
+    "10:00:08.000  X11 forwarding is not available: DISPLAY names no X server on this computer.",
+    expect.stringMatching(/^10:00:09\.000 {2}No X server answers at 10\.0\.0\.5:6000\./),
+    "",
+  ]);
+  expect(lines(true)[2]).toMatch(new RegExp(`No X server answers at ${fakeIpv4}:6000\\.`));
+});
+
 it("says where a Jump host or a proxy resolves and reaches a hop, with stand-ins in privacy mode", () => {
   const reach = (from: ConnectProgress["from"]): ConnectionDetail => ({
     at: at(1), type: "progress", progress: { ...step(host.id, "reach", "failed", 100), from },

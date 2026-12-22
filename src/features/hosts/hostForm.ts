@@ -23,6 +23,7 @@ export interface HostFormValues {
   identityFile: string;
   identitiesOnly: boolean;
   forwardAgent: boolean;
+  forwardX11: boolean;
   allowLegacyAlgorithms: boolean;
   openOnStartup: boolean;
   /** New Terminals run as Durable Terminals. */
@@ -71,7 +72,7 @@ export type TerminalDirectoryMode = (typeof terminalDirectoryModes)[number];
 /** The free-text fields, validated here. */
 type HostInputField = Exclude<
   keyof HostFormValues,
-  "jumpHost" | "authType" | "identitiesOnly" | "forwardAgent" | "allowLegacyAlgorithms" | "terminalScheme" | "defaultDirectory" |
+  "jumpHost" | "authType" | "identitiesOnly" | "forwardAgent" | "forwardX11" | "allowLegacyAlgorithms" | "terminalScheme" | "defaultDirectory" |
   "terminalCharset" | "terminalBackspace" | "proxy" | "tags" | "icon" | "color" | "openOnStartup" | "durableTerminal" | "elevatedFiles" | "agentAccess" | "inTerminalDownloads" | "notes" |
   "terminalDirectoryMode" | "terminalDelete" | "altKey" | "idleKeepalive"
 >;
@@ -96,6 +97,7 @@ export const emptyHostForm: HostFormValues = {
   identityFile: "",
   identitiesOnly: false,
   forwardAgent: false,
+  forwardX11: false,
   allowLegacyAlgorithms: false,
   openOnStartup: false,
   durableTerminal: false,
@@ -204,6 +206,7 @@ export function hostFormFrom(host: Host, importedSchemes: readonly ImportedTermi
     identityFile: host.auth.type === "key" ? host.auth.identityFile : "",
     identitiesOnly: host.identitiesOnly ?? false,
     forwardAgent: host.forwardAgent ?? false,
+    forwardX11: host.forwardX11 ?? false,
     allowLegacyAlgorithms: host.allowLegacyAlgorithms ?? false,
     openOnStartup: host.openOnStartup ?? false,
     durableTerminal: host.durableTerminal ?? false,
@@ -296,6 +299,7 @@ export function parseHostForm(
     openOnStartup: values.openOnStartup,
   };
   if (values.agentAccess !== "off") draft.agentAccess = values.agentAccess;
+  if (values.forwardX11) draft.forwardX11 = true;
   if (values.durableTerminal) draft.durableTerminal = true;
   if (values.elevatedFiles) draft.elevatedFiles = true;
   if (values.inTerminalDownloads !== "ask") draft.inTerminalDownloads = values.inTerminalDownloads;

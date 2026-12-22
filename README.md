@@ -28,7 +28,7 @@ A modern, good-looking SSH & SFTP client for Windows, macOS and Linux.
 - Hosts in nested Groups with shared defaults, Tags, notes and search. Import from `~/.ssh/config`, CSV, PuTTY, MobaXterm, Xshell, SecureCRT, FinalShell, WindTerm and electerm, or paste an `ssh` command.
 - Sign in with ssh-agent, private keys (OpenSSH, PEM, PPK), OpenSSH user certificates, passwords and one-time codes. Passwords and passphrases are kept only in the system keychain, and `known_hosts` is shared with OpenSSH.
 - Create SSH keys and **set up key sign-in** on a Host: the app adds the public key, checks that the server accepts it, then switches the Host to it.
-- Jump hosts (any number of hops), SOCKS5 and HTTP proxies, ProxyCommand, port knocking and agent forwarding.
+- Jump hosts (any number of hops), SOCKS5 and HTTP proxies, ProxyCommand, port knocking, agent forwarding and X11 forwarding (needs an X server on your computer, such as VcXsrv or XQuartz).
 - Port forwards: local, remote, SOCKS5 and HTTP CONNECT. They can start with the Connection or when a program first uses them, and the app lists the ports a server is listening on.
 
 **Terminal**

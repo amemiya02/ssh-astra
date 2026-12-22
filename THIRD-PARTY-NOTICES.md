@@ -29,7 +29,7 @@ Each entry is a `###` heading with the project name and version, followed by the
 - **Licence**: Apache-2.0
 - **Copyright**: Copyright 2016 Pierre-Étienne Meunier, and the russh contributors
 - **In this repository**: `src-tauri/vendor/russh/` (used through `[patch.crates-io]` in `src-tauri/Cargo.toml`)
-- **Changes**: reports the round-trip time of automatic keepalives, and trims trailing spaces from the README. Details are in `src-tauri/vendor/russh/SSH-ASTRA.md`.
+- **Changes**: reports the round-trip time of automatic keepalives, forgets a channel that the client closed and no longer reads, and trims trailing spaces from the README. Details are in `src-tauri/vendor/russh/SSH-ASTRA.md`.
 - **Licence text**: `src-tauri/vendor/russh/LICENSE.txt`
 
 ### Fig autocomplete specs (commit aef52ac)

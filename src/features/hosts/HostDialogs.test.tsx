@@ -383,6 +383,22 @@ describe("Host editor", () => {
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ forwardAgent: !enabled }), "prod");
   });
 
+  it.each([undefined, true])("shows the risk of X11 forwarding in Advanced and saves when toggled from %s", async (enabled) => {
+    const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
+    await renderEditor({ host: { ...host, forwardX11: enabled }, save });
+
+    act(() => button("Advanced").click());
+    const forwardX11 = field("X11 forwarding");
+    expect(forwardX11.closest("[hidden]")).toBeNull();
+    expect(forwardX11.getAttribute("aria-checked")).toBe(String(enabled ?? false));
+    expect(document.getElementById(forwardX11.getAttribute("aria-describedby")!)?.textContent)
+      .toContain("programs on the remote host can read your keystrokes and see and control your other X11 windows");
+
+    act(() => forwardX11.click());
+    await act(async () => button("Save").click());
+    expect(save.mock.calls[0]![0].forwardX11).toBe(enabled ? undefined : true);
+  });
+
   it.each([undefined, true])("offers Durable Terminal in Advanced, says it places files on the Host, and saves when toggled from %s", async (enabled) => {
     const save = vi.fn<EditorProps["save"]>().mockResolvedValue(host);
     const durableSupport = vi.fn(async () => ({ included: true, unavailable: null }));

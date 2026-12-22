@@ -25,6 +25,7 @@ fn draft(name: &str) -> HostDraft {
         terminal_scheme: None,
         identities_only: false,
         forward_agent: false,
+        forward_x11: false,
         allow_legacy_algorithms: false,
         open_on_startup: false,
         agent_access: Default::default(),
@@ -346,7 +347,7 @@ fn a_version_4_file_is_migrated_with_no_default_directories() {
     store.upsert(None, draft("new")).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 33);
+    assert_eq!(json["version"], 34);
 }
 
 #[test]
@@ -540,7 +541,7 @@ fn the_file_is_versioned_json() {
 
     let json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(json["version"], 33);
+    assert_eq!(json["version"], 34);
     assert_eq!(json["hosts"][0]["name"], "web");
     assert_eq!(json["hosts"][0]["auth"]["type"], "password");
 }

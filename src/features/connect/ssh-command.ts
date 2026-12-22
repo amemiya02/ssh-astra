@@ -19,6 +19,8 @@ export interface SshCommand {
   identityFile?: string;
   identitiesOnly?: boolean;
   forwardAgent?: boolean;
+  /** Trusted X11 forwarding (`-Y`); untrusted (`-X` alone) is unsupported. */
+  forwardX11?: boolean;
   /** One Jump host as written (`-J`, `ProxyJump`); several hops are unsupported. */
   jump?: string;
   keepaliveSeconds?: number;
@@ -57,7 +59,7 @@ export function parseSshCommand(text: string): SshCommand | undefined {
   if (!isSshCommand(text)) return;
   const words = shellWords(text.trim().replace(/^\$\s+/, ""));
   if (!words) return;
-  const command: Omit<SshCommand, "destination"> & { destination?: SshCommand["destination"] } = { forwards: [], unsupported: [] };
+  const command: Draft & { destination?: SshCommand["destination"] } = { forwards: [], unsupported: [] };
   const unsupported = new Set<string>();
   let rest: string[] = [];
   let optionsEnded = false;
@@ -92,6 +94,11 @@ export function parseSshCommand(text: string): SshCommand | undefined {
       // As in ssh, -A / -a set it outright; -o only fills what is still unset.
       if (flag === "A") command.forwardAgent = true;
       else if (flag === "a") command.forwardAgent = false;
+      else if (flag === "x") command.x11 = { on: false, written: "-x" };
+      else if (flag === "X" || flag === "Y") {
+        command.x11 = { on: true, written: "-" + flag };
+        if (flag === "Y") command.x11Trusted = true;
+      }
       // A Terminal always has a PTY, so -t is what happens anyway.
       else if (flag !== "t") unsupported.add("-" + flag);
     }
@@ -99,7 +106,9 @@ export function parseSshCommand(text: string): SshCommand | undefined {
 
   if (!command.destination) return;
   if (rest.length) unsupported.add(rest.join(" "));
-  return { ...command, destination: command.destination, unsupported: [...unsupported] };
+  const { x11, x11Trusted, destination, ...read } = command;
+  if (x11?.on && !x11Trusted) unsupported.add(x11.written);
+  return { ...read, ...(x11 ? { forwardX11: x11.on && x11Trusted === true } : {}), destination, unsupported: [...unsupported] };
 }
 
 function readDestination(word: string): SshCommand["destination"] | undefined {
@@ -111,7 +120,11 @@ function readDestination(word: string): SshCommand["destination"] | undefined {
   return { kind: "plain", target };
 }
 
-type Draft = Omit<SshCommand, "destination">;
+type Draft = Omit<SshCommand, "destination" | "forwardX11"> & {
+  /** Whether X11 is forwarded, and what said so; only `x11Trusted` makes it what a Host does. */
+  x11?: { on: boolean; written: string };
+  x11Trusted?: boolean;
+};
 
 /** Applies `-<flag> value`; false when the value is not valid for ssh at all. */
 function applyFlag(command: Draft, flag: string, value: string, unsupported: Set<string>): boolean {
@@ -150,7 +163,7 @@ function applyFlag(command: Draft, flag: string, value: string, unsupported: Set
 }
 
 function applyOption(command: Draft, text: string, unsupported: Set<string>): boolean {
-  const match = /^\s*([A-Za-z]+)\s*(?:=\s*|\s+)(.*?)\s*$/.exec(text);
+  const match = /^\s*([A-Za-z][A-Za-z0-9]*)\s*(?:=\s*|\s+)(.*?)\s*$/.exec(text);
   if (!match || !match[2]) return false;
   const [, key, value] = match as unknown as [string, string, string];
   const written = `-o ${key}=${value}`;
@@ -179,6 +192,14 @@ function applyOption(command: Draft, text: string, unsupported: Set<string>): bo
       break;
     case "forwardagent":
       command.forwardAgent ??= flag(yesNo(value));
+      break;
+    case "forwardx11": {
+      const on = flag(yesNo(value));
+      if (on !== undefined) command.x11 ??= { on, written };
+      break;
+    }
+    case "forwardx11trusted":
+      command.x11Trusted ??= flag(yesNo(value));
       break;
     case "proxyjump":
       readJump(command, value, written, unsupported);
@@ -346,11 +367,12 @@ export function sshCommandHost(command: SshCommand, hosts: readonly Host[], link
     identityFile: command.identityFile ?? "",
     identitiesOnly: command.identitiesOnly ?? false,
     forwardAgent: command.forwardAgent ?? false,
+    forwardX11: command.forwardX11 ?? false,
     allowLegacyAlgorithms: command.allowLegacyAlgorithms ?? false,
     ...(command.keepaliveSeconds === undefined ? {} : { keepaliveSeconds: String(command.keepaliveSeconds) }),
   };
   const quick = !command.identityFile && jump === undefined && command.forwards.length === 0 &&
-    !form.identitiesOnly && !form.forwardAgent && !form.allowLegacyAlgorithms && command.keepaliveSeconds === undefined;
+    !form.identitiesOnly && !form.forwardAgent && !form.forwardX11 && !form.allowLegacyAlgorithms && command.keepaliveSeconds === undefined;
   return {
     target,
     form,

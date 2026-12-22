@@ -178,6 +178,10 @@ pub enum TerminalEvent {
     /// new shell (OpenSSH's `AcceptEnv`), by name. Sent before the shell's
     /// first output; remote Terminals only.
     EnvironmentRefused { names: Vec<String> },
+    /// The Host has X11 forwarding on, but graphical programs in the new
+    /// shell cannot show their windows. Sent before the shell's first
+    /// output; remote Terminals only.
+    X11Unavailable(crate::ssh::X11Problem),
     /// The shell ended. `code` is `None` when it was not available.
     Exit { code: Option<u32> },
 }

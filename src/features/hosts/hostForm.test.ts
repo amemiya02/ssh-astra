@@ -89,7 +89,7 @@ describe("hostFormFrom", () => {
       authType: "password",
       identityFile: "",
       identitiesOnly: false,
-      forwardAgent: false, allowLegacyAlgorithms: false, openOnStartup: false, durableTerminal: false, elevatedFiles: false,
+      forwardAgent: false, forwardX11: false, allowLegacyAlgorithms: false, openOnStartup: false, durableTerminal: false, elevatedFiles: false,
       agentAccess: "approval",
       inTerminalDownloads: "ask",
       terminalCharset: "utf8",
@@ -142,9 +142,9 @@ describe("hostFormFrom", () => {
 
   it("round-trips a key Host through the form", () => {
     const auth = { type: "key" as const, identityFile: "/keys/id_rsa" };
-    const host = { id: "2", name: "db", address: "db.local", port: 22, user: "root", auth, identitiesOnly: true, forwardAgent: true, allowLegacyAlgorithms: true, openOnStartup: true, jumpHost: null, groupId: null, forwards: [] };
+    const host = { id: "2", name: "db", address: "db.local", port: 22, user: "root", auth, identitiesOnly: true, forwardAgent: true, forwardX11: true, allowLegacyAlgorithms: true, openOnStartup: true, jumpHost: null, groupId: null, forwards: [] };
     const form = hostFormFrom(host);
-    expect(form).toMatchObject({ authType: "key", identityFile: "/keys/id_rsa", identitiesOnly: true, forwardAgent: true, allowLegacyAlgorithms: true, openOnStartup: true });
+    expect(form).toMatchObject({ authType: "key", identityFile: "/keys/id_rsa", identitiesOnly: true, forwardAgent: true, forwardX11: true, allowLegacyAlgorithms: true, openOnStartup: true });
     expect(parseHostForm(form)).toEqual({ ok: true, draft: { ...host, id: undefined, groupId: undefined, forwards: undefined } });
   });
 

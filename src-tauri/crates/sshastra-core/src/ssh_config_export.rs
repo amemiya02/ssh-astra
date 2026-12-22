@@ -261,6 +261,11 @@ fn host_entry(
         "\nHost {alias}\n    HostName {address}\n    Port {}\n    User {}\n    ServerAliveInterval {keepalive}\n    IdentitiesOnly {}\n    ForwardAgent {}\n",
         host.port, host.user, yn(host.identities_only), yn(host.forward_agent),
     );
+    // Only when on: the fragment must not turn off what the user's own
+    // `Host *` turns on for the ssh command.
+    if host.forward_x11 {
+        lines.push_str("    ForwardX11 yes\n    ForwardX11Trusted yes\n");
+    }
     match &host.auth {
         HostAuth::Auto => {}
         HostAuth::Password => lines.push_str("    IdentityFile none\n"),

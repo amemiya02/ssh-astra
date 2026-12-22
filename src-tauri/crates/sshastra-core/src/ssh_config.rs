@@ -10,7 +10,7 @@
 //! the first `Host`, OpenSSH's "first value obtained wins" across every
 //! matching block (so a trailing `Host *` supplies defaults), `HostName`,
 //! `Port`, `User`, `IdentityFile` (the first one), `IdentitiesOnly`, `ForwardAgent`,
-//! `ServerAliveInterval`, `ProxyJump` (as Jump hosts), `Include`, `LocalForward`,
+//! `ForwardX11` with `ForwardX11Trusted`, `ServerAliveInterval`, `ProxyJump` (as Jump hosts), `Include`, `LocalForward`,
 //! `RemoteForward` and `DynamicForward` (as auto-start Port forward rules, since `ssh` sets
 //! them up on every connect), and `ProxyCommand` as shell command text;
 //! `Match` blocks are reported and ignored; other directives are ignored.
@@ -76,6 +76,7 @@ fn parse_config(
         aliases: Vec::new(),
         seen_aliases: HashSet::new(),
         issues: Vec::new(),
+        x11_undecided: false,
         includes,
     };
     reader.read(text, 0);
@@ -83,9 +84,10 @@ fn parse_config(
         blocks,
         aliases,
         mut issues,
+        x11_undecided,
         ..
     } = reader;
-    let config = Config::new(blocks, ctx);
+    let config = Config::new(blocks, x11_undecided, ctx);
     let mut hosts = Hosts::default();
     for alias in &aliases {
         match config.alias_host(alias) {
@@ -174,6 +176,10 @@ impl Directive {
     fn value(&self) -> String {
         self.args.join(" ")
     }
+
+    fn sets_x11(&self) -> bool {
+        matches!(&self.keyword[..], "forwardx11" | "forwardx11trusted")
+    }
 }
 
 struct Reader<'a> {
@@ -181,6 +187,9 @@ struct Reader<'a> {
     aliases: Vec<String>,
     seen_aliases: HashSet<String>,
     issues: Vec<ImportIssue>,
+    /// X11 forwarding is set where this reader cannot tell for which Hosts:
+    /// in a `Match` block, or in a block of a file included for some only.
+    x11_undecided: bool,
     includes: &'a mut dyn FnMut(&str) -> Result<Vec<IncludedFile>, String>,
 }
 
@@ -224,7 +233,11 @@ impl Reader<'_> {
                     } else {
                         split_args(raw)
                     };
-                    self.current().directives.push(Directive { keyword, args });
+                    let directive = Directive { keyword, args };
+                    if directive.sets_x11() && matches!(self.current().selector, Selector::Never) {
+                        self.x11_undecided = true;
+                    }
+                    self.current().directives.push(directive);
                 }
             }
         }
@@ -268,8 +281,19 @@ impl Reader<'_> {
             Selector::Never => Selector::Never,
             Selector::Patterns(p) => Selector::Patterns(p.clone()),
         };
+        let for_all = match &outer {
+            Selector::All => true,
+            Selector::Never => false,
+            Selector::Patterns(p) => matches!(&p[..], [all] if all == "*"),
+        };
         for file in files {
             self.read(&file.text, depth + 1);
+        }
+        let mut included = self.blocks[blocks_before..]
+            .iter()
+            .flat_map(|block| &block.directives);
+        if !for_all && included.any(Directive::sets_x11) {
+            self.x11_undecided = true;
         }
         if self.blocks.len() != blocks_before {
             self.start(outer);
@@ -342,6 +366,10 @@ struct Settings {
     identity_file: Option<String>,
     identities_only: Option<String>,
     forward_agent: Option<String>,
+    forward_x11: Option<String>,
+    forward_x11_trusted: Option<String>,
+    /// See [`Reader::x11_undecided`].
+    x11_undecided: bool,
     server_alive_interval: Option<String>,
     /// `None` inside: `ProxyJump none` / `ProxyCommand none`.
     proxy: Option<Option<Proxy>>,
@@ -361,6 +389,25 @@ impl Settings {
                     })
             }
             _ => Ok(None),
+        }
+    }
+
+    /// Whether X11 is forwarded, as trusted, or why the config's X11
+    /// forwarding is left off. That is no reason to lose the Host.
+    fn trusted_x11(&self) -> Result<bool, ImportProblem> {
+        let flag = |directive: &str, value: &Option<String>| match value.as_deref() {
+            Some(value) if value.eq_ignore_ascii_case("true") => Ok(true),
+            Some(value) if value.eq_ignore_ascii_case("false") => Ok(false),
+            value => yes_or_no(directive, value),
+        };
+        let trusted = flag("ForwardX11Trusted", &self.forward_x11_trusted)?;
+        match flag("ForwardX11", &self.forward_x11)? {
+            true if !trusted => Err(ImportProblem::UntrustedX11Forwarding),
+            // It may be what turns it off for this Host.
+            true if self.x11_undecided => Err(ImportProblem::Unsupported {
+                directive: "Match/Include … ForwardX11".into(),
+            }),
+            forward => Ok(forward),
         }
     }
 }
@@ -435,11 +482,12 @@ struct Config<'a> {
     exact_blocks: HashMap<String, Vec<usize>>,
     /// Block indices with `All`, wildcard, or negated `Host` selectors (sorted ascending).
     dynamic_blocks: Vec<usize>,
+    x11_undecided: bool,
     ctx: &'a ParseContext,
 }
 
 impl<'a> Config<'a> {
-    fn new(blocks: Vec<Block>, ctx: &'a ParseContext) -> Self {
+    fn new(blocks: Vec<Block>, x11_undecided: bool, ctx: &'a ParseContext) -> Self {
         let mut exact_blocks: HashMap<String, Vec<usize>> = HashMap::new();
         let mut dynamic_blocks = Vec::new();
         for (idx, block) in blocks.iter().enumerate() {
@@ -467,12 +515,16 @@ impl<'a> Config<'a> {
             blocks,
             exact_blocks,
             dynamic_blocks,
+            x11_undecided,
             ctx,
         }
     }
 
     fn settings(&self, alias: &str) -> Settings {
-        let mut s = Settings::default();
+        let mut s = Settings {
+            x11_undecided: self.x11_undecided,
+            ..Settings::default()
+        };
         let set = |slot: &mut Option<String>, d: &Directive| {
             if slot.is_none() {
                 *slot = d.args.first().cloned();
@@ -522,6 +574,8 @@ impl<'a> Config<'a> {
                     "identityfile" => set(&mut s.identity_file, d),
                     "identitiesonly" => set(&mut s.identities_only, d),
                     "forwardagent" => set(&mut s.forward_agent, d),
+                    "forwardx11" => set(&mut s.forward_x11, d),
+                    "forwardx11trusted" => set(&mut s.forward_x11_trusted, d),
                     "serveraliveinterval" => set(&mut s.server_alive_interval, d),
                     "proxyjump" | "proxycommand" if s.proxy.is_none() => {
                         let value = d.value();
@@ -578,6 +632,7 @@ impl<'a> Config<'a> {
             identity_file,
             identities_only: yes_or_no("IdentitiesOnly", s.identities_only.as_deref())?,
             forward_agent: yes_or_no("ForwardAgent", s.forward_agent.as_deref())?,
+            forward_x11: s.trusted_x11().unwrap_or(false),
             keepalive_seconds: server_alive_interval(s.server_alive_interval.as_deref())?,
             proxy_command: s.proxy_command()?,
             ..ConfigHost::basic(alias, address, port, user)
@@ -589,11 +644,12 @@ impl<'a> Config<'a> {
     fn alias_host(&self, alias: &str) -> Result<(Pending, Vec<ImportProblem>), ImportProblem> {
         let s = self.settings(alias);
         let mut host = self.base(alias, &s)?;
+        let x11_problem = s.trusted_x11().err();
         let proxy = match s.proxy {
             Some(Some(Proxy::Jump(value))) => Some(value),
             _ => None,
         };
-        let mut notes = Vec::new();
+        let mut notes = Vec::from_iter(x11_problem);
         for (directive, value) in s.forwards {
             let kind = match directive {
                 "LocalForward" => parse_local_forward(&value),
@@ -873,6 +929,7 @@ impl Hosts {
                     ConfigHost {
                         identities_only: yes_or_no("IdentitiesOnly", s.identities_only.as_deref())?,
                         forward_agent: yes_or_no("ForwardAgent", s.forward_agent.as_deref())?,
+                        forward_x11: s.trusted_x11().unwrap_or(false),
                         keepalive_seconds: server_alive_interval(
                             s.server_alive_interval.as_deref(),
                         )?,

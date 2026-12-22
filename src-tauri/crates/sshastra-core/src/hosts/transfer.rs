@@ -126,6 +126,8 @@ impl HostStore {
             // Automatically connecting can run the Host's ProxyCommand.
             copy.open_on_startup = false;
             copy.agent_access = AgentPermission::Off;
+            // It shows the Host this computer's screen and keyboard.
+            copy.forward_x11 = false;
             copy.open_ssh_source = None;
             copy.in_terminal_downloads = copy.in_terminal_downloads.without_consent();
             copy.group_id = host.group_id.as_ref().and_then(|g| groups.get(g).cloned());

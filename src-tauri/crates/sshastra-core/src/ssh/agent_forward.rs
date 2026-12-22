@@ -5,9 +5,9 @@ use std::sync::OnceLock;
 
 use russh::client::{ChannelOpenHandle, Msg};
 use russh::keys::{agent::AgentSessionBinding, Error as AgentError};
-use russh::{Channel, ChannelMsg, ChannelOpenFailure};
+use russh::{Channel, ChannelOpenFailure};
 
-use super::{Agent, CONNECT_TIMEOUT};
+use super::{shell, Agent, CONNECT_TIMEOUT};
 
 pub(super) struct AgentForwarding {
     agent: Agent,
@@ -32,17 +32,7 @@ impl AgentForwarding {
         channel.agent_forward(true).await?;
         // Wait before requesting the shell, so the first command can use the
         // agent. A refusal or missing reply leaves the shell usable.
-        let reply = async {
-            while let Some(message) = channel.wait().await {
-                match message {
-                    ChannelMsg::Success => return Ok(true),
-                    ChannelMsg::Failure => return Ok(false),
-                    ChannelMsg::Close | ChannelMsg::Eof => break,
-                    _ => {}
-                }
-            }
-            Err(russh::Error::Disconnect)
-        };
+        let reply = shell::request_accepted(channel);
         if let Ok(accepted) = tokio::time::timeout(CONNECT_TIMEOUT, reply).await {
             if accepted? {
                 self.binding.get_or_init(|| binding.cloned());

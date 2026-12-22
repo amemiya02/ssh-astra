@@ -45,7 +45,7 @@ pub use transfer::{ImportSummary, EXPORT_FORMAT};
 /// The file format version this build writes, to the store and to export
 /// files. Bump it together with a migration step in [`migrate`], which reads
 /// both.
-pub(crate) const CURRENT_VERSION: u32 = 33;
+pub(crate) const CURRENT_VERSION: u32 = 34;
 
 /// The port a Host uses when neither it nor any of its Groups sets one.
 pub const DEFAULT_PORT: u16 = 22;
@@ -283,6 +283,10 @@ pub struct Host {
     /// Allow shells on this Host to forward the local SSH agent.
     #[serde(default)]
     pub forward_agent: bool,
+    /// Show the windows of X11 programs in this Host's Terminals on this
+    /// computer (trusted X11 forwarding, `ssh -Y`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forward_x11: bool,
     /// Offer older SSH algorithms as fallbacks for this Host.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_legacy_algorithms: bool,
@@ -433,6 +437,10 @@ pub struct HostDraft {
     /// Allow shells on this Host to forward the local SSH agent.
     #[serde(default)]
     pub forward_agent: bool,
+    /// Show the windows of X11 programs in this Host's Terminals on this
+    /// computer (trusted X11 forwarding, `ssh -Y`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forward_x11: bool,
     /// Offer older SSH algorithms as fallbacks for this Host.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_legacy_algorithms: bool,
@@ -522,6 +530,7 @@ impl HostDraft {
             auth,
             identities_only: self.identities_only,
             forward_agent: self.forward_agent,
+            forward_x11: self.forward_x11,
             allow_legacy_algorithms: self.allow_legacy_algorithms,
             open_on_startup: self.open_on_startup,
             agent_access: self.agent_access,
@@ -1348,6 +1357,7 @@ impl HostStore {
                 auth,
                 identities_only: entry.identities_only,
                 forward_agent: entry.forward_agent,
+                forward_x11: entry.forward_x11,
                 allow_legacy_algorithms: false,
                 open_on_startup: false,
                 agent_access: AgentPermission::Off,
@@ -1661,8 +1671,9 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
             Ok(Library { groups, hosts })
         }
         // v31 adds the Host's own Terminal options, unset by default; v32
-        // idle keepalive, off by default; v33 port knocking, none by default.
-        30..=32 | CURRENT_VERSION => {
+        // idle keepalive, off by default; v33 port knocking, none by default;
+        // v34 X11 forwarding, off by default.
+        30..=33 | CURRENT_VERSION => {
             let FileV2 { groups, hosts } = serde_json::from_str(text).map_err(corrupt)?;
             Ok(Library { groups, hosts })
         }
@@ -1738,6 +1749,10 @@ fn migrate(text: &str) -> Result<Library, HostStoreError> {
         }
         if version < 33 {
             host.port_knock = None;
+        }
+        // Programs on the Host get this computer's screen and keyboard.
+        if version < 34 {
+            host.forward_x11 = false;
         }
         PortKnock::retain_valid(&mut host.port_knock);
         host.terminal.retain_valid();

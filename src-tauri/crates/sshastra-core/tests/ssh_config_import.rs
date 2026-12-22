@@ -17,7 +17,7 @@ use sshastra_core::ssh::{
     BoxFuture, ConnectionManager, HostKeyDecision, HostKeyPrompt, PasswordPrompt, Prompter, Secret,
 };
 use sshastra_core::ssh_config::{
-    parse, parse_user_config, ImportIssue, ImportProblem, ParseContext,
+    parse, parse_user_config, ImportIssue, ImportProblem, IncludedFile, ParseContext,
 };
 use sshastra_core::terminal::{Terminal, TerminalEvent, TerminalSize};
 use support::Service;
@@ -279,6 +279,120 @@ Host plain
 }
 
 #[test]
+fn x11_forwarding_is_imported_only_when_the_config_trusts_it() {
+    let (_dir, mut store) = store();
+    let report = import(
+        &mut store,
+        "
+Host trusted
+    ForwardX11 yes
+    ForwardX11Trusted Yes
+Host flag
+    ForwardX11 true
+    ForwardX11Trusted true
+Host untrusted
+    ForwardX11 yes
+Host off
+    ForwardX11 no
+    ForwardX11Trusted yes
+Host odd
+    ForwardX11 maybe
+Host trusted-later
+    ForwardX11 yes
+Host plain
+    User dev
+Host trusted-later plain
+    ForwardX11Trusted yes
+",
+    );
+
+    let forwards = |name: &str| find(&store, name).forward_x11;
+    assert!(forwards("trusted") && forwards("flag") && forwards("trusted-later"));
+    assert!(!forwards("untrusted") && !forwards("off") && !forwards("odd") && !forwards("plain"));
+    let issues: Vec<_> = report
+        .issues
+        .iter()
+        .map(|issue| (issue.entry.as_str(), issue.dropped, issue.problem.clone()))
+        .collect();
+    assert_eq!(
+        issues,
+        [
+            ("untrusted", false, ImportProblem::UntrustedX11Forwarding),
+            (
+                "odd",
+                false,
+                ImportProblem::InvalidValue {
+                    directive: "ForwardX11".into(),
+                    value: "maybe".into(),
+                }
+            ),
+        ]
+    );
+}
+
+/// `Match` blocks are not read, and one may be what turns it off.
+#[test]
+fn x11_forwarding_stays_off_when_a_match_block_has_a_say_in_it() {
+    let (_dir, mut store) = store();
+    let report = import(
+        &mut store,
+        "
+Host web
+Match host web
+    ForwardX11 no
+Host *
+    ForwardX11 yes
+    ForwardX11Trusted yes
+",
+    );
+    assert!(!find(&store, "web").forward_x11);
+    let of_web = report.issues.iter().find(|issue| issue.entry == "web");
+    assert_eq!(
+        of_web.map(|issue| (issue.dropped, issue.problem.clone())),
+        Some((
+            false,
+            ImportProblem::Unsupported {
+                directive: "Match/Include … ForwardX11".into()
+            }
+        ))
+    );
+}
+
+/// An included file counts only for the Hosts its `Include` stands under,
+/// which is not known of the `Host` blocks in it.
+#[test]
+fn x11_forwarding_stays_off_when_a_conditional_include_turns_it_on() {
+    let on = "ForwardX11 yes\nForwardX11Trusted yes\n";
+    let block = format!("Host *\n{on}");
+    for (config, included, expected) in [
+        ("Host web\nHost work*\n    Include x11\n", &block[..], false),
+        (
+            "Host web\nMatch host work\n    Include x11\n",
+            &block,
+            false,
+        ),
+        ("Host web\nMatch host work\n    Include x11\n", on, false),
+        // These count for `web` whatever else they do.
+        ("Include x11\nHost web\n", &block, true),
+        ("Host web\nHost *\n    Include x11\n", &block, true),
+        ("Host web\n    Include x11\n", on, true),
+    ] {
+        let mut includes = |_: &str| {
+            Ok(vec![IncludedFile {
+                name: "x11".into(),
+                text: included.to_owned(),
+            }])
+        };
+        let context = ParseContext {
+            local_user: "me".into(),
+        };
+        let parsed = parse(config, &context, &mut includes);
+        let web = parsed.hosts.iter().find(|host| host.name == "web").unwrap();
+        assert_eq!(web.forward_x11, expected, "{config}{included}");
+    }
+}
+
+#[test]
 fn importing_again_adds_nothing_and_reports_every_host_as_skipped() {
     let (_dir, mut store) = store();
     import(&mut store, CONFIG);
@@ -310,6 +424,7 @@ fn a_host_with_a_taken_name_is_skipped_and_its_namesake_used_as_jump_host() {
                 terminal_scheme: None,
                 identities_only: false,
                 forward_agent: false,
+                forward_x11: false,
                 allow_legacy_algorithms: false,
                 open_on_startup: false,
                 agent_access: Default::default(),

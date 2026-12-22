@@ -50,6 +50,7 @@ fn endpoint(sshd: &Sshd, dir: &Path) -> (ConnectionManager, Host) {
         terminal_scheme: None,
         identities_only: false,
         forward_agent: false,
+        forward_x11: false,
         allow_legacy_algorithms: false,
         open_on_startup: false,
         agent_access: Default::default(),

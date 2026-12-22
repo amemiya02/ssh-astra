@@ -205,8 +205,19 @@ export type TerminalEvent =
   | { type: "loginCommandsStopped"; waitFor: string }
   /** Remote Terminals only: the server refused these of the Host's environment variables for the new shell. */
   | { type: "environmentRefused"; names: string[] }
+  /** Remote Terminals only: X11 programs in the new shell cannot show their windows, though the Host has X11 forwarding on. */
+  | { type: "x11Unavailable"; problem: X11Problem }
   | { type: "moveFence"; token: string }
   | { type: "exit"; code: number | null };
+
+/**
+ * Why X11 forwarding does not work in a new shell (core `ssh::X11Problem`). With `noServer` it
+ * does once an X server runs at `display`.
+ */
+export type X11Problem =
+  | { reason: "refused" }
+  | { reason: "noDisplay" }
+  | { reason: "noServer"; display: string };
 
 /** Raw message shape on a Terminal's channel (see `src-tauri/src/commands/terminal.rs`). */
 export type TerminalMessage =
@@ -235,6 +246,7 @@ export type TerminalMessage =
   | { localShellFallback: true }
   | { loginCommandsStopped: string }
   | { environmentRefused: string[] }
+  | { x11Unavailable: X11Problem }
   | { moveFence: string }
   | { exitCode: number | null };
 
@@ -247,6 +259,7 @@ export function decodeTerminalMessage(message: TerminalMessage): TerminalEvent {
   if ("outputGap" in message) return { type: "outputGap", missing: message.outputGap };
   if ("loginCommandsStopped" in message) return { type: "loginCommandsStopped", waitFor: message.loginCommandsStopped };
   if ("environmentRefused" in message) return { type: "environmentRefused", names: message.environmentRefused };
+  if ("x11Unavailable" in message) return { type: "x11Unavailable", problem: message.x11Unavailable };
   if ("durable" in message) return { type: "durable", durable: message.durable };
   if ("replaying" in message) return { type: "replaying", replaying: message.replaying };
   if ("cwd" in message) return { type: "cwd", path: message.cwd };

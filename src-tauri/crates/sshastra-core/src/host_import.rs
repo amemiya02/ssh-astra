@@ -54,6 +54,10 @@ pub struct ConfigHost {
     pub identity_file: Option<PathBuf>,
     pub identities_only: bool,
     pub forward_agent: bool,
+    /// Trusted X11 forwarding. Hosts files keep this struct for linked
+    /// Hosts, and those before version 34 have no such field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forward_x11: bool,
     pub keepalive_seconds: Option<u32>,
     pub jump_host: Option<String>,
     pub proxy_command: Option<String>,
@@ -78,6 +82,7 @@ impl ConfigHost {
             identity_file: None,
             identities_only: false,
             forward_agent: false,
+            forward_x11: false,
             keepalive_seconds: None,
             jump_host: None,
             proxy_command: None,
@@ -137,6 +142,9 @@ pub enum ImportProblem {
     Unsupported {
         directive: String,
     },
+    /// `ForwardX11` without `ForwardX11Trusted`. SSH Astra forwards X11 only
+    /// as trusted, so the Host has it off.
+    UntrustedX11Forwarding,
     /// An `Include` could not be read.
     IncludeFailed {
         reason: String,

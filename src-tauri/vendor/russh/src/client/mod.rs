@@ -1778,7 +1778,14 @@ impl Session {
             Msg::Channel(id, ChannelMsg::AgentForward { want_reply }) => {
                 self.agent_forward(id, want_reply)?
             }
-            Msg::Channel(id, ChannelMsg::Close) => self.close(id)?,
+            Msg::Channel(id, ChannelMsg::Close) => {
+                self.close(id)?;
+                // The server's own close is ignored once this one is sent, so
+                // this is the last chance to forget a channel nobody reads.
+                if self.channels.get(&id).is_some_and(|chan| chan.is_closed()) {
+                    self.channels.remove(&id);
+                }
+            }
             Msg::Rekey => self.initiate_rekey()?,
             Msg::AwaitExtensionInfo {
                 extension_name,
@@ -2208,6 +2215,32 @@ mod tests {
             reply_sender,
         );
         (session, sender, reply_receiver)
+    }
+
+    /// The server's own close of a channel closed here first is ignored, so
+    /// the close has to forget a channel that nobody reads any more.
+    #[tokio::test]
+    async fn closing_a_channel_without_a_reader_forgets_it() {
+        let (mut session, _sender, _replies) = keyboard_interactive_session();
+        let enc = session.common.encrypted.as_mut().unwrap();
+        enc.state = EncryptedState::Authenticated;
+        let mut channels = Vec::new();
+        for _ in 0..2 {
+            let id = enc.new_channel(1024, 1024);
+            let (sender, reader) = channel(1);
+            session.channels.insert(id, ChannelRef::new(sender));
+            channels.push((id, reader));
+        }
+        let (read, _reader) = channels.pop().unwrap();
+        let (unread, reader) = channels.pop().unwrap();
+        drop(reader);
+        for id in [read, unread] {
+            session
+                .handle_msg(Msg::Channel(id, ChannelMsg::Close))
+                .unwrap();
+        }
+        assert!(session.channels.contains_key(&read));
+        assert!(!session.channels.contains_key(&unread));
     }
 
     const HOSTKEYS_SESSION_ID: &[u8] = b"hostkeys-session-id";

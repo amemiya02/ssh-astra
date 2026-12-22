@@ -46,6 +46,9 @@ pub const NOPASSWD_USER: &str = "nopasswd";
 /// scratch codes [`Sshd::write_one_time_codes`] wrote).
 pub const OTP_USER: &str = "otpster";
 
+/// A login (shell dash, same password) sshd refuses X11 forwarding.
+pub const NO_X11_USER: &str = "dashuser";
+
 /// The TCP echo server (`echo` in `tests/sshd/docker-compose.yml`) as the
 /// sshd servers on the public network see it: every byte sent comes back.
 pub const ECHO: (&str, u16) = ("echo", 7777);

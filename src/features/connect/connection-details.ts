@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import { privateAddress, privateText } from "@/features/workspace/privacy-mode";
 import type { CommandError, ConnectProgress, ConnectPrompt, PromptAnswer } from "@/lib/ipc/connect";
 import type { Host } from "@/lib/ipc/hosts";
-import type { ConnectionState } from "@/lib/ipc/terminal";
+import type { ConnectionState, X11Problem } from "@/lib/ipc/terminal";
 
 /** How a question asked while connecting was answered; never the typed text itself. */
 export type PromptOutcome = "trusted" | "trustedForRun" | "rejected" | "answered" | "answeredToSave" | "cancelled";
@@ -20,6 +20,8 @@ export type ConnectionDetail = { at: number } & (
   | { type: "error"; error: CommandError }
   /** The server refused these of the Host's environment variables for the shell. */
   | { type: "environmentRefused"; names: string[] }
+  /** X11 programs in the shell cannot show their windows. */
+  | { type: "x11Unavailable"; problem: X11Problem }
 );
 
 /** A step as the UI received it: `receivedAt` (`performance.now()`) times a running step. */
@@ -160,6 +162,8 @@ export function formatConnectionDetails(details: readonly ConnectionDetail[], { 
       }
       case "environmentRefused":
         return t("connect.details.environmentRefused", { names: shown(detail.names.join(", ")) });
+      case "x11Unavailable":
+        return shown(t(`connect.details.x11.${detail.problem.reason}`, { ...detail.problem }));
       case "error": {
         const { error } = detail;
         const jumpHost = error.details?.jumpHost;
