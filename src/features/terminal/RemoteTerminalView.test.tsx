@@ -1406,6 +1406,17 @@ describe("a Durable Terminal", () => {
     }
   });
 
+  it("says on the screen that no X server answers", async () => {
+    const view = await open();
+    try {
+      view.emit({ x11Unavailable: { reason: "noServer", display: "127.0.0.1:6000" } });
+      await view.output("$ ");
+      expect(view.screen().replace(/\s+/g, " ")).toContain("No X server answers at 127.0.0.1:6000.");
+    } finally {
+      view.close();
+    }
+  });
+
   it("shows the output a restarted app replays without notifying again, and marks output that is missing", async () => {
     await startSettings({
       load: async () => ({ notifications: { longCommandThresholdSeconds: 2 } }),

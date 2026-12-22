@@ -886,6 +886,12 @@ export function TerminalSurface({
         xterm.write(`${start}\x1b[2m${tRef.current("connect.details.environmentRefused", { names: event.names.join(", ") })}\x1b[0m\r\n`);
         return;
       }
+      if (event.type === "x11Unavailable") {
+        // Not counted as output.
+        const start = xterm.buffer.active.cursorX > 0 ? "\r\n" : "";
+        xterm.write(`${start}\x1b[2m${tRef.current(`connect.details.x11.${event.problem.reason}`, { ...event.problem })}\x1b[0m\r\n`);
+        return;
+      }
       if (event.type === "connection") {
         const up = isUp(event.state);
         // A Durable Terminal comes back to the same shell, still in its modes, directory and command.

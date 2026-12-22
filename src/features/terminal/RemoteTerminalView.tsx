@@ -281,6 +281,7 @@ export function RemoteTerminalView({
         if (event.type === "durable") onDurableRef.current?.(event.durable);
         if (event.type === "health") connectionHealths.report(paneId, host.id, event.health);
         if (event.type === "environmentRefused") record({ at: Date.now(), type: "environmentRefused", names: event.names });
+        if (event.type === "x11Unavailable") record({ at: Date.now(), type: "x11Unavailable", problem: event.problem });
         if (event.type === "exit") {
           connectionHealths.clear(paneId);
           exited = true;

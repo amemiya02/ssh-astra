@@ -319,6 +319,7 @@
       "identityFile": "Private key file",
       "identitiesOnly": "Identities only",
       "forwardAgent": "Agent forwarding",
+      "forwardX11": "X11 forwarding",
       "allowLegacyAlgorithms": "Allow legacy algorithms",
       "durableTerminal": "Durable Terminal",
       "openOnStartup": "Open at startup",
@@ -397,6 +398,7 @@
       "failed": "The last Terminal ran as an ordinary one: {{reason}}"
     },
     "forwardAgentHint": "While connected, the remote host can use your SSH keys through your local agent. Reconnect to apply changes.",
+    "forwardX11Hint": "Windows of graphical programs on the remote host open on this computer. This needs a running X server here, such as VcXsrv on Windows or XQuartz on macOS. Forwarding is trusted: programs on the remote host can read your keystrokes and see and control your other X11 windows, so turn it on only for hosts you trust. Durable Terminals do not get it. Reconnect to apply changes.",
     "keepaliveHint": "Leave blank to follow the global setting. Enter 0 to turn keepalives off. Reconnect to apply changes.",
     "postLoginCommandsHint": "Typed in order when each new shell is ready, including after reconnecting. Each waits its delay after the one before, then, if set, until its text appears (at most 30 seconds; otherwise the rest are not typed).",
     "loginCommands": {
@@ -565,6 +567,7 @@
         "invalidValue": "{{directive}} {{value}} is not understood",
         "unsupported": "{{directive}} is not supported",
         "includeFailed": "Could not read it: {{reason}}",
+        "untrustedX11Forwarding": "ForwardX11 without ForwardX11Trusted is not supported, so X11 forwarding is off",
         "jumpChainConflict": "Its ProxyJump chain reaches {{hop}} differently from {{hop}}'s own settings",
         "jumpHostLoop": "Its Jump hosts lead back to itself",
         "jumpHostUnavailable": "Its Jump host {{hop}} was not imported",
@@ -2376,7 +2379,12 @@
       "connected": "Connected again",
       "resumed": "Connected again, same shell",
       "failed": "Failed ({{kind}}): {{message}}",
-      "environmentRefused": "Environment variables refused by the server: {{names}}"
+      "environmentRefused": "Environment variables refused by the server: {{names}}",
+      "x11": {
+        "refused": "X11 forwarding refused by the server. Its SSH server must allow X11Forwarding and have xauth installed.",
+        "noDisplay": "X11 forwarding is not available: DISPLAY names no X server on this computer.",
+        "noServer": "No X server answers at {{display}}. X11 programs can open windows once you start one, such as VcXsrv on Windows or XQuartz on macOS."
+      }
     },
     "sudo": {
       "title": "sudo password on {{host}}",

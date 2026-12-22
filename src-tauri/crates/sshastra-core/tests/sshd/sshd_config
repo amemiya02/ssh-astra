@@ -9,9 +9,14 @@ KbdInteractiveAuthentication no
 MaxAuthTries 30
 AllowTcpForwarding yes
 AllowAgentForwarding yes
+# Needs `xauth` in the image; refused for one user at the end of this file.
+X11Forwarding yes
 GatewayPorts clientspecified
 Subsystem sftp internal-sftp
 PrintMotd no
 LogLevel VERBOSE
 # The Host Terminal options tests send these; others are refused.
 AcceptEnv LANG LC_* SSHASTRA_ACCEPTED_*
+
+Match User dashuser
+    X11Forwarding no

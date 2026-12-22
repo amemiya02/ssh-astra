@@ -368,6 +368,9 @@ fn update_config(
     if previous.forward_agent != config.forward_agent {
         host.forward_agent = config.forward_agent;
     }
+    if previous.forward_x11 != config.forward_x11 {
+        host.forward_x11 = config.forward_x11;
+    }
     if previous.keepalive_seconds != config.keepalive_seconds {
         host.keepalive_seconds = config.keepalive_seconds;
     }

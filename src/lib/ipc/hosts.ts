@@ -78,6 +78,8 @@ export interface HostDraft {
   identitiesOnly?: boolean;
   /** Allow the remote host to use the local SSH agent during a Connection. */
   forwardAgent?: boolean;
+  /** Show the windows of X11 programs in this Host's Terminals on this computer (trusted, `ssh -Y`). Off when absent. */
+  forwardX11?: boolean;
   /** Offer legacy SSH algorithms as fallbacks. Off when absent. */
   allowLegacyAlgorithms?: boolean;
   /** Open a Terminal on this saved Host when the app starts. Off when absent. */
@@ -373,6 +375,7 @@ export function moveGroup(id: GroupId, parentId: GroupId | null, index: number):
 export type ImportProblem =
   | { kind: "invalidValue"; directive: string; value: string }
   | { kind: "unsupported"; directive: string }
+  | { kind: "untrustedX11Forwarding" }
   | { kind: "includeFailed"; reason: string }
   | { kind: "jumpChainConflict"; hop: string }
   | { kind: "jumpHostLoop" }

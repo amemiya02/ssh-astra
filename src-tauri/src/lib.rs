@@ -43,7 +43,7 @@ use sshastra_core::known_hosts::KnownHosts;
 use sshastra_core::run_folder::{private_temp_dir, RunFolder};
 use sshastra_core::settings::SettingsStore;
 use sshastra_core::snippets::SnippetStore;
-use sshastra_core::ssh::{Agent, ConnectionManager, ConnectionSettings};
+use sshastra_core::ssh::{Agent, ConnectionManager, ConnectionSettings, LocalX11};
 use sshastra_core::terminal::{
     CommandHistory, ScreenSnapshots, TerminalLogs, TerminalRegistry, TerminalSettings,
 };
@@ -262,6 +262,7 @@ pub fn run() {
             app.manage(
                 ConnectionManager::new(known_hosts)
                     .with_agent(Agent::System)
+                    .with_local_x11(LocalX11::system())
                     .with_vault(vault.clone())
                     .with_connection_listener(move |host, live| {
                         transfers.connection_restored(host, live);

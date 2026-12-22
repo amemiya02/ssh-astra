@@ -109,6 +109,25 @@ describe("parseSshCommand", () => {
   });
 
   it.each([
+    ["ssh -Y host", true, []],
+    ["ssh -X -o ForwardX11Trusted=yes host", true, []],
+    ["ssh -o ForwardX11=yes -o ForwardX11Trusted=true host", true, []],
+    ["ssh -Y -x host", false, []],
+    ["ssh -o ForwardX11=no -Y host", true, []],
+    ["ssh -Y -o ForwardX11=no host", true, []],
+    ["ssh -o ForwardX11Trusted=yes host", false, []],
+    ["ssh -X host", false, ["-X"]],
+    ["ssh -o ForwardX11=yes host", false, ["-o ForwardX11=yes"]],
+    ["ssh -X -o ForwardX11Trusted=no host", false, ["-X"]],
+    ["ssh -o ForwardX11=maybe host", false, ["-o ForwardX11=maybe"]],
+  ])("turns X11 forwarding on only as trusted: %j", (text, forwardX11, unsupported) => {
+    const result = draft(text)!;
+    expect(result.form.forwardX11).toBe(forwardX11);
+    expect(result.unsupported).toEqual(unsupported);
+    expect(result.quick).toBe(!forwardX11);
+  });
+
+  it.each([
     "ssh", "ssh -p", "ssh -p 2222", "ssh 'host", "ssh -p x host", "ssh -p 70000 host", "ssh -l host",
     "ssh user:secret@host", "ssh -- -host", "ssh host/path", "scp host:a b", "ssh -o Port host",
   ])("refuses %j", (text) => {

@@ -319,6 +319,45 @@ fn a_linked_host_keeps_leaving_its_user_to_its_group_until_the_config_changes_it
 }
 
 #[test]
+fn a_linked_host_follows_x11_forwarding_only_when_the_config_changes_it() {
+    let home = tempfile::tempdir().unwrap();
+    let ssh = home.path().join(".ssh");
+    fs::create_dir(&ssh).unwrap();
+    let source = ssh.join("config");
+    let mut store = HostStore::open(home.path().join("hosts.json")).unwrap();
+    let write = |options: &str| {
+        let config = format!("Host app\n HostName app.example\n{options}");
+        fs::write(&source, config).unwrap();
+        let context = ParseContext {
+            local_user: "tester".into(),
+        };
+        read_user_config(home.path(), &context).unwrap()
+    };
+
+    store.import_open_ssh(write("")).unwrap();
+    assert!(!store.list()[0].forward_x11);
+
+    // Untrusted forwarding is not what the app does, so it turns nothing on.
+    store.sync_open_ssh(&write(" ForwardX11 yes\n")).unwrap();
+    assert!(!store.list()[0].forward_x11);
+
+    let trusted = " ForwardX11 yes\n ForwardX11Trusted yes\n";
+    store.sync_open_ssh(&write(trusted)).unwrap();
+    assert!(store.list()[0].forward_x11);
+
+    // Turned off in the app: an unchanged config does not turn it on again.
+    let linked = store.list()[0].clone();
+    let mut draft: HostDraft =
+        serde_json::from_value(serde_json::to_value(&linked).unwrap()).unwrap();
+    draft.forward_x11 = false;
+    store.upsert(Some(linked.id), draft).unwrap();
+    let changed = format!("{trusted} Port 2222\n");
+    store.sync_open_ssh(&write(&changed)).unwrap();
+    assert_eq!(store.list()[0].port, 2222);
+    assert!(!store.list()[0].forward_x11);
+}
+
+#[test]
 fn a_remote_forward_on_port_zero_in_the_user_config_syncs_as_an_automatic_port() {
     let home = tempfile::tempdir().unwrap();
     let ssh = home.path().join(".ssh");

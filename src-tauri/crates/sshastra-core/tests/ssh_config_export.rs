@@ -28,6 +28,7 @@ fn a_fragment_can_be_read_by_openssh_without_connecting() {
     app.keepalive_seconds = Some(0);
     app.identities_only = true;
     app.forward_agent = true;
+    app.forward_x11 = true;
     let app = hosts.upsert(None, app).unwrap();
     for fields in [
         json!({"type":"local","bindAddress":"::1","bindPort":3000,"remoteHost":"2001:db8::20","remotePort":80}),
@@ -98,6 +99,9 @@ fn a_fragment_can_be_read_by_openssh_without_connecting() {
     assert!(!fragment.text.contains("DynamicForward 127.0.0.1:0"));
     assert!(!fragment.text.contains("3003"));
     assert!(!fragment.text.contains("3004"));
+    // Written only for the Host that has it on, so the others keep what the
+    // user's own `Host *` says.
+    assert_eq!(fragment.text.matches("ForwardX11 ").count(), 1);
 
     let path = dir.path().join("generated.conf");
     fs::write(&path, fragment.text).unwrap();
@@ -110,6 +114,8 @@ fn a_fragment_can_be_read_by_openssh_without_connecting() {
         "identityfile ~/private keys/build key",
         "identitiesonly yes",
         "forwardagent yes",
+        "forwardx11 yes",
+        "forwardx11trusted yes",
         "serveraliveinterval 0",
         "remoteforward [localhost]:0 [127.0.0.1]:3005",
     ] {

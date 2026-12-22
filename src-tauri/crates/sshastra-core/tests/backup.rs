@@ -36,6 +36,7 @@ fn draft(name: &str) -> HostDraft {
         terminal_scheme: Some("ember".into()),
         identities_only: true,
         forward_agent: false,
+        forward_x11: false,
         allow_legacy_algorithms: false,
         open_on_startup: false,
         agent_access: Default::default(),

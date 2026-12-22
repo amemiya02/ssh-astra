@@ -1,11 +1,13 @@
 //! A remote Terminal: an interactive shell channel with a PTY.
 
 use std::sync::{atomic::AtomicBool, Arc};
+use std::time::Duration;
 
 use russh::client::Msg;
 use russh::{Channel, ChannelMsg};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
+use super::x11::{Grant, ShellX11, X11Problem};
 use super::{ConnectError, Connection};
 use crate::hosts::{EnvironmentVariable, Host};
 use crate::terminal::{Result, Terminal, TerminalError, TerminalSize};
@@ -60,7 +62,19 @@ pub struct RemoteShell {
     pub(super) reconnect_failure_reported: Arc<AtomicBool>,
     /// The names of the environment variables the server refused.
     pub(super) refused_environment: Vec<String>,
+    /// Why this shell's X11 programs cannot show their windows, if its Host
+    /// has X11 forwarding on.
+    pub(super) x11_problem: Option<X11Problem>,
+    /// Lets its X11 programs through. Dropped as soon as it is asked to
+    /// close: a server that takes no input may keep the shell from ending.
+    x11: Option<Grant>,
+    /// Dropped along with it, so input the server does not take is given up.
+    open: Option<watch::Sender<()>>,
 }
+
+/// How long input that waits for the server may still take to be sent once
+/// the shell is asked to close.
+const CLOSE_GRACE: Duration = Duration::from_secs(1);
 
 /// Shell events waiting for the Terminal to take them. While the Terminal
 /// holds back (its screen is behind), the reader stops reading the channel.
@@ -72,6 +86,7 @@ pub(super) async fn start(
     size: TerminalSize,
     events: mpsc::Sender<ShellEvent>,
     setup: &ShellSetup,
+    x11: ShellX11,
 ) -> Result<RemoteShell, ConnectError> {
     let mut channel = channel;
     let refused_environment = send_environment(&mut channel, &setup.environment).await?;
@@ -123,10 +138,14 @@ pub(super) async fn start(
     });
 
     let (commands, mut rx) = mpsc::unbounded_channel();
+    let x11_grant = x11.grant.clone();
+    let (open, mut closing) = watch::channel(());
     let reconnect_failure_reported = Arc::clone(&connection.reconnect_failure_reported);
     tokio::spawn(async move {
         // Holding the Connection keeps it open as long as this shell is.
         let _connection = connection;
+        // X11 forwarding ends with the shell it was asked for.
+        let _x11 = x11_grant;
         let _closed_tx = closed_tx;
         loop {
             let command = tokio::select! {
@@ -135,28 +154,55 @@ pub(super) async fn start(
             };
             // Failures mean the channel is gone; the reader reports the exit.
             let sent = match command {
-                Command::Data(bytes) => writer.data_bytes(bytes).await,
+                Command::Data(bytes) => tokio::select! {
+                    sent = writer.data_bytes(bytes) => sent,
+                    _ = &mut ended_rx => break,
+                    // Waiting on would keep the Connection, and the X11
+                    // programs on it, for as long as the server likes.
+                    () = async {
+                        // Nothing is ever sent: this waits for its end.
+                        let _ = closing.changed().await;
+                        tokio::time::sleep(CLOSE_GRACE).await;
+                    } => break,
+                },
                 Command::Resize(size) => {
                     writer
                         .window_change(size.cols.into(), size.rows.into(), 0, 0)
                         .await
                 }
-                Command::Close => {
-                    let _ = writer.close().await;
-                    break;
-                }
+                Command::Close => break,
             };
             if sent.is_err() {
                 break;
             }
         }
+        // However it ended: the server would keep a shell nobody closed.
+        // One it closed itself is not closed again.
+        let _ = writer.close().await;
     });
 
     Ok(RemoteShell {
         commands,
         reconnect_failure_reported,
         refused_environment,
+        x11_problem: x11.problem,
+        x11: x11.grant,
+        open: Some(open),
     })
+}
+
+/// The server's answer to the request just sent on `channel` with a reply
+/// wanted, before its shell starts.
+pub(super) async fn request_accepted(channel: &mut Channel<Msg>) -> Result<bool, russh::Error> {
+    while let Some(message) = channel.wait().await {
+        match message {
+            ChannelMsg::Success => return Ok(true),
+            ChannelMsg::Failure => return Ok(false),
+            ChannelMsg::Close | ChannelMsg::Eof => break,
+            _ => {}
+        }
+    }
+    Err(russh::Error::Disconnect)
 }
 
 /// Asks the server to set each variable, waiting for each answer; returns
@@ -207,6 +253,8 @@ impl Terminal for RemoteShell {
     }
 
     fn close(&mut self) -> Result<()> {
+        self.x11 = None;
+        self.open = None;
         // Already ended is fine: the Exit event has been (or will be) sent.
         let _ = self.send(Command::Close);
         Ok(())

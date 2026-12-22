@@ -28,7 +28,7 @@
 - Host 可放进多级分组并共用分组默认设置，支持标签、备注和搜索。可从 `~/.ssh/config`、CSV、PuTTY、MobaXterm、Xshell、SecureCRT、FinalShell、WindTerm 和 electerm 导入，也可直接粘贴 `ssh` 命令。
 - 支持 ssh-agent、私钥（OpenSSH、PEM、PPK）、OpenSSH 用户证书、密码和一次性验证码登录。密码和密钥口令只存在系统钥匙串里，`known_hosts` 与 OpenSSH 共用。
 - 可创建 SSH 密钥，并为 Host **设置密钥登录**：应用会添加公钥，确认服务器接受该密钥，再将 Host 切换为用它登录。
-- 支持多级跳板机、SOCKS5 和 HTTP 代理、ProxyCommand、端口敲门和 agent 转发。
+- 支持多级跳板机、SOCKS5 和 HTTP 代理、ProxyCommand、端口敲门、agent 转发和 X11 转发（本机需要有 X server，例如 VcXsrv 或 XQuartz）。
 - 端口转发支持本地、远程、SOCKS5 和 HTTP CONNECT，可随连接启动，也可在程序首次使用时启动；还会列出服务器正在监听的端口。
 
 **终端**

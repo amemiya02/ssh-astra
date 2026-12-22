@@ -215,6 +215,7 @@ export function HostFormDialogContent({
       identityFile: form.identityFile,
       identitiesOnly: form.identitiesOnly,
       forwardAgent: form.forwardAgent,
+      forwardX11: form.forwardX11,
       allowLegacyAlgorithms: form.allowLegacyAlgorithms,
       keepaliveSeconds: form.keepaliveSeconds,
     }));
@@ -704,6 +705,22 @@ export function HostFormDialogContent({
                   </Label>
                   <p id="host-form-forward-agent-hint" className="text-muted-foreground text-xs">
                     {t("hosts.forwardAgentHint")}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-start gap-2">
+                <Checkbox
+                  id="host-form-forward-x11"
+                  checked={values.forwardX11}
+                  aria-describedby="host-form-forward-x11-hint"
+                  onCheckedChange={(checked) => setValues((v) => ({ ...v, forwardX11: checked === true }))}
+                />
+                <div className="grid gap-1.5">
+                  <Label htmlFor="host-form-forward-x11" className="text-xs">
+                    {t("hosts.fields.forwardX11")}
+                  </Label>
+                  <p id="host-form-forward-x11-hint" className="text-muted-foreground text-xs">
+                    {t("hosts.forwardX11Hint")}
                   </p>
                 </div>
               </div>

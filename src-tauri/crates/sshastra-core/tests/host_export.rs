@@ -92,6 +92,7 @@ fn draft(name: &str) -> HostDraft {
         terminal_scheme: None,
         identities_only: false,
         forward_agent: false,
+        forward_x11: false,
         allow_legacy_algorithms: false,
         open_on_startup: false,
         agent_access: Default::default(),
@@ -145,6 +146,7 @@ fn populated() -> (tempfile::TempDir, HostStore) {
                 terminal_scheme: Some("ember".into()),
                 identities_only: true,
                 forward_agent: false,
+                forward_x11: false,
                 allow_legacy_algorithms: false,
                 proxy: Default::default(),
                 keepalive_seconds: None,
@@ -363,7 +365,7 @@ fn exporting_then_importing_into_an_empty_store_gives_the_same_host_list() {
         exported_web["tags"],
         serde_json::json!(["Production", "East Coast"])
     );
-    assert_eq!(exported["version"], 33);
+    assert_eq!(exported["version"], 34);
     assert_eq!(exported_web["icon"], "server");
     assert_eq!(exported_web["color"], "magenta");
     assert_eq!(renamed(&source.tree(), &imported), imported);
@@ -670,6 +672,28 @@ fn agent_access_is_local_to_the_host_store() {
 
     let duplicate = source.duplicate_host(&host.id, "Build copy").unwrap();
     assert_eq!(duplicate.agent_access, AgentPermission::Off);
+}
+
+/// A Host list may come from someone else, whose server would then get at
+/// this computer's screen.
+#[test]
+fn importing_hosts_cannot_turn_x11_forwarding_on() {
+    let (_dir, mut source) = store();
+    let host = source
+        .upsert(
+            None,
+            HostDraft {
+                forward_x11: true,
+                ..draft("graphical")
+            },
+        )
+        .unwrap();
+    let (_dir, mut target) = store();
+    target.import(&source.export()).unwrap();
+    assert!(!target.list()[0].forward_x11);
+
+    // A copy the user makes keeps the choice.
+    assert!(source.duplicate_host(&host.id, "copy").unwrap().forward_x11);
 }
 
 #[test]

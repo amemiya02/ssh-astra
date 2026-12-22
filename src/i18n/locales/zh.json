@@ -319,6 +319,7 @@
       "identityFile": "私钥文件",
       "identitiesOnly": "仅使用指定密钥",
       "forwardAgent": "SSH agent 转发",
+      "forwardX11": "X11 转发",
       "allowLegacyAlgorithms": "允许旧算法",
       "durableTerminal": "Durable Terminal",
       "openOnStartup": "启动时打开",
@@ -397,6 +398,7 @@
       "failed": "上一个终端以普通终端运行：{{reason}}"
     },
     "forwardAgentHint": "连接期间，远端主机可以通过你的本机 SSH agent 使用你的 SSH 密钥。 更改后需重新连接。",
+    "forwardX11Hint": "远端主机上图形程序的窗口会在本机打开。本机需要有正在运行的 X server，例如 Windows 上的 VcXsrv 或 macOS 上的 XQuartz。这是受信任的转发：远端主机上的程序可以读取你的键盘输入，并查看和控制你的其他 X11 窗口，因此只应为你信任的主机开启。Durable Terminal 不使用此功能。更改后需重新连接。",
     "keepaliveHint": "留空则跟随全局设置，输入 0 则关闭保活。更改后需重新连接。",
     "postLoginCommandsHint": "每次打开新的 shell 并就绪后依次输入，重连时也会执行。每条在上一条之后等待其延迟，若设置了文本，再等到该文本出现（最多 30 秒，否则不再输入后面的命令）。",
     "loginCommands": {
@@ -565,6 +567,7 @@
         "invalidValue": "无法识别 {{directive}} {{value}}",
         "unsupported": "不支持 {{directive}}",
         "includeFailed": "无法读取：{{reason}}",
+        "untrustedX11Forwarding": "不支持没有 ForwardX11Trusted 的 ForwardX11，因此 X11 转发保持关闭",
         "jumpChainConflict": "它的 ProxyJump 链经过 {{hop}} 的方式与 {{hop}} 自己的设置不同",
         "jumpHostLoop": "它的跳板机最终又指回自己",
         "jumpHostUnavailable": "它的跳板机 {{hop}} 没有导入",
@@ -2376,7 +2379,12 @@
       "connected": "已重新连接",
       "resumed": "已重新连接，沿用原来的 shell",
       "failed": "失败（{{kind}}）：{{message}}",
-      "environmentRefused": "服务器拒绝的环境变量：{{names}}"
+      "environmentRefused": "服务器拒绝的环境变量：{{names}}",
+      "x11": {
+        "refused": "服务器拒绝了 X11 转发。其 SSH 服务器需要允许 X11Forwarding，并安装 xauth。",
+        "noDisplay": "X11 转发不可用：DISPLAY 没有指明本机的 X server。",
+        "noServer": "{{display}} 上没有正在运行的 X server。启动后（例如 Windows 上的 VcXsrv 或 macOS 上的 XQuartz），X11 程序即可打开窗口。"
+      }
     },
     "sudo": {
       "title": "{{host}} 上的 sudo 密码",

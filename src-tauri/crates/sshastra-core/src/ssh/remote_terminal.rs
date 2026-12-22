@@ -52,6 +52,7 @@ use super::durable::{
 };
 use super::progress::HopProgress;
 use super::shell::{ShellEvent, ShellSetup};
+use super::x11::X11Problem;
 use super::{
     health::EchoWait, shell_quote, BoxFuture, ConnectError, ConnectStage, Connection,
     ConnectionHealth, ExecLimits, Prompter, RemoteShell, ServerParting,
@@ -859,6 +860,15 @@ impl Shell {
         }
     }
 
+    /// Why this shell's X11 programs cannot show their windows, once. Only
+    /// a shell on a session channel asks for X11 forwarding.
+    fn take_x11_problem(&mut self) -> Option<X11Problem> {
+        match self {
+            Shell::Plain(shell) => shell.x11_problem.take(),
+            Shell::Durable(_) => None,
+        }
+    }
+
     fn reconnect_failure_reported(&self) -> Arc<AtomicBool> {
         Arc::clone(match self {
             Shell::Plain(shell) => &shell.reconnect_failure_reported,
@@ -1319,6 +1329,9 @@ impl Runner {
             let refused = shell.take_refused_environment();
             if !refused.is_empty() {
                 (self.sink)(TerminalEvent::EnvironmentRefused { names: refused });
+            }
+            if let Some(problem) = shell.take_x11_problem() {
+                (self.sink)(TerminalEvent::X11Unavailable(problem));
             }
             // Kept to read why it ended, if the server said.
             let connection = self.connection();

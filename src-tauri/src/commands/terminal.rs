@@ -55,7 +55,9 @@ use sshastra_core::agent::DirectoryRead;
 use sshastra_core::files::{FsError, SftpFs};
 use sshastra_core::hosts::HostId;
 use sshastra_core::ssh::durable::DurableId;
-use sshastra_core::ssh::{ConnectError, QuickConnectTarget, RemoteTerminal, RemoteTerminalOptions};
+use sshastra_core::ssh::{
+    ConnectError, QuickConnectTarget, RemoteTerminal, RemoteTerminalOptions, X11Problem,
+};
 use sshastra_core::terminal::tmux::{
     ControlEvent, Notification, PaneId, TmuxAction, TmuxEvent, TmuxLeft, TmuxReply, TmuxSession,
 };
@@ -391,6 +393,14 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
                     },
                 );
             }
+            TerminalEvent::X11Unavailable(problem) => {
+                send_routed_json(
+                    &route,
+                    &X11UnavailableMessage {
+                        x11_unavailable: problem,
+                    },
+                );
+            }
             TerminalEvent::Exit { code } => {
                 send_routed_json(&route, &ExitMessage { exit_code: code });
             }
@@ -402,6 +412,12 @@ fn channel_sink(route: Arc<TerminalRoute>) -> impl FnMut(TerminalEvent) + Send {
 #[serde(rename_all = "camelCase")]
 struct EnvironmentRefusedMessage {
     environment_refused: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct X11UnavailableMessage {
+    x11_unavailable: X11Problem,
 }
 
 #[derive(Serialize)]

@@ -21,7 +21,7 @@ use sshastra_core::ssh::ConnectionSettings;
 use sshastra_core::terminal::{CommandHistory, LoginCommand, TerminalDelete, TerminalSettings};
 
 /// The Host file version this build writes.
-const CURRENT: u32 = 33;
+const CURRENT: u32 = 34;
 
 /// A config dir holding the files `version` wrote.
 fn config_dir_from(version: &str) -> tempfile::TempDir {
@@ -154,6 +154,7 @@ fn saving_after_upgrading_from_v0_1_0_keeps_every_host() {
                 terminal_scheme: None,
                 identities_only: false,
                 forward_agent: false,
+                forward_x11: false,
                 allow_legacy_algorithms: false,
                 open_on_startup: false,
                 agent_access: Default::default(),
@@ -212,6 +213,7 @@ fn saving_automatic_auth_keeps_the_explicit_auth_of_v0_3_0_hosts() {
                     terminal_scheme: None,
                     identities_only: false,
                     forward_agent: false,
+                    forward_x11: false,
                     allow_legacy_algorithms: false,
                     open_on_startup: false,
                     agent_access: Default::default(),
@@ -1394,4 +1396,56 @@ fn a_damaged_port_knock_is_dropped_and_the_host_kept() {
     let store = HostStore::open(&path).unwrap();
     assert_eq!(store.list()[1].port_knock, None);
     assert_eq!(store.list()[1].name, file["hosts"][1]["name"]);
+}
+
+#[test]
+fn a_version_33_file_keeps_every_value_and_has_x11_forwarding_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    let fixture = include_str!("fixtures/hosts-v33/hosts.json");
+    let mut expected: serde_json::Value = serde_json::from_str(fixture).unwrap();
+    fs::write(&path, fixture).unwrap();
+
+    let mut store = HostStore::open(&path).unwrap();
+    assert!(store.list().iter().all(|host| !host.forward_x11));
+    assert_eq!(store.list()[1].port_knock, Some(knock_sequence()));
+    let draft = serde_json::from_value(expected["hosts"][1].clone()).unwrap();
+    store.upsert(Some(id("h-web")), draft).unwrap();
+
+    expected["version"] = json!(CURRENT);
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved, expected);
+}
+
+#[test]
+fn x11_forwarding_in_a_file_older_than_version_34_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    let mut file: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/hosts-v33/hosts.json")).unwrap();
+    file["hosts"][1]["forwardX11"] = json!(true);
+    fs::write(&path, file.to_string()).unwrap();
+
+    assert!(!HostStore::open(&path).unwrap().list()[1].forward_x11);
+}
+
+#[test]
+fn a_hosts_x11_forwarding_is_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = hosts_path(&dir);
+    let fixture = include_str!("fixtures/hosts-v33/hosts.json");
+    fs::write(&path, fixture).unwrap();
+    let mut store = HostStore::open(&path).unwrap();
+    let mut web = serde_json::from_str::<serde_json::Value>(fixture).unwrap()["hosts"][1].take();
+    web["forwardX11"] = json!(true);
+    store
+        .upsert(Some(id("h-web")), serde_json::from_value(web).unwrap())
+        .unwrap();
+
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["hosts"][1]["forwardX11"], true);
+    assert!(saved["hosts"][0].get("forwardX11").is_none());
+    let reopened = HostStore::open(&path).unwrap();
+    assert!(reopened.list()[1].forward_x11);
+    assert!(!reopened.list()[0].forward_x11);
 }

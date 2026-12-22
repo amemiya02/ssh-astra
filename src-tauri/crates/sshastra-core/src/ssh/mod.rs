@@ -43,6 +43,7 @@ mod proxy_command;
 pub(crate) mod remote_listen;
 mod remote_terminal;
 mod shell;
+mod x11;
 
 pub use algorithms::AlgorithmKind;
 pub(crate) use auth::public_key_in;
@@ -59,6 +60,7 @@ pub use progress::{AuthMethod, ConnectProgress, ConnectStage, ProgressStatus, Re
 pub use prompt_kind::{classify_prompt, looks_like_secret_prompt, PromptKind};
 pub use remote_terminal::{DurableStatus, ReconnectPolicy, RemoteTerminal, RemoteTerminalOptions};
 pub use shell::{RemoteShell, ShellSetup, DEFAULT_TERM};
+pub use x11::{LocalX11, X11Problem};
 
 use crate::util::MutexExt;
 use agent_forward::AgentForwarding;
@@ -66,6 +68,7 @@ use host_keys::{Endpoint, HostKeys};
 use progress::HopProgress;
 pub(crate) use remote_listen::RemoteListener;
 use remote_listen::Routes;
+use x11::X11Forwarding;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -444,6 +447,7 @@ pub struct ConnectionManager {
     host_keys: Arc<HostKeys>,
     promoted_host_keys: Mutex<HashMap<HostId, Arc<HostKeys>>>,
     agent: Mutex<Agent>,
+    local_x11: LocalX11,
     home_dir: Option<PathBuf>,
     vault: Arc<dyn CredentialVault>,
     /// Read when a Connection opens; changing it leaves open ones as they are.
@@ -529,6 +533,7 @@ impl ConnectionManager {
             host_keys: Arc::new(HostKeys::new(known_hosts)),
             promoted_host_keys: Mutex::default(),
             agent: Mutex::new(Agent::None),
+            local_x11: LocalX11::default(),
             home_dir: std::env::var_os("HOME")
                 .or_else(|| std::env::var_os("USERPROFILE"))
                 .map(PathBuf::from),
@@ -556,6 +561,13 @@ impl ConnectionManager {
     /// [`Agent::System`].
     pub fn with_agent(mut self, agent: Agent) -> Self {
         self.agent = Mutex::new(agent);
+        self
+    }
+
+    /// Where Hosts with X11 forwarding on show their programs' windows. The
+    /// app passes [`LocalX11::system`]; without this there is nowhere.
+    pub fn with_local_x11(mut self, local_x11: LocalX11) -> Self {
+        self.local_x11 = local_x11;
         self
     }
 
@@ -694,6 +706,7 @@ impl ConnectionManager {
             auth: HostAuth::Auto,
             identities_only: false,
             forward_agent: false,
+            forward_x11: false,
             allow_legacy_algorithms: false,
             open_on_startup: false,
             agent_access: Default::default(),
@@ -1180,6 +1193,8 @@ impl ConnectionManager {
             && host.forward_agent
             && agent != Agent::None)
             .then(|| Arc::new(AgentForwarding::new(agent.clone())));
+        let x11 = (matches!(purpose, ConnectionPurpose::Shared) && host.forward_x11)
+            .then(|| Arc::new(X11Forwarding::new(self.local_x11.clone())));
         let endpoint = Arc::new(Endpoint {
             id: host.id.clone(),
             address: host.address.clone(),
@@ -1193,6 +1208,7 @@ impl ConnectionManager {
             keepalive_samples,
             health: Arc::clone(&health),
             agent_forwarding: agent_forwarding.clone(),
+            x11: x11.clone(),
             endpoint: Arc::clone(&endpoint),
             host_keys: match purpose {
                 ConnectionPurpose::Temporary(keys) => Arc::clone(keys),
@@ -1267,6 +1283,7 @@ impl ConnectionManager {
             endpoint,
             routes,
             agent_forwarding,
+            x11,
             authenticated_user: host.user.clone(),
             file_namespace,
             reconnect_failure_reported: Arc::default(),
@@ -1391,6 +1408,8 @@ pub struct Connection {
     /// Ports the server listens on for us, and who gets their connections.
     routes: Routes,
     agent_forwarding: Option<Arc<AgentForwarding>>,
+    /// Set while the Host has X11 forwarding on.
+    x11: Option<Arc<X11Forwarding>>,
     reconnect_failure_reported: Arc<AtomicBool>,
     /// The server refused the SFTP subsystem on this Connection. Its sshd
     /// keeps the configuration it started with, so it is not asked again.
@@ -1601,7 +1620,11 @@ impl Connection {
                 .request(&mut channel, self.handle.agent_session_binding())
                 .await?;
         }
-        shell::start(Arc::clone(self), channel, size, events, setup).await
+        let x11 = match &self.x11 {
+            Some(x11) => x11.request(&mut channel).await?,
+            None => Default::default(),
+        };
+        shell::start(Arc::clone(self), channel, size, events, setup, x11).await
     }
 
     /// Opens an SFTP session on this Connection, for a File panel. It keeps
@@ -1664,6 +1687,7 @@ struct ClientHandler {
     keepalive_samples: Option<watch::Sender<Option<Duration>>>,
     health: Arc<health::HealthMonitor>,
     agent_forwarding: Option<Arc<AgentForwarding>>,
+    x11: Option<Arc<X11Forwarding>>,
     endpoint: Arc<Endpoint>,
     host_keys: Arc<HostKeys>,
     prompter: Arc<dyn Prompter>,
@@ -1742,6 +1766,27 @@ impl client::Handler for ClientHandler {
             reply
                 .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
                 .await;
+        }
+        Ok(())
+    }
+
+    /// RFC 4254 §6.3.2: refused unless a shell on this Connection asked for
+    /// X11 forwarding. russh would accept it.
+    async fn server_channel_open_x11(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        match &self.x11 {
+            Some(x11) => x11.open(channel, reply).await,
+            None => {
+                reply
+                    .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                    .await
+            }
         }
         Ok(())
     }

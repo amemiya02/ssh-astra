@@ -44,6 +44,10 @@ _Avoid_: Connection quality, link status
 A Host option: an ordered list of ports (TCP or UDP) the app knocks on, with a wait after each, before it opens the SSH connection, so a firewall opens the SSH port. Only for a Host this computer dials itself (the first hop, without a proxy).
 _Avoid_: Port sequence, knock-knock
 
+**X11 forwarding**:
+A Host option: windows of graphical programs started in the Host's Terminals open on this computer's X server. Always trusted forwarding (`ssh -Y`): such a program can do whatever a local X11 program can, so it is off by default.
+_Avoid_: X forwarding, remote desktop
+
 **Idle keepalive**:
 A Host option for shells that log out when left idle (`TMOUT`): after a quiet interval at an empty prompt Shell integration found, the app types an empty line whose echo and repeated prompt it hides, so the screen and history stay as they were. Never while something is typed, a full-screen program or a password question shows, or tmux view, Broadcast, Browse mode or an In-terminal transfer has the shell.
 _Avoid_: Keepalive (that is the Connection's own SSH keepalive), anti-idle
