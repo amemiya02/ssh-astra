@@ -920,7 +920,11 @@ async function openWithScreen(paneId: string) {
   const outputWrites = () => writes.filter((data) => data.length > 0);
   const acks = () => ipc.mock.calls.filter(([command]) => command === "terminal_output_ack").map(([, args]) => args);
   const settled = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Merge windows follow one another, each opened when the last one ends. On a busy machine
+    // they end late, so each wait starts only once the one before it has run.
+    for (let window = 0; window < 3; window++) {
+      await new Promise((resolve) => setTimeout(resolve, OUTPUT_MERGE_MS + 2));
+    }
     await new Promise<void>((resolve) => terminal.write("", resolve));
   };
   const close = () => act(() => {
