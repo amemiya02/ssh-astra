@@ -96,6 +96,45 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm tauri build --debug --no-bundle
 
+  # Builds the arm64 installers with the bundler release.yml uses, so that a
+  # build or bundling break shows before a release. They carry no Durable
+  # Terminal helpers and are not opened here; only release.yml checks that.
+  arm64:
+    name: Installers (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04-arm
+            bundles: appimage,deb
+          - platform: windows-11-arm
+            bundles: msi
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # xdg-utils is in Tauri's package list for this runner.
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # No Rust cache: the jobs above already fill the repository's cache limit.
+      - uses: dtolnay/rust-toolchain@stable
+
+      - run: pnpm install --frozen-lockfile
+
+      # Unsigned: the updater's private key is for releases only.
+      - name: Build the installers
+        run: pnpm tauri build --no-sign --bundles "${{ matrix.bundles }}"
+
   e2e:
     name: E2E smoke (ubuntu-22.04)
     runs-on: ubuntu-22.04

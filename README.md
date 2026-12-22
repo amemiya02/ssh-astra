@@ -106,7 +106,7 @@ sshastra snippet <snippet> [--host <host>]   run a saved Snippet, after you conf
 
 ## Install
 
-Download from [Releases](https://github.com/amemiya02/ssh-astra/releases): `.msi` (Windows), universal `.dmg` (macOS), `.AppImage` / `.deb` (Linux).
+Download from [Releases](https://github.com/amemiya02/ssh-astra/releases): `.msi` (Windows, x64 or arm64), universal `.dmg` (macOS), `.AppImage` / `.deb` (Linux, x64 or arm64).
 
 > [!NOTE]
 > The installers are not code-signed yet.

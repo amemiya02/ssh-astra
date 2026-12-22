@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag like v0.2.0 builds the installers on all three platforms and
+# Pushing a tag like v0.2.0 builds the installers for every platform and
 # uploads them, their updater signatures and latest.json to a draft GitHub
 # release named "SSH Astra v0.2.0". The owner reviews the draft and publishes
 # it; installed apps see the update once it is the latest published release.
@@ -39,7 +39,7 @@ jobs:
       - name: Check the tag against the app versions
         run: node scripts/release-check.ts "$GITHUB_REF_NAME"
 
-      # One draft for all three builds (each build uploading to "the release
+      # One draft for all the builds (each build uploading to "the release
       # for this tag" would race and create several drafts). A re-run reuses it.
       - name: Create the draft release
         id: draft
@@ -60,7 +60,7 @@ jobs:
               repo,
               tag_name: tag,
               name: `SSH Astra ${tag}`,
-              body: "Installers for Windows (.msi), macOS (universal .dmg) and Linux (AppImage, .deb). The installers are not code-signed: on macOS right-click the app and choose Open the first time; on Windows choose More info, then Run anyway.",
+              body: "Installers for Windows (.msi, x64 and arm64), macOS (universal .dmg) and Linux (AppImage and .deb, x64 and arm64). The installers are not code-signed: on macOS right-click the app and choose Open the first time; on Windows choose More info, then Run anyway.",
               draft: true,
               prerelease: tag.includes("-"),
             });
@@ -99,15 +99,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Windows
+          - name: Windows x64
             platform: windows-latest
+            args: --bundles msi
+          - name: Windows arm64
+            platform: windows-11-arm
             args: --bundles msi
           - name: macOS universal
             platform: macos-latest
             # The updater bundle (.app.tar.gz) is made from the .app.
             args: --target universal-apple-darwin --bundles app,dmg
-          - name: Linux
+          # The oldest Ubuntu with WebKitGTK 4.1: a newer one would raise the
+          # glibc version the app needs.
+          - name: Linux x64
             platform: ubuntu-22.04
+            args: --bundles appimage,deb
+          - name: Linux arm64
+            platform: ubuntu-22.04-arm
             args: --bundles appimage,deb
     runs-on: ${{ matrix.platform }}
     steps:
@@ -117,7 +125,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          # xdg-utils is in Tauri's package list for the arm64 runner.
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
 
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -208,42 +217,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Check release assets and signature versions
+      - name: Download latest.json and the signatures
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.draft.outputs.release-id }}
         run: |
-          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate --slurp | jq 'add')
-          names=$(jq -r '.[].name' <<<"$assets")
-          echo "$names"
-          missing=0
-          for pattern in '\.msi$' '\.msi\.sig$' '\.dmg$' '\.app\.tar\.gz$' '\.app\.tar\.gz\.sig$' \
-                         '\.AppImage$' '\.AppImage\.sig$' '\.deb$' '\.deb\.sig$' '^latest\.json$'; do
-            if ! grep -qE "$pattern" <<<"$names"; then
-              echo "::error::No release asset matches $pattern"
-              missing=1
-            fi
-          done
-          if (( missing )); then exit 1; fi
-
-          signatures=$(mktemp -d)
+          set -euo pipefail
+          draft="$RUNNER_TEMP/draft"
+          mkdir -p "$draft"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate --slurp | jq 'add' > "$draft/assets.json"
+          jq -r '.[].name' "$draft/assets.json"
           while IFS=$'\t' read -r id name; do
             gh api -H 'Accept: application/octet-stream' \
-              "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$signatures/$name"
-          done < <(jq -r '.[] | select(.name | endswith(".sig")) | [.id, .name] | @tsv' <<<"$assets")
-          node scripts/release-check.ts "$GITHUB_REF_NAME" "$signatures/"*.sig
-      - name: Check latest.json lists every platform
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ needs.draft.outputs.release-id }}
-        run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate \
-            --jq '.[] | select(.name == "latest.json") | .id')
-          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" > latest.json
-          jq . latest.json
-          for platform in windows-x86_64 darwin-x86_64 darwin-aarch64 linux-x86_64; do
-            if ! jq -e --arg p "$platform" '.platforms[$p].signature | length > 0' latest.json > /dev/null; then
-              echo "::error::latest.json has no signed $platform entry"
-              exit 1
-            fi
-          done
+              "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$draft/$name"
+          done < <(jq -r '.[] | select(.name == "latest.json" or (.name | endswith(".sig"))) | [.id, .name] | @tsv' "$draft/assets.json")
+          if [ -f "$draft/latest.json" ]; then jq . "$draft/latest.json"; fi
+      # Every installer is there and signed, and latest.json gives every platform
+      # its own. If only latest.json lacks a platform, two builds updated it at
+      # the same moment: re-run the build job of that platform.
+      - name: Check the installers and latest.json
+        run: node scripts/release-check.ts draft "$RUNNER_TEMP/draft"
+      - name: Check the signature versions
+        run: node scripts/release-check.ts "$GITHUB_REF_NAME" "$RUNNER_TEMP/draft/"*.sig

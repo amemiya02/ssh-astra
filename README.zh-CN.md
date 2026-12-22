@@ -106,7 +106,7 @@ sshastra snippet <snippet> [--host <host>]   运行已保存的命令片段（�
 
 ## 安装
 
-从 [Releases](https://github.com/amemiya02/ssh-astra/releases) 下载：`.msi`（Windows）、通用 `.dmg`（macOS）、`.AppImage` / `.deb`（Linux）。
+从 [Releases](https://github.com/amemiya02/ssh-astra/releases) 下载：`.msi`（Windows，x64 或 arm64）、通用 `.dmg`（macOS）、`.AppImage` / `.deb`（Linux，x64 或 arm64）。
 
 > [!NOTE]
 > 安装包暂未做代码签名：

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { executableHelperProblems, helperDistProblems, releaseProblems, signatureVersionProblem, type ReleaseFiles } from "./release-check";
+import {
+  draftProblems,
+  executableHelperProblems,
+  helperDistProblems,
+  releaseProblems,
+  signatureVersionProblem,
+  type DraftRelease,
+  type ReleaseFiles,
+} from "./release-check";
 
 const files = (version: string, pubkey = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk="): ReleaseFiles => ({
   packageJson: JSON.stringify({ name: "sshastra", version }),
@@ -74,6 +82,88 @@ describe("updater signature version", () => {
   it("requires a version field even when the filename contains a version", () => {
     expect(signatureVersionProblem("app.sig", signature("timestamp:1\tfile:app version:0.2.0"), "0.2.0"))
       .toBe("app.sig has no version in its trusted comment.");
+  });
+});
+
+describe("draft release", () => {
+  const url = (name: string) => `https://api.github.com/repos/amemiya02/ssh-astra/releases/assets/${name}`;
+  const entry = (name: string) => ({ signature: `signature of ${name}`, url: url(name) });
+
+  // The names and platforms v0.6.4 was published with. Installed copies ask for these: never change them.
+  const msi = "SSH.Astra_0.6.4_x64_en-US.msi";
+  const app = "SSH.Astra_0.6.4_universal.app.tar.gz";
+  const appImage = "SSH.Astra_0.6.4_amd64.AppImage";
+  const deb = "SSH.Astra_0.6.4_amd64.deb";
+  const armMsi = "SSH.Astra_0.6.4_arm64_en-US.msi";
+  const armAppImage = "SSH.Astra_0.6.4_aarch64.AppImage";
+  const armDeb = "SSH.Astra_0.6.4_arm64.deb";
+
+  function draft(): DraftRelease {
+    const signed = [msi, app, appImage, deb, armMsi, armAppImage, armDeb];
+    const names = [...signed, ...signed.map((name) => `${name}.sig`), "SSH.Astra_0.6.4_universal.dmg", "latest.json"];
+    return {
+      assets: names.map((name) => ({ name, url: url(name) })),
+      signatures: Object.fromEntries(signed.map((name) => [`${name}.sig`, `signature of ${name}`])),
+      latest: {
+        platforms: {
+          "windows-x86_64": entry(msi),
+          "windows-x86_64-msi": entry(msi),
+          "darwin-x86_64": entry(app),
+          "darwin-x86_64-app": entry(app),
+          "darwin-aarch64": entry(app),
+          "darwin-aarch64-app": entry(app),
+          "linux-x86_64": entry(appImage),
+          "linux-x86_64-appimage": entry(appImage),
+          "linux-x86_64-deb": entry(deb),
+          "windows-aarch64": entry(armMsi),
+          "windows-aarch64-msi": entry(armMsi),
+          "linux-aarch64": entry(armAppImage),
+          "linux-aarch64-appimage": entry(armAppImage),
+          "linux-aarch64-deb": entry(armDeb),
+        },
+      },
+    };
+  }
+
+  it("accepts a draft with every installer, each signed and in latest.json", () => {
+    expect(draftProblems(draft())).toEqual([]);
+  });
+
+  it("names a missing installer or signature even when the other architecture has one", () => {
+    const release = draft();
+    const missing = ["SSH.Astra_0.6.4_universal.dmg", `${armDeb}.sig`];
+    release.assets = release.assets.filter((asset) => !missing.includes(asset.name));
+    expect(draftProblems(release)).toEqual([
+      "The release has no installer named *_universal.dmg.",
+      `The release has no ${armDeb}.sig.`,
+    ]);
+  });
+
+  it.each(Object.keys(draft().latest!.platforms))("reports latest.json losing %s", (platform) => {
+    const release = draft();
+    delete release.latest!.platforms[platform];
+    expect(draftProblems(release)).toEqual([`latest.json has no entry for ${platform}.`]);
+  });
+
+  it("refuses an entry that points to another architecture's installer", () => {
+    const release = draft();
+    release.latest!.platforms["windows-x86_64"] = entry(armMsi);
+    expect(draftProblems(release)).toEqual([
+      `latest.json points windows-x86_64 to ${armMsi}, not ${msi}.`,
+      `latest.json does not have ${msi}.sig as the signature for windows-x86_64.`,
+    ]);
+  });
+
+  it("refuses an entry left from a replaced asset", () => {
+    const release = draft();
+    release.latest!.platforms["linux-aarch64-deb"] = { signature: `signature of ${armDeb}`, url: url("deleted") };
+    expect(draftProblems(release)).toEqual([
+      `latest.json points linux-aarch64-deb to ${url("deleted")}, not ${armDeb}.`,
+    ]);
+  });
+
+  it("refuses a draft without latest.json", () => {
+    expect(draftProblems({ ...draft(), latest: undefined })).toEqual(["The release has no latest.json."]);
   });
 });
 
